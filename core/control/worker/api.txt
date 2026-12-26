@@ -198,6 +198,7 @@ crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32
 crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
 crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
+crate::compute: impl Computers :: pub fn stopped(&mut self, box_id: u64, ids: &[String]) -> Result<bool, String>
 crate::compute: impl Default for Policy
 crate::compute: impl Kept
 crate::compute: impl Kept :: pub fn held(&self) -> Res
@@ -214,6 +215,7 @@ crate::compute: pub const MOST_ANSWER: usize
 crate::compute: pub const MOST_DONE: usize
 crate::compute: pub const MOST_PER_MEMBER: usize
 crate::compute: pub const MOST_RESERVED: &str
+crate::compute: pub const MOST_STOPPED: usize
 crate::compute: pub const MOST_WAITING: usize
 crate::compute: pub const NO_ROOM: &str
 crate::compute: pub const OPERATION: &str

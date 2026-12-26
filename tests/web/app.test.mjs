@@ -52,19 +52,26 @@ for (const [app, least, STAYS] of [
 test("Computers' answers are for the sitting they were asked in", async () => {
   const code = readFileSync(new URL("../../app/web/screens/computers/computers.js", import.meta.url), "utf8");
   const part = code.slice(code.indexOf("let sitting = 0;"), code.indexOf("const WORDS = {")).replace(/^const withMenu[^]*?^\};\n/m, "").replace(/^export /gm, "");
-  const rest = code.slice(code.indexOf("let listError = null;"), code.indexOf("function card(c)")).replace(/^export /gm, "");
+  const rest = code.slice(code.indexOf("let listError = null;"), code.indexOf("function card(c, redraw)")).replace(/^export /gm, "");
   const answers = [];
   const invoke = () => new Promise((ok, no) => answers.push({ ok, no }));
   const p = new Function("invoke", `${part}; const doing = new Map(), failed = new Map(); const settle = () => {};
-    ${rest}; return { load, look, forgetSession, holds: () => ({ known, room, images: images.length, nows: nows.size, listError }) };`)(invoke);
-  const empty = { known: null, room: null, images: 1, nows: 0, listError: null };
+    ${rest}; return { load, look, forgetSession, holds: () => ({ known, room, images: images.length, nows: nows.size, stopped: stopped.size, listError }) };`)(invoke);
+  const empty = { known: null, room: null, images: 1, nows: 0, stopped: 0, listError: null };
   const list = { computers: [{ id: "a", name: "dev" }], room: { any: {} }, images: [{ id: "x" }, { id: "y" }], error: "late" };
   const turn = () => new Promise((ok) => setImmediate(ok));
   assert.deepEqual(p.holds(), empty);
   p.load(); p.look({ id: "a" });
   answers.shift().ok(list); answers.shift().ok({ cpu: 0.5 });
   await turn();
-  assert.deepEqual(p.holds(), { known: list.computers, room: list.room, images: 2, nows: 1, listError: "late" });
+  assert.deepEqual(p.holds(), { known: list.computers, room: list.room, images: 2, nows: 1, stopped: 0, listError: "late" });
+  // one its box says it stopped
+  p.load(); p.look({ id: "a" });
+  answers.shift().ok({ ...list, computers: [{ id: "a", name: "dev", state: "running" }] });
+  await turn();
+  answers.shift().ok({ running: false, wanted: false });
+  await turn();
+  assert.equal(p.holds().stopped, 1);
   p.load(); p.look({ id: "a" }); p.load();
   p.forgetSession();
   assert.deepEqual(p.holds(), empty);

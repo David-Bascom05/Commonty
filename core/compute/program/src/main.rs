@@ -157,6 +157,21 @@ fn serve(path: &str) -> Result<String, String> {
         tell(&telling);
         std::thread::sleep(TELL_EVERY);
     });
+    // one that stops by itself is written down as stopped
+    let watched = host.clone();
+    std::thread::spawn(move || {
+        let mut up = Default::default();
+        loop {
+            commonty_compute_box::host::own_stops(&watched, &mut up);
+            std::thread::sleep(commonty_compute_box::host::LOOK_EVERY);
+        }
+    });
+    // one its owner gave a time is stopped once idle that long
+    let resting = host.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(commonty_compute_box::idle::LOOK_EVERY);
+        commonty_compute_box::idle::look(&resting, std::time::Instant::now(), &commonty_compute_box::idle::see);
+    });
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
     // root's, and the group that hands the controller's orders on (the

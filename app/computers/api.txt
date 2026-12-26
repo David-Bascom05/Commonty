@@ -46,7 +46,7 @@ crate::computers: pub trait ComputersExt
 crate::computers: pub trait ComputersExt :: fn computer_address(&self, name: &str) -> Result<(String, Value), String>
 crate::computers: pub trait ComputersExt :: fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>
-crate::computers: pub trait ComputersExt :: fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
+crate::computers: pub trait ComputersExt :: fn computer_now(&self, sitting: &Sitting, username: &str, id: &str, stop_after: Option<u32>) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computers(&self, action: &Value) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>
 crate::computers: pub trait ComputersExt :: fn computers_in(&self, sitting: &Sitting, action: &Value) -> Result<Value, String>

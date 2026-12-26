@@ -296,8 +296,10 @@ fn connect(
         // the orders for this box's computers, handed to its compute service
         // one at a time, each signed afresh, on a thread of their own: a
         // computer's disks take a while to make, and reports go on meanwhile
+        // one that stopped by itself is news of the box's own
         let gap = COMPUTE_GAP.load(std::sync::atomic::Ordering::SeqCst);
-        if hint_due(super::now()?, compute_asked, compute_hinted, 3600, gap) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
+        let compute_hinted_now = compute_hinted || stopped_news();
+        if hint_due(super::now()?, compute_asked, compute_hinted_now, 3600, gap) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
             // while orders are being handed on, asked again at the next turn
             if !COMPUTE_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 compute_asked = super::now()?;
@@ -351,6 +353,25 @@ static COMPUTE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 static COMPUTE_GAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(HINT_GAP);
 // the last order handed on (taken or refused): the agent asks past it
 static COMPUTE_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// the stopped computers last told, so only one stopped since is news
+static COMPUTE_STOPPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+fn stopped_now() -> Vec<String> {
+    commonty_control_agent::observe::stopped(Path::new(commonty_control_agent::observe::COMPUTE_STOPPED))
+}
+fn stopped_news() -> bool {
+    let told = COMPUTE_STOPPED.lock().unwrap_or_else(|p| p.into_inner());
+    stopped_now().iter().any(|id| !told.contains(id))
+}
+/// What an ask for orders says: the outcomes, and the computers that stay
+/// stopped, left out when there are none (a controller of before them takes
+/// no such word)
+pub fn orders_ask(after: u64, done: &[commonty_control_worker::compute::Done], stopped: &[String]) -> String {
+    let mut ask = serde_json::json!({ "after": after, "done": done });
+    if !stopped.is_empty() {
+        ask["stopped"] = serde_json::json!(stopped);
+    }
+    ask.to_string()
+}
 fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
     use commonty_control_worker::compute::{Done, MOST_DONE};
     use std::sync::atomic::Ordering;
@@ -369,9 +390,18 @@ fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
         let after = COMPUTE_AFTER.load(Ordering::SeqCst);
         let tell = !more || done.iter().any(|d| d.error.is_some()) || done.len() >= MOST_DONE;
         let told: Vec<Done> = if tell { done.drain(..done.len().min(MOST_DONE)).collect() } else { Vec::new() };
-        let ask = serde_json::json!({ "after": after, "done": told }).to_string();
-        let got = super::enrollment::call(config, "compute-orders", ask, key)
-            .and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
+        // read after the orders handed on so far, with every outcome: what
+        // the box holds now, not before one of them
+        let stopped = if tell { stopped_now() } else { Vec::new() };
+        let mut got = super::enrollment::call(config, "compute-orders", orders_ask(after, &told, &stopped), key);
+        // a controller of before the stopped ones refuses the whole ask
+        if !stopped.is_empty() && got.as_ref().is_err_and(|e| e.contains("status: 400")) {
+            got = super::enrollment::call(config, "compute-orders", orders_ask(after, &told, &[]), key);
+        }
+        if tell && got.is_ok() {
+            *COMPUTE_STOPPED.lock().unwrap_or_else(|p| p.into_inner()) = stopped;
+        }
+        let got = got.and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
         let orders = match got {
             Ok(o) => {
                 COMPUTE_GAP.store(HINT_GAP, Ordering::SeqCst);

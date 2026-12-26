@@ -131,7 +131,8 @@ pub struct Kept {
     pub ours: bool,
     pub box_id: u64,
     pub box_key: String,
-    /// the member's word: running or stopped
+    /// the member's word, running or stopped, until its box says it stopped
+    /// by itself
     pub running: bool,
     /// in the box's Trash since
     #[serde(default)]
@@ -236,6 +237,8 @@ pub struct Done {
     pub unknown: bool,
 }
 
+/// computers a box says are stopped in one ask, at most
+pub const MOST_STOPPED: usize = 256;
 /// outcomes in one ask, at most
 pub const MOST_DONE: usize = 16;
 /// a box's failure as kept, at most this many bytes
@@ -849,6 +852,26 @@ impl Computers {
                     }
                 }
             }
+        }
+        Ok(changed)
+    }
+
+    /// The computers box `box_id` says stay stopped on it: one kept as
+    /// running that no order waits for stopped by itself (shut down from
+    /// inside, or crashed). An order still waiting is the newer word, and its
+    /// own outcome says what came of it. Returns whether anything changed.
+    pub fn stopped(&mut self, box_id: u64, ids: &[String]) -> Result<bool, String> {
+        if ids.len() > MOST_STOPPED {
+            return Err(format!("at most {MOST_STOPPED} stopped computers at once"));
+        }
+        let mut changed = false;
+        for id in ids {
+            let Some(k) = self.kept.get(id).filter(|k| k.box_id == box_id && k.running && k.trashed == 0) else { continue };
+            if self.pending(id, k).is_some() {
+                continue;
+            }
+            self.kept.get_mut(id).expect("just seen").running = false;
+            changed = true;
         }
         Ok(changed)
     }

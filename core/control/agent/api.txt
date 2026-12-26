@@ -33,11 +33,13 @@ crate::feed: pub fn placement_records(answer: &commonty_control_worker::network:
 crate::feed: pub fn sealed_space(to_box: &str, digest: &str, fleet: &str, key: &ed25519_dalek::SigningKey) -> Result<String, String>
 crate::feed: pub fn tell_owner_change(socket: &Path, space_file: &Path, was: Option<&str>, state: &str, owner: Option<&str>, at: u64) -> Option<String>
 crate::observe: pub const COMPUTE_BEHIND: &str
+crate::observe: pub const COMPUTE_STOPPED: &str
 crate::observe: pub const IMAGE_BUILDS: &str
 crate::observe: pub const WINDOWS_EDITION: &str
 crate::observe: pub fn behind(file: &Path) -> Vec<String>
 crate::observe: pub fn image_builds(dir: &Path) -> Vec<ImageBuild>
 crate::observe: pub fn observe(root: &Path, box_key: &str) -> Observed
+crate::observe: pub fn stopped(file: &Path) -> Vec<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub assignment: commonty_control_jobs::checks::Assignment
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub event: String

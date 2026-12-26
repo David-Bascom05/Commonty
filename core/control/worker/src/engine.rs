@@ -346,10 +346,15 @@ impl Engine {
                             after: u64,
                             #[serde(default)]
                             done: Vec<crate::compute::Done>,
+                            /// its computers that stay stopped, looked up
+                            /// after the outcomes said here
+                            #[serde(default)]
+                            stopped: Vec<String>,
                         }
                         let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
                         let id = node.id;
-                        if engine.compute.outcomes(id, &a.done).map_err(|e| refuse(400, "bad-request", &e))? {
+                        let told = engine.compute.outcomes(id, &a.done).map_err(|e| refuse(400, "bad-request", &e))?;
+                        if engine.compute.stopped(id, &a.stopped).map_err(|e| refuse(400, "bad-request", &e))? || told {
                             // a refused resize put an old size back: a game
                             // server whose pool no longer covers it stops
                             let policy = engine.compute_policy.clone();

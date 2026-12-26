@@ -33,7 +33,7 @@ function shell({ screen, params, title, of = "", up, upLabel, tabs }) {
     el("nav", { className: "side" }, back, el("h1", { text: title, title }), bar),
     el("div", { className: "page" }, el("h2", { className: "page-title", text: of ? `${of} · ${active.label}` : active.label }), active.body()));
 }
-const sections = (...kids) => el("div", { className: "tab cp-sects" }, ...kids);
+const sections = (...kids) => el("div", { className: "tab cp-sects" }, ...kids.filter(Boolean));
 
 // what a slow ask gives, drawn when it comes; why it did not, said with a way to ask again
 function later(ask_, draw) {
@@ -164,6 +164,40 @@ function sizeOf(c) {
     of("Memory", c.memory, live?.memory), of("System disk", c.system, live?.system), of("Home disk", c.home, live?.home));
 }
 
+// when it is stopped for being idle, kept by its box, which alone sees
+// whether something runs in it: nothing is shown until the box has said so
+const TIMES = [[0, "Never"], [30, "After 30 minutes"], [60, "After 1 hour"], [120, "After 2 hours"], [240, "After 4 hours"], [480, "After 8 hours"], [1440, "After a day"]];
+const HOLDS = { "signed-in": "someone is signed in or left something running", working: "its processor works", unknown: "its box cannot see what runs in it" };
+function idleRow(c) {
+  const pick = el("c-select", { bare: true, size: "small", label: "Stop when idle", value: "0" });
+  const row = el("c-row", { icon: "clock", title: "Stop when idle", end: pick });
+  const at = section("When nothing runs", rows(row));
+  at.classList.add("cp-idle", "cp-wide");
+  let setting = false, is = "";
+  at.told = (now) => {
+    const after = now?.stopAfter;
+    at.hidden = typeof after !== "number";
+    if (at.hidden || setting) return;
+    const holds = after && now.running ? (now.staysOn ?? []) : [];
+    row.meta = holds.length ? `On now: ${holds.map((h) => HOLDS[h] ?? `${h} runs`).join(", ")}` : "Only while nothing runs in it and nobody is signed in.";
+    if (is === String(after)) return;
+    is = String(after);
+    const own = TIMES.some(([m]) => m === after) ? [] : [[after, `After ${after} minutes`]];
+    pick.options = [...TIMES, ...own].sort((a, b) => a[0] - b[0]).map(([m, label]) => ({ value: String(m), label }));
+    pick.value = is;
+  };
+  pick.addEventListener("change", async () => {
+    setting = true;
+    try { nows.set(c.id, await ask({ do: "stopAfter", id: c.id, minutes: Number(pick.value) })); }
+    catch (e) { fail(`Not changed: ${e}`); }
+    setting = false;
+    is = "";
+    at.told(nows.get(c.id));
+  });
+  at.told(nows.get(c.id));
+  return at;
+}
+
 // what can be done to it: reset and put in Trash, or taken out of there
 function endings(c) {
   const did = (what, word) => () => ask({ do: what, id: c.id }).then(() => { toast(`${c.name} ${word}`); go("computers"); }, fail);
@@ -192,6 +226,7 @@ function generalTab(c) {
     el("section", { className: "sect cp-wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
       el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name and size are set when it is made." }),
         button("New computer this size", () => newComputer(c))))),
+    gone(c) ? null : idleRow(c),
     end);
 }
 
@@ -226,6 +261,7 @@ export const computerSettings = {
       if (!c || !root.querySelector(".cp-parts")) return;
       put(root.querySelector(".cp-pill"), pill(c, nows.get(c.id)));
       put(root.querySelector(".cp-parts"), sizeOf(c));
+      root.querySelector(".cp-idle")?.told(nows.get(c.id));
     };
     const lookNow = () => { const c = known?.find((x) => x.id === p.id); if (c && !gone(c)) look(c).then(now); };
     clearInterval(this.ticker);

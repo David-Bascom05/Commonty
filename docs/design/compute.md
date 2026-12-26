@@ -61,8 +61,8 @@ accounts (accounts.md) for grants, organisations and moderation.
   two, and tells the owner. It is one VM, never two copies.
 - Save now: a quiesced, consistent save. Also made periodically.
 - Clone: a copy-on-write copy of the disk.
-- Stop and start. A stopped computer uses storage only. Optional idle
-  auto-stop in metered mode (Allowance).
+- Stop and start. A stopped computer uses storage only. Optional Stop when
+  idle, off until its owner picks a time (Built and not yet).
 - Resize. A disk only grows.
 - Rebuild, keeping /home, or wipe everything.
 - A rescue console.
@@ -873,6 +873,32 @@ Built:
   a game server's (`game.rs`), which check it against those records, and
   nothing else. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
+- Stop when idle (built 2026-12-26, `commonty_compute_box::idle`): off
+  until the owner picks a time in the computer's settings (15 minutes to a
+  week), which their device sends with the ask above (`stopAfter`,
+  minutes, 0 for never) and the box keeps on its record. Each minute the
+  box asks the guest agent for the cgroup of every process (`guest-exec`
+  of a loop of the shell's own). Only the services the image itself keeps
+  running, each with no more processes than it has idle, count as nothing.
+  A login or what one left behind, any other service or container, a build,
+  CPU past 5% of one core between two looks, and a guest that does not
+  answer all keep it on, so an image of other services never stops until
+  its own are listed. It is looked into once more right before the stop,
+  which is an ordinary one (event `stopped-idle`); a login within the
+  second after that look is cut off as by a Stop. Any order or a new time
+  begins the count again. The answer above says the time and what keeps it
+  on (`stopAfter`, `staysOn`). A timer or cron job of the owner's does not
+  run while it is stopped, and does not start it.
+- A computer that stopped by itself (built 2026-12-26): one whose QEMU is
+  gone with no order at work, the box staying up, was shut down from inside
+  or crashed. Within about 10 seconds the box writes it down as stopped
+  (event `stopped-itself`), so it does not start again with the box. The
+  ids that stay stopped are in `/run/commonty-compute/stopped.json`; the
+  agent tells them with its next ask (`compute-orders`' `stopped`, at most
+  256), at once when one is new. The controller takes it for a computer
+  kept as running on that box with no order waiting. A controller of before
+  it refuses the word, and the agent then asks without. The page shows it
+  from the box's answer before the controller's list has it.
 
 - Game servers on a box (built 2026-12-19, games.md): a computer whose OS
   is `games`, its image `games.qcow2` built by boxes like NixOS's
@@ -915,8 +941,7 @@ Built:
 
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
-another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
+another box, other devices' SSH keys on a computer, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.
@@ -993,7 +1018,7 @@ stable, and changes are noted here.
 - `commonty_network::kept::sign_invites(device, &Invites)`: a game server's
   invite list, offered on the feed by the owner's device.
 - `commonty_compute_box::now` and `now.sock` (`{"node":"name.owner"}`,
-  one line each way), and `commonty_storage_net::compute_now::ALPN`: what
+  with `"stopAfter":minutes` to set Stop when idle, one line each way), and `commonty_storage_net::compute_now::ALPN`: what
   a computer is doing now, for its owner's devices.
 - The game channel (`qemu::Dirs::game`, `qemu::GAME_PORT`): a game
   server's QEMU gets `-chardev socket,id=game,path=<vm dir>/game.sock,server=on,wait=off`

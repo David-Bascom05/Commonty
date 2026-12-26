@@ -763,6 +763,7 @@ mod tests {
             events: vec![],
             asleep: true,
             closing_start: None,
+            stop_after: 0,
         }
     }
 

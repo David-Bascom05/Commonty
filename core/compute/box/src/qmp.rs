@@ -141,6 +141,37 @@ pub fn b64(bytes: &[u8]) -> String {
     out
 }
 
+/// Standard base64 with padding, back to bytes; None when it is not that
+pub fn unb64(text: &str) -> Option<Vec<u8>> {
+    let t = text.as_bytes();
+    if t.len() % 4 != 0 {
+        return None;
+    }
+    let body = text.trim_end_matches('=');
+    if t.len() - body.len() > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() / 4 * 3 + 2);
+    let (mut n, mut bits) = (0u32, 0);
+    for c in body.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        n = (n << 6 | u32::from(v)) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// A file written in the guest through its agent: opened, written whole,
 /// closed (closed even when the write fails)
 pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String> {

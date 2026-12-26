@@ -23,6 +23,7 @@ pub mod attach;
 pub mod computer;
 pub mod games;
 pub mod host;
+pub mod idle;
 pub mod now;
 pub mod order;
 pub mod qemu;

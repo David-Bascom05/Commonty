@@ -72,6 +72,10 @@ pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 
 /// what dev's box says of its CPU while set: a share, or null for not known
 pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
+/// dev's Stop when idle, in minutes, as its box keeps it; and whether the
+/// time came, its box having stopped it and the controller not told yet
+static STOP_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static IDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// how long, in ms, a box takes to say what its computers do
 pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// dev's numbers as kept on the device from three minutes ago
@@ -112,17 +116,23 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         // the last answer, kept on this device: never the network
         "list" | "known" => Ok(listed(&w)),
-        "now" => {
+        "now" | "stopAfter" => {
+            use std::sync::atomic::Ordering::SeqCst;
+            if let Some(m) = action["minutes"].as_u64() {
+                STOP_AFTER.store(m, SeqCst);
+            }
+            let idled = IDLED.load(SeqCst) && id == "0123456789abcdef";
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             std::thread::sleep(std::time::Duration::from_millis(BOX_MS.load(std::sync::atomic::Ordering::SeqCst)));
-            let running = view(m)["state"] == "running";
+            let running = !idled && view(m)["state"] == "running";
             let gib = 1u64 << 30;
             let t = 1_797_100_000u64;
             // a little movement each look, as a live page would see
             let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 7) as f64 / 100.0;
             let cpu = CPU.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let v = json!({
-                "running": running, "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
+            let mut v = json!({
+                "running": running, "wanted": running, "stopAfter": STOP_AFTER.load(SeqCst), "staysOn": if idled { json!([]) } else { json!(["signed-in", "nginx"]) },
+                "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
                 "cpuMillis": m.c["cpuMillis"], "cpu": if running { cpu.unwrap_or(json!(0.23 + wobble)) } else { Value::Null },
                 "memory": { "used": if running { json!(m.c["memory"].as_u64().unwrap_or(0) / 100 * 41) } else { Value::Null }, "total": m.c["memory"] },
                 "root": if running { json!({ "used": 6 * gib, "total": 16 * gib }) } else { Value::Null },
@@ -134,6 +144,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                     { "at": t - 9 * 86_400, "what": "created" },
                 ],
             });
+            if idled {
+                v["events"].as_array_mut().unwrap().insert(0, json!({ "at": t, "what": "stopped-idle" }));
+            }
             let mut v = commonty_app_computers::computers::now_shown(&v, &[t - 7200]);
             v["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
             Ok(v)
@@ -197,6 +210,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             if what == "purge" {
                 w.remove(at);
                 return Ok(json!({ "id": id, "state": "gone" }));
+            }
+            if what == "start" {
+                IDLED.store(false, std::sync::atomic::Ordering::SeqCst);
             }
             let m = &mut w[at];
             m.since = Instant::now();

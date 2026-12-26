@@ -1119,6 +1119,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 if c.is_null() { None } else if c == "unknown" { Some(Value::Null) } else { Some(c.clone()) };
         }
         // a computer's box, alone, this slow to answer
+        if let Some(on) = value["computersIdled"].as_bool() {
+            crate::walk_computers::IDLED.store(on, Ordering::SeqCst);
+        }
         if let Some(ms) = value["computersBoxSlow"].as_u64() {
             crate::walk_computers::BOX_MS.store(ms, Ordering::SeqCst);
         }
@@ -2327,6 +2330,12 @@ fn desktop() -> Vec<Step> {
         s("ComputerSettings", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-acts c-button button', 'Settings'), 300); })", "=[...document.querySelectorAll('.cp-part > b')].map((b) => b.textContent).join() === '4 cores,8 GB,16 GB,48 GB' && document.querySelector('.cp-parts').textContent.includes('6 GB used') && document.querySelector('.cp-set').textContent.includes('home2') && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
         s("ComputerSettingsSame", "__w.click('.cp-made c-button button', 'New computer this size')", "=document.querySelector('.c-popup .cp-foot-sum')?.textContent === 'NixOS · 4 cores · 8 GB · 64 GB disk'"),
         s("ComputerSettingsAccess", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); __w.click('.cp-set c-sidenav button', 'Access')", "=[...document.querySelectorAll('.cp-copied .meta')].map((m) => m.textContent).slice(0, 3).join() === 'commonty computer ssh dev,dev.david.internal,david' && document.querySelectorAll('.cp-copied').length === 4"),
+        // stopped when idle, at the time its owner picked: what keeps it on is
+        // said; once its box stopped it the page has it so at once, with the
+        // controller's list still behind, and one press starts it again
+        s("ComputerStopIdle", "import('./app.js').then((m) => { m.go('computerSettings', { id: '0123456789abcdef', tab: 'general' }); setTimeout(() => { const i = document.querySelector('.cp-idle select'); window.__idleWas = i.value; i.value = '60'; i.dispatchEvent(new Event('change', { bubbles: true })); }, 700); })", "=window.__idleWas === '0' && document.querySelector('.cp-idle select')?.value === '60' && document.querySelector('.cp-idle .meta')?.textContent === 'On now: someone is signed in or left something running, nginx runs'"),
+        s("ComputersIdled", "__w.world({ computersIdled: true }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=(() => { const c = document.querySelector('.cp-card[data-id=\"0123456789abcdef\"]'); return c?.querySelector('.cp-pill')?.textContent === 'Stopped' && c.querySelector('.cp-start-btn')?.textContent === 'Start'; })()"),
+        s("ComputersIdledStart", "document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-start-btn').click()", "=document.querySelector('.cp-page') && document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-pill')?.textContent.startsWith('Running')"),
         // in the app's own terminal, a real shell behind it: said at a
         // terminal of the size drawn, letters in their columns, markup as
         // letters; 5 MB printed with the page alive; another page and back; a

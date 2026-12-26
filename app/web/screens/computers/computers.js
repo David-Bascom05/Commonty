@@ -33,6 +33,9 @@ export let images = IMAGES;
 // what each computer was doing at the last look, by id, each with when
 // (`at`); the ones this device kept stand until its box answers
 export const nows = new Map();
+// those whose box says they stopped, by themselves or for being idle, while
+// the controller's list still has them running: shown stopped at once
+const stopped = new Set();
 // the looks under way, by id: one at a time each, however slow its box
 const looking = new Map();
 // the looks while a page is open; none once it is left
@@ -173,6 +176,7 @@ export function forgetSession() {
   room = null;
   images = IMAGES;
   nows.clear();
+  stopped.clear();
   looking.clear();
   doing.clear();
   failed.clear();
@@ -180,8 +184,31 @@ export function forgetSession() {
   onRoom = null;
 }
 
+// the list with what the boxes said since: an order under way, or a list
+// that has it stopped too, is the newer word
+export function withStopped(list) {
+  return list.map((c) => {
+    if (c.state !== "running" || doing.has(c.id)) stopped.delete(c.id);
+    return stopped.has(c.id) ? { ...c, state: "stopped" } : c;
+  });
+}
+
+// what a box just said of whether its computer is to run
+function boxSaid(id, now) {
+  const c = known?.find((x) => x.id === id);
+  if (!c || doing.has(id)) return;
+  const off = now.running === false && now.wanted === false;
+  const state = off && c.state === "running" ? "stopped" : !off && stopped.has(id) ? "running" : null;
+  if (!state) return;
+  if (off) stopped.add(id); else stopped.delete(id);
+  known = known.map((x) => (x.id === id ? { ...x, state } : x));
+}
+
+// those worth a look: one shown stopped by its box's word may be started elsewhere
+const lookable = (c) => c.state === "running" || stopped.has(c.id);
+
 function adopt(r) {
-  known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
+  known = withStopped(r.computers.filter((c) => (c.kind ?? "computer") === "computer"));
   room = r.room ?? null;
   if (Array.isArray(r.images) && r.images.length) images = r.images;
   for (const [id, now] of Object.entries(r.nows ?? {})) {
@@ -205,7 +232,7 @@ export async function load() {
 export function look(c) {
   if (!looking.has(c.id)) {
     looking.set(c.id, ask({ do: "now", id: c.id })
-      .then((now) => { nows.set(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
+      .then((now) => { nows.set(c.id, now); boxSaid(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
       .finally(() => looking.delete(c.id)));
   }
   return looking.get(c.id);
@@ -239,11 +266,13 @@ function cardNow(c) {
   };
 }
 
-function card(c) {
+function card(c, redraw) {
   const parts = cardNow(c);
+  // a stopped one starts from here
+  const start = c.state === "stopped" && !doing.has(c.id) ? el("button", { type: "button", className: "c-btn quiet cp-start-btn", ariaLabel: `Start ${c.name}`, text: "Start", onclick: () => change(c, "start", redraw) }) : null;
   const open = () => go("computer", { id: c.id });
   return el("article", { className: "cp-card", dataset: { id: c.id }, tabIndex: 0, role: "link", ariaLabel: c.name,
-    onclick: (e) => { if (!e.target.closest(".cp-ssh")) open(); },
+    onclick: (e) => { if (!e.target.closest(".cp-ssh, .cp-start-btn")) open(); },
     onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); } },
     el("div", { className: "cp-card-head" },
       el("span", { className: "cp-tile" }, icon("terminal", 22)),
@@ -252,7 +281,7 @@ function card(c) {
         parts.spec),
       parts.pill),
     parts.bars,
-    el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), copyButton(sshLine(c), "")));
+    el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), start ?? copyButton(sshLine(c), "")));
 }
 
 function trashRow(c, again) {
@@ -388,7 +417,7 @@ export const computers = {
     const cardOf = (c) => {
       const is = JSON.stringify([c, doing.get(c.id)?.what, osName(c)]);
       let had = cards.get(c.id);
-      if (had?.is !== is) { had = { is, at: card(c) }; cards.set(c.id, had); }
+      if (had?.is !== is) { had = { is, at: card(c, () => draw(known ?? [])) }; cards.set(c.id, had); }
       return had.at;
     };
     const add = el("button", { type: "button", className: "cp-card cp-add", onclick: () => newComputer() }, icon("plus", 20), "New computer");
@@ -414,6 +443,7 @@ export const computers = {
     // each card's numbers as its own box answers, never behind another's
     const seen = (id) => {
       const c = known?.find((x) => x.id === id);
+      if (c && !gone(c) && cardOf(c).parentNode !== grid) { draw(known); return; }
       const at = grid.querySelector(`.cp-card[data-id="${CSS.escape(id)}"]`);
       if (!c || !at) return;
       const parts = cardNow(c);
@@ -421,7 +451,7 @@ export const computers = {
       put(at.querySelector(".cp-spec"), parts.spec);
       put(at.querySelector(".cp-bars"), parts.bars);
     };
-    const looks = () => { for (const c of known ?? []) if (c.state === "running") look(c).then(() => seen(c.id)); };
+    const looks = () => { for (const c of known ?? []) if (lookable(c)) look(c).then(() => seen(c.id)); };
     const again = () => load().then((l) => { draw(l); looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },
@@ -452,7 +482,7 @@ export const computers = {
 const EVENTS = {
   created: "Created", started: "Started", stopped: "Stopped", rebuilt: "System reset, files kept", resized: "Resized",
   trashed: "Moved to Trash", restored: "Restored from Trash", "box-restarted": "Started again after its box restarted",
-  "box-updated": "Restarted after a box update", connected: "Connected from this device", failed: "Failed",
+  "box-updated": "Restarted after a box update", "stopped-itself": "Stopped by itself", "stopped-idle": "Stopped when idle", connected: "Connected from this device", failed: "Failed",
 };
 
 function nowPanel(c, now) {
@@ -580,7 +610,7 @@ export const computer = {
       import("../../kit/empty.js");
       root.replaceChildren(back(), el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => { refresh().then(lookNow); } }) }));
     });
-    const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
+    const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(() => draw(known?.find((x) => x.id === c.id) ?? last)); };
     const c = known && find(known);
     if (c) { draw(c); lookNow(); } else root.append(back());
     refresh().then(lookNow);

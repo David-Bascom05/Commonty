@@ -1198,6 +1198,30 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     ask(&mut engine, &signer, &key(62), "compute-orders", json!({ "after": 0, "done": [{ "seq": orders[0].sequence, "error": "no" }] }).to_string(), None, &w.fleet).unwrap();
     assert!(!engine.compute.kept["0123456789abcdef"].unmade);
     assert!(ask(&mut engine, &signer, &key(77), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).is_err(), "no box");
+    // started, then stopped by itself (idle, crashed, shut down from inside):
+    // its box says so with its next ask, and only its box may
+    let what = |e: &mut Engine, d: &str| ask(e, &signer, &key(2), "computer-change", json!({ "id": "0123456789abcdef", "do": d }).to_string(), Some((&st, count)), &w.fleet).unwrap();
+    let says = |e: &mut Engine, k: u8, v: serde_json::Value| ask(e, &signer, &key(k), "compute-orders", v.to_string(), None, &w.fleet);
+    let runs = |e: &Engine| e.compute.kept["0123456789abcdef"].running;
+    what(&mut engine, "start");
+    let own = json!({ "after": orders[1].sequence, "stopped": ["0123456789abcdef", "ffffffffffffffff"] });
+    let got: serde_json::Value = serde_json::from_str(&says(&mut engine, 63, own.clone()).unwrap()).unwrap();
+    assert!(runs(&engine), "its owner's start still waits: the newer word");
+    let start: Vec<Envelope> = serde_json::from_value(got["orders"].clone()).unwrap();
+    let taken = start.last().unwrap().sequence;
+    says(&mut engine, 63, json!({ "after": taken, "done": [{ "seq": taken }] })).unwrap();
+    assert!(runs(&engine));
+    says(&mut engine, 62, json!({ "after": 0, "stopped": ["0123456789abcdef"] })).unwrap();
+    assert!(runs(&engine), "another box has no say");
+    says(&mut engine, 63, json!({ "after": taken, "stopped": ["0123456789abcdef"] })).unwrap();
+    assert!(!runs(&engine));
+    assert!(says(&mut engine, 63, json!({ "after": taken, "stopped": vec!["0123456789abcdef"; 257] })).is_err(), "too many");
+    // one start brings it back
+    what(&mut engine, "start");
+    assert!(runs(&engine));
+    let got: serde_json::Value = serde_json::from_str(&says(&mut engine, 63, json!({ "after": taken })).unwrap()).unwrap();
+    let taken = got["orders"][0]["sequence"].as_u64().unwrap();
+    says(&mut engine, 63, json!({ "after": taken, "done": [{ "seq": taken }], "stopped": [] })).unwrap();
     // ravi cannot stop david's; david deletes it, and it leaves his network
     let stop = json!({ "id": "0123456789abcdef", "do": "stop" }).to_string();
     assert!(ask(&mut engine, &signer, &key(4), "computer-change", stop, Some((&st, count)), &w.fleet).is_err());
@@ -1215,7 +1239,7 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     again(&mut engine, "delete").unwrap();
     let purging: serde_json::Value = serde_json::from_str(&again(&mut engine, "purge").unwrap()).unwrap();
     assert_eq!(purging["purging"], true);
-    let mut after = orders[1].sequence;
+    let mut after = taken;
     loop {
         let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after }).to_string(), None, &w.fleet).unwrap()).unwrap();
         let got: Vec<Envelope> = serde_json::from_value(got["orders"].clone()).unwrap();

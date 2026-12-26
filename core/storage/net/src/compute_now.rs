@@ -5,7 +5,9 @@
 // of JSON. Only the owner's own devices are answered: the asker's proven key
 // must carry a device of the member whose network the computer is on, by the
 // private networks' signed records this box already holds, and the computer
-// must be on this box. Nothing is changed by an ask.
+// must be on this box. The ask may carry the owner's time for Stop when idle
+// (`"stopAfter": minutes`, 0 for never), which the compute service checks and
+// keeps; nothing else is changed by one.
 use commonty_network::rules::{Kind, Network};
 use commonty_network::Router;
 use commonty_transport::{Conn, Kind as PeerKind, NodeKey};
@@ -75,12 +77,19 @@ impl ComputeNow {
         #[serde(deny_unknown_fields)]
         struct Ask {
             node: String,
+            #[serde(default, rename = "stopAfter")]
+            stop_after: Option<u32>,
         }
         let a: Ask = serde_json::from_slice(ask).map_err(|_| "not an ask".to_string())?;
         if !may_ask(&self.router.networks(), &self.router.key(), peer, &a.node) {
             return Err("no computer of yours on this box".into());
         }
-        Ok(serde_json::json!({ "node": a.node }).to_string())
+        // left out when not asked, so a compute service of before it answers
+        let mut line = serde_json::json!({ "node": a.node });
+        if let Some(m) = a.stop_after {
+            line["stopAfter"] = m.into();
+        }
+        Ok(line.to_string())
     }
 
     #[cfg(not(unix))]

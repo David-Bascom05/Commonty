@@ -99,6 +99,10 @@ pub struct Record {
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_start: Option<u64>,
+    /// its owner's time, in minutes, after which it is stopped when idle
+    /// (idle.rs); 0, as every computer starts: never
+    #[serde(default)]
+    pub stop_after: u32,
 }
 
 /// Where signed time comes from: the pinned Roughtime operators, or a
@@ -250,6 +254,8 @@ pub struct Host {
     pub state: State,
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
+    /// what the looks at those with a time to stop at came to (idle.rs)
+    pub idle: BTreeMap<String, crate::idle::Seen>,
     time: TimeFn,
 }
 
@@ -269,7 +275,9 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        let host = Host { config, state, busy: BTreeMap::new(), idle: BTreeMap::new(), time: roughtime() };
+        host.tell_stopped();
+        Ok(host)
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
@@ -280,7 +288,21 @@ impl Host {
 
     fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)
+        replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)?;
+        self.tell_stopped();
+        Ok(())
+    }
+
+    /// The computers here that are to stay stopped, for the control agent to
+    /// tell the controller, which hears nothing of one that stopped by
+    /// itself: as the record stands, so an order's outcome is in it before
+    /// the order is answered
+    fn tell_stopped(&self) {
+        let ids: Vec<&str> = self.state.computers.values().filter(|r| !r.running && r.trashed.is_none()).map(|r| r.settings.id.as_str()).collect();
+        let path = self.config.run.join(STOPPED);
+        if let Err(e) = replace_file(&path, json!(ids).to_string().as_bytes(), own_uid(), 0o644) {
+            eprintln!("{}: {e}", path.display());
+        }
     }
 
     /// An envelope from the controller, taken once: its sequence is kept
@@ -354,6 +376,8 @@ impl Host {
             }
             _ => {}
         }
+        // whatever the order is, its idle time begins again after it
+        self.idle.remove(&id);
         self.busy.insert(id, (uid, room.0, room.1));
         Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
     }
@@ -377,6 +401,10 @@ impl Host {
                 // a start of one already running changed nothing
                 if let Some(w) = what.filter(|_| answer["already"] != true) {
                     crate::now::push(&mut r, w, None);
+                }
+                // set while the order was at work: the newer word stands
+                if let Some(had) = self.state.computers.get(id) {
+                    r.stop_after = had.stop_after;
                 }
                 self.state.computers.insert(id.to_string(), r);
             }
@@ -404,6 +432,25 @@ impl Host {
     /// asleep game servers wait for a player to wake them
     pub fn wanted(&self) -> Vec<String> {
         self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+    }
+
+    /// Its owner's word on when it is stopped for being idle, in minutes; 0
+    /// is never. Its idle time begins again
+    pub fn set_stop_after(&mut self, id: &str, minutes: u32) -> Result<(), String> {
+        if minutes != 0 && !(crate::idle::LEAST..=crate::idle::MOST).contains(&minutes) {
+            return Err(format!("{} to {} minutes, or 0 for never", crate::idle::LEAST, crate::idle::MOST));
+        }
+        let r = self.state.computers.get_mut(id).ok_or("no such computer on this box")?;
+        // a game server sleeps by its own runner's word
+        if r.settings.os == Os::Games {
+            return Err("a game server has its own auto-stop".into());
+        }
+        if r.stop_after != minutes {
+            r.stop_after = minutes;
+            self.idle.remove(id);
+            self.save()?;
+        }
+        Ok(())
     }
 
     /// Whether an order is working on the computer now
@@ -482,6 +529,9 @@ pub const NOTICE: &str = "/run/commonty-image.json";
 /// control agent
 pub const BEHIND: &str = "behind.json";
 
+/// The computers to stay stopped, there too
+pub const STOPPED: &str = "stopped.json";
+
 pub fn notice(r: &Record) -> Value {
     json!({ "image": format!("commonty/{}", r.settings.os.label()), "newer": true,
         "how": "Reset system, keep my files, in the app's Computers page" })
@@ -512,6 +562,71 @@ fn unit(id: &str) -> String {
 
 pub fn running(c: &Config, id: &str) -> bool {
     Command::new(&c.systemctl).args(["is-active", "--quiet", &format!("{}.service", unit(id))]).status().is_ok_and(|s| s.success())
+}
+
+/// How often running computers are looked at for one that stopped by itself
+pub const LOOK_EVERY: Duration = Duration::from_secs(10);
+
+/// Each computer's unit in systemd's own word: none at all when it does not
+/// say of each, so a systemd that does not answer never makes a computer look
+/// stopped
+fn units(c: &Config, ids: &[String]) -> Vec<(String, String)> {
+    if ids.is_empty() {
+        return vec![];
+    }
+    let out = Command::new(&c.systemctl).arg("is-active").args(ids.iter().map(|id| format!("{}.service", unit(id)))).output();
+    let said = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let words: Vec<String> = said.lines().map(|l| l.trim().to_string()).collect();
+    if words.len() != ids.len() {
+        return vec![];
+    }
+    ids.iter().cloned().zip(words).collect()
+}
+fn ended(word: &str) -> bool {
+    matches!(word, "inactive" | "failed")
+}
+
+/// Whether the box itself is up and staying up. While it shuts down it stops
+/// its computers too, and those start again with it
+fn staying_up(c: &Config) -> bool {
+    let out = Command::new(&c.systemctl).arg("is-system-running").output();
+    out.is_ok_and(|o| matches!(String::from_utf8_lossy(&o.stdout).trim(), "initializing" | "starting" | "running" | "degraded" | "maintenance"))
+}
+
+/// One look at the running computers: one seen running since this service
+/// started (`up`) whose QEMU is gone with no order at work stopped by
+/// itself, shut down from inside or crashed. It is stopped from then on, as
+/// if its owner had said so: its key and sockets wiped, not started again
+/// with the box
+pub fn own_stops(host: &std::sync::Mutex<Host>, up: &mut std::collections::BTreeSet<String>) {
+    let (c, wanted) = {
+        let h = lock(host);
+        let ids: Vec<String> = h.wanted().into_iter().filter(|id| !h.is_busy(id)).collect();
+        (h.config.clone(), ids)
+    };
+    for (id, word) in units(&c, &wanted) {
+        if word == "active" {
+            up.insert(id);
+            continue;
+        }
+        if !ended(&word) || !up.contains(&id) || !staying_up(&c) {
+            continue;
+        }
+        let stopped = work_as(host, Some("stopped-itself"), |h| {
+            // an order may have come and gone since the look
+            if !h.wanted().contains(&id) || !units(&c, std::slice::from_ref(&id)).iter().any(|(_, w)| ended(w)) {
+                return Err("it runs, or was stopped by an order".into());
+            }
+            h.begin(Order::Stop { id: id.clone() })
+        });
+        match stopped {
+            Ok(_) => {
+                up.remove(&id);
+                eprintln!("computer {id}: stopped by itself");
+            }
+            Err(e) => eprintln!("computer {id}: seen stopped, not written down: {e}"),
+        }
+    }
 }
 
 fn wait_for(path: &Path, secs: u64) -> Result<(), String> {
@@ -739,6 +854,7 @@ impl Job {
             events: vec![],
             asleep: false,
             closing_start: None,
+            stop_after: 0,
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }

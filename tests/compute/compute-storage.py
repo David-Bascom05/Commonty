@@ -66,8 +66,8 @@ with subtest("one reaches the other's SSH by its .internal name"):
         box.execute("journalctl --no-pager -u commonty-storage -u commonty-compute | tail -60 >&2")
         raise
 
-def now(node, user="root"):
-    ask = shlex.quote(json.dumps(dict(node=node)))
+def now(node, user="root", **more):
+    ask = shlex.quote(json.dumps(dict(node=node, **more)))
     run = f"echo {ask} | commonty-compute-box now {CONF}"
     if user != "root":
         run = f"echo {ask} | systemd-run --pipe --quiet -p User={user} -p SupplementaryGroups=commonty-compute-now commonty-compute-box now {CONF}"
@@ -91,6 +91,35 @@ with subtest("what a computer is doing now, for the network service only"):
     events = [e["what"] for e in v["events"]]
     assert events[0] == "created" and events[-1] == "started", v
     assert "error" in now("nothing.alice"), "a node not on this box"
+
+with subtest("stop when idle sees a login, and nothing when there is none"):
+    other = "replica.blog.alice"
+    assert now(other)["ok"]["stopAfter"] == 0
+    assert "error" in now(other, stopAfter=1)
+    # long enough that nothing here stops it: what the looks say is the test
+    assert now(other, stopAfter=10080)["ok"]["stopAfter"] == 10080
+    def stays(want):
+        def look(_):
+            said = now(other)["ok"]["staysOn"]
+            print("stays on:", said)
+            return said == want
+        return look
+    # a look a minute; its boot's work and jobs end by themselves
+    retry(stays([]), timeout_seconds=900)
+    login = ssh.replace(" whoami", " sleep 3000")
+    box.succeed(inside(62500, A, f"nohup {login} > /dev/null 2>&1 &"))
+    retry(stays(["signed-in"]), timeout_seconds=240)
+    box.succeed(inside(62500, A, "pkill -x ssh"))
+    retry(stays([]), timeout_seconds=300)
+
+with subtest("shut down from inside it is stopped, told, and starts again"):
+    box.execute(inside(62500, A, ssh.replace(" whoami", " sudo systemctl poweroff")))
+    box.wait_until_succeeds(f"grep -q {B} /run/commonty-compute/stopped.json", timeout=300)
+    v = now(other)["ok"]
+    assert not v["running"] and not v["wanted"] and v["events"][-1]["what"] == "stopped-itself", v
+    order(dict(do="start", id=B))
+    box.succeed(f"systemctl is-active commonty-computer-{B}.service")
+    box.fail(f"grep -q {B} /run/commonty-compute/stopped.json")
 
 with subtest("purged from Trash, its disks and user are freed"):
     order(dict(do="delete", id=B))

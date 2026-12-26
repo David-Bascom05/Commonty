@@ -174,6 +174,9 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     json!({
         "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
         "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
+        // its box's own word: whether it is to run, and when it stops for being
+        // idle (null from a box of before that)
+        "wanted": v["wanted"], "stopAfter": v["stopAfter"], "staysOn": v["staysOn"],
     })
 }
 
@@ -479,7 +482,7 @@ pub trait ComputersExt {
     fn seal_kept(&self, file: &str, v: &Value);
     fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
-    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
+    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str, stop_after: Option<u32>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
 }
@@ -553,7 +556,7 @@ impl ComputersExt for Device {
             }
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                let now = self.computer_now(sitting, &username, id);
+                let now = self.computer_now(sitting, &username, id, None);
                 // the page keeps its last look when this fails: said here, once per cause
                 let why = match &now {
                     Err(e) => format!("not known: {e}"),
@@ -565,6 +568,14 @@ impl ComputersExt for Device {
                 }
                 sitting.memory(|Said(last)| *last = why);
                 let mut v = now?;
+                v["at"] = json!(commonty_app_device::device::now());
+                self.keep_now(sitting, &username, id, &v);
+                Ok(v)
+            }
+            "stopAfter" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let minutes = action["minutes"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("after how many minutes")?;
+                let mut v = self.computer_now(sitting, &username, id, Some(minutes))?;
                 v["at"] = json!(commonty_app_device::device::now());
                 self.keep_now(sitting, &username, id, &v);
                 Ok(v)
@@ -693,7 +704,8 @@ impl ComputersExt for Device {
     /// What one of the member's computers is doing now, asked of the box it
     /// runs on over the transport (commonty_storage_net::compute_now), with
     /// this device's own connections to it
-    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
+    /// (`stop_after`: when it is to stop for being idle, in minutes, set first)
+    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str, stop_after: Option<u32>) -> Result<Value, String> {
         // the list this device has names its box: a look never waits for the
         // controller, which the page asks beside it
         let have = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten().and_then(|l| one_computer(&l, id));
@@ -707,7 +719,11 @@ impl ComputersExt for Device {
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
-        let ask = json!({ "node": node }).to_string();
+        let mut ask = json!({ "node": node });
+        if let Some(m) = stop_after {
+            ask["stopAfter"] = json!(m);
+        }
+        let ask = ask.to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {

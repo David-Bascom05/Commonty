@@ -4,7 +4,8 @@
 // happened to it lately. Asked on `now.sock` by the box's network service,
 // which lets only the owner's own devices ask (commonty-storage-net,
 // compute_now.rs); this side answers by the computer's node on its owner's
-// network and changes nothing.
+// network. The same ask may carry the owner's time for Stop when idle
+// (idle.rs), the one thing it changes.
 
 use crate::host::{self, Host, Record};
 use crate::qmp;
@@ -30,7 +31,7 @@ const SAMPLE: Duration = Duration::from_millis(300);
 pub struct Event {
     pub at: u64,
     /// created, started, stopped, rebuilt, resized, trashed, restored,
-    /// box-restarted, box-updated, asleep, woke, or failed (with why)
+    /// box-restarted, box-updated, asleep, woke, stopped-itself, stopped-idle, or failed (with why)
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -112,15 +113,33 @@ pub struct Now {
     answers: Mutex<BTreeMap<String, (Instant, Value)>>,
 }
 
+fn facts(config: &host::Config, id: &str) -> (Option<String>, Option<u64>) {
+    let unit = format!("commonty-computer-{id}.service");
+    let show = Command::new(&config.systemctl)
+        .args(["show", "--timestamp=unix", "-p", "ControlGroup", "-p", "ActiveEnterTimestamp", &unit])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    unit_facts(&show)
+}
+
+/// A running computer's CPU time so far, in microseconds
+pub fn cpu_time(config: &host::Config, id: &str) -> Option<u64> {
+    let cg = facts(config, id).0?;
+    read(&Path::new("/sys/fs/cgroup").join(cg.trim_start_matches('/')).join("cpu.stat")).as_deref().and_then(cpu_usec)
+}
+
 fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
 impl Now {
     /// The computer whose owner's-network node is `node`: what it is doing now
-    pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String> {
-        let (config, record, busy) = {
-            let h = host.lock().unwrap_or_else(|p| p.into_inner());
+    /// (with `stop_after`, that is set first)
+    pub fn answer(&self, host: &Mutex<Host>, node: &str, stop_after: Option<u32>) -> Result<Value, String> {
+        let (config, record, busy, stays) = {
+            let mut h = host.lock().unwrap_or_else(|p| p.into_inner());
             let r = h
                 .state
                 .computers
@@ -128,8 +147,15 @@ impl Now {
                 .find(|r| r.settings.networks.iter().any(|n| n.node == node))
                 .cloned()
                 .ok_or("no such computer on this box")?;
+            let mut r = r;
+            if let Some(m) = stop_after {
+                h.set_stop_after(&r.settings.id, m)?;
+                r.stop_after = m;
+                self.answers.lock().unwrap_or_else(|p| p.into_inner()).remove(&r.settings.id);
+            }
             let busy = h.is_busy(&r.settings.id);
-            (h.config.clone(), r, busy)
+            let stays = h.idle.get(&r.settings.id).and_then(|s| s.held.clone());
+            (h.config.clone(), r, busy, stays)
         };
         let id = record.settings.id.clone();
         if let Some((at, v)) = self.answers.lock().unwrap_or_else(|p| p.into_inner()).get(&id) {
@@ -150,15 +176,12 @@ impl Now {
             "since": null,
             "events": record.events,
         });
+        if record.settings.os != crate::computer::Os::Games {
+            v["stopAfter"] = json!(record.stop_after);
+            v["staysOn"] = json!(stays);
+        }
         if running {
-            let unit = format!("commonty-computer-{id}.service");
-            let show = Command::new(&config.systemctl)
-                .args(["show", "--timestamp=unix", "-p", "ControlGroup", "-p", "ActiveEnterTimestamp", &unit])
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
-            let (cg, since) = unit_facts(&show);
+            let (cg, since) = facts(&config, &id);
             v["since"] = json!(since);
             if let Some(cg) = cg {
                 let dir = Path::new("/sys/fs/cgroup").join(cg.trim_start_matches('/'));
@@ -198,18 +221,21 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`
+/// One ask on `now.sock`: `{"node":"name.owner"}`, with `"stopAfter":
+/// minutes` to set when it is stopped for being idle
 pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ask {
         node: String,
+        #[serde(default, rename = "stopAfter")]
+        stop_after: Option<u32>,
     }
     let r = serde_json::from_str::<Ask>(line).map_err(|e| format!("not an ask: {e}")).and_then(|a| {
         if a.node.len() > 253 || a.node.is_empty() {
             return Err("a node is name.owner".to_string());
         }
-        now.answer(host, &a.node)
+        now.answer(host, &a.node, a.stop_after)
     });
     match r {
         Ok(v) => json!({ "ok": v }),
@@ -261,7 +287,7 @@ mod tests {
         let c: crate::computer::Computer = serde_json::from_value(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos",
             "cpuMillis": 1000, "memory": 1u64 << 30, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any" })).unwrap();
         let mut r = Record { settings: c, user: "dana".into(), ssh_keys: vec![], uid: 1, generation: 1, backing: "/x".into(), running: true,
-            saves: 0, trashed: None, events: vec![], asleep: false, closing_start: None };
+            saves: 0, trashed: None, events: vec![], asleep: false, closing_start: None, stop_after: 0 };
         for i in 0..EVENTS + 5 {
             push(&mut r, "started", Some(format!("{i}\nnext")));
         }

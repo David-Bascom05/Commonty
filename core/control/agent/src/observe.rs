@@ -32,17 +32,29 @@ pub fn image_builds(dir: &Path) -> Vec<ImageBuild> {
 /// The compute service's list of running computers whose image is behind
 pub const COMPUTE_BEHIND: &str = "/run/commonty-compute/behind.json";
 
-/// That list, when it reads and is well formed
+/// Its list of the computers that stay stopped (compute's host.rs)
+pub const COMPUTE_STOPPED: &str = "/run/commonty-compute/stopped.json";
+
+/// Those behind, when the list reads and is well formed
 pub fn behind(file: &Path) -> Vec<String> {
+    computers(file, 64)
+}
+
+/// Those that stay stopped, the same
+pub fn stopped(file: &Path) -> Vec<String> {
+    computers(file, commonty_control_worker::compute::MOST_STOPPED)
+}
+
+fn computers(file: &Path, most: usize) -> Vec<String> {
     let mut ids: Vec<String> = fs::read(file)
         .ok()
-        .filter(|b| b.len() <= 4096)
+        .filter(|b| b.len() <= 64 * most)
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     ids.retain(|i| i.len() == 16 && i.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     ids.sort();
     ids.dedup();
-    ids.truncate(64);
+    ids.truncate(most);
     ids
 }
 

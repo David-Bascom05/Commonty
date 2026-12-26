@@ -38,7 +38,10 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
             let mut conn = tokio::io::BufReader::new(conn);
             let mut line = String::new();
             if conn.read_line(&mut line).await.is_ok() {
-                let _ = conn.get_mut().write_all(b"{\"ok\":{\"running\":true,\"cpu\":0.5}}\n").await;
+                // and says back what it was asked
+                let asked: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let said = serde_json::json!({ "ok": { "running": true, "cpu": 0.5, "asked": asked } });
+                let _ = conn.get_mut().write_all(format!("{said}\n").as_bytes()).await;
             }
         }
     });
@@ -82,10 +85,14 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
 }
 
 async fn ask(device: &Arc<mem::MemTransport>, alpn: &[u8], node: &str) -> Result<serde_json::Value, String> {
+    say(device, alpn, serde_json::json!({ "node": node })).await
+}
+
+async fn say(device: &Arc<mem::MemTransport>, alpn: &[u8], what: serde_json::Value) -> Result<serde_json::Value, String> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let conn = device.dial(&NodeAddr::new(BOX), alpn).await.map_err(|e| e.to_string())?;
         let mut s = conn.open().await.map_err(|e| e.to_string())?;
-        s.send.write_all(serde_json::json!({ "node": node }).to_string().as_bytes()).await.map_err(|e| e.to_string())?;
+        s.send.write_all(what.to_string().as_bytes()).await.map_err(|e| e.to_string())?;
         s.send.shutdown().await.map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
@@ -104,6 +111,19 @@ async fn the_owner_hears_of_their_computer_on_a_box_that_holds_nothing_of_theirs
     // another member's device is let in as far, and hears nothing of hers
     let got = ask(&his, compute_now::ALPN, "dev.alice").await.unwrap();
     assert_eq!(got["error"], "no computer of yours on this box");
+}
+
+#[tokio::test]
+async fn only_the_owner_sets_when_it_stops_for_being_idle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hers, his) = fleet(tmp.path());
+    let set = serde_json::json!({ "node": "dev.alice", "stopAfter": 60 });
+    assert_eq!(say(&hers, compute_now::ALPN, set.clone()).await.unwrap()["asked"], set);
+    assert_eq!(say(&his, compute_now::ALPN, set).await.unwrap()["error"], "no computer of yours on this box");
+    // a plain look is as it was, for a compute service of before this
+    assert_eq!(ask(&hers, compute_now::ALPN, "dev.alice").await.unwrap()["asked"], serde_json::json!({ "node": "dev.alice" }));
+    let more = serde_json::json!({ "node": "dev.alice", "stopAfter": 60, "do": "stop" });
+    assert_eq!(say(&hers, compute_now::ALPN, more).await.unwrap()["error"], "not an ask");
 }
 
 #[tokio::test]
