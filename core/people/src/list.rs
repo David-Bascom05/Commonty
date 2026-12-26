@@ -224,10 +224,13 @@ impl Pair {
 }
 
 impl Record {
-    /// What it is now: an ask past its time is nothing
+    /// What it is now: an ask past its time is nothing, and so is a link opened
+    /// when its answer can come no more (a box keeps the opening for ASK_LIFE,
+    /// and what was said to it at the end of that for as long again)
     pub fn state_at(&self, now: u64) -> State {
         match self.state {
             State::Asked | State::Wants if now >= self.at.saturating_add(ASK_LIFE) => State::Nothing,
+            State::Friend if self.theirs.is_none() && now >= self.at.saturating_add(2 * ASK_LIFE + DAY) => State::Nothing,
             s => s,
         }
     }
@@ -548,7 +551,7 @@ impl Record {
 pub fn passes<'a>(records: impl IntoIterator<Item = &'a Record>, secret: &[u8; 32], now: u64) -> Result<Vec<Key>, String> {
     let mut keys: Vec<Key> = records
         .into_iter()
-        .filter(|r| match r.state {
+        .filter(|r| match r.state_at(now) {
             State::Friend => true,
             _ => now < r.at.saturating_add(ASK_LIFE),
         })

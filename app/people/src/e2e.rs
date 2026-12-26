@@ -978,3 +978,72 @@ fn a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it() {
     assert_eq!((names(ben, "friends"), face(ben, ann)), (vec!["cat".to_string()], Value::Null));
     assert_eq!(names(cat, "friends"), ["ben"]);
 }
+
+// A yes, an end or an opened link that no box had any more when it could be
+// read, or that never left the device it was said on: neither goes on being a
+// friend alone. Three times a month goes by, as nothing here is said more often
+fn alone_with(what: impl Fn(&World, &Device, &Device)) {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    let all = [ann, ben];
+    what(&w, ann, ben);
+    assert_eq!((names(ann, "friends").len(), names(ben, "friends").len()), (0, 1));
+    for b in &w.boxes {
+        for n in b.store.list("").unwrap().iter().filter(|n| n.contains(INBOX)) {
+            b.store.delete(n).unwrap();
+        }
+    }
+    for _ in 0..3 {
+        for d in all {
+            days_later(d, 31);
+            w.reach(d);
+            // on all the while: not one that was away
+            std::fs::write(d.dir.join("friends-looked"), now().to_string()).unwrap();
+        }
+        for d in all {
+            rounds(d);
+        }
+    }
+    w.until(&all, "ben is no friend alone", || names(ben, "friends").is_empty());
+    assert!(names(ann, "friends").is_empty() && sent(ann) && sent(ben));
+    // and they can be friends after all
+    befriend(&w, ann, ben, &all);
+}
+
+#[test]
+fn a_yes_nobody_read_leaves_no_friend_on_one_side() {
+    alone_with(|w, ann, ben| {
+        ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+        w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+        w.until(&[ben], "the yes is sent", || sent(ben));
+        ann.unlock(Some("654321")).unwrap();
+    });
+}
+
+#[test]
+fn an_end_that_never_left_its_device_is_learned_all_the_same() {
+    alone_with(|w, ann, ben| {
+        befriend(w, ann, ben, &[ann, ben]);
+        // ann's device says it to nobody, and is off for a month
+        w.cut("ann", true);
+        ann.net.reset();
+        ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+        let mut mine = crate::kept::read(ann).unwrap().mine;
+        crate::kept::write(ann, &mut mine, now() + 31 * commonty_people::DAY).unwrap();
+        w.cut("ann", false);
+    });
+}
+
+#[test]
+fn a_link_opened_and_never_answered_leaves_no_friend_on_one_side() {
+    alone_with(|w, ann, ben| {
+        let made = ann.people(&Ask::Link).unwrap()["made"].clone();
+        rounds(ann);
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ben.people(&Ask::Open { link: made["address"].as_str().unwrap().into() }).unwrap();
+        w.until(&[ben], "it is sent", || sent(ben));
+        ann.unlock(Some("654321")).unwrap();
+    });
+}

@@ -145,9 +145,10 @@ pub(crate) fn beside(sitting: &Sitting, hash: &[u8; 32]) -> Result<Option<Vec<u8
 }
 
 /// Each friend told what they are shown, when that changed or they were last
-/// told a week ago; and nothing kept of who is no friend any more. `away`: an
-/// end may have come and gone unread, so each friend is told, also that nothing
-/// is shown: to somebody who ended it, no box takes that (`Record::refused`)
+/// told a week ago; and nothing kept of who is no friend any more. A friend is
+/// told that nothing is shown too, once a month, and at once when this was
+/// `away`: a yes or an end may have come and gone unread, here or there, and to
+/// somebody who is no friend no box takes it (`Record::refused`)
 pub(crate) fn tell(sitting: &Sitting, me: &Key, away: bool) -> Result<(), String> {
     let (all, faces, t) = (reading(sitting)?.all, faces(sitting)?, now());
     if all.settings.is_none() {
@@ -157,10 +158,16 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key, away: bool) -> Result<(), String
     let hash = *blake3::hash(&text(&faces.mine.what)?).as_bytes();
     let shown = if faces.mine.what.is_empty() { String::new() } else { hex::encode(hash) };
     let mut due: Vec<(String, Dated<String>)> = Vec::new();
-    for who in all.people.keys() {
+    for (who, r) in &all.people {
+        // no pass from them yet: told when there is
+        if r.state == State::Friend && r.theirs.is_none() {
+            continue;
+        }
         let told = faces.told.get(who);
         let want = if friend(who) { shown.as_str() } else { "" };
-        let again = friend(who) && (away || !want.is_empty()) && told.is_none_or(|o| t >= o.at.saturating_add(AGAIN));
+        let soon = away || !want.is_empty();
+        let last = told.map_or(if soon { 0 } else { r.at }, |o| o.at);
+        let again = friend(who) && t >= last.saturating_add(if soon { AGAIN } else { ASK_LIFE });
         if want != told.map_or("", |o| o.what.as_str()) || again {
             due.push((who.clone(), Dated { at: t.max(told.map_or(0, |o| o.at) + 1), what: want.into() }));
         }

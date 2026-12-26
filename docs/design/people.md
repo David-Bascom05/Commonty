@@ -80,11 +80,16 @@ inbox then; an open screen that shows friends also looks by itself (test:
 What a friend shows may be read before the yes it came with: it waits a day for that
 (`what_comes_before_the_yes_it_belongs_to_waits_for_it`).
 
-A box keeps the end of a friendship for 30 days. A device that did not read its
-inbox for about as long tells each friend again what it shows, nothing included. Where the
+A box keeps what is said for 30 days, so a yes or an end can go unread, or never leave
+a device that is off. So a friend is told that nothing is shown to them too, once a month;
+a device that did not read its inbox for about as long says it at once. Where the
 friendship is over no box knows that key, and after another 30 days, as for a yes, it
-is over here too; the old name and picture are gone at once
-(`a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it`).
+is over here too. The old name and picture are gone after 30 days
+(`a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it`,
+`a_yes_nobody_read_leaves_no_friend_on_one_side`,
+`an_end_that_never_left_its_device_is_learned_all_the_same`). An opened link has no key to try:
+it counts for 61 days, when no answer can come any more
+(`a_link_opened_and_never_answered_leaves_no_friend_on_one_side`).
 
 What can still be inferred: a box sees where an item came from. On a shared network
 that is an address; over the internet it is the device that connected, so a box that
