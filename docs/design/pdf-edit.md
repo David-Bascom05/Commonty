@@ -34,7 +34,8 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
 - Nothing is written before Save. Save stays in the view: the way out is Done, or Cancel while something is not
   saved, which asks first. So do the app's other ways out: going to another screen, locking and closing.
 - A file that cannot be changed is refused when the view is opened, with why.
-- The window sends pages and a session, never a file's name. The shell remembers which file and version a
+- The window sends pages and a session, never a file's name, but for a PDF to add: that must be one of the
+  person's own PDFs, as the shell lists them. The shell remembers which file and version a
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
