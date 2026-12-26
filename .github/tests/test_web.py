@@ -68,6 +68,9 @@ class Web(unittest.TestCase):
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
+    def test_the_photos_editor(self):
+        self.run_node("tests/web/photos_editor.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
@@ -127,6 +130,10 @@ class Web(unittest.TestCase):
 
     def test_projects_descriptions_and_comments(self):
         self.run_node("tests/web/projects_written.test.mjs")
+        self.run_node("tests/web/projects_finder.test.mjs")
+
+    def test_projects_moved_rows(self):
+        self.run_node("tests/web/projects_order.test.mjs")
 
 
 if __name__ == "__main__":

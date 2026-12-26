@@ -270,11 +270,11 @@ fn a_view_is_the_persons_own_until_shared() {
     let mut w = ws();
     let t = team(&mut w);
     let views = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["teams"][0]["views"].as_array().unwrap().clone();
-    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense"], "mine": true });
+    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense", "project"], "mine": true });
     let id = ask(&mut w, v.clone())["id"].as_str().unwrap().to_string();
     assert!(w.teams[0].team.views().is_empty(), "the team is not told of it");
     let own = views(&mut w);
-    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due"])));
+    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due", "project"])));
     // shared: the same view, the team's now, there once
     v["id"] = json!(id);
     v["mine"] = json!(false);
@@ -305,4 +305,78 @@ fn a_recurring_issue_is_listed_and_stopped() {
     let before = ask(&mut w, json!({ "do": "list", "team": t }))["count"].clone();
     w.handle(&json!({ "do": "home" }), NOW + 30 * 86_400).unwrap();
     assert_eq!(ask(&mut w, json!({ "do": "list", "team": t }))["count"], before, "none made after it was stopped");
+}
+
+#[test]
+fn several_issues_dragged_together_land_in_their_order_and_undo_as_one() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let made = |w: &mut Workspace, title: &str| ask(w, json!({ "do": "create", "team": t, "title": title, "status": "todo" }))["id"].as_str().unwrap().to_string();
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|x| made(&mut w, x));
+    let rows = |w: &mut Workspace, status: &str| {
+        let l = ask(w, json!({ "do": "list", "team": t, "group": "status", "order": "manual" }));
+        let g = l["groups"].as_array().unwrap().iter().find(|g| g["key"] == status).unwrap()["rows"].clone();
+        g.as_array().unwrap().iter().map(|r| r[0].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let was = rows(&mut w, "todo");
+    assert_eq!(was.len(), 4);
+    let [first, second, third, last] = [0, 1, 2, 3].map(|i| was[i].clone());
+    // the last and the first, in between the other two
+    ask(&mut w, json!({ "do": "move", "ids": [last, first], "after": second, "before": third }));
+    let now = vec![second.clone(), last.clone(), first.clone(), third.clone()];
+    assert_eq!(rows(&mut w, "todo"), now);
+    // to another group with nothing in it: its value, and the order they had
+    let blue = json!({ "do": "move", "ids": [second, first], "status": "doing", "priority": 1 });
+    ask(&mut w, blue);
+    assert_eq!(rows(&mut w, "doing"), [second.clone(), first.clone()]);
+    assert_eq!(rows(&mut w, "todo"), [last.clone(), third.clone()]);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), now, "status, priority and both issues in one step");
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), was);
+    // refused whole
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, b], "after": c, "before": d, "status": "nope" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+    let other = ask(&mut w, json!({ "do": "newTeam", "name": "Work", "prefix": "WRK" }))["id"].clone();
+    let far = ask(&mut w, json!({ "do": "create", "team": other, "title": "Far" }))["id"].clone();
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, far], "status": "done" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+}
+
+#[test]
+fn my_issues_are_those_assigned_created_and_subscribed_to_over_every_team() {
+    let mut w = ws();
+    let a = team(&mut w);
+    let b = ask(&mut w, json!({ "do": "newTeam", "name": "Garden", "prefix": "GRD" }))["id"].as_str().unwrap().to_string();
+    let mut ids = vec![];
+    for t in [&a, &b] {
+        ids.push(ask(&mut w, json!({ "do": "create", "team": t, "title": "Made", "status": "todo" }))["id"].as_str().unwrap().to_string());
+    }
+    w.notice(); // as each tick of the app does
+    let list = |w: &mut Workspace, scope: &str| ask(w, json!({ "do": "list", "scope": scope, "group": "status", "layout": "list" }));
+    assert_eq!((&list(&mut w, "mine")["count"], &list(&mut w, "created")["count"], &list(&mut w, "subscribed")["count"]), (&json!(0), &json!(2), &json!(2)));
+    // the teams' groups of one name are one
+    let made = list(&mut w, "created");
+    let todo: Vec<&Value> = made["groups"].as_array().unwrap().iter().filter(|g| g["name"] == "Todo").collect();
+    assert_eq!((todo.len(), &todo[0]["count"], todo[0]["rows"].as_array().unwrap().len()), (1, &json!(2), 2));
+    ask(&mut w, json!({ "do": "subscribe", "issue": ids[0], "on": false }));
+    assert_eq!(list(&mut w, "subscribed")["count"], 1);
+    ask(&mut w, json!({ "do": "set", "ids": [ids[1]], "field": "status", "value": "done" }));
+    assert_eq!((&list(&mut w, "created")["count"], &list(&mut w, "subscribed")["count"]), (&json!(1), &json!(0)), "closed ones are not listed");
+}
+
+#[test]
+fn a_list_says_what_an_open_issue_blocks() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let mut make = |title: &str| ask(&mut w, json!({ "do": "create", "team": t, "title": title, "status": "todo" }))["id"].as_str().unwrap().to_string();
+    let (a, b) = (make("Buy paint"), make("Paint"));
+    ask(&mut w, json!({ "do": "relate", "from": a, "to": b, "kind": "blocks" }));
+    let blocked = |w: &mut Workspace| {
+        let rows = ask(w, json!({ "do": "list", "team": t, "scope": "", "layout": "list" }))["rows"].clone();
+        (rows[&a]["blocked"].clone(), rows[&b]["blocked"].clone())
+    };
+    assert_eq!(blocked(&mut w), (json!(false), json!(true)));
+    ask(&mut w, json!({ "do": "set", "ids": [a], "field": "status", "value": "done" }));
+    assert_eq!(blocked(&mut w), (json!(false), json!(false)), "what is done blocks nothing");
 }
