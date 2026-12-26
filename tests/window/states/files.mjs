@@ -12,7 +12,8 @@ const APP = `(() => {
     files: (a) => ({ list: { things: some([{ name: deep + "/report.pdf", size: 1.2e6, time: now - 9e5 }, { name: "Work/notes.txt", size: 300, time: now - 90 },
       { name: "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever-and-ever.tar.gz", size: 5e9, time: now }]), folders: some(["Empty/"]), apps: [] },
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: full() ? 2 : 0,
-        items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]) },
+        items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]),
+        down: { active: false, count: 2, done: 1, sent: 0, total: 9, missing: full() ? 1 : 0, failed: some([{ name: "Work/letter.eml", why: "The disk is full (os error 28), and more words than a phone is wide" }]) } },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
@@ -36,8 +37,8 @@ await look({
     ["folder", "files", { folder: deep }, "import('./screens/files/files.js').then((m) => m.files.look({ grid: false }))", { full: [["report.pdf", true]], empty: [["Empty folder", true]], refused: [["Empty folder", false], ...refused] }],
     ["trash", "files", { view: "trash" }, "", { full: [["old list.txt", true]], empty: [["Trash is empty", true]], refused: [["Trash is empty", false], ...refused], waiting: [["Trash is empty", false]] }],
     ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ...refused] }],
-    ["blend", "file", { name: "Work/model.blend", size: 148e6 }, "", { empty: [["File, 148.0 MB", true]] }],
-    ["mail", "file", { name: "Work/letter.eml", size: 12e3 }, "", { full: [["Mail, 12.0 KB", true]] }],
+    ["blend", "file", { name: "Work/model.blend", size: 148e6 }, "", { empty: [["File, 148.0 MB", true], ["Download", true]] }],
+    ["mail", "file", { name: "Work/letter.eml", size: 12e3 }, "", { full: [["Mail, 12.0 KB", true], ["Not saved", true]] }],
     ["settings", "filesSettings"],
   ],
   // the way back stands where nothing could be read, and Try again asks again

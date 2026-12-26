@@ -66,7 +66,9 @@
 .fs-bar .fill { display: block; height: 100%; border-radius: 2px; background: var(--green); }
 .fs-card > .fs-bar { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
 .fs-card > .fs-ask { padding: 0 10px 10px; flex-wrap: wrap; }
-.fs-sending { flex-shrink: 0; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); white-space: nowrap; }
+.fs-sending { flex-shrink: 0; }
+.fs-line { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); white-space: nowrap; }
+.fs-line .bad { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--warn-ink); }
 .fs-sending[hidden] { display: none; }
 .fs-sending .fs-bar { flex: 1; min-width: 40px; }
 .fs-sending .t { overflow: hidden; text-overflow: ellipsis; }
@@ -102,6 +104,8 @@
 .fv-other { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--head-ink); }
 .fv-other b { color: var(--ink); font-size: var(--t-md); }
 .fv-other c-button { margin-top: 8px; }
+.fv-save { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; padding: 0 16px; box-sizing: border-box; }
+.fv-save .bad { display: flex; align-items: center; gap: 6px; color: var(--ink); overflow-wrap: anywhere; }
 
 @media (max-width: 1000px) {
   .fs-head, .fs-row { grid-template-columns: 28px minmax(0, 1fr) 150px 74px 34px; }
@@ -135,13 +139,14 @@
   .fs-more { opacity: 1; }
   .fs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 12px 10px; }
   .fs-card .pic { height: 116px; }
-  .fs-foot, .fs-sending { padding: 0 84px 0 16px; }
-  .fs-sending { gap: 6px; }
-  .fs-sending .q, .fs-sending > .icon { display: none; }
-  /* what names already there ask: the words, and the answers under them */
-  .fs-sending:has(.fs-small) { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 10px; }
-  .fs-sending:has(.fs-small) .grow { flex-basis: 100%; }
-  .fs-sending .fs-small > button { padding: 0 10px; }
+  .fs-foot, .fs-line { padding: 0 84px 0 16px; }
+  .fs-line { gap: 6px; }
+  .fs-sending .q, .fs-line > .icon { display: none; }
+  /* what names already there ask, and why some are not saved: the words, and
+     the answers under them */
+  .fs-line:has(.fs-small) { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 10px; }
+  .fs-line:has(.fs-small) .grow { flex-basis: 100%; }
+  .fs-line .fs-small > button { padding: 0 10px; }
   .fs-row .fs-bar { grid-column: 2; grid-row: 2; align-self: start; margin-top: 7px; }
   .fs-row .fs-ask { grid-column: 2 / 4; grid-row: 2; align-self: start; width: 0; min-width: 100%; }
   .fs-row:has(.fs-ask) { height: 76px; }

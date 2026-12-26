@@ -164,3 +164,25 @@ and the file's time and size, so a changed file has a new one.
 | a crafted picture asks for all the memory | the renderer's bound on pixels, 100 MB a file, two at once | `no_more_are_drawn_at_once_than_there_are_places` |
 | small pictures on the disk show what the files are | each is sealed, under a name that is a keyed hash | `small_pictures_are_on_disk_sealed_and_within_a_bound` |
 | kept pictures fill the memory | 64 MB, the oldest go first, none after a lock | `the_oldest_pictures_go_first_and_the_bound_holds` |
+
+## Downloads
+
+`app/device/src/downloads.rs`: files and folders saved to this computer, one
+after another behind the window. One file goes to the very place chosen in the
+system's dialog, several or a folder into the folder chosen.
+
+- Each is written beside its place and put there whole, with its date.
+- Nothing there is written over but the one file the dialog asked about.
+- A file that cannot be shown has the button where it is opened, and says there
+  how far it is and why it is not saved.
+- One that is not saved is told with why, and can be tried again; the rest go on.
+- A lock or Stop ends it; what is saved stays.
+- On a phone: one file at a time, 500 MB at most.
+
+| What could go wrong | What holds it | Test (`downloads.rs`) |
+|---|---|---|
+| a file's name leads out of the folder chosen | each part is made a plain name | `names_stay_inside_the_folder_chosen` |
+| a file of the computer is written over | the name is held before it is taken | `files_and_folders_are_saved_whole_and_over_nothing` |
+| half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
+| a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
+| a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |

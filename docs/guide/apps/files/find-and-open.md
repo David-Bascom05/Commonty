@@ -21,7 +21,7 @@ Double-click a file, or tap it on a phone. Text, code and Markdown files are sho
 
 ![A Markdown file open in Files](open.png)
 
-Any other file shows its name, what kind it is and its size. To use it, open it from [the folder on Linux](file-manager.md) or [fetch it from a terminal](command-line.md).
+Any other file shows its name, what kind it is and its size. To use it, click **Download** there, or see [Save files on this computer](download.md).
 
 The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder.
 

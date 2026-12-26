@@ -5,7 +5,8 @@
 import { el, icon } from "../../kit/dom.js";
 import { go, size } from "../../app.js";
 import { kindOf, viewerOf } from "./kinds.js";
-import { base, list, remove, spaceKey } from "./store.js";
+import { base, download, list, look, remove, spaceKey, upload, uploads, watch } from "./store.js";
+import { copyDetails, failure, keep } from "../../kit/failure.js";
 
 export const file = {
   frame: "app",
@@ -27,11 +28,34 @@ export const file = {
     const step = (d) => { if (among[at + d]) { at += d; show(); } };
     const prev = act("Previous", "back", () => step(-1), "large"), next = act("Next", "back", () => step(1), "large");
     prev.classList.add("prev", "c-dark"); next.classList.add("next", "c-dark");
-    const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: [kindOf(t.name, true), ...[t.size ?? list()?.things.find((x) => x.name === t.name)?.size].filter((n) => n !== undefined).map(size)].join(", ") }));
+    // saved to this computer, where the system's dialog says: how far it is, and
+    // why it is not. A page's or a space's file, and an app's, is not to save here
+    let unsaid = null;
+    const saving = (t) => {
+      unsaid?.(); unsaid = null;
+      if (spaceKey() || p.page || t.namespace || t.app) return null;
+      const box = el("div", { className: "fv-save" });
+      let drawn = null;
+      const draw = () => {
+        const d = uploads()?.down, bad = d?.active ? null : d?.failed?.find((f) => f.name === t.name);
+        const as = d?.active ? "on" : bad ? `bad ${bad.why}` : "";
+        if (as !== drawn) {
+          drawn = as;
+          box.replaceChildren(...(d?.active ? [el("span", { role: "status" }), el("c-button", { label: "Stop", variant: "secondary", onclick: () => upload({ do: "downloadStop" }) })]
+            : [bad ? el("span", { className: "bad" }, el("span", { text: `Not saved: ${bad.why}` }), copyDetails(keep(failure(bad.why)))) : null,
+              el("c-button", { label: "Download", variant: "secondary", onclick: () => download([t]) })].filter(Boolean)));
+        }
+        if (d?.active) box.firstChild.textContent = `Downloading, ${size(d.sent)} of ${size(d.total)}`;
+      };
+      unsaid = watch(draw);
+      draw(); look();
+      return box;
+    };
+    const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: [kindOf(t.name, true), ...[t.size ?? list()?.things.find((x) => x.name === t.name)?.size].filter((n) => n !== undefined).map(size)].join(", ") }), saving(t));
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
     const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
     let stop = null, turn = 0;
-    const end = () => { turn++; stop?.(); stop = null; };
+    const end = () => { turn++; stop?.(); stop = null; unsaid?.(); unsaid = null; };
     const letGo = new AbortController();
     this.leave = () => { end(); letGo.abort(); };
     const show = () => {
