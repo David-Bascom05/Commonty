@@ -421,7 +421,14 @@ impl Ci<'_> {
             Ok(c.cat.boxes.iter().filter(|b| name.as_ref().is_none_or(|n| *n == b.name)).filter_map(|b| c.store(b.place).cloned()).collect())
         })?;
         let at = commonty_ci_client::objects::live(&kept.job);
-        let live = stores.iter().find_map(|s| commonty_ci_client::private::open_live(&kept, &s.get(&at).ok()?).ok());
+        let said: Vec<_> = stores.iter().map(|s| s.get(&at)).collect();
+        let live = said.iter().flatten().find_map(|b| commonty_ci_client::private::open_live(&kept, b).ok());
+        let gone = said.iter().any(|r| r.as_ref().is_err_and(commonty_storage::boxes::says_absent));
+        // a box takes the log away once it has reported the job's end: the
+        // results are fetched now, not with the sender's next look
+        if FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).ended(&kept.job, live.is_some(), gone) {
+            commonty_git::changes::tell_queued();
+        }
         Ok(match live {
             Some(l) => serde_json::json!({ "here": true, "text": l.text, "cut": l.cut }),
             None => serde_json::json!({ "here": true, "text": null, "cut": false }),
@@ -1290,6 +1297,22 @@ fn assignment_runner(p: &PublicPending) -> String {
     p.placed.as_ref().map(|(_, k, _)| k.clone()).unwrap_or_default()
 }
 
+/// The jobs whose log so far was read on this device while they ran
+#[derive(Default)]
+struct Followed(std::collections::BTreeSet<String>);
+static FOLLOWED: std::sync::Mutex<Followed> = std::sync::Mutex::new(Followed(std::collections::BTreeSet::new()));
+
+impl Followed {
+    /// Whether the job ended, by what its boxes said of its log: it was there
+    /// and is `gone`. Said once; a box that does not answer says nothing
+    fn ended(&mut self, job: &str, there: bool, gone: bool) -> bool {
+        if there {
+            self.0.insert(job.into());
+        }
+        !there && gone && self.0.remove(job)
+    }
+}
+
 static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How often the public CI sender runs, at least this far apart
@@ -1307,11 +1330,41 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// Sends what is queued on this device at once, not with the next look: `send`
+/// is called with the turn taken, once for all that was queued by then, until
+/// `ends`
+pub fn send_as_queued(mut send: impl FnMut(), ends: impl Fn() -> bool) {
+    use commonty_git::changes::wait_queued;
+    let mut seen = wait_queued(None, std::time::Duration::ZERO);
+    while !ends() {
+        let count = wait_queued(Some(seen), std::time::Duration::from_secs(3600));
+        if count == seen {
+            continue;
+        }
+        // one under way may have looked before the job was there
+        while !ci_turn(now()) {
+            if ends() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        seen = wait_queued(None, std::time::Duration::ZERO);
+        send();
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1401,6 +1454,41 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_job_has_ended_once_the_log_it_had_is_gone() {
+        let mut f = Followed::default();
+        assert!(!f.ended("a", false, true), "nothing printed yet");
+        assert!(!f.ended("a", true, true), "one box has it, another never did");
+        assert!(!f.ended("a", false, false), "its box did not answer");
+        assert!(!f.ended("b", false, true), "another job's");
+        assert!(f.ended("a", false, true));
+        assert!(!f.ended("a", false, true), "said once");
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let ends = std::sync::Arc::new(AtomicBool::new(false));
+        let (sent, sends) = std::sync::mpsc::channel();
+        assert!(ci_turn(now()), "a round is under way");
+        let over = ends.clone();
+        let sender = std::thread::spawn(move || send_as_queued(|| sent.send(()).unwrap(), || over.load(Ordering::SeqCst)));
+        // the thread may not wait yet: told until it is seen to have heard
+        for _ in 0..5 {
+            commonty_git::changes::tell_queued();
+            assert!(sends.recv_timeout(Duration::from_millis(100)).is_err(), "not beside another round");
+        }
+        ci_done();
+        sends.recv_timeout(Duration::from_secs(5)).expect("sent once the round is over");
+        assert!(!ci_due(now()), "and the next look is a while away");
+        commonty_git::changes::tell_queued();
+        sends.recv_timeout(Duration::from_secs(5)).expect("the next one at once, however short ago that was");
+        ends.store(true, Ordering::SeqCst);
+        commonty_git::changes::tell_queued();
+        sender.join().unwrap();
     }
 
     #[test]
