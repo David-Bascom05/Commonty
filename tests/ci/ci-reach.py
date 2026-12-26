@@ -1,4 +1,5 @@
 import shlex
+import time
 
 start_all()
 box.wait_for_unit("multi-user.target")
@@ -18,6 +19,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
       - run: |
           for i in $(seq 60); do python3 -c 'import urllib.request; urllib.request.urlopen("http://81.2.0.9/ok", timeout=5)' && break; sleep 1; done
           test "$(id -u)" = 0
@@ -37,7 +39,15 @@ box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=
             "&& git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
 box.succeed(f"COMMONTY_CI_FIXTURE_NETWORK=Outbound COMMONTY_CI_FIXTURE_TIMEOUT=300 commonty-ci-fixture prepare /tmp/owner /tmp/source {image_hash}")
-internet.wait_until_succeeds("journalctl --no-pager -u web80 | grep -F 'GET /ok?listening'", timeout=300)
+# it listens now, or it ended first: then its own log says why
+for _ in range(300):
+    if internet.execute("journalctl --no-pager -u web80 | grep -qF 'GET /ok?listening'")[0] == 0:
+        break
+    if box.execute("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'")[0] == 0:
+        raise Exception("the job ended before it listened:\n" + box.execute("commonty-ci-fixture verify /tmp/owner 2>&1")[1])
+    time.sleep(1)
+else:
+    raise Exception("the job never listened")
 # nothing comes in: the job's server answers on none of the box's addresses,
 # and nothing the job's account runs on the box listens
 for at in ("127.0.0.1", "81.2.0.5", "192.168.1.5"):
