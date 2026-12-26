@@ -875,6 +875,7 @@ crate::store: impl Team :: pub fn allowed(&self, c: &Change) -> bool
 crate::store: impl Team :: pub fn called(&self, n: u64) -> Vec<String>
 crate::store: impl Team :: pub fn changes(&self) -> &[Change]
 crate::store: impl Team :: pub fn comments(&self, issue: &str) -> Vec<Comment>
+crate::store: impl Team :: pub fn copy_of(&self, project: &str, given: &HashSet<String>) -> Vec<Change>
 crate::store: impl Team :: pub fn creator(&self, id: &str) -> Option<(String, u64)>
 crate::store: impl Team :: pub fn cycles(&self) -> Vec<Cycle>
 crate::store: impl Team :: pub fn deleted_issues(&self) -> Vec<Issue>

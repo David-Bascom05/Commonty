@@ -4,6 +4,8 @@
 //! files of its own (log.rs), first in its account's own saves; here, behind
 //! the window, they are carried into the namespace and the others' brought.
 //! Who is in a team and what they may do is the space's access record.
+pub mod given;
+
 use crate::log::Name;
 use crate::APP;
 use commonty_accounts::Speaker;
@@ -14,6 +16,7 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::Checker;
 use commonty_app_device::device::Device;
 use commonty_app_device::saves::MOST_BYTES;
+use commonty_app_device::sitting::Sitting;
 use commonty_app_device::signin::Speak;
 use commonty_projects::model::{Kind, Rung};
 use commonty_projects::store::{Access, Change, Person, NOW};
@@ -55,6 +58,16 @@ struct Shared {
     people: BTreeMap<String, Seat>,
     // every file of the namespace; the account's own are read from its saves
     files: BTreeMap<String, Theirs>,
+    // the team's own namespace is this person's to read, not a project of it only
+    #[serde(default = "yes")]
+    whole: bool,
+    // its projects with a namespace of their own, by the project's id
+    #[serde(default)]
+    projects: BTreeMap<String, given::Given>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Every shared team this device knows, by the team's id
@@ -74,6 +87,11 @@ fn mark(record: &str, team: &str) -> String {
 /// are teams and none has to be opened to find out
 fn namespace(record: &str, team: &str) -> Namespace {
     Namespace { record: record.into(), service: "files".into(), thing: format!("{team}{}", mark(record, team)) }
+}
+
+/// Whether a namespace is Projects': a team's, or one project's
+pub fn ours(ns: &Namespace) -> bool {
+    team_of(ns).is_some() || given::project_of(ns).is_some()
 }
 
 /// The team a namespace is of, if it is one's
@@ -108,11 +126,18 @@ pub struct Seats(Mutex<Shared>);
 impl Seats {
     pub fn put(&self, known: &Known, team: &str) {
         if let Some(s) = known.0.get(team) {
-            *self.held() = s.clone();
+            *self.held() = s.seated();
         }
     }
     fn held(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Shared {
+    // as Seats holds it: everyone's place in the team, given projects counted in
+    fn seated(&self) -> Shared {
+        Shared { people: self.everyone(), ..self.clone() }
     }
 }
 
@@ -152,17 +177,21 @@ impl Known {
 
     /// Who the person is in a shared team, its space and its people
     pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)> {
-        self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.clone())))))
+        self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.seated())))))
     }
 
     /// The others' files
     pub fn theirs(&self) -> impl Iterator<Item = (Name, &Theirs)> {
-        self.0.values().flat_map(|s| s.files.iter().filter(|f| f.1.by != s.me)).filter_map(|(n, f)| Some((Name::parse(n)?, f)))
+        let all = self.0.values().flat_map(|s| s.files.iter().chain(s.projects.values().flat_map(|g| &g.files)).filter(|f| f.1.by != s.me));
+        all.filter_map(|(n, f)| Some((Name::parse(n)?, f)))
     }
 
     /// The changes of another's file that count: only those its signer wrote,
     /// none of them judged by more than the signer held when it was signed
     pub fn judged(&self, name: &Name, changes: Vec<Change>) -> Vec<Change> {
+        if let Some(project) = &name.given {
+            return self.0.get(&name.team).map_or(vec![], |s| given::judged(s, project, name, changes));
+        }
         let Some((s, f)) = self.0.get(&name.team).and_then(|s| Some((s, s.files.get(&name.to_string())?))) else { return vec![] };
         let Some(seat) = s.people.get(&f.by) else { return vec![] };
         let then = seat.at(f.at);
@@ -178,7 +207,9 @@ impl Known {
     /// The person's own files not yet in their team's namespace, by team
     fn unsent<'a>(&self, mine: &'a Mine) -> BTreeMap<&'a str, Vec<&'a (Name, Vec<u8>)>> {
         let mut out: BTreeMap<&str, Vec<_>> = BTreeMap::new();
-        for f in mine {
+        // someone who only reads a team, or was given a project of it, has
+        // nothing to carry into it (given.rs)
+        for f in mine.iter().filter(|f| self.0.get(&f.0.team).is_none_or(Shared::writes)) {
             // a file only ever grows: the longer one is the newer
             let there = self.0.get(&f.0.team).and_then(|s| s.files.get(&f.0.to_string())).is_some_and(|t| t.size >= f.1.len() as u64);
             if !there {
@@ -218,7 +249,7 @@ pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String> {
 pub fn begin(device: &Device, who: &str, space: &str) -> Result<(String, Arc<Seats>), String> {
     let me = hex::encode(device.account_key()?);
     let seat = Seat { name: who.into(), guest: false, rungs: vec![(0, 4)] };
-    let s = Shared { space: space.into(), me: me.clone(), people: BTreeMap::from([(me.clone(), seat)]), ..Default::default() };
+    let s = Shared { space: space.into(), me: me.clone(), people: BTreeMap::from([(me.clone(), seat)]), whole: true, ..Default::default() };
     Ok((me, Arc::new(Seats(Mutex::new(s)))))
 }
 
@@ -266,7 +297,8 @@ fn named(a: &Record) -> BTreeSet<Key> {
 
 /// Carries this account's changes into its teams' namespaces and brings the
 /// others'. Whether anything of theirs came
-pub fn carry(device: &Device) -> Result<bool, String> {
+pub fn carry(s: &Sitting) -> Result<bool, String> {
+    let device = s.device();
     use commonty_app_core::org::Org;
     use commonty_app_org::prelude::*;
     let mut records: BTreeSet<String> = BTreeSet::new();
@@ -276,7 +308,7 @@ pub fn carry(device: &Device) -> Result<bool, String> {
     let mine = mine(device)?;
     let (mut came, mut out) = (false, Ok(()));
     for record in records {
-        match space(device, &record, &mine) {
+        match space(s, &record, &mine) {
             Ok(c) => came |= c,
             // the other spaces' still go; this one with the next round
             Err(e) => out = Err(e),
@@ -285,29 +317,40 @@ pub fn carry(device: &Device) -> Result<bool, String> {
     out.map(|_| came)
 }
 
-fn space(device: &Device, record: &str, mine: &Mine) -> Result<bool, String> {
+fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
+    let device = sitting.device();
     let (users, account) = (device.users()?, device.account_key()?);
     let key = device.with_client(|c| Ok(c.device_key()))?;
     let id = commonty_accounts::users::hex32(record)?;
     let mut known = Known::read(device);
-    let listed: BTreeSet<String> = device.shared_namespaces(record, Service::Files)?.iter().filter_map(team_of).collect();
-    let made: BTreeSet<String> = known.0.iter().filter(|(t, s)| s.space == record && mine.iter().any(|f| &f.0.team == *t)).map(|(t, _)| t.clone()).collect();
+    let all = device.shared_namespaces(record, Service::Files)?;
+    let listed: BTreeSet<String> = all.iter().filter_map(team_of).collect();
+    let projects: BTreeSet<String> = all.iter().filter_map(given::project_of).collect();
+    // made here and carried nowhere yet: any other is listed, or not theirs
+    let made: BTreeSet<String> = known.0.iter().filter(|(t, s)| s.space == record && s.whole && s.files.is_empty() && mine.iter().any(|f| &f.0.team == *t)).map(|(t, _)| t.clone()).collect();
     let teams: Vec<String> = listed.union(&made).cloned().collect();
     // no longer this person's to read
     let before = known.0.len();
-    known.0.retain(|t, s| s.space != record || teams.contains(t));
+    for (t, s) in known.0.iter_mut().filter(|(_, s)| s.space == record) {
+        s.projects.retain(|p, _| projects.contains(p));
+        s.whole = teams.contains(t);
+        if !s.whole {
+            (s.files, s.people) = Default::default();
+        }
+    }
+    known.0.retain(|_, s| s.space != record || s.whole || !s.projects.is_empty());
     let mut came = known.0.len() != before;
-    if teams.is_empty() {
+    if teams.is_empty() && projects.is_empty() {
         if came { known.keep(device)?; }
         return Ok(came);
     }
     let chain = users.access_read(&id, &account, &Speak(key.as_ref()) as &dyn Speaker)?;
     let len = chain.changes.len() as u64;
-    if teams.iter().any(|t| known.0.get(t).is_none_or(|s| s.len != len)) {
+    if teams.iter().any(|t| known.0.get(t).is_none_or(|s| s.len != len || s.people.is_empty())) {
         let things = teams.iter().map(|t| Ok((t.clone(), commonty_accounts::users::hex32(&namespace(record, t).thing)?))).collect::<Result<Vec<_>, String>>()?;
         for (team, people) in fold(&chain, &users, &id, crate::now() as u64, &things)? {
             let s = known.0.entry(team).or_default();
-            (s.space, s.me, s.len, s.people) = (record.into(), hex::encode(account), len, people);
+            (s.space, s.me, s.len, s.people, s.whole) = (record.into(), hex::encode(account), len, people, true);
         }
         came = true;
     }
@@ -325,6 +368,19 @@ fn space(device: &Device, record: &str, mine: &Mine) -> Result<bool, String> {
         let mut last = Ok(false);
         for _ in 0..TURNS {
             last = one(device, record, team, &mut known, mine);
+            if last.is_ok() {
+                break;
+            }
+        }
+        match last {
+            Ok(c) => came |= c,
+            Err(e) => out = Err(e),
+        }
+    }
+    for project in &projects {
+        let mut last = Ok(false);
+        for _ in 0..TURNS {
+            last = given::round(sitting, record, project, &mut known, false);
             if last.is_ok() {
                 break;
             }
@@ -411,7 +467,7 @@ mod tests {
     // was signed at 4, one at 8
     fn known() -> Known {
         let file = |at| Theirs { size: 1, time: 1, by: "ravi".into(), at };
-        let files = [(0u64, 4u64), (1, 8)].map(|(n, at)| (Name { team: TEAM.into(), money: false, shared: true, peer: 7, n }.to_string(), file(at)));
+        let files = [(0u64, 4u64), (1, 8)].map(|(n, at)| (Name { team: TEAM.into(), money: false, shared: true, given: None, peer: 7, n }.to_string(), file(at)));
         let ravi = Seat { name: "ravi".into(), guest: false, rungs: vec![(3, 4), (6, 3)] };
         Known(BTreeMap::from([(TEAM.to_string(), Shared { me: "ann".into(), people: BTreeMap::from([("ravi".to_string(), ravi)]), files: files.into(), ..Default::default() })]))
     }
@@ -419,7 +475,7 @@ mod tests {
     fn rungs(n: u64, changes: Vec<Change>) -> Vec<Rung> {
         let known = known();
         let seats = known.seats(TEAM).unwrap().2;
-        let name = Name { team: TEAM.into(), money: false, shared: true, peer: 7, n };
+        let name = Name { team: TEAM.into(), money: false, shared: true, given: None, peer: 7, n };
         known.judged(&name, changes).into_iter().map(|c| seats.rung(&c.author, c.position)).collect()
     }
 

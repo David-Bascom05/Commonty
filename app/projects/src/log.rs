@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 /// A file is written anew with each change until it is this long: what one
 /// change costs to send
-const FULL: usize = 64 << 10;
+pub const FULL: usize = 64 << 10;
 /// What is written at once (an import) fills a new file up to this
-const MOST: usize = MOST_BYTES - (64 << 10);
+pub const MOST: usize = MOST_BYTES - (64 << 10);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -20,6 +20,9 @@ pub struct Name {
     /// a team shared with others (together.rs): under a name no version ever
     /// showed in Files or let a person's folder have
     pub shared: bool,
+    /// one project of a shared team, given to a guest (given.rs): anyone's
+    /// changes, as its writer handed them on
+    pub given: Option<String>,
     pub peer: u64,
     pub n: u64,
 }
@@ -30,8 +33,17 @@ impl Name {
         if !commonty_app_core::apps::own_file(name) {
             return None;
         }
+        let mut given = None;
         let (team, rest, money, shared) = if let Some(n) = name.strip_prefix(".commonty/projects/") {
-            let (team, rest) = n.split_once("/s/")?;
+            let (team, rest) = n.split_once('/')?;
+            let rest = match rest.strip_prefix("g/") {
+                Some(r) => {
+                    let (project, rest) = r.split_once('/')?;
+                    given = Some(project.to_string());
+                    rest
+                }
+                None => rest.strip_prefix("s/")?,
+            };
             (team, rest, false, true)
         } else {
             let (kind, n) = name.strip_prefix("projects/")?.split_once('/')?;
@@ -39,7 +51,7 @@ impl Name {
             (team, rest, kind == "money", false)
         };
         let mut parts = rest.split('/');
-        let out = Name { team: team.into(), money, shared, peer: u64::from_str_radix(parts.next()?, 16).ok()?, n: parts.next()?.parse().ok()? };
+        let out = Name { team: team.into(), money, shared, given, peer: u64::from_str_radix(parts.next()?, 16).ok()?, n: parts.next()?.parse().ok()? };
         // written this way and no other: a copy's name is not one
         (parts.next().is_none() && out.to_string() == name).then_some(out)
     }
@@ -47,6 +59,9 @@ impl Name {
 
 impl std::fmt::Display for Name {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(project) = &self.given {
+            return write!(f, ".commonty/projects/{}/g/{project}/{:016x}/{}", self.team, self.peer, self.n);
+        }
         if self.shared {
             return write!(f, ".commonty/projects/{}/s/{:016x}/{}", self.team, self.peer, self.n);
         }
@@ -75,7 +90,7 @@ impl Part {
             return Err("Projects was changed by a newer version of the app: update this one".into());
         }
         let p: Part = serde_json::from_slice(bytes).map_err(|e| format!("{name}: {e}"))?;
-        if p.team != name.team || p.changes.iter().any(|c| c.stamp.peer != name.peer) {
+        if p.team != name.team || (name.given.is_none() && p.changes.iter().any(|c| c.stamp.peer != name.peer)) {
             return Err(format!("{name} holds another's changes"));
         }
         Ok(p)
@@ -120,7 +135,7 @@ impl SavedLog {
         }
     }
 
-    fn size_of(c: &Change) -> usize {
+    pub fn size_of(c: &Change) -> usize {
         serde_json::to_vec(c).map_or(0, |b| b.len() + 1)
     }
 }

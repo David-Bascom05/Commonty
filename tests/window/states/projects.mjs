@@ -37,7 +37,7 @@ const APP = `(() => {
   const pictures = {};
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
-    apps: () => ({ apps: {}, running: {} }), org: () => window.__spaces ?? [],
+    apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
@@ -56,6 +56,7 @@ const APP = `(() => {
       inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
       create: () => ({ id: "i99", key: "HM-99" }),
       saveView: () => { const v = window.__views?.find((x) => x.id === a.id); if (v) Object.assign(v, { name: a.name, mine: a.mine, filter: a.filter, group: a.group, swimlane: a.lanes, order: a.order, layout: a.layout, hide: a.hide }); return {}; },
       gitFollow: () => ({ pushed: true, review: true, merged: true }),
@@ -735,7 +736,26 @@ async function together(p) {
     await go({ kind: "list", team: "T", scope: "" });
     window.__sent.length = 0; document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })); document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true })); await wait(200);
     no("I gives it to " + JSON.stringify(window.__sent.find((a) => a.do === "set")), window.__sent.find((a) => a.do === "set" && a.field === "assignee")?.value === me);
-    delete window.__spaces; delete window.__shared; await space.loadSpaces();
+    // a guest on one project: added to its own place, by whoever manages the team, and taken out again
+    const bo = "c3".repeat(32), at = { thing: ["files", "d4".repeat(32)] }, orgs = [], place = { kind: "project", team: "T", project: "Q" };
+    window.__guests = { guests: [{ key: bo, name: "bo" }], space: family, at, can: true };
+    window.__org = (a) => { if (a.do === "spaces" || a.do === "list") return null; orgs.push(a); return { id: family, people: [{ key: me, username: "ann", role: "owner" }, { key: bo, username: "bo", role: null }] }; };
+    await go(place); await wait(300);
+    const button = $(".pj-guests"); no("a project's guests are not on its page", button?.ariaLabel === "Guests: bo" && button.querySelector(".pj-avatar"));
+    if (button) {
+      button.click(); await wait(200);
+      const field = $(".c-popup c-field"), type = async (v) => { field.value = v; $(".c-popup form").requestSubmit(); await wait(300); };
+      no("the guests' popup lists " + $(".pj-guest-list")?.textContent, all(".pj-guest").length === 1);
+      await type("ann"); no("someone of the space is made a guest", !orgs.some((a) => a.do !== "read"));
+      await type("Cleo"); const put = orgs.find((a) => a.do === "add");
+      no("a guest is added as " + JSON.stringify(put), put?.username === "cleo" && put.rung === "write" && put.id === family && JSON.stringify(put.at) === JSON.stringify(at) && !("role" in put));
+      no("the guest added is not shown", all(".pj-guest").length === 2 && $(".pj-guests").ariaLabel === "Guests: bo, cleo");
+      all(".pj-guest c-iconbutton")[0].click(); await wait(300); const out = orgs.find((a) => a.do === "ungrant");
+      no("a guest is taken out as " + JSON.stringify(out), out?.who.person === bo && JSON.stringify(out.at) === JSON.stringify(at) && $(".pj-guests").ariaLabel === "Guests: cleo");
+      $(".c-popup").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(100);
+    }
+    delete window.__spaces; delete window.__shared; delete window.__guests; delete window.__org; await space.loadSpaces(); await go({ kind: "list", team: "T", scope: "" });
+    no("a team of one's own offers guests", (await go(place), !$(".pj-guests")));
     return found; })()`);
 }
 // Every long text says that "/" has commands, and has them: an update, a

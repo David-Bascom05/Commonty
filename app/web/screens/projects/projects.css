@@ -301,6 +301,9 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-inplace { outline: 0; border-radius: 4px; overflow-wrap: anywhere; cursor: text; } .pj-inplace:focus { box-shadow: 0 2px 0 var(--edge); }
 .pj-inplace:empty::before { content: attr(data-hint); color: var(--ink-5); }
 .pj-doc-syms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--s2); } .pj-doc-syms .pj-progress { margin-left: var(--s2); } .pj-doc-syms .pj-avatar { box-shadow: 0 0 0 2px var(--paper); }
+.pj-guests .pj-avatar + .pj-avatar { margin-left: -10px; }
+.pj-guest-list, .pj-guest-add { display: flex; flex-direction: column; gap: var(--s3); } .pj-guest-list:empty { display: none; }
+.pj-guest { display: flex; align-items: center; gap: var(--s2); } .pj-guest .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-doc-syms .pj-sym, .pj-update-new .pj-sym, .pj-chooser.pj-sym { height: 30px; padding: 0 9px; gap: 7px; border: 1px solid var(--line); font-size: var(--t-sm); }
 .pj-doc h2 { margin: 0 0 var(--s2); font: 700 var(--t-md) var(--sans); color: var(--ink); } .pj-doc h3:not(.pj-written h3) { margin: var(--s4) 0 var(--s1); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
 .pj-doc .pj-desc { min-height: 0; } .pj-doc .pj-desc .blk:first-child .txt { margin-top: 0; }

@@ -1190,8 +1190,44 @@ the others' files and who may do what, sealed         this device only, made aga
   service to all or one thing to some, so a private team waits for a rule of
   its own. The team's money stays with whoever made the team.
 
-Not built: a person's own team moved into a space; a guest given one project;
-pictures in a shared team's texts, which only their writer sees.
+Not built: a person's own team moved into a space; pictures in a shared team's
+texts, which only their writer sees.
+
+### A guest on one project
+
+Built (`app/projects/src/together/given.rs`), for a project of a shared team:
+someone with Manage there adds a guest from the project's page.
+
+- The project gets a namespace of its own in the space, beside its team's,
+  and the guest a grant on that one thing. The team's namespace is never
+  opened to them, so their device holds nothing of the rest of the team: no
+  other project, no money, cycle, template or custom field.
+- The issues stay in the team (this differs from Pages' copy and delete). The
+  namespace holds a copy: whoever may write in the team puts there each field
+  as it stands now, of the project, its milestones, updates, issues and
+  their comments, with the statuses, the labels in use and the team's name
+  and prefix. What a field said before is not handed on, nor a comment taken
+  back. An issue moved out says it left, and nothing after.
+- A guest's own changes go into the project's namespace, and the team's
+  devices take them from there: only the guest's own, only issues and
+  comments, and only issues made in that project.
+- The grant is Write, as a namespace takes files from nobody below it.
+  Projects holds a guest to Comment whatever the grant says, and to their own
+  issues' title and description; a guest's issue waits in triage, and has no
+  number until someone of the team deals with it.
+- A guest reads what the team's writers hand on, on their word: a writer
+  could hand on another's change that was never made. The team itself takes
+  nothing from there but guests' changes.
+- Taken out, a guest reads nothing written after; what they had read stays
+  theirs. The project's namespace stays, and is written again with the next
+  guest.
+
+```
+Stored                                                    where
+.commonty/projects/<team>/g/<project>/<peer>/<n>          the project's namespace, each entry signed
+the project's namespace: service files, thing = the       the space's access record
+project's id and a mark made of the record and it
+```
 
 ## Where integrations and notifications differ
 

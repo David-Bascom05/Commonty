@@ -46,7 +46,7 @@ fn org(d: &Device, v: Value) -> Value {
     d.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap()
 }
 
-/// Ann's family, Ravi in it as `role`
+/// Ann's family, Ravi in it as `role` ("": not in it)
 fn people(role: &str) -> People {
     register();
     let (rt, tmp) = (runtime(), tempfile::tempdir().unwrap());
@@ -117,7 +117,9 @@ fn people(role: &str) -> People {
         .unwrap();
     }
     let family = id(org(&ann, json!({ "do": "found", "name": "family", "kind": "family" })));
-    org(&ann, json!({ "do": "add", "id": family, "username": "ravi", "role": role, "pin": PIN }));
+    if !role.is_empty() {
+        org(&ann, json!({ "do": "add", "id": family, "username": "ravi", "role": role, "pin": PIN }));
+    }
     // as the app does by itself: from then on he can be given a namespace's keys
     ravi.shared_maintenance().unwrap();
     People { ann, ravi, family, rt: Some(rt), _tmp: tmp }
@@ -196,4 +198,56 @@ fn a_member_sets_no_status_of_anothers_team_and_a_guest_sees_none_until_added() 
     round(&p.ravi);
     round(&p.ann);
     assert_eq!(teams(&p.ann)[0]["open"], 0);
+}
+
+#[test]
+fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
+    let p = people("");
+    let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
+    let project = |name: &str| id(ask(&p.ann, json!({ "do": "newProject", "team": team, "name": name })));
+    let (gate, cellar) = (project("Gate"), project("Cellar"));
+    let make = |of: &str, title: &str| id(ask(&p.ann, json!({ "do": "create", "team": team, "project": of, "title": title })));
+    let (hinge, wine) = (make(&gate, "Oil the hinge"), make(&cellar, "Count the wine"));
+    round(&p.ann);
+    let before = ask(&p.ann, json!({ "do": "guests", "project": gate }));
+    assert_eq!((&before["guests"], &before["at"], &before["can"]), (&json!([]), &json!(null), &json!(true)));
+    let at = ask(&p.ann, json!({ "do": "guests", "project": gate, "make": true }))["at"].clone();
+    org(&p.ann, json!({ "do": "add", "id": p.family, "username": "ravi", "rung": "write", "at": at, "pin": PIN }));
+    round(&p.ann);
+    let guests = ask(&p.ann, json!({ "do": "guests", "project": gate }))["guests"].clone();
+    assert_eq!(guests[0]["name"], "ravi", "{guests}");
+
+    round(&p.ravi);
+    assert_eq!(teams(&p.ravi).iter().map(|t| t["name"].clone()).collect::<Vec<_>>(), [json!("House")]);
+    assert_eq!(issue(&p.ravi, &hinge)["title"], "Oil the hinge");
+    // nothing of the rest is on his device, opened or not
+    let there = p.ravi.shared_namespaces(&p.family, commonty_accounts_core::access::Service::Files).unwrap();
+    assert_eq!(there.iter().map(together::given::project_of).collect::<Vec<_>>(), [Some(gate.clone())]);
+    assert!(handle(&p.ravi, &json!({ "do": "issue", "id": wine })).is_err());
+
+    // he answers and makes an issue; she sees both, his issue in triage
+    ask(&p.ravi, json!({ "do": "comment", "id": hinge, "text": "Which oil?" }));
+    let squeak = id(ask(&p.ravi, json!({ "do": "create", "team": team, "title": "It squeaks" })));
+    let _ = handle(&p.ravi, &json!({ "do": "set", "id": hinge, "field": "title", "value": "Hijacked" }));
+    round(&p.ravi);
+    round(&p.ann);
+    assert!(ask(&p.ann, json!({ "do": "issue", "id": hinge })).to_string().contains("Which oil?"));
+    assert_eq!(issue(&p.ann, &hinge)["title"], "Oil the hinge");
+    assert_eq!((&issue(&p.ann, &squeak)["title"], &issue(&p.ann, &squeak)["project"]), (&json!("It squeaks"), &json!(gate)));
+    assert_eq!(teams(&p.ann)[0]["triage"], 1);
+    ask(&p.ann, json!({ "do": "triage", "id": squeak, "action": "accept" }));
+    ask(&p.ann, json!({ "do": "comment", "id": hinge, "text": "Olive" }));
+    round(&p.ann);
+    round(&p.ravi);
+    assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
+    assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
+
+    // taken out again: what comes after does not reach him
+    let key = guests[0]["key"].clone();
+    org(&p.ann, json!({ "do": "ungrant", "id": p.family, "who": { "person": key }, "at": at, "pin": PIN }));
+    ask(&p.ann, json!({ "do": "set", "id": hinge, "field": "title", "value": "Oil it again" }));
+    round(&p.ann);
+    round(&p.ravi);
+    assert_ne!(handle(&p.ravi, &json!({ "do": "issue", "id": hinge })).map(|i| i["issue"]["title"].clone()).ok(), Some(json!("Oil it again")));
+    assert_eq!(ask(&p.ann, json!({ "do": "guests", "project": gate }))["guests"], json!([]));
 }

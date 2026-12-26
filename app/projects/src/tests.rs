@@ -187,7 +187,7 @@ fn another_devices_changes_come_in_and_its_numbers_are_not_given_again() {
     for e in &phone.teams {
         let peer = peer_of("00000000000000ff", &e.team.id);
         let changes: Vec<_> = e.team.changes().iter().filter(|c| c.stamp.peer == peer).collect();
-        let name = Name { team: e.team.id.clone(), money: false, shared: false, peer, n: 0 };
+        let name = Name { team: e.team.id.clone(), money: false, shared: false, given: None, peer, n: 0 };
         put(&d, &name.to_string(), json!({ "v": 1, "team": e.team.id, "space": "", "changes": changes }).to_string().as_bytes());
     }
     assert_eq!(titles(&d, &team), ["Here".to_string(), "There".into()].into());
@@ -205,7 +205,7 @@ fn a_file_that_cannot_be_read_stops_projects_and_is_not_written_over() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
-    let name = Name { team: team.clone(), money: false, shared: false, peer: 5, n: 0 }.to_string();
+    let name = Name { team: team.clone(), money: false, shared: false, given: None, peer: 5, n: 0 }.to_string();
     for bad in [json!({ "v": 2 }).to_string(), "junk".into(), json!({ "v": 1, "team": "other", "space": "", "changes": [] }).to_string(),
                 json!({ "v": 1, "team": team, "space": "", "changes": [testing::change(1, 6, "a")] }).to_string()] {
         put(&d, &name, bad.as_bytes());
@@ -220,7 +220,7 @@ fn what_another_device_wrote_and_cannot_be_read_yet_holds_up_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
-    let name = Name { team: team.clone(), money: false, shared: false, peer: 5, n: 0 }.to_string();
+    let name = Name { team: team.clone(), money: false, shared: false, given: None, peer: 5, n: 0 }.to_string();
     // named by a sync, and not to be read now
     put(&d, &name, b"junk");
     ask(&d, json!({ "do": "create", "team": team, "title": "Here" })).unwrap();

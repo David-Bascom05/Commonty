@@ -19,6 +19,7 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
+import { forgetGuests, guestsButton } from "./guests.js";
 import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
@@ -57,7 +58,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); forgetGuests(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -2351,7 +2352,7 @@ function drawProject() {
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "large", variant: "edge", onclick: () => pickProjectIcon(p) }),
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
     inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
-    el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, goes, progress(p.done, p.issues)));
+    el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, guestsButton(p, m, { ask, fail, draw: () => { if (place.kind === "project") draw(); } }), goes, progress(p.done, p.issues)));
   const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, fail, team: () => m.id, save: (text) => {
     p.description = text;
     return ask({ do: "setProject", id: p.id, field: "description", value: text }).then(refresh, fail);

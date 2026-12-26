@@ -348,6 +348,11 @@ impl Workspace {
     }
 
     fn number_for(&mut self, t: usize, id: &str) -> Vec<(Key, Value)> {
+        // a guest's device does not know the team's numbers: whoever accepts
+        // the issue gives it one
+        if self.is_guest(t) {
+            return vec![];
+        }
         self.top_up(t);
         while let Some((n, b)) = self.teams[t].keeper.take() {
             if self.teams[t].team.called(n).is_empty() {
@@ -359,6 +364,11 @@ impl Workspace {
     }
 
     // ---- reading ----
+
+    fn is_guest(&self, t: usize) -> bool {
+        let e = &self.teams[t];
+        e.team.access().kind(&e.me) == Kind::Guest
+    }
 
     pub(crate) fn people(&self, t: usize) -> Vec<Person> {
         self.teams[t].team.access().people()
@@ -838,8 +848,14 @@ impl Workspace {
         }
         let nonce = self.new_id();
         let id = rules::issue_id(&self.teams[t].me, &nonce);
+        let mut made = json!({ "nonce": nonce });
+        if self.is_guest(t) {
+            let all = self.teams[t].team.projects();
+            let asked = opt(a, "project").filter(|p| all.iter().any(|x| &x.id == p));
+            made["project"] = json!(asked.or_else(|| all.first().map(|p| p.id.clone())).ok_or("There is no project here to make it in")?);
+        }
         let team = &self.teams[t].team;
-        let mut w = vec![(Key::new(Entity::Issue, &id, "created"), json!({ "nonce": nonce })), (Key::new(Entity::Issue, &id, "title"), json!(title))];
+        let mut w = vec![(Key::new(Entity::Issue, &id, "created"), made), (Key::new(Entity::Issue, &id, "title"), json!(title))];
         let status = opt(a, "status").filter(|st| team.status_kind(st).is_some()).or_else(|| {
             team.statuses().into_iter().find(|x| x.kind == StatusKind::Unstarted).map(|x| x.id)
         });
@@ -1098,6 +1114,10 @@ impl Workspace {
                 w.push((Key::new(Entity::Issue, &id, "snoozed"), json!(until)));
             }
             _ => return Err("accept, decline, duplicate or snooze".into()),
+        }
+        // a guest's issue has no number until someone here has dealt with it
+        if s(a, "action") != "snooze" && self.teams[t].team.issue(&id).is_some_and(|i| i.number.is_none()) {
+            w.extend(self.number_for(t, &id));
         }
         self.write(t, now, w);
         self.rows_of(&[id], now)

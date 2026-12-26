@@ -283,7 +283,7 @@ fn take(device: &Device, ws: &mut Workspace, new: Vec<New>, who: &str, me: &str,
 }
 
 fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool, shared: bool) -> SavedLog {
-    SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, shared, peer: peer_of(me, team), n: 0 })
+    SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, shared, given: None, peer: peer_of(me, team), n: 0 })
 }
 
 /// What other devices wrote since the first look, one reading at a time.
@@ -363,6 +363,14 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     match action["do"].as_str() {
         Some("picture") => return pictures::add(device, &who(device)?, action),
         Some("pictureShow") => return pictures::show(device, action),
+        Some("guests") => {
+            with(device, &who(device)?, |_| ())?;
+            let s = device.this_sitting().ok_or("locked")?;
+            let got = together::given::guests(&s, action["project"].as_str().unwrap_or(""), action["make"] == true)?;
+            // whoever was just added or taken out is known behind the window
+            carry(device);
+            return Ok(got);
+        }
         _ => {}
     }
     let who = who(device)?;
@@ -425,7 +433,7 @@ fn carry(device: &Device) {
 }
 
 fn carry_now(s: &Sitting) {
-    match together::carry(s.device()) {
+    match together::carry(s) {
         Ok(false) => {}
         came => {
             if let Err(e) = &came {
@@ -496,7 +504,7 @@ impl Service for Hooks {
         carry(device);
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
-        together::team_of(ns).map(|_| {
+        together::ours(ns).then(|| {
             carry(device);
             Ok(())
         })
