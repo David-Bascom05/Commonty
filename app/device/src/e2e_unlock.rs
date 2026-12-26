@@ -12,7 +12,7 @@ use commonty_app_authn::Fake;
 use commonty_app_core::commands::SignIn;
 use commonty_app_core::lock::Why;
 use commonty_storage::keys::DeviceKey;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -27,6 +27,8 @@ struct Flaky {
     real: Http,
     mode: AtomicU8,
     released: (Mutex<bool>, Condvar),
+    // calls held back, waiting for their answer
+    asked: AtomicUsize,
 }
 
 impl Flaky {
@@ -34,6 +36,16 @@ impl Flaky {
         self.mode.store(mode, Ordering::SeqCst);
         *self.released.0.lock().unwrap() = mode != LATE;
         self.released.1.notify_all();
+        self.asked.store(0, Ordering::SeqCst);
+    }
+
+    // until a call is out and has no answer yet
+    fn waited_for(&self) {
+        let began = std::time::Instant::now();
+        while self.asked.load(Ordering::SeqCst) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(60), "nothing was asked");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -45,6 +57,7 @@ impl Transport for Flaky {
             DROPS => return Ok(Answer { status: 200, body: br#"{"entries":["#.to_vec() }),
             FAILS => return Ok(Answer { status: 503, body: br#"{"error":"try later"}"#.to_vec() }),
             LATE => {
+                self.asked.fetch_add(1, Ordering::SeqCst);
                 let held = self.released.0.lock().unwrap();
                 drop(self.released.1.wait_while(held, |r| !*r).unwrap());
             }
@@ -95,7 +108,7 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
     };
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()), asked: AtomicUsize::new(0) });
     let open = || w.device_over("laptop", net.clone());
 
     let d = open();
@@ -157,8 +170,19 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
     assert_eq!(*waits.lock().unwrap(), 1);
     all_there(&d);
 
+    // a lock while the log is still being asked for: its answer does not fill
+    // the list of the member's own devices again
+    net.set(LATE);
+    std::thread::scope(|s| {
+        let asking = s.spawn(|| d.fresh_state());
+        net.waited_for();
+        d.lock(Why::Asked);
+        net.set(UP);
+        asking.join().unwrap().unwrap();
+    });
+    assert!(d.net.own().list().is_empty(), "locked");
+
     // a lock ends the asking
-    d.lock(Why::Asked);
     net.set(AWAY);
     let before = d.users_answered();
     unlock(&d);
@@ -190,7 +214,7 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     };
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()), asked: AtomicUsize::new(0) });
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
     let shown = laptop.sign_in(&SignIn::Prepare).unwrap();
@@ -245,7 +269,7 @@ fn a_service_that_fails_takes_nothing_away_and_is_not_read_as_export_only() {
     };
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()), asked: AtomicUsize::new(0) });
     let open = || w.device_over("laptop", net.clone());
 
     let d = open();
@@ -304,7 +328,7 @@ fn a_damaged_users_log_and_no_network_leave_the_app_and_its_files() {
     };
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()), asked: AtomicUsize::new(0) });
     let open = || w.device_over("laptop", net.clone());
 
     let d = open();

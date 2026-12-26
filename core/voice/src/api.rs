@@ -30,7 +30,6 @@ pub struct Api<'a> {
     pub now: u64,
     /// this device, as a short hex name, for its own settings file
     pub device: &'a str,
-    pub phone: bool,
     pub mac: bool,
 }
 
@@ -53,7 +52,7 @@ impl Api<'_> {
     }
 
     fn device_settings(&self) -> Device {
-        read(self.files, &format!("{DIR}/device-{}", self.device)).unwrap_or_else(|| Device::defaults(self.phone, self.mac))
+        read(self.files, &format!("{DIR}/device-{}", self.device)).unwrap_or_else(|| Device::defaults(self.mac))
     }
 
     fn vocabulary(&self) -> Vocabulary {
@@ -253,7 +252,7 @@ pub mod tests {
     }
 
     fn api(m: &Mem, now: u64) -> Api<'_> {
-        Api { files: m, now, device: "ab12", phone: false, mac: false }
+        Api { files: m, now, device: "ab12", mac: false }
     }
 
     fn entry(id: &str, kind: &str, folder: &str, title: &str, text: &str) -> Value {

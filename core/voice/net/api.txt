@@ -11,6 +11,7 @@ crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error>
 crate: pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error>
+crate: pub async fn dial(t: &dyn Transport, helper_addr: &NodeAddr) -> Result<Conn, Error>
 crate: pub const STEP: Duration
 crate: pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static)
 crate: pub fn set_jitter(max: Duration, seed: u64)

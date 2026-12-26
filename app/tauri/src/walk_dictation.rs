@@ -6,6 +6,8 @@ use std::sync::Mutex;
 
 struct Said {
     model: bool,
+    // the other device the last recording went to, which has a model
+    heard_by: Value,
     // what is being recorded: "dictate" or "meeting"
     recording: Option<String>,
     history: Vec<Value>,
@@ -24,6 +26,7 @@ fn text(id: &str, kind: &str, folder: &str, title: &str, words: &str) -> Value {
 fn begin() -> Said {
     Said {
         model: false,
+        heard_by: Value::Null,
         recording: None,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
@@ -34,7 +37,7 @@ fn begin() -> Said {
             text("n2", "dictation", "Travel", "Ferry", "Seven o'clock from the north pier."),
             text("m1", "meeting", "", "Harbour plan", "We begin in May."),
         ],
-        device: json!({ "hotkey": "Ctrl+Alt+Space", "command_hotkey": "Ctrl+Alt+C", "languages": [], "helper": false }),
+        device: json!({ "hotkey": "Ctrl+Alt+Space", "command_hotkey": "Ctrl+Alt+C", "languages": [], "helper": false, "others": null }),
         account: json!({ "clean_up": true, "clean_up_chinese": false, "history": "month", "subtitles_for_movies": false,
             "modes": [{ "app": "KeePassXC", "mode": "raw", "never": true }, { "app": "Konsole", "mode": "code", "never": false }] }),
         vocabulary: json!({ "words": [{ "text": "Commonty", "edited": 1, "deleted": false }], "corrections": [] }),
@@ -60,10 +63,14 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             s.model = true;
             Ok(json!({ "ok": true }))
         }
-        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null })),
-        "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning") })),
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "heardBy": s.heard_by })),
+        "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning"), "heardBy": s.heard_by })),
         // the shortcut's recording, which the window did not start
         "start" => {
+            if !s.model && s.device["others"].is_null() {
+                return Ok(json!({ "recording": false, "askOthers": "Kitchen PC" }));
+            }
+            s.heard_by = Value::Null;
             s.recording = Some(asked("mode"));
             Ok(json!({ "recording": true }))
         }
@@ -74,7 +81,10 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             } else {
                 s.history.insert(0, json!({ "id": "h3", "text": "Good morning.", "app": null, "lang": "en", "at": 1_790_000_900u64 }));
             }
-            Ok(json!({ "text": "Good morning." }))
+            if !s.model {
+                s.heard_by = json!({ "name": "Kitchen PC", "at": 1_790_000_900u64 });
+            }
+            Ok(json!({ "text": "Good morning.", "heardBy": s.heard_by }))
         }
         "note" => Ok(json!({ "ok": true })),
         "history" => Ok(json!({ "records": s.history.iter().filter(|r| has(r, &asked("query"))).collect::<Vec<_>>() })),
@@ -109,6 +119,10 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
         }
         "setDevice" => {
             s.device = action["device"].clone();
+            Ok(json!({ "device": s.device }))
+        }
+        "others" => {
+            s.device["others"] = action["on"].clone();
             Ok(json!({ "device": s.device }))
         }
         "setVocabulary" => {

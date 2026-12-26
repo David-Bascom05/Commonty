@@ -28,7 +28,7 @@ pub(crate) struct Hosted<'a, P: Platform> {
 impl<P: Platform> Hosted<'_, P> {
     fn with_api<R>(&self, f: impl FnOnce(&Api) -> R) -> R {
         let own = Own::new(self.device);
-        let api = Api { files: &own, now: now(), device: self.id, phone: false, mac: cfg!(target_os = "macos") };
+        let api = Api { files: &own, now: now(), device: self.id, mac: cfg!(target_os = "macos") };
         f(&api)
     }
 }
@@ -47,6 +47,10 @@ impl<P: Platform> Host for Hosted<'_, P> {
     }
 
     fn start(&mut self, microphone: Option<&str>) -> Result<(), String> {
+        // the window asks that question, before anything is recorded for another device
+        if let Some(name) = helper::unasked(self.device) {
+            return Err(format!("This device has no speech model. Open Dictation and press Record: it asks once whether {name} may hear you instead."));
+        }
         let rec = recorder(self.device)?;
         let (_, settings, vocab) = self.with_api(|a| a.current());
         rec.hint(settings.languages, vocab.context(400));

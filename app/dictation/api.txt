@@ -21,15 +21,16 @@ crate::helper: impl Backend for Remote
 crate::helper: impl Ears
 crate::helper: impl Gate
 crate::helper: pub fn ask(device: &Device, pcm: &[f32], languages: Vec<String>, vocabulary: Vec<String>, model: &str) -> Result<(String, Option<String>), String>
+crate::helper: pub fn begin(device: &Device)
+crate::helper: pub fn end(device: &Device)
 crate::helper: pub fn publish(device: &Device)
 crate::helper: pub fn register_protocol()
-crate::helper: pub fn unlocked(device: &Device)
+crate::helper: pub fn unasked(device: &Device) -> Option<String>
 crate::helper: pub struct Remote
 crate::helper: pub struct Remote :: pub device: Device
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
 crate::mac: impl Platform for Mac
-crate::mac: pub fn start_hotkey(device: &Device)
 crate::mic: impl Capture for Open
 crate::mic: impl Drop for Open
 crate::mic: impl Microphone
@@ -44,6 +45,5 @@ crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String
 crate::wayland: pub fn typing_refused(e: &PortalError) -> String
 crate::windows: impl Platform for Win
-crate::windows: pub fn start_hotkey(device: &Device)
 crate::x11: impl Platform for X
 crate::x11: pub fn start_hotkey(device: &Device)

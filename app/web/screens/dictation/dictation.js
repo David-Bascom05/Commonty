@@ -1,10 +1,9 @@
 // Dictation (docs/design/dictation.md, The app): an app of its own with a
-// left sidebar: Record, Meetings, Notes and Settings. Record is the main
-// page (record first, then what was said); Meetings and Notes are the
-// library, a small file system of saved texts, sorted and searched at once.
-// Settings is a tab in Commonty Settings (screens/settings/dictation.js)
-// that comes back here with Back. Everything is text: no audio is shown,
-// kept or played here. The record bar takes modes by name, so another
+// left sidebar: Record, Meetings and Notes. Record is the main page (record
+// first, then what was said); Meetings and Notes are the library, a small file
+// system of saved texts, sorted and searched at once. Its settings are its own
+// page (settings.js), opened from the person menu. Everything is text: no audio
+// is shown, kept or played here. The record bar takes modes by name, so another
 // feature (the Live Translator) adds its own with `addMode`.
 "use strict";
 
@@ -43,9 +42,7 @@ const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast("Co
 
 function sidebar(here) {
   return el("nav", { className: "dic-side", ariaLabel: "Dictation" },
-    ...SIDE.map(([screen, label, ic]) => place(`dic-nav${screen === here ? " on" : ""}`, () => go(screen), icon(ic, 18), label)),
-    el("span", { className: "grow" }),
-    place("dic-nav", () => go("settings", { tab: "dictation" }), icon("gear", 18), "Settings"));
+    ...SIDE.map(([screen, label, ic]) => place(`dic-nav${screen === here ? " on" : ""}`, () => go(screen), icon(ic, 18), label)));
 }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -58,16 +55,38 @@ const since = () => clock((Date.now() - recording.at) / 1000);
 
 export async function startRecording(modeKey) {
   const m = modes.find((x) => x.key === modeKey) ?? modes[0];
-  if (m.start) await m.start(); else await ask({ do: "start", mode: m.key });
+  if (m.start) await m.start();
+  else {
+    const { askOthers } = await ask({ do: "start", mode: m.key }) ?? {};
+    // nothing is recorded yet: the question comes once, before another device hears anything
+    if (askOthers) return mayHear(askOthers, () => startRecording(modeKey));
+  }
   recording = { at: Date.now(), mode: m.key };
   changed();
+}
+
+// this device has no speech model and `name`, another of the person's, has: may it hear them? Closed without
+// a yes is a no; Dictation settings change it
+function mayHear(name, then) {
+  let yes = false;
+  confirmPopup({ title: `Let ${name} hear you?`, yes: "Allow", danger: false,
+    text: `This device has no speech model yet. What you say goes straight to ${name}, one of your own devices, and comes back as text. Nothing is kept there.`,
+    onyes: async () => { try { await ask({ do: "others", on: true }); yes = true; await then(); } catch (e) { fail(e); throw e; } },
+    onclose: () => { if (!yes) ask({ do: "others", on: false }).catch(fail); } });
+}
+
+// the other device that heard a recording, said once where it comes back ({ name, at } or nothing)
+let saidAt = 0;
+function savedBy(by) {
+  if (by) saidAt = by.at;
+  toast(by ? `Saved. Heard by ${by.name}` : "Saved");
 }
 
 export async function stopRecording() {
   const m = modes.find((x) => x.key === recording?.mode) ?? modes[0];
   try {
     const r = m.stop ? await m.stop() : await ask({ do: "stop" });
-    if (r?.text) toast("Saved");
+    if (r?.text) savedBy(r.heardBy);
     return r;
   } finally {
     recording = null;
@@ -106,11 +125,12 @@ function recordBar(redraw) {
   // the engine stopped answering and the recording is kept in memory: one more try
   const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", hidden: true, onclick: async () => {
     again.disabled = true;
-    try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); }
+    try { const r = await ask({ do: "retry" }); if (r?.text) savedBy(r.heardBy); redraw(); } catch (e) { fail(e); }
     again.disabled = false;
     told();
   } });
   const live = el("p", { className: "dic-heard", role: "status", ariaLive: "polite", hidden: true });
+  const by = el("p", { className: "dic-meta dic-by", role: "status", hidden: true });
   const hear = async () => {
     if (recording?.mode !== "dictate") { live.hidden = true; return; }
     try {
@@ -127,9 +147,11 @@ function recordBar(redraw) {
       put(problem, "text", text);
       problem.hidden = !text;
       again.hidden = !s.kept;
+      by.hidden = !s.heardBy;
+      put(by, "textContent", s.heardBy ? `Heard by ${s.heardBy.name}` : "");
     } catch { /* locked meanwhile: the page goes */ }
   };
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, again, note);
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, by, problem, again, note);
   watchers.add(paint);
   every(bar, 500, paint, () => watchers.delete(paint));
   every(bar, 2000, told);
@@ -177,6 +199,11 @@ function floatingBar() {
       const r = await ask({ do: "level" });
       if (r.recording === null || r.recording === undefined) { if (recording) { recording = null; changed(); } }
       else if (!recording) { recording = { at: Date.now() - r.recording * 1000, mode: "dictate" }; changed(); }
+      // one the shortcut started, which this window did not end itself
+      if (r.heardBy && r.heardBy.at > saidAt) {
+        if (Date.now() / 1000 - r.heardBy.at < 10) toast(`Heard by ${r.heardBy.name}`);
+        saidAt = r.heardBy.at;
+      }
       level.style.width = `${Math.round(Math.min(1, (r.level ?? 0) * 3) * 100)}%`;
       // the last words said, beside the meter
       put(heard, "textContent", (r.heard ?? "").split(/\s+/).slice(-6).join(" "));
@@ -260,6 +287,7 @@ const nothing = (title) => el("c-empty", { quiet: true, title });
 export const dictation = {
   frame: "app",
   service: "Dictation",
+  settings: "dictationSettings",
   search: false,
   render() {
     const list = el("div", { className: "dic-list" });
@@ -325,6 +353,7 @@ function library(here, title, kinds, empty) {
   return {
     frame: "app",
     service: "Dictation",
+    settings: "dictationSettings",
     search: false,
     render() {
       let folder = "", sort = "newest", asked = 0;

@@ -36,6 +36,8 @@ mod wayland;
 mod x11;
 
 pub(crate) const APP: &str = "dictation";
+/// The answer to whoever asks while it is off
+const OFF: &str = "Dictation is turned off (Settings, Apps)";
 /// The notes a person types during a meeting, kept as they are typed
 const LIVE_NOTES: &str = ".commonty/dictation/live/notes";
 /// The most a file may be to be read whole for transcription.
@@ -67,6 +69,11 @@ struct Live {
     hotkey_state: String,
     /// what the desktop says the shortcut is, when it says (Wayland: the person may change it in its dialog)
     trigger: Option<String>,
+    /// how often the app was turned on or off in this sitting (`shortcut`)
+    #[cfg(not(target_os = "android"))]
+    turns: u64,
+    /// the other device the last recording went to, by name, and when
+    heard_by: Option<(String, u64)>,
     /// the last thing that went wrong with a recording started by the shortcut, with when
     notice: Option<(u64, String)>,
 }
@@ -209,12 +216,46 @@ fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
 }
 
+/// Whether the person has Dictation on (Settings, Apps): nothing of it runs by itself, and it answers nobody, while it is off
+fn on(device: &Device) -> bool {
+    device.app_on(APP)
+}
+
+/// What runs behind the window goes on only while this holds: unlocked, and on
+fn working(sitting: &Sitting) -> bool {
+    sitting.now() && on(sitting.device())
+}
+
+/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off
+#[cfg(not(target_os = "android"))]
+fn shortcut(device: &Device, run: fn(&Sitting)) {
+    let Ok(s) = sitting(device) else { return };
+    if s.memory(|l: &mut Live| on(device) && !std::mem::replace(&mut l.hotkey, true)) != Some(true) {
+        return;
+    }
+    device.behind(APP, move |sitting| {
+        let turns = || sitting.memory(|l: &mut Live| l.turns);
+        loop {
+            let before = turns();
+            run(sitting);
+            // turned off and on again before `run` saw it: the shortcut is held again here
+            let again = sitting.memory(|l: &mut Live| {
+                l.hotkey = Some(l.turns) != before && on(sitting.device());
+                l.hotkey
+            });
+            if again != Some(true) {
+                return;
+            }
+        }
+    });
+}
+
 fn sitting(device: &Device) -> Result<Sitting, String> {
     device.this_sitting().ok_or_else(|| "locked".to_string())
 }
 
 /// Words while the person speaks: the streaming recogniser is loaded now (a dozen seconds, behind), where its files are here, so that
-/// the first dictation has it. Called at unlock and when its download is done.
+/// the first dictation has it. Called when Dictation begins and when its download is done.
 fn prepare_hearing(device: &Device) {
     let Ok(rec) = recorder(device) else { return };
     if let Some(files) = Store::new(&models_dir(device)).ok().and_then(|st| models::hearing_ready(&st)) {
@@ -222,12 +263,16 @@ fn prepare_hearing(device: &Device) {
     }
 }
 
-/// The recorder of this sitting, made when first asked for
+/// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
+/// was turned off makes none again
 fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
     let s = sitting(device)?;
     let d = device.clone();
     s.memory(|l: &mut Live| {
-        l.recorder
+        if !on(&d) {
+            return Err(OFF.to_string());
+        }
+        Ok(l.recorder
             .get_or_insert_with(|| {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
                 // the models run in a process of their own, which is ended and started again if it stops answering
@@ -240,9 +285,9 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
                 r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
             })
-            .clone()
+            .clone())
     })
-    .ok_or_else(|| "locked".to_string())
+    .unwrap_or_else(|| Err("locked".to_string()))
 }
 
 fn model_state(device: &Device) -> Result<Value, String> {
@@ -255,7 +300,7 @@ fn model_state(device: &Device) -> Result<Value, String> {
     // Whisper is shown only where the person's language needs it: it is fetched when one of them is chosen, not before
     let own = Own::new(device);
     let id = device_id(device)?;
-    let languages = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") }.current().1.languages;
+    let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current().1.languages;
     let wants_whisper = models::needs_whisper(&languages);
     let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Hearing, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
         // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
@@ -315,8 +360,8 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
                     b.1 = n;
                 }
             });
-            // a lock ends it too
-            if !sitting.now() {
+            // a lock ends it too, and turning Dictation off
+            if !working(sitting) {
                 stop.store(true, Ordering::Relaxed);
             }
         };
@@ -377,6 +422,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     let title = format!("Meeting {}", commonty_voice::history::year_month(now()).1);
     let own = Own::new(device);
     let notes = live_notes(&own);
+    let _ = sitting(device)?.memory(|l: &mut Live| l.heard_by = None);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &new_id(id), title: &title, now: now(), notes: &notes };
     let rec = recorder(device)?;
     let done = if retry { rec.retry(&models_dir(device), &ctx)? } else { rec.stop(&models_dir(device), &ctx)? };
@@ -398,19 +444,28 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                     // what history keeps is replaced, never what was typed
                     let better = rec.second_look(&dir, &settings, &vocab).and_then(|b| rec.second_text(&dir, &t, &b));
                     let Some(cleaned) = better.or_else(|| rec.tidy(&dir, &t)) else { return };
+                    if !working(sitting) {
+                        return;
+                    }
                     let device = sitting.device();
                     let own = Own::new(device);
-                    let api = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
+                    let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
                     let _ = api.keep_dictation(&commonty_voice::history::Record { text: cleaned, ..r });
                 });
             }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang }))
+            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "heardBy": heard_by(device) }))
         }
         Finished::Meeting(m) => {
             let e = api.keep_meeting(&m)?;
             Ok(json!({ "text": e.text, "entry": e.id }))
         }
     }
+}
+
+/// The other device the last recording went to, as the window is told
+fn heard_by(device: &Device) -> Value {
+    let by = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.heard_by.clone())).flatten();
+    by.map_or(Value::Null, |(name, at)| json!({ "name": name, "at": at }))
 }
 
 /// Transcribes a recording in the member's files: claimed first so two
@@ -476,7 +531,7 @@ fn auto_pass(sitting: &Sitting, decode: Decode) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let own = Own::new(device);
-    let api = Api { files: &own, now: now(), device: &id, phone: false, mac: cfg!(target_os = "macos") };
+    let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
     let (account, _, _) = api.current();
     let listing: Vec<(String, u64)> = device
         .with_client(|c| Ok(c.list().into_iter().filter(|l| !l.conflict).map(|l| (l.path.clone(), l.time)).collect()))
@@ -485,7 +540,7 @@ fn auto_pass(sitting: &Sitting, decode: Decode) {
     let claim_of = |file: &str| own.get(&commonty_voice::claims::claim_path(file)).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
     let todo = commonty_voice::recording::plan(&account.recordings, &media, &existing, &claim_of, &id, now(), false);
     if let Some(m) = todo.first() {
-        if let Err(e) = transcribe_file(device, &api, &id, &m.path, decode, &|| sitting.now()) {
+        if let Err(e) = transcribe_file(device, &api, &id, &m.path, decode, &|| working(sitting)) {
             eprintln!("dictation: {}: {e}", m.path);
         }
     }
@@ -501,20 +556,54 @@ impl hooks::Service for Dictation {
     fn forget(&self, _: &Device, _ended: u64) {}
 
     fn after_unlock(&self, device: &Device) {
-        helper::unlocked(device);
-        prepare_hearing(device);
+        if !on(device) {
+            return end(device);
+        }
+        begin(device);
         if let Some(decode) = DECODER.get().copied() {
             device.behind(APP, move |sitting| auto_pass(sitting, decode));
         }
+    }
+
+    fn switched(&self, device: &Device) {
+        #[cfg(not(target_os = "android"))]
+        let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.turns += 1));
+        if on(device) { begin(device) } else { end(device) }
+    }
+}
+
+/// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: helping the
+/// member's other devices, the recogniser for the words while speaking, and the shortcut
+fn begin(device: &Device) {
+    helper::begin(device);
+    prepare_hearing(device);
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    {
+        x11::start_hotkey(device);
+        wayland::start_hotkey(device);
+    }
+    #[cfg(target_os = "macos")]
+    shortcut(device, mac::run);
+    #[cfg(windows)]
+    shortcut(device, windows::run);
+}
+
+/// Turned off: no helper, no shortcut, a recording under way thrown away with its audio, and the models let go
+fn end(device: &Device) {
+    helper::end(device);
+    let Ok(s) = sitting(device) else { return };
+    let held = s.memory(|l: &mut Live| {
+        l.pause.store(true, Ordering::Relaxed);
+        l.hotkey_state.clear();
+        // a shortcut the desktop holds is given back when its connection closes
         #[cfg(all(target_os = "linux", not(target_os = "android")))]
-        {
-            x11::start_hotkey(device);
-            wayland::start_hotkey(device);
-        }
-        #[cfg(target_os = "macos")]
-        mac::start_hotkey(device);
-        #[cfg(windows)]
-        windows::start_hotkey(device);
+        let closers = std::mem::take(&mut l.closers);
+        #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
+        let closers = ();
+        (l.recorder.take(), closers)
+    });
+    if let Some((Some(rec), _)) = &held {
+        rec.cancel();
     }
 }
 
@@ -535,22 +624,32 @@ mod kept_tests;
 
 impl DictationExt for Device {
     fn dictation_transcribe(&self, pcm: &[f32], still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String> {
+        if !on(self) {
+            return Err(OFF.into());
+        }
         let id = device_id(self)?;
-        let api = Api { files: &Own::new(self), now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
+        let api = Api { files: &Own::new(self), now: now(), device: &id, mac: cfg!(target_os = "macos") };
         let (_, settings, vocab) = api.current();
         recorder(self)?.transcribe(&models_dir(self), pcm, &settings, &vocab, still)
     }
 
     fn dictation(&self, action: &Value, decode: Decode) -> Result<Value, String> {
+        if !on(self) {
+            return Err(OFF.into());
+        }
         let id = device_id(self)?;
         let own = Own::new(self);
-        let api = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
+        let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
         match action["do"].as_str() {
             Some("models") => model_state(self),
             Some("pause") => model_pause(self),
             Some("download") => model_download(self, action["role"].as_str().and_then(role_of).ok_or("which model")?),
             Some("start") => {
                 let kind = if action["mode"] == "meeting" { Kind::Meeting } else { Kind::Dictation };
+                // nothing is recorded for another device before the person said yes to that, once
+                if let (Kind::Dictation, Some(name)) = (kind, helper::unasked(self)) {
+                    return Ok(json!({ "recording": false, "askOthers": name }));
+                }
                 let _ = own.remove(LIVE_NOTES);
                 let (_, settings, vocab) = api.current();
                 let rec = recorder(self)?;
@@ -560,6 +659,17 @@ impl DictationExt for Device {
                 Ok(json!({ "recording": true }))
             }
             Some("stop") => stop_recording(self, &api, &id, None, false),
+            // whether another of the member's devices may hear what this one cannot recognise
+            Some("others") => {
+                let d = commonty_voice::settings::Device { others: Some(action["on"].as_bool().ok_or("yes or no")?), ..api.current().1 };
+                api.run(&json!({ "do": "setDevice", "device": d }))
+            }
+            Some("setDevice") => {
+                let done = api.run(action)?;
+                // helping may have been turned on or off: the member's other devices are told
+                self.behind(APP, |sitting| helper::publish(sitting.device()));
+                Ok(done)
+            }
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
                 let s = sitting(self)?;
@@ -587,11 +697,11 @@ impl DictationExt for Device {
                 let (state, notice, trigger) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone())).unwrap_or_default();
                 // a notice is shown for a minute, then it is old news
                 let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "heardBy": heard_by(self) }))
             }
             Some("level") => {
                 let r = recorder(self)?;
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard() }))
+                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard(), "heardBy": heard_by(self) }))
             }
             _ => api.run(action),
         }

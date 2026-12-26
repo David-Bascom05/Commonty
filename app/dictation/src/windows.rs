@@ -13,15 +13,6 @@ use commonty_voice::typing;
 use commonty_voice_typewin::{active_app, paste_text, run as hook_run, type_plan, Edge as WEdge, Error as WError};
 use std::time::{Duration, Instant};
 
-/// Begins the hotkey for this sitting, once.
-pub fn start_hotkey(device: &Device) {
-    let Ok(s) = sitting(device) else { return };
-    if s.memory(|l: &mut Live| std::mem::replace(&mut l.hotkey, true)) != Some(false) {
-        return;
-    }
-    device.behind(APP, run);
-}
-
 struct Win;
 
 impl Platform for Win {
@@ -44,15 +35,15 @@ impl Platform for Win {
 
 fn chord_of(device: &Device, id: &str) -> String {
     let own = Own::new(device);
-    Api { files: &own, now: now(), device: id, phone: false, mac: false }.current().1.hotkey
+    Api { files: &own, now: now(), device: id, mac: false }.current().1.hotkey
 }
 
-fn run(sitting: &Sitting) {
+pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut platform = Win;
     let mut dictator = Dictator::default();
-    while sitting.now() {
+    while working(sitting) {
         let chord = chord_of(device, &id);
         // held until the sitting ends or the person changes the shortcut (looked at every few seconds)
         let looked = std::cell::Cell::new(Instant::now());
@@ -62,7 +53,7 @@ fn run(sitting: &Sitting) {
             if !held.replace(true) {
                 hotkey_state(device, "on");
             }
-            if !sitting.now() {
+            if !working(sitting) {
                 return false;
             }
             if looked.get().elapsed() > Duration::from_secs(3) {

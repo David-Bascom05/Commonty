@@ -29,11 +29,7 @@ pub fn start_hotkey(device: &Device) {
     if std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland") {
         return;
     }
-    let Ok(s) = sitting(device) else { return };
-    if s.memory(|l: &mut Live| std::mem::replace(&mut l.hotkey, true)) != Some(false) {
-        return;
-    }
-    device.behind(APP, run);
+    shortcut(device, run);
 }
 
 fn type_with(kb: &Keyboard, text: &str) -> Result<(), String> {
@@ -81,8 +77,8 @@ pub const APP_ID: &str = "org.commonty.app";
 pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
     match e {
         PortalError::NoPortal => format!("Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so {chord} is not available. Dictate with the Record button in Dictation."),
-        PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Settings, Dictation to be asked again; until then use the Record button.".to_string(),
-        PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Settings, Dictation to be asked again.".to_string(),
+        PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
+        PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
         PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
     }
 }
@@ -102,10 +98,10 @@ pub(crate) fn token_path(id: &str) -> String {
 
 /// Waits until the person changes the shortcut in Settings (to be asked again) or the sitting ends.
 fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
-    while sitting.now() {
+    while working(sitting) {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let own = Own::new(sitting.device());
-        let now_chord = Api { files: &own, now: now(), device: id, phone: false, mac: false }.current().1.hotkey;
+        let now_chord = Api { files: &own, now: now(), device: id, mac: false }.current().1.hotkey;
         if now_chord != chord {
             return true;
         }
@@ -116,10 +112,10 @@ fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
 fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
-    while sitting.now() {
+    while working(sitting) {
         let chord = {
             let own = Own::new(device);
-            Api { files: &own, now: now(), device: &id, phone: false, mac: false }.current().1.hotkey
+            Api { files: &own, now: now(), device: &id, mac: false }.current().1.hotkey
         };
         // who the app is, then the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
@@ -161,7 +157,7 @@ fn run(sitting: &Sitting) {
         let mut platform = Portal { keyboard };
         let mut dictator = Dictator::default();
         while let Some(edge) = shortcut.wait() {
-            if !sitting.now() {
+            if !working(sitting) {
                 break;
             }
             let edge = match edge {
@@ -196,7 +192,7 @@ mod tests {
         for e in [Error::NoPortal, Error::Declined, Error::NotBound, Error::Failed("the bus is gone".into())] {
             let m = shortcut_refused(&e, chord);
             // what happened, and a way on: the Record button, or Settings to be asked again
-            assert!(m.contains("Record button") || m.contains("Settings, Dictation"), "{m}");
+            assert!(m.contains("Record button") || m.contains("Dictation settings"), "{m}");
             assert!(!m.contains("Error") && !m.contains("zbus") && !m.contains("D-Bus"), "{m}");
         }
         assert!(shortcut_refused(&Error::NoPortal, chord).contains("GNOME needs version 48"));

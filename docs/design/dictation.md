@@ -296,7 +296,7 @@ the second pull request starts by measuring it on David's phone.
 
 ### Using it
 
-- One hotkey, set in Settings, Dictation. Hold to talk (release ends it)
+- One hotkey, set in Dictation settings. Hold to talk (release ends it)
   or press to start and again to stop; a tap shorter than 300 ms means
   toggle, so one key does both, as Handy does. Default: Ctrl+Alt+Space on
   Windows and Linux, Fn (or Ctrl+Option+Space where Fn cannot be read) on
@@ -449,7 +449,7 @@ and trailing silence so nothing is spent on it.
 - Automatic by default: the recogniser detects the language per utterance
   and, with Qwen3-ASR, follows a switch inside one (Engines: every switch in the four mixed
   recordings came out right).
-- Settings, Dictation, Languages (per device): Automatic, or the languages
+- Dictation settings, Languages (per device): Automatic, or the languages
   this device should expect (one or more). One pinned language is passed
   to the recogniser as forced; several narrow detection to those.
 - Chinese output is Simplified or Traditional by a per-device choice,
@@ -509,7 +509,7 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Records live in `o/<member>/.commonty/dictation/history/<yyyy-mm>/<uuid>.json`,
   sealed and packed by storage as any small file. Search over them runs on
   the device (as Mail's does), in the Dictation screen.
-- Auto-delete after the member's period (Settings, Dictation, "Keep
+- Auto-delete after the member's period (Dictation settings, "Keep
   history": off, 1 day, 7 days, 30 days (default), 1 year, forever).
   Each device deletes expired records when it syncs, so the deletion holds
   even if one device is lost; storage's history of deleted files is not
@@ -572,7 +572,7 @@ Synced through storage, in the member's own space (What is kept, and where).
   `<v>` voices later) and `<name>.transcript.txt` is not made: one file,
   readable as text. The Files screen shows it under the recording, with
   the language, and clicking a line plays from there.
-- Automatic transcription, Settings, Dictation, Recordings: Off (only on
+- Automatic transcription, Dictation settings, Recordings: Off (only on
   request, the default), Chosen folders, or Everything. It is the
   account's setting (`settings.json`), so every device knows the rule; the
   work is done by one device (below).
@@ -627,7 +627,7 @@ Synced through storage, in the member's own space (What is kept, and where).
   record, checked when the list is made). Speech and VAD entries carry no
   language-model figures; the list's check requires those only for
   language models.
-- Downloaded on the device on first use, or from Settings, Dictation,
+- Downloaded on the device on first use, or from Dictation settings,
   Models, with progress and time left. Written to a partial file, hashed
   as it arrives (an interrupted download resumes and the bytes already
   held are hashed again), and moved to its hash's name only if size and
@@ -652,21 +652,27 @@ Synced through storage, in the member's own space (What is kept, and where).
 
 ## Offloading to the member's own devices
 
-- A device can be a helper: Settings, Dictation, "Let my other devices use
-  this computer" (on by default on computers, off on phones). A helper
+- A device can be a helper: Dictation settings, "Help my other devices"
+  (off until the person turns it on; never on a phone). A helper
   says it is one with a small sealed record, `.commonty/dictation/helpers/<device>` in the member's saves,
   naming its device key, its reach (`NodeAddr`), the models it holds and a
   measured speed, refreshed on each network change. Only the member's own
   devices can read it; boxes hold it sealed.
+- Nothing a device hears goes to another before the person said it may.
+  The first time a dictation would, Record asks once, naming the device,
+  and records nothing meanwhile; the shortcut says to open Dictation for
+  it. Dictation settings, "Let my other devices hear me", changes the
+  answer. From the moment sound goes out, the Record page says "Heard by"
+  and that device's name, and so does the message when the text is back.
 - A device asks a helper when the work would be too slow on itself (a
   dictation whose model the device does not have or runs slower than real
   time, a long file on a phone) or when the member chose "Use my computer
   for dictation" on a phone.
 - The connection is the app's own transport (transport.md), device to
   device, ALPN `commonty/ai/1`, directly in the house or through our own
-  relays, which see only QUIC. Both ends check the other's key against the
-  member's account chain: the other end must be a device the newest link
-  lists, of the same account. Anything else (a box, another member's
+  relays, which see only QUIC. Both ends check the other's key at every
+  request and before every dial: the storage account lists the device now,
+  and the sign-in log names it with no removal waiting. Anything else (a box, another member's
   device, a removed device) is closed before a byte of audio moves. There
   is no box in the path and nothing a box could be asked to do.
 - What moves: Opus-encoded audio frames (or PCM in the house), the
@@ -732,7 +738,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
     apps see synthetic key events where the system shows them to anyone
     (X11 broadcasts every key to clients that ask; Windows' low-level
     hooks of other programs see injected events marked as injected). Said
-    in Settings, Dictation, in one line.
+    in Dictation settings, in one line.
   - Clipboard fallback: clipboard managers that honour the "do not keep"
     marks skip it; others may record it. Off for a mode by a switch.
   - Nothing else: no local server, no file of text or audio; the CLI
@@ -751,7 +757,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
 | Threat | Met by | Test |
 | --- | --- | --- |
 | A box learns what was said | Boxes only ever hold sealed records (history, vocabulary, transcripts); no model runs on a box; the helper protocol refuses any peer that is not a device of the same account | Recognition, clean-up and offloading with the boxes' traffic recorded: only sealed storage requests; a box dialling a helper on `commonty/ai/1` is closed before the first frame |
-| Another member's device, or a removed device, uses my computer as a helper | Both ends check the peer key against the newest account link | A removed device and another account's device dial a helper: closed; the helper's audio path never runs |
+| Another member's device, or a removed device, uses my computer as a helper | Both ends check the peer key at every request and before every dial: listed by the storage account, named by the sign-in log, no removal waiting (`own::trusted`) | A device removed while its removal still waits is neither served nor dialled (`app/device/src/e2e.rs`); a removed device and another account's device dial a helper: closed; the helper's audio path never runs |
 | Audio left on disk | Audio only in a locked, zeroed ring; no temporary files; ffmpeg decodes to a pipe | After 100 dictations and a file transcription, a scan of the app's folders, `/tmp` and the swap-file test shows no PCM or Opus; the ring is all zeros after each session |
 | A swapped or tampered model | Every file checked against the signed model list's SHA-256 as it arrives and again before every load (`Store::checked`); the list is signed and logged, never taken older | A model file with one byte changed, a truncated download and a file swapped in the models folder: each refused, never loaded |
 | A hostile media file attacks the decoder | ffmpeg in Movies' device sandbox (bubblewrap or Landlock and seccomp), its sockets checked | The Movies sandbox tests, run with the transcription path; a file whose demuxer differs from its recorded container is refused |
@@ -840,7 +846,7 @@ part.
    vocabulary, commands, clean-up, history), and the app on Windows,
    macOS and Linux (hotkeys including the GlobalShortcuts portal and the
    CLI fallback, typing on each system including the RemoteDesktop portal
-   and the virtual keyboard, the pill, Settings, Dictation, the Dictation
+   and the virtual keyboard, the pill, Dictation settings, the Dictation
    screen with history and search, model downloads), with the ggml engine.
 2. Android voice input and offloading: the input method and
    RecognitionService, the helper record, `commonty/ai/1` between own
@@ -916,7 +922,7 @@ only their purpose is written here (they were not seen: a stand-in portal is all
 session is on the laptop's list).
 
 1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
-   registry), so the dialogs name the app. Settings, Dictation, beside Shortcut: *"Your desktop is asking whether Dictation
+   registry), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
    may use Ctrl+Alt+Space. Answer its question to go on."*
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
@@ -936,8 +942,8 @@ works in every case):
 | What happened | What the person reads |
 |---|---|
 | No GlobalShortcuts portal (GNOME before 48, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
-| The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Settings, Dictation to be asked again; until then use the Record button.* Changing the shortcut asks again. |
-| The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Settings, Dictation to be asked again.* |
+| The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.* Changing the shortcut asks again. |
+| The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.* |
 | Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |
 | The person says no to typing, or allows the session but not the keyboard | *You said no to Dictation typing for you, so what you say is kept in your history and shown on the Record page, not typed. Restart Commonty to be asked again.* The shortcut still records. |
 | No RemoteDesktop portal | *Your desktop has no portal that lets Dictation type, so what you say is kept in your history and shown on the Record page, not typed.* |
@@ -1123,15 +1129,14 @@ Built (the speech and clean-up models are the built-in set until a signed list n
 - `core/voice/mic` (cpal), `core/voice/run` (the recorder: the microphone
   closed before recognition, the audio zeroed after), `core/voice/net` (a
   helper computer and the device that asks it, on `commonty/ai/1`, over the
-  transport; the app does not serve or ask yet), `core/voice/typex` (typing
+  transport), `core/voice/typex` (typing
   by XTest and the hotkey by `XGrabKey` on X11, tested in a private Xvfb).
 - `core/voice`: `api` (every call the window may make), `dictate`,
   `recording` (what to transcribe, transcripts, subtitle files),
   `helper`, `models` (the built-in set, pinned by commit and hash),
   `typing` (what may be typed, once for every platform).
-- The app (`app/dictation`, `app/web/screens/dictation`, Settings,
-  Dictation): Record, Meetings, Notes, the model download, the hotkey on
-  X11 sessions, Transcribe in the Files viewer, automatic transcription
+- The app (`app/dictation`, `app/web/screens/dictation`): Record, Meetings, Notes, the model download, its settings (its own page, from the person
+  menu), the hotkey on X11 sessions, Transcribe in the Files viewer, automatic transcription
   after an unlock, and Make subtitles in the Movies player. Its screens are
   walked in the real window (`app/tauri/src/walk_dictation.rs`, section
   `dictation`).
@@ -1145,13 +1150,22 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   and macOS by a stub build for `aarch64-apple-darwin`; neither is run here.
 - Helpers: the app's transport trusts the account's own other devices, and
   only on `commonty/ai/1` (`app/device/src/own.rs`). The list is the account's
-  checked log, replaced whole at each check and dropped at a lock; the
+  checked log less every device whose removal waits, replaced whole at each
+  check and dropped at a lock, after which a check asked for before it changes
+  nothing; at every use the storage account must list the device too. A connection for an app is taken
+  only from a device on it, whatever the transport let in; the
   helper asks it again at every request, so a removed device is refused on a
   connection it already holds; a box, another member's device or a stranger is
-  closed before a frame is read; the one switch in Settings and "never on a
-  phone" are asked at each request too; the audio is zeroed after the answer
+  closed before a frame is read; Dictation being on, its helping switch and
+  "never on a phone" are asked at each request too; the audio is zeroed after the answer
   and nothing is written. A dictation on a device with no speech model is
   recognised by one of the member's own devices, and typed as heard.
+- Turned off in Settings, Apps, here or on another device, Dictation does
+  nothing by itself and answers nobody: `hooks::Service::switched` ends the
+  helper and removes its record, lets go of the shortcut, throws away a
+  recording under way, pauses a download, and closes a connection being
+  served; an unlock with it off begins none of them, and every call and request
+  is refused. Turned on, it begins again at once. (`app/dictation/src/kept_tests.rs`)
 
 - Android: the rule for what a field allows (`core/voice/field`: a password
   field of any kind has no microphone, and a field that asks for no personalised

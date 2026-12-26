@@ -35,7 +35,6 @@ crate::api: pub struct Api<'a> :: pub device: &'a str
 crate::api: pub struct Api<'a> :: pub files: &'a dyn Files
 crate::api: pub struct Api<'a> :: pub mac: bool
 crate::api: pub struct Api<'a> :: pub now: u64
-crate::api: pub struct Api<'a> :: pub phone: bool
 crate::api: pub trait Files
 crate::api: pub trait Files :: fn get(&self, path: &str) -> Option<Vec<u8>>
 crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Vec<String>
@@ -433,13 +432,14 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub hotkey: String
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub microphone: Option<String>
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub others: Option<bool>
 crate::settings: impl Account
 crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
 crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>
 crate::settings: impl Default for Account
 crate::settings: impl Default for Device
 crate::settings: impl Device
-crate::settings: impl Device :: pub fn defaults(phone: bool, mac: bool) -> Device
+crate::settings: impl Device :: pub fn defaults(mac: bool) -> Device
 crate::settings: pub const DIR: &str
 crate::settings: pub const FOLDER: &str
 crate::spoken: pub fn apply(s: &str) -> String

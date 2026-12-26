@@ -356,10 +356,15 @@ pub struct Request<'a> {
     pub wait: Option<Duration>,
 }
 
+/// A connection to a helper; one that cannot be reached is known in seconds, so that the asker finishes on itself
+/// without a long wait.
+pub async fn dial(t: &dyn Transport, helper_addr: &NodeAddr) -> Result<Conn, Error> {
+    Ok(bound_for("dial", CONNECT, t.dial(helper_addr, helper::ALPN.as_bytes())).await??)
+}
+
 /// Asks a helper to recognise `pcm`: the recognised text and its language.
 pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error> {
-    // a helper that cannot be reached is known in seconds, so that the asker finishes on itself without a long wait
-    let conn = bound_for("dial", CONNECT, t.dial(helper_addr, helper::ALPN.as_bytes())).await??;
+    let conn = dial(t, helper_addr).await?;
     let out = ask_over(&conn, r).await;
     conn.close("done");
     out
