@@ -140,7 +140,12 @@ function making(p, page, first) {
     if (m.do === "unlock") say(await made(true, true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
     else if (m.do === "another") say(await made(m.symbols !== false, true));
-    else if (m.do === "use" && now) p.postMessage({ filled: await page({ do: "fill", values: { fresh: now } }) === true });
+    else if (m.do === "use" && now) {
+      // the app keeps it a while, whether or not the login is saved in the
+      // end. The form does not wait for that, nor is anyone asked to unlock
+      ask({ do: "passwords.used", password: now });
+      p.postMessage({ filled: await page({ do: "fill", values: { fresh: now } }) === true });
+    }
   });
 }
 

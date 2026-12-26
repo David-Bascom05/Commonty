@@ -719,7 +719,8 @@ log or an error text. A version without this ignores the folder.
 ### Passwords made
 
 A password made by the generator and used in a form is kept for a while, for
-the form may never be saved while the site has the password already. The last
+the form may never be saved while the site has the password already. So is one
+the browser extension made and filled (extension.md). The last
 twenty, none older than thirty days, newest first, are one value sealed under a
 key made for them from the entries' own user key, padded to a multiple of
 1 KiB, in one file of mode 0600 in this device's own data folder. It is not in

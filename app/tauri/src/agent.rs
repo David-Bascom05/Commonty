@@ -536,6 +536,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
         Request::PasswordsMake { length, symbols } => json!({ "do": "make", "length": length, "symbols": symbols }),
+        Request::PasswordsUsed { password } => json!({ "do": "madeUsed", "password": password }),
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
         Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
         _ => return Err("not a passwords request".into()),

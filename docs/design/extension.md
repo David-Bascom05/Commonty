@@ -67,6 +67,7 @@ Each has a test of that name before the part ships: in
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
+| Something is written among the passwords made | From a browser only one made for it since Passwords was opened, once it is used | `a_browser_keeps_only_a_password_that_was_made_for_it` |
 | A bad update | Below | `package_is_the_source` |
 
 What it cannot hold off: a site that is itself broken into, which reads what

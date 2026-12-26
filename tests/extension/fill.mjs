@@ -340,9 +340,13 @@ test("a strong password for a new account, then saved", async () => {
   const plain = await until(async () => { const t = await m.locator(".made").textContent(); return t !== first && t; });
   assert.match(plain, /^[A-Za-z0-9]{20}$/);
   await wait(300);
+  assert.ok(!seen.some((l) => l.startsWith("used")), "none is kept before a press");
   await m.locator(".row").click();
   await until(async () => (await values(p))[1], "filled");
   assert.deepEqual([(await values(p))[1], await p.locator("#q").inputValue()], [plain, plain]);
+  // the app keeps it, before and without the question to save
+  await until(() => seen.includes(`used ${plain}`), "kept in the app");
+  assert.equal(seen.filter((l) => l.startsWith("used")).length, 1, "and not the one passed over");
   assert.ok(!seen.some((l) => /^(fits|fill)/.test(l)), "nothing of the vault was asked");
   await p.click("button"); await p.waitForURL("**/none*");
   const b = await barUp(p);

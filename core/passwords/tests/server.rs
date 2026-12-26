@@ -1779,3 +1779,27 @@ fn passwords_made_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
     does("madeClear").unwrap();
     assert_eq!(does("madeRead").unwrap(), json!({ "made": [] }));
 }
+
+// Threat (extension.md, Safety): a program behind the browser writes what it
+// likes among the passwords made. Only one made for a browser since the
+// opening is kept from there, once it is used, and nothing is answered
+#[test]
+fn a_browser_keeps_only_a_password_that_was_made_for_it() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let dir = d.host.icons.dir.lock().unwrap().clone().unwrap();
+    let used = |p: &str| api.made(&dir, &json!({ "do": "madeUsed", "password": p }));
+    let kept = || api.made(&dir, &json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().iter().map(|m| m["password"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let make = || api.screen(&json!({ "do": "make", "length": 20, "symbols": true })).unwrap()["password"].as_str().unwrap().to_string();
+    assert!(used("Xq7-made-up-one").is_err(), "closed");
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let (first, second) = (make(), make());
+    assert!(kept().is_empty(), "made, not used");
+    let e = used("Xq7-made-up-one").unwrap_err();
+    assert!(!e.contains("Xq7"), "{e}");
+    assert_eq!(used(&second), Ok(Value::Null));
+    assert_eq!(kept(), [second.clone()]);
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert!(used(&first).is_err(), "made in the opening before");
+}

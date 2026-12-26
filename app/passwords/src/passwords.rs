@@ -473,7 +473,7 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
-            Some("madeKeep" | "madeRead" | "madeClear") => p.api().ok_or("the app is still starting")?.made(&self.dir, action),
+            Some("madeKeep" | "madeUsed" | "madeRead" | "madeClear") => p.api().ok_or("the app is still starting")?.made(&self.dir, action),
             Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
             Some("trash") => {
                 let done = p.api().ok_or("the app is still starting")?.screen(action)?;

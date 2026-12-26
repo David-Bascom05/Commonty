@@ -84,6 +84,9 @@ struct Open {
     rush: crate::rush::Rush,
     /// when logins were kept from a browser, in the last minute
     kept: Vec<Instant>,
+    // the passwords made for a browser since the opening, the newest last:
+    // only one of these can be kept from there as used
+    made: Vec<String>,
 }
 
 /// An import shown before it is written: what the file holds, less the duplicates
@@ -198,7 +201,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), made: Vec::new() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -325,13 +328,18 @@ impl Api {
     }
 
     /// The passwords made last, kept on this device (recent.rs): `madeKeep` (one
-    /// that was used), `madeRead` (newest first) and `madeClear`, in `dir` as for
+    /// that was used), `madeUsed` (the same from a browser: only one that was made
+    /// for it, so nothing else is written from there), `madeRead` (newest first) and `madeClear`, in `dir` as for
     /// `draft`, and only while open
     pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
         let i = self.inner();
         let o = i.open.as_ref().ok_or("Passwords is closed")?;
         match action["do"].as_str() {
             Some("madeKeep") => crate::recent::keep(dir, &o.keys.user_key, action["password"].as_str().unwrap_or_default()).map(|_| Value::Null),
+            Some("madeUsed") => match action["password"].as_str().filter(|p| o.made.iter().any(|m| m == p)) {
+                Some(p) => crate::recent::keep(dir, &o.keys.user_key, p).map(|_| Value::Null),
+                None => Err("not a password that was made here".into()),
+            },
             Some("madeRead") => Ok(json!({ "made": crate::recent::read(dir, &o.keys.user_key)? })),
             Some("madeClear") => {
                 crate::recent::drop_all(dir);
@@ -416,7 +424,14 @@ impl Api {
                 return Ok(Value::Null);
             }
             // a new password for a form that asks for one: nothing of the vault
-            Some("make") => return Ok(json!({ "password": crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["symbols"] != false) })),
+            Some("make") => {
+                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["symbols"] != false);
+                if o.made.len() >= crate::recent::MOST {
+                    o.made.remove(0);
+                }
+                o.made.push(p.clone());
+                return Ok(json!({ "password": p }));
+            }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
             Some("known") => {

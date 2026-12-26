@@ -414,9 +414,13 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
-    /// a new strong password; nothing is kept of it
+    /// a new strong password
     #[serde(rename = "passwords.make")]
     PasswordsMake { length: u32, symbols: bool },
+    /// one just made was put in a form: the app keeps it a while on this
+    /// device, for the login may never be saved. Nothing is answered
+    #[serde(rename = "passwords.used")]
+    PasswordsUsed { password: String },
     /// whether a login just sent on that site is new, changed or kept already
     #[serde(rename = "passwords.known")]
     PasswordsKnown { origin: String, user: String, password: String },
@@ -767,7 +771,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -790,7 +794,7 @@ impl Request {
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsKeep { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -858,6 +862,7 @@ impl Request {
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsMake { .. } => "passwords.make",
+            PasswordsUsed { .. } => "passwords.used",
             PasswordsKnown { .. } => "passwords.known",
             PasswordsKeep { .. } => "passwords.keep",
             PasswordsOpen => "passwords.open",
@@ -1190,6 +1195,7 @@ impl Request {
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
+            PasswordsUsed { password } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
             PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } => {
                 site(origin)?;
