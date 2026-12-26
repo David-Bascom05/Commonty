@@ -65,7 +65,7 @@ export function printPages({ sizes, picture, now }) {
       next = pages.length;
       said.textContent = "";
       go.disabled = false;
-      if (!left) wrong.replaceChildren(el("c-notice", { tone: "warn", text: e.message }));
+      if (!left) wrong.replaceChildren(el("c-notice", { failure: e }));
       return;
     }
     if (left) return;
