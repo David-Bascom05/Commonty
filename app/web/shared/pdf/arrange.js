@@ -40,6 +40,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   const saves = button("Save", save, "primary");
   const turns = button("Turn", turn);
   const deletes = button("Delete", remove);
+  const parts = button("Save as new PDF", extract);
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
   const grid = el("div", { className: "pdfv-grid", role: "group", ariaLabel: "Pages, in order" });
@@ -47,7 +48,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   const root = el("section", { className: "pdfv-arrange", ariaLabel: "Pages" },
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Pages" }),
       el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
-    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, turns, deletes)),
+    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, turns, deletes, parts)),
     wrong, scroll);
   host.append(root);
 
@@ -123,6 +124,8 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     turns.disabled = saving || !picked.size;
     // a PDF has at least one page
     deletes.disabled = saving || !picked.size || picked.size >= now.length;
+    // all of them are the PDF itself
+    parts.disabled = deletes.disabled;
     grid.inert = saving;
     said.textContent = saving ? "Saving…" : picked.size ? `${count(picked.size)} picked` : `${count(now.length)}. ${HOW}`;
   }
@@ -165,6 +168,25 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
         show();
         tiles.get(now[Math.min(at, now.length - 1)].page).focus();
       } });
+  }
+
+  // the picked ones as a PDF of their own; this one stays as it is, saved or not
+  async function extract() {
+    if (saving || !picked.size || picked.size >= now.length) return;
+    saving = true;
+    wrong.replaceChildren();
+    show();
+    try {
+      const { name, signed: was } = await ask({ do: "extract", pages: now.filter((p) => picked.has(p.page)) });
+      if (closed) return;
+      picked.clear();
+      wrong.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${name}”, beside this PDF.${was ? " The signature is only good in the original." : ""}` }));
+    } catch (e) {
+      if (closed) return;
+      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+    }
+    saving = false;
+    show();
   }
 
   function leave() {

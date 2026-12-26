@@ -43,6 +43,7 @@ crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<St
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
+crate: impl Viewer :: pub fn extracted(&self, action: &Value, cancel: &Cancel) -> Result<(Viewer, String), Failure>
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
@@ -53,6 +54,7 @@ crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Vie
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
+crate: impl Viewer :: pub fn signed(&self, cancel: &Cancel) -> bool
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
 crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure>

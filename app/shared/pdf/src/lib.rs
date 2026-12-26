@@ -259,6 +259,23 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
+    /// Some of this PDF's pages (`"pages"`, see `placed`) as a PDF of their own,
+    /// and which they are, for its name: "page 3", "pages 2 to 4", "3 pages"
+    pub fn extracted(&self, action: &Value, cancel: &Cancel) -> Result<(Viewer, String), Failure> {
+        let pages = placed(&action["pages"]).filter(|p| p.len() < self.pages.len()).ok_or(Refused::OtherFile)?;
+        let what = match &pages[..] {
+            [one] => format!("page {}", one.page + 1),
+            [a, .., b] if pages.windows(2).all(|w| w[1].page == w[0].page + 1) => format!("pages {} to {}", a.page + 1, b.page + 1),
+            _ => format!("{} pages", pages.len()),
+        };
+        Ok((self.arranged(pages, cancel)?, what))
+    }
+
+    /// Whether this PDF is signed; one that cannot be read through is not said to be
+    pub fn signed(&self, cancel: &Cancel) -> bool {
+        self.may_delete(cancel).unwrap_or(false)
+    }
+
     /// This PDF as the window asks to save it: its pages (`"pages"`, see
     /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`)

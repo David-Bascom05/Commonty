@@ -84,6 +84,11 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
+    if action["do"] == "extract" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let (_, what) = viewer.extracted(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
+    }
     if action["do"] != "save" {
         return sessions().handle(action);
     }

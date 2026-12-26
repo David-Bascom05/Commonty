@@ -48,6 +48,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "redacted" {
         return redacted(device, action);
     }
+    if action["do"] == "extract" {
+        return extract(device, action);
+    }
     sessions(device, |s| s.handle(action))?
 }
 
@@ -154,7 +157,7 @@ fn put(device: &Device, id: u64, Kept { name, base, .. }: Kept, new: Viewer) -> 
 fn redact(device: &Device, action: &Value) -> Result<Value, String> {
     let (id, viewer, kept) = own(device, action)?;
     let (bytes, left) = viewer.redacted(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
-    let name = beside(&*device.read_copy()?, &kept.name);
+    let name = beside(&*device.read_copy()?, &kept.name, "redacted");
     keep(device, id, Kept { redacted: Some(Arc::new(bytes)), ..kept })?;
     Ok(json!({ "left": left, "name": last(&name) }))
 }
@@ -169,7 +172,7 @@ fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
         return put(device, id, kept, new);
     }
     let name = device.by("pdf").with_client_mut(|c| {
-        let name = beside(c, &kept.name);
+        let name = beside(c, &kept.name, "redacted");
         c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
         Ok(name)
     })?;
@@ -177,13 +180,27 @@ fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
     Ok(json!({ "name": last(&name) }))
 }
 
+/// Some of its pages as a file of their own beside it, which stays as it is.
+/// `signed`: the PDF is, and a signature is good for the whole of it alone
+fn extract(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let cancel = commonty_pdf::Cancel::new();
+    let (new, what) = viewer.extracted(action, &cancel).map_err(|e| e.to_string())?;
+    let name = device.by("pdf").with_client_mut(|c| {
+        let name = beside(c, &kept.name, &what);
+        c.put_on(&name, new.document().data(), None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
+}
+
 /// "Taxes/lease (redacted).pdf" for "Taxes/lease.pdf": a name no file has or ever had
-fn beside(c: &Client, name: &str) -> String {
+fn beside(c: &Client, name: &str, what: &str) -> String {
     let (stem, end) = match name.char_indices().rev().nth(3) {
         Some((i, _)) if name[i..].eq_ignore_ascii_case(".pdf") => name.split_at(i),
         _ => (name, ".pdf"),
     };
-    (1u32..).map(|n| if n == 1 { format!("{stem} (redacted){end}") } else { format!("{stem} (redacted {n}){end}") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default()
+    (1u32..).map(|n| if n == 1 { format!("{stem} ({what}){end}") } else { format!("{stem} ({what}, {n}){end}") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default()
 }
 
 fn last(name: &str) -> &str {
@@ -361,6 +378,34 @@ mod tests {
     }
 
     #[test]
+    fn pages_become_a_pdf_of_their_own_and_the_original_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |pages: Value| handle(&d, &json!({ "do": "extract", "session": id, "pages": pages }));
+        let two = json!([{ "page": 1, "turn": 0 }, { "page": 2, "turn": 1 }]);
+        assert_eq!(ask(two.clone()).unwrap(), json!({ "name": "lease (pages 2 to 3).pdf", "signed": false }));
+        let new = d.get_file("Taxes/lease (pages 2 to 3).pdf").unwrap();
+        let says = |f: &[u8], what: &str| f.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(!says(&new, "(Page 1)") && says(&new, "(Page 2)") && says(&new, "(Page 3)"));
+        assert_eq!(Viewer::open(new, &commonty_pdf::Cancel::new()).unwrap().info().sizes(), json!([{ "w": 595.0, "h": 842.0 }, { "w": 842.0, "h": 595.0 }]));
+        assert_eq!(d.get_file(N).unwrap(), file);
+        // the same again never takes the place of the first
+        assert_eq!(ask(two.clone()).unwrap()["name"], json!("lease (pages 2 to 3, 2).pdf"));
+        assert_eq!(ask(json!([{ "page": 2, "turn": 0 }])).unwrap()["name"], json!("lease (page 3).pdf"));
+        assert_eq!(ask(json!([{ "page": 2, "turn": 0 }, { "page": 0, "turn": 0 }])).unwrap()["name"], json!("lease (2 pages).pdf"));
+        // all, none, one twice, one that is not there
+        for bad in [json!([{ "page": 0, "turn": 0 }, { "page": 1, "turn": 0 }, { "page": 2, "turn": 0 }]), json!([]), json!([{ "page": 1, "turn": 0 }, { "page": 1, "turn": 0 }]), json!([{ "page": 9, "turn": 0 }])] {
+            assert!(ask(bad).is_err());
+        }
+        // what a mail brought is only read
+        let mail = json!(open_attached(&d, "x.pdf".into(), file).unwrap());
+        assert!(handle(&d, &json!({ "do": "extract", "session": mail, "pages": two })).is_err());
+        d.lock(Why::Asked);
+        assert!(ask(json!([{ "page": 1, "turn": 0 }])).is_err());
+    }
+
+    #[test]
     fn a_redacted_pdf_is_a_file_of_its_own_and_the_original_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, file) = device(tmp.path());
@@ -379,10 +424,10 @@ mod tests {
         d.with_client(|c| { assert_eq!(c.versions_of(NEW).len(), 1); Ok(()) }).unwrap();
         // written once; the next is another file, and the first stays
         assert!(handle(&d, &write).is_err());
-        assert_eq!(handle(&d, &covered(&id)).unwrap()["name"], json!("lease (redacted 2).pdf"));
+        assert_eq!(handle(&d, &covered(&id)).unwrap()["name"], json!("lease (redacted, 2).pdf"));
         handle(&d, &write).unwrap();
         assert_eq!(d.get_file(NEW).unwrap(), new);
-        assert!(d.get_file("Taxes/lease (redacted 2).pdf").is_ok());
+        assert!(d.get_file("Taxes/lease (redacted, 2).pdf").is_ok());
         // a window that names a place is not listened to, nor one for a mail's
         let mail = json!(open_attached(&d, "x.pdf".into(), file.clone()).unwrap());
         assert_eq!(handle(&d, &covered(&mail)), Err("This PDF cannot be saved here.".into()));
