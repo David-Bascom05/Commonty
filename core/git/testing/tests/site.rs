@@ -195,6 +195,7 @@ fn seen_while_it_is_built(w: &World) {
     let begin = |commit: &str, pull: Option<u64>| {
         let event = Event::push(&of, "refs/heads/main", &"0".repeat(40), &commit.repeat(40), false, "ann", None, vec![]);
         let d = dispatch::Dispatch {
+            once: None,
             repo: &of, settings: &Default::default(), account_mode: dispatch::SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: pull.map(|number| dispatch::PullSource { number, fork: None }),
         };
