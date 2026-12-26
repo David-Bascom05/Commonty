@@ -1067,9 +1067,13 @@ impl Movies {
     /// another device keeps its film (photos' freeing rules). How many left
     pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
-        self.catch_up(b)?;
+        let mut whole = self.catch_up(b)?;
         let days = self.trash_days();
-        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().cloned().collect();
+        // a file that goes only because its title is in Trash: storage is read
+        // once more, so the title is read after the file (a restore writes the
+        // title first), and it stays if any record could not be read
+        if self.local.lib.expired(now, days).iter().any(|v| v.trashed.is_none()) { whole = self.catch_up(b)? && whole; }
+        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| whole || v.trashed.is_some()).cloned().collect();
         let mut marks = BTreeMap::new();
         for v in &gone {
             for name in std::iter::once(&v.content).chain(&v.copy).map(|c| original(c)).chain(v.subtitles.iter().map(|s| s.1.clone())) {

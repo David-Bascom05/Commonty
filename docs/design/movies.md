@@ -78,7 +78,8 @@ only opaque, padded objects.
   was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
-  counted again just before).
+  counted again just before). A file another device added to a title already
+  in Trash goes with the title, its days counted from when it was added.
 
 Kept on the device, sealed under its own key as Photos does: the library's
 index, every title's details, every poster and backdrop at the sizes drawn,
