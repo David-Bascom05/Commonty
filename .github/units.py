@@ -38,6 +38,8 @@ WALKED = {
     "commonty-app-projects": ["projects"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # nothing of it shows in the walk: its own tests and the device's hold it
+    "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -65,6 +67,7 @@ SCREENS = {
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
+    "app/web/shared/notify": ["shell", "projects"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
