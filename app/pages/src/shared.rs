@@ -8,7 +8,7 @@
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
 use crate::pages::{parse_object, Chain, Objects, Pages, PRIVATE, ROOT};
-use crate::pages_boxes::{keep_file, restored_in, Disk};
+use crate::pages_boxes::{keep_file, own_devices, restored_in, Disk};
 use crate::{close, now_ms, writes, Open};
 use commonty_accounts::users::hex32;
 use commonty_accounts_core::access::{allows, Rung, Service, Where};
@@ -134,6 +134,8 @@ impl Objects for Space<'_> {
         devices.insert(self.key.public());
         Chain { start: 0, links: vec![devices.into_iter().collect()] }
     }
+    // (the others' are among them: whose is whose is told with `owned_by`)
+    fn own(&self) -> Vec<[u8; 32]> { vec![] }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { keep_file(self.dir, &self.key.seal_public(), name, bytes, None) }
     fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         let sealed = kept::read(&self.dir.join(name)).map_err(|e| e.to_string())?;
@@ -142,6 +144,7 @@ impl Objects for Space<'_> {
 }
 
 fn root(d: &Device) -> PathBuf { d.dir.join("pages").join("shared") }
+fn own_of(d: &Device) -> Result<Vec<Key>, String> { d.with_client(|c| Ok(own_devices(c))) }
 fn key_of(d: &Device) -> Result<Arc<dyn DeviceKey>, String> { d.with_client(|c| Ok(c.device_key())) }
 
 const PLACE: &str = "place";
@@ -157,7 +160,8 @@ fn open_place(d: &Device, ns: Namespace, may: bool, key: &dyn DeviceKey) -> Resu
     let dir = root(d).join(&ns.thing);
     let (device, seal): ([u8; 32], Key) = (key.public(), key.seal_public());
     let new = !dir.exists();
-    let pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
+    let mut pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
+    pages.owned_by(own_of(d)?);
     keep_place(&dir, &seal, &ns, may)?;
     Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false, left: false })
 }
@@ -301,7 +305,7 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
 // Whether anything came in. Shared content takes all of a turn or none of it;
 // somebody else's turn in between: read again and once more
 fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
-    let key = key_of(d)?;
+    let (key, own) = (key_of(d)?, own_of(d)?);
     let (ns, dir, was) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone(), x.may))).flatten().ok_or("locked")?;
     let may = may_write(d, &ns, key.as_ref())?;
     if may != was {
@@ -356,6 +360,7 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
         let more = s.memory(|p: &mut Places| {
             let Some(x) = p.all.get_mut(at) else { return Ok(false) };
             let first = x.names.is_none();
+            x.open.pages.owned_by(own.clone());
             let taken = x.open.pages.pull(&Space { dir: &dir, key: key.as_ref(), names: &names, got: Some(got) })?;
             came |= taken > 0;
             x.open.pages.caught_up(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None });

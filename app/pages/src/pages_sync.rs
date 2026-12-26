@@ -98,6 +98,8 @@ pub trait Objects {
     fn device(&self) -> DeviceKey;
     /// the account's device lists, link by link
     fn chain(&self) -> Chain;
+    /// every device the account has or had
+    fn own(&self) -> Vec<DeviceKey> { self.chain().links.concat() }
     /// A file of this device's own, sealed to its key and on disk before this
     /// returns; what is kept so an edit survives a failed save, a lock and a crash
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
@@ -639,6 +641,7 @@ impl Pages {
     /// were taken
     pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
         let chain = o.chain();
+        self.own.extend(o.own());
         let side = sidebar_id(PRIVATE);
         let me = o.device();
         self.number_on(o);

@@ -209,7 +209,7 @@
 .pages-screen .dbrow { display: flex; gap: 14px; align-items: baseline; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line-soft, var(--edge)); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
 .pages-screen .dbrow:last-child { border-bottom: 0; }
 .pages-screen .dbrow:hover { background: var(--panel); }
-.pages-screen .dbrow .rest { display: flex; gap: 12px; align-items: baseline; font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .dbrow .rest { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; font-size: 13px; color: var(--ink-3); min-width: 0; }
 .pages-screen .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
 .pages-screen .gcard { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 0; border-radius: var(--r); background: var(--paper); box-shadow: var(--shadow-card); text-align: left; font: 14px var(--sans); color: var(--ink); cursor: pointer; }
 .pages-screen .gcard b { font-size: 16px; }
@@ -221,7 +221,7 @@
 .pages-pop .rowfield input:not([type="checkbox"]),
 .pages-screen .rowfield select,
 .pages-pop .rowfield select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
-.pages-screen .calbar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.pages-screen .calbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; }
 .pages-screen .calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--edge); border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; }
 .pages-screen .calh { padding: 6px 8px; background: var(--panel); font-size: 12px; font-weight: 700; color: var(--ink-3); }
 .pages-screen .cal { overflow-x: auto; }
