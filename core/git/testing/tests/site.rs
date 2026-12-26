@@ -318,7 +318,7 @@ fn started_once_it_can_be(w: &World) {
     let job = queue.list().into_iter().next().unwrap();
     queue.take(&job.job).unwrap();
     queue.runs().report(&job, commonty_ci_workflow::graph::Conclusion::Success, Default::default(), &queue, now()).unwrap();
-    assert_eq!(again().unwrap()["site"]["building"], json!({ "commit": tip.trim(), "summary": "a build", "waits": true }));
+    assert_eq!(again().unwrap()["site"]["building"], json!({ "commit": tip.trim(), "summary": "a build", "waits": true, "workflow": siteapp::FILE }));
     queue.take(&queue.list()[0].job).unwrap();
     push(&own);
 }
