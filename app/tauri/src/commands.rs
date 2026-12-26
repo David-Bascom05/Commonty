@@ -1105,10 +1105,6 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
 /// The live translator (app/translate), on a phone so far
 #[tauri::command(async)]
 pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    // the screen asking what is new is not the person doing something
-    if action["do"] != "state" {
-        device.activity();
-    }
     // unlocked only
     device.unlocked_here()?;
     #[cfg(target_os = "android")]
