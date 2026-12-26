@@ -602,6 +602,11 @@ the document model in JavaScript).
   line of the page they are a table of their own. The app reads the text a
   spreadsheet gives, tabs and quotes; what came with it as HTML only says that
   it is a table (`sheet` in `table.js`). One step to take back.
+- A plain table becomes a database in its place, from the same menu: its head
+  names the columns, a column that holds only numbers is one of numbers, and
+  every row goes along in its order. Cells keep their words, not their marks.
+  The database is whole before the table goes, and undo brings the table back
+  with the database still there.
 - Pages are read one at a time, and a read is waited for however long it
   takes. One that never answers holds up every read after it until a lock:
   the open page shows nothing new from other devices and another page does
