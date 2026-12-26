@@ -483,10 +483,10 @@ function endingRow(s, again) {
       })));
 }
 
-// most games do not say who is on, which is not the same as nobody; one that
-// is only starting has nobody to tell of yet
+// most games do not say who is on, which is not the same as nobody: then
+// nothing is said of it. One that is only starting has nobody to tell of yet
 const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now"
-  : s.state?.state !== "running" ? "Who is on shows here once it runs" : s.counts ? "The game has not answered who is on" : "This game does not say who is on");
+  : s.state?.state !== "running" ? "Who is on shows here once it runs" : s.counts ? "The game has not answered who is on" : null);
 
 function playersSection(s, again) {
   const can = s.can;
@@ -529,7 +529,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    s.unheard ? null : el("h3", { text: onNow(s) }), list,
+    !s.unheard && onNow(s) ? el("h3", { text: onNow(s) }) : null, list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -590,7 +590,7 @@ function settingsSection(s, again) {
     } catch (err) { fail(err); }
   } }, box,
   el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
-  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: `${onNow(s)}, so the server does not stop by itself now.` }) : null,
+  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: `The game ${s.counts ? "has not answered" : "does not say"} who is playing, so the server does not stop by itself now.` }) : null,
   el("div", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
   update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
@@ -869,9 +869,9 @@ function head(s, again) {
 // said once for the whole page, whatever the tab: what is shown is what the
 // box last said, and what needs no box works as ever
 function unheard(s, again) {
-  const why = s.why ?? "its box has not answered";
+  const why = s.why?.includes("by that node") ? "its box does not have this server" : s.why ?? "its box has not answered";
   return el("div", { className: "unheard", role: "status", hidden: !s.unheard },
-    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}, so who is on and whether the game is up are not known.` }) : null,
+    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}.${s.settings ? " This page shows what it said last." : ""}` }) : null,
     s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
@@ -973,7 +973,7 @@ export const guestServer = {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : onNow(s) }),
+          s.unheard && ["running", "unknown"].includes(s.state.state) ? el("p", { className: "spec", text: "Its box has not answered." }) : onNow(s) ? el("h3", { text: onNow(s) }) : null,
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length && s.modded !== "none" ? el("h3", { text: "Install these to play" }) : null,
           s.mods?.length && s.modded ? modsForPlayers(s.modded, s.game) : null,
