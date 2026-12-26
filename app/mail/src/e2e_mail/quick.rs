@@ -109,3 +109,71 @@ fn a_deleted_messages_text_goes_from_the_search() {
     assert_eq!(found(&ann, "body 7"), [""; 0]);
     assert_eq!(found(&ann, "body 8"), [all[7].id.clone()]);
 }
+
+#[test]
+fn a_removed_device_keeps_no_texts_and_another_key_begins_anew() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = w.member("ann");
+    let all: Vec<Entry> = ann.with_client_mut(|c| Ok((1..=30).map(|n| take(c, n)).collect())).unwrap();
+    let kept = || {
+        ann.list_mail(&MailFilter::default()).unwrap();
+        crate::texts::unknown(&ann, all.iter().map(|e| e.id.as_str())).is_empty() && std::fs::metadata(texts(&ann)).is_ok_and(|m| m.len() > 0)
+    };
+    until("the texts were not kept", kept);
+    // signed in again: what is there is under a key this device has no more
+    let folder = texts(&ann).parent().unwrap().to_path_buf();
+    ann.lock(Why::Asked);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    commonty_storage::keys::key_in(&folder, &commonty_storage::keys::FileDeviceKey::from_secret([8; 32])).unwrap();
+    ann.unlock(Some("654321")).unwrap();
+    // (read by the search itself, or behind the look)
+    assert_eq!(found(&ann, "body 7"), [all[6].id.clone()]);
+    until("the texts were not kept again", kept);
+    // the account is removed: its device hears so when it asks
+    let key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    w.u.remove_member(&w.david, &w.laptop, &ann.account_key().unwrap()).unwrap();
+    assert!(ann.check_standing(key.as_ref()).unwrap_err().contains("removed"));
+    assert!(!folder.exists(), "its texts are still there");
+    // and nothing brings them back
+    crate::texts::add(&ann, &[("new".to_string(), "text".to_string())].into());
+    assert!(!folder.exists());
+}
+
+// The app ends, or locks, after a new mail was shown and before it was saved:
+// it is not lost, and there once
+#[test]
+fn a_mail_shown_and_not_saved_is_taken_in_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    arrives(&w.mail, "a prize");
+    ann.test_box_fetch(&ann_box);
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (lent, is_lent) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        s.spawn(|| ann.with_client_lent(move |_| { lent.send(()).unwrap(); let _ = wait.recv(); Ok(()) }));
+        is_lent.recv().unwrap();
+        let taking = s.spawn(|| ann.mail(&Mail::TakeIn));
+        let end = Instant::now() + Duration::from_secs(5);
+        while !crate::arrived::any(&ann) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let shown = crate::arrived::any(&ann);
+        ann.lock(Why::Asked);
+        go.send(()).unwrap();
+        assert!(shown, "it was not shown");
+        // (saved or not is seen below, from what the next sitting finds)
+        let _ = taking.join().unwrap();
+    });
+    ann.unlock(Some("654321")).unwrap();
+    assert!(!crate::arrived::any(&ann));
+    let subjects = || ann.list_mail(&MailFilter::default()).unwrap().0.into_iter().map(|e| e.subject).collect::<Vec<_>>();
+    assert_eq!(subjects(), [""; 0], "it was saved");
+    ann.mail(&Mail::TakeIn).unwrap();
+    assert_eq!(subjects(), ["a prize"]);
+    ann.mail(&Mail::TakeIn).unwrap();
+    assert_eq!(subjects(), ["a prize"]);
+}

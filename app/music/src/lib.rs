@@ -29,7 +29,7 @@ impl Service for Music {
         music::forget(device);
     }
     // no longer a member of the account: not even a queue kept whole plays on
-    fn revoked(&self) {
+    fn revoked(&self, _: &commonty_app_device::device::Device) {
         music::revoked();
     }
 }

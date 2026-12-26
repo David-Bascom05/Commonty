@@ -787,12 +787,14 @@ impl Device {
             }
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
+            crate::hooks::revoked(self);
             return Err("this account was removed from the fleet".into());
         }
         // removed: listed no more. A removal still waiting leaves it in, warned
         // (status.account.removals), speaking for nothing at the users service
         if let Some(i) = rules::find(&st.signin, &account) {
             if !rules::listed(&st.signin.accounts[i].ways, &key.public()) {
+                crate::hooks::revoked(self);
                 return Err("this device was removed from the account".into());
             }
         }
