@@ -289,6 +289,149 @@ fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_i
     assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx).is_ok());
 }
 
+/// An engine that can be ended in the middle of a pass, as the real one can: it says how many samples it was given, whether more of the
+/// recording was to come, and whether it finished.
+struct Stoppable {
+    asked: std::sync::Mutex<Vec<(usize, bool, bool)>>,
+    /// in milliseconds
+    pass: std::sync::atomic::AtomicU64,
+    stop: AtomicBool,
+    cleared: AtomicBool,
+}
+
+impl commonty_ai_runtime::backend::Backend for Stoppable {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "s".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let Job::Transcribe { pcm, more, .. } = job else { return Err(Error::Unsupported("chat")) };
+        let begun = std::time::Instant::now();
+        while *more && begun.elapsed() < std::time::Duration::from_millis(self.pass.load(Ordering::SeqCst)) {
+            if self.stop.load(Ordering::SeqCst) {
+                self.asked.lock().unwrap().push((pcm.len(), *more, false));
+                return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        self.asked.lock().unwrap().push((pcm.len(), *more, true));
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("{} samples", pcm.len()), lang: None });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        self.cleared.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn stopping(&self, on: bool) -> bool {
+        self.stop.store(on, Ordering::SeqCst);
+        true
+    }
+}
+
+fn stoppable(pass_ms: u64) -> Arc<Stoppable> {
+    Arc::new(Stoppable { asked: Default::default(), pass: pass_ms.into(), stop: AtomicBool::new(false), cleared: AtomicBool::new(false) })
+}
+
+/// Gives all it has at once
+struct Said(Vec<f32>);
+impl Source for Said {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
+        sink(&self.0);
+        Ok(Box::new(Mic(Arc::new(AtomicBool::new(true)))))
+    }
+}
+
+fn until(what: &str, mut so: impl FnMut() -> bool) {
+    let began = std::time::Instant::now();
+    while !so() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(30), "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn letting_go_ends_the_pass_that_runs_and_never_waits_for_it() {
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    // a pass of a minute: waited for, this test would not end in time
+    let ears = stoppable(60_000);
+    let r = Recorder::with_engines(Arc::new(Said(vec![0.1; 48_000])), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
+    for after in [1500, 0] {
+        r.start(Kind::Dictation, None).unwrap();
+        // in the middle of a pass, and before the first
+        std::thread::sleep(std::time::Duration::from_millis(after));
+        let t = std::time::Instant::now();
+        let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+        assert_eq!(done.outcome.raw, "48000 samples", "all that was said, once");
+    }
+    assert_eq!(*ears.asked.lock().unwrap(), [(48_000, true, false), (48_000, false, true), (48_000, false, true)]);
+}
+
+#[test]
+fn a_computer_that_becomes_slow_shows_no_words_and_goes_on_listening() {
+    // quick for the first passes, then not
+    let ears = stoppable(1);
+    let r = Recorder::with_engines(Arc::new(Said(vec![0.1; 48_000])), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    r.start(Kind::Dictation, None).unwrap();
+    until("the words so far are shown", || !r.heard().is_empty());
+    ears.pass.store(900, Ordering::SeqCst);
+    until("words that stand still are not", || r.heard().is_empty());
+    let n = ears.asked.lock().unwrap().len();
+    until("it is listened to all the same", || ears.asked.lock().unwrap().len() > n);
+    assert_eq!(r.heard(), "");
+    r.cancel();
+}
+
+#[test]
+fn a_stretch_as_long_as_the_engine_takes_at_once_is_recognised_while_the_person_speaks_and_not_again_at_the_end() {
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    // a minute of it, with a quiet place at 27 s
+    let mut pcm = vec![0.1f32; 16_000 * 60];
+    pcm[16_000 * 27..16_000 * 27 + 1600].fill(0.0);
+    let parts = commonty_ai_engine::asr_lang::windows(&pcm);
+    assert!(parts.len() > 2, "{parts:?}");
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
+    let text = |parts: &[(usize, usize)]| parts.iter().map(|(from, to)| format!("{} samples", to - from)).collect::<Vec<_>>().join(" ");
+    let ears = stoppable(1);
+    let r = Recorder::with_engines(Arc::new(Said(pcm.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    r.start(Kind::Dictation, None).unwrap();
+    until("the last stretch is listened to", || ears.asked.lock().unwrap().iter().any(|a| a.1));
+    let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+    assert_eq!(done.outcome.raw, text(&parts), "every stretch, in order, once");
+    let asked = ears.asked.lock().unwrap().clone();
+    let last = parts.last().unwrap().1 - parts.last().unwrap().0;
+    assert_eq!(asked.last(), Some(&(last, false, true)), "at the end only the rest is asked for");
+    // other words to expect than the passes had: nothing of them is used
+    let ears = stoppable(1);
+    let r = Recorder::with_engines(Arc::new(Said(pcm.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    r.hint(vec!["de".into()], vec![]);
+    r.start(Kind::Dictation, None).unwrap();
+    until("the last stretch is listened to", || ears.asked.lock().unwrap().iter().any(|a| a.1));
+    let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+    assert_eq!(done.outcome.raw, format!("{} samples", pcm.len()));
+}
+
+#[test]
+fn a_recording_thrown_away_or_locked_leaves_nothing_of_it_in_the_engine() {
+    for lock in [false, true] {
+        let ears = stoppable(60_000);
+        let r = Recorder::with_engines(Arc::new(Said(vec![0.1; 48_000])), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let t = std::time::Instant::now();
+        if lock { drop(r) } else { r.cancel() }
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "nothing is waited for");
+        until("the engine let go of it", || ears.cleared.load(Ordering::SeqCst));
+        assert!(ears.asked.lock().unwrap().iter().all(|a| !a.2), "the pass was ended");
+        assert!(!ears.stop.load(Ordering::SeqCst), "and the next recording is heard");
+    }
+}
+
 #[test]
 fn a_recording_is_ended_only_by_whoever_began_it() {
     let closed = Arc::new(AtomicBool::new(false));

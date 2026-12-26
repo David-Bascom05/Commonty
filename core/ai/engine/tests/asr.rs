@@ -22,7 +22,7 @@ fn loaded(threads: u32) -> Ggml {
 fn hear(g: &Ggml, pcm: &[f32], languages: &[&str], context: &[&str]) -> Vec<(f32, f32, String, Option<String>)> {
     let mut got = Vec::new();
     g.run(
-        &Job::Transcribe { pcm: pcm.to_vec(), languages: languages.iter().map(|s| s.to_string()).collect(), context: context.iter().map(|s| s.to_string()).collect() },
+        &Job::Transcribe { pcm: pcm.to_vec(), languages: languages.iter().map(|s| s.to_string()).collect(), context: context.iter().map(|s| s.to_string()).collect(), more: false },
         &mut |e| {
             if let Event::Segment { start, end, text, lang } = e {
                 got.push((start, end, text, lang));
@@ -63,6 +63,58 @@ fn a_recording_longer_than_a_window_is_cut_where_it_is_quiet_and_every_part_is_h
     assert_eq!(all.matches("ask not what your country can do for you").count(), 3, "{all}");
     // in order, and none overlapping
     assert!(got.windows(2).all(|p| p[0].1 <= p[1].0 + 0.001));
+}
+
+#[test]
+fn a_recording_given_as_it_is_spoken_is_heard_as_when_it_is_given_whole() {
+    let g = loaded(0);
+    // blocks that are whole and a piece: the words of a pass are most of the next one's, and enough of them that some are not asked for again
+    let pcm = [jfk(), jfk()].concat()[..16_000 * 16].to_vec();
+    let whole = pass(&g, &pcm, false);
+    for said in [3, 7, 11, 15] {
+        assert!(!pass(&g, &pcm[..said * 16_000], true).is_empty());
+    }
+    assert_eq!(words(&pass(&g, &pcm, false)), words(&whole));
+    // cut before where the passes had come to: the words after the cut are not in it
+    pass(&g, &pcm, true);
+    let cut = &pcm[..16_000 * 11];
+    let kept = pass(&g, cut, true);
+    g.clear(0).unwrap();
+    assert_eq!(words(&kept), words(&pass(&g, cut, false)));
+    // what was kept is let go of at the end: another recording is heard for itself, and so is one that only begins the same
+    let first = &pcm[..16_000 * 8];
+    pass(&g, first, true);
+    let other = [vec![0.0f32; 16_000], jfk()[..16_000 * 5].to_vec()].concat();
+    assert_eq!(words(&pass(&g, &other, false)), words(&pass(&g, &other, false)));
+    pass(&g, first, true);
+    let mut parted = first.to_vec();
+    parted[16_000 * 5..].fill(0.0);
+    let kept = pass(&g, &parted, true);
+    g.clear(0).unwrap();
+    assert_eq!(words(&kept), words(&pass(&g, &parted, false)));
+}
+
+#[test]
+fn a_recognition_told_to_stop_ends_in_the_middle_and_the_next_one_is_whole() {
+    let g = std::sync::Arc::new(loaded(0));
+    let pcm = [jfk(), jfk()].concat();
+    let t = Instant::now();
+    let whole = pass(&g, &pcm, false);
+    let took = t.elapsed();
+    // in the encoder, while the sound is read in, and while words are written
+    for part in [10, 4, 2] {
+        let (other, sound) = (g.clone(), pcm.clone());
+        let running = std::thread::spawn(move || other.run(&Job::Transcribe { pcm: sound, languages: vec![], context: vec![], more: true }, &mut |_| Flow::Go).unwrap());
+        std::thread::sleep(took / part);
+        let t = Instant::now();
+        assert!(g.stopping(true));
+        let done = running.join().unwrap();
+        g.stopping(false);
+        assert_eq!(done.finish, commonty_ai_runtime::backend::Finish::Stopped, "after a {part}th of {took:?}");
+        println!("stopped after a {part}th of {took:.2?}: gone in {:.0?}", t.elapsed());
+        assert!(t.elapsed() < took / 3, "ended, not waited for: {:?} of {took:?}", t.elapsed());
+    }
+    assert_eq!(words(&pass(&g, &pcm, false)), words(&whole), "what the stopped ones left does no harm");
 }
 
 #[test]
@@ -146,6 +198,48 @@ fn transcribe_a_folder_of_recordings() {
         println!("RESULT\t{}\t{:.2}\t{}", p.file_stem().unwrap().to_string_lossy(), took, got.iter().map(|g| g.2.as_str()).collect::<Vec<_>>().join(" "));
     }
     println!("TOTAL\t{audio:.1}\t{spent:.1}\t{:.3}", spent / audio);
+}
+
+/// The same folder, each recording given as it is spoken: a pass every `COMMONTY_STEP_S` seconds of it (0: none), and then the whole. Prints
+/// `name<TAB>seconds the whole took<TAB>words`.
+#[test]
+#[ignore = "a measuring tool: COMMONTY_WAV_DIR, COMMONTY_STEP_S"]
+fn transcribe_a_folder_as_it_is_spoken() {
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_WAV_DIR").expect("COMMONTY_WAV_DIR"));
+    let step = (std::env::var("COMMONTY_STEP_S").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5) * 16_000.0) as usize;
+    let threads = std::env::var("COMMONTY_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let g = loaded(threads);
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+    names.sort();
+    for p in names {
+        let bytes = std::fs::read(&p).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let pcm: Vec<f32> = bytes[at..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
+        let (mut said, mut slowest) = (step, 0.0f32);
+        while step > 0 && said < pcm.len() {
+            let t = Instant::now();
+            pass(&g, &pcm[..said], true);
+            slowest = slowest.max(t.elapsed().as_secs_f32());
+            said += step;
+        }
+        let t = Instant::now();
+        let text = pass(&g, &pcm, false);
+        println!("RESULT\t{}\t{:.2}\t{text}\t{slowest:.2}", p.file_stem().unwrap().to_string_lossy(), t.elapsed().as_secs_f32());
+    }
+}
+
+/// The words of `pcm`; `more`: the recording goes on
+fn pass(g: &Ggml, pcm: &[f32], more: bool) -> String {
+    let mut text = Vec::new();
+    let job = Job::Transcribe { pcm: pcm.to_vec(), languages: vec![], context: vec![], more };
+    g.run(&job, &mut |e| {
+        if let Event::Segment { text: t, .. } = e {
+            text.push(t);
+        }
+        Flow::Go
+    })
+    .expect("recognised");
+    text.join(" ")
 }
 
 /// What the engine found to compute on and which it takes: the report to ask for where a graphics card seems not to be used.

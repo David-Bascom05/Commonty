@@ -32,6 +32,54 @@ enum Ask {
     Init(Init),
     /// the job, its samples (if it has any) following as one raw frame
     Run(Job),
+    /// the job asked for last is to end now, if it has not
+    Stop,
+    /// what was kept of a recording is let go of (`Backend::clear`); nothing is answered
+    Clear,
+}
+
+/// What is read from the input and waits for the model.
+enum Next {
+    Run(Job),
+    Clear,
+    /// not a request: the other side is not what it should be
+    Broken,
+}
+
+/// How many requests were read, and how many of them are done with.
+#[derive(Default)]
+struct Count {
+    read: u64,
+    done: u64,
+}
+
+/// Reads the requests as they come, so that a stop is seen while the model runs. Ends with the input.
+fn read_requests(mut input: impl Read, count: &Mutex<Count>, backend: &dyn Backend, next: &mpsc::Sender<Next>) {
+    while let Ok(frame) = read_frame(&mut input) {
+        let n = match serde_json::from_slice::<Ask>(&frame) {
+            Ok(Ask::Run(mut job)) => 'job: {
+                if let Job::Transcribe { pcm, .. } = &mut job {
+                    let Ok(raw) = read_frame(&mut input) else { break 'job Next::Broken };
+                    *pcm = bytes_to_samples(&raw);
+                }
+                Next::Run(job)
+            }
+            Ok(Ask::Clear) => Next::Clear,
+            Ok(Ask::Stop) => {
+                // a stop that comes when its job is done stops nothing: the next job is not its
+                let c = count.lock().unwrap_or_else(|e| e.into_inner());
+                if c.read > c.done {
+                    backend.stopping(true);
+                }
+                continue;
+            }
+            _ => Next::Broken,
+        };
+        count.lock().unwrap_or_else(|e| e.into_inner()).read += 1;
+        if next.send(n).is_err() {
+            return;
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,7 +126,7 @@ fn bytes_to_samples(b: &[u8]) -> Vec<f32> {
 
 /// The worker's side: loads what `make` gives for `Init`, then answers requests until its input ends.
 /// Returns the process's exit code.
-pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32 {
+pub fn serve(mut input: impl Read + Send + 'static, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32 {
     let Ok(first) = read_frame(&mut input) else { return 1 };
     let Ok(Ask::Init(init)) = serde_json::from_slice::<Ask>(&first) else { return 1 };
     let backend = match make(&init) {
@@ -91,12 +139,27 @@ pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&In
     if send(&mut output, &Answer::Ready).is_err() {
         return 1;
     }
-    while let Ok(frame) = read_frame(&mut input) {
-        let Ok(Ask::Run(mut job)) = serde_json::from_slice::<Ask>(&frame) else { return 1 };
-        if let Job::Transcribe { pcm, .. } = &mut job {
-            let Ok(raw) = read_frame(&mut input) else { return 1 };
-            *pcm = bytes_to_samples(&raw);
-        }
+    let (tx, requests) = mpsc::channel();
+    let count = Arc::new(Mutex::new(Count::default()));
+    let (c, b) = (count.clone(), backend.clone());
+    // ends when the input does, and with this process
+    std::thread::spawn(move || read_requests(input, &c, b.as_ref(), &tx));
+    // whatever was to stop it has: the next one runs
+    let done = || {
+        let mut c = count.lock().unwrap_or_else(|e| e.into_inner());
+        c.done += 1;
+        backend.stopping(false);
+    };
+    for next in requests {
+        let mut job = match next {
+            Next::Run(job) => job,
+            Next::Clear => {
+                let _ = backend.clear(0);
+                done();
+                continue;
+            }
+            Next::Broken => return 1,
+        };
         let mut broken = false;
         let result = backend.run(&job, &mut |e| {
             if send(&mut output, &Answer::Event(e)).is_err() {
@@ -109,6 +172,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&In
         if let Job::Transcribe { pcm, .. } = &mut job {
             pcm.iter_mut().for_each(|s| *s = 0.0);
         }
+        done();
         let reply = match result {
             Ok(done) => Answer::Done(done),
             Err(e) => Answer::Failed(e.to_string()),
@@ -130,9 +194,12 @@ pub fn default_deadline(job: &Job) -> Duration {
     }
 }
 
+/// The process's input: a request with its samples is written whole, and a stop between two.
+type Input = Arc<Mutex<ChildStdin>>;
+
 struct Live {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Input,
     answers: Receiver<Answer>,
 }
 
@@ -154,6 +221,8 @@ pub struct Worker {
     /// how long the worker may take to load its models
     start: Duration,
     live: Mutex<Option<Live>>,
+    /// the input of the process in `live`, which is held for as long as a request runs
+    input: Mutex<Option<Input>>,
     /// the processes ended for not answering, for the tests and the log
     ended: Mutex<Vec<u32>>,
     /// set once a process has failed to answer: the next ones are told to use the processor (the graphics card may be what failed)
@@ -165,7 +234,7 @@ const TRIES: usize = 2;
 
 impl Worker {
     pub fn new(command: Arc<dyn Fn() -> Command + Send + Sync>, init: Init) -> Worker {
-        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
+        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), input: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
     }
 
     pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker {
@@ -224,9 +293,13 @@ impl Worker {
             let _ = child.wait();
             return Err(Error::Engine("the engine process did not take its start-up".into()));
         }
-        let live = Live { child, stdin, answers };
+        let stdin = Arc::new(Mutex::new(stdin));
+        let live = Live { child, stdin: stdin.clone(), answers };
         match live.answers.recv_timeout(self.start) {
-            Ok(Answer::Ready) => Ok(live),
+            Ok(Answer::Ready) => {
+                *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin);
+                Ok(live)
+            }
             Ok(Answer::Failed(why)) => {
                 live.end();
                 Err(Error::Engine(why))
@@ -239,15 +312,27 @@ impl Worker {
         }
     }
 
+    /// Said to the process now running, if one is, whether or not a request runs in it.
+    fn tell(&self, ask: &Ask) {
+        let input = self.input.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(i) = input {
+            // a process that has ended hears nothing, and needs to hear nothing
+            let _ = send(&mut *i.lock().unwrap_or_else(|e| e.into_inner()), ask);
+        }
+    }
+
     /// One try on the process now running: its events and then how it ended; Err(()) when it did not answer.
     fn once(&self, live: &mut Live, job: &Job) -> Result<(Vec<Event>, Result<Done, Error>), ()> {
         let mut shell = job.clone();
         if let Job::Transcribe { pcm, .. } = &mut shell {
             pcm.clear();
         }
-        send(&mut live.stdin, &Ask::Run(shell)).map_err(|_| ())?;
-        if let Job::Transcribe { pcm, .. } = job {
-            write_frame(&mut live.stdin, &samples_to_bytes(pcm)).map_err(|_| ())?;
+        {
+            let mut stdin = live.stdin.lock().unwrap_or_else(|e| e.into_inner());
+            send(&mut *stdin, &Ask::Run(shell)).map_err(|_| ())?;
+            if let Job::Transcribe { pcm, .. } = job {
+                write_frame(&mut *stdin, &samples_to_bytes(pcm)).map_err(|_| ())?;
+            }
         }
         let limit = (self.deadline)(job);
         let mut events = Vec::new();
@@ -281,6 +366,7 @@ impl Backend for Worker {
 
     fn unload(&self) {
         if let Some(l) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
             l.end();
         }
     }
@@ -324,6 +410,15 @@ impl Backend for Worker {
     }
 
     fn clear(&self, _: u32) -> Result<(), Error> {
+        self.tell(&Ask::Clear);
         Ok(())
+    }
+
+    fn stopping(&self, on: bool) -> bool {
+        // off by itself in the process, once the job it was for is done
+        if on {
+            self.tell(&Ask::Stop);
+        }
+        true
     }
 }

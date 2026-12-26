@@ -223,7 +223,9 @@ this table when it lands.
   `vendor/FILES` names the exact commits and every file with its hash.
   `core/ai/engine/vendor.py` writes the folder: an update is a new commit in
   it and one run. A file is changed only by a patch in `patches/`: threads
-  that wait for long sleep, and no backend is ever loaded from a folder. The
+  that wait for long sleep, no backend is ever loaded from a folder, sound is
+  encoded in blocks of two seconds, and words already in the model's memory
+  move behind sound that comes later (docs/design/dictation.md, Speed). The
   rule tests check the hashes; the Nix check `ai` makes the folder again from
   upstream and compares. Built from source by `core/ai/engine/build.rs`
   (CMake) and linked statically behind our own C layers (`native/shim.cpp`,

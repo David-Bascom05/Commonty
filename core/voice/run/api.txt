@@ -62,6 +62,17 @@ crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
 crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
+crate::listen: #[derive(Default)] pub struct Known
+crate::listen: impl Backend for Rest<'_>
+crate::listen: impl Listening
+crate::listen: impl Listening :: pub fn begin(engines: Arc<Mutex<Option<Arc<Engines>>>>, buf: Arc<Mutex<AudioBuffer>>, heard: Arc<Mutex<String>>, hint: Hint) -> Listening
+crate::listen: impl Listening :: pub fn end(self) -> Known
+crate::listen: impl Listening :: pub fn throw_away(self)
+crate::listen: pub struct Listening
+crate::listen: pub struct Rest<'a>
+crate::listen: pub struct Rest<'a> :: pub ears: &'a dyn Backend
+crate::listen: pub struct Rest<'a> :: pub known: Known
+crate::listen: pub type Hint = (Vec<String>, Vec<String>)
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub brain: bool
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub dir: String
@@ -76,5 +87,5 @@ crate::worker: impl Worker :: pub fn warm(self: &Arc<Worker>)
 crate::worker: impl Worker :: pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker
 crate::worker: pub const NOT_ANSWERING: &str
 crate::worker: pub fn default_deadline(job: &Job) -> Duration
-crate::worker: pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32
+crate::worker: pub fn serve(mut input: impl Read + Send + 'static, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32
 crate::worker: pub struct Worker

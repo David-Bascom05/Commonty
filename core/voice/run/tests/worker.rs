@@ -32,7 +32,7 @@ fn worker(count: &Path, bad: u64, how: &str) -> Worker {
 }
 
 fn transcribe(n: usize) -> Job {
-    Job::Transcribe { pcm: vec![0.25; n], languages: vec![], context: vec![] }
+    Job::Transcribe { pcm: vec![0.25; n], languages: vec![], context: vec![], more: false }
 }
 
 fn heard(w: &dyn Backend, n: usize) -> Result<Vec<String>, Error> {
@@ -186,4 +186,34 @@ fn the_recording_is_kept_too_when_the_engine_does_not_start_or_cannot_load_its_m
     let Finished::Dictation(done) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
     assert_eq!(done.outcome.text, "heard 16000");
     assert!(!r.has_kept());
+}
+
+#[test]
+fn a_request_told_to_stop_ends_at_once_in_the_same_process_and_the_next_one_is_answered() {
+    let make = command(&fresh("stop"), 0, "hang");
+    let slow = Arc::new(move || {
+        let mut c = make();
+        c.env("COMMONTY_TEST_SLOW_MS", "20000");
+        c
+    });
+    let w = Arc::new(Worker::new(slow, Init { dir: String::new(), brain: false }));
+    // nothing runs: a stop is for nothing, and the next request is not its
+    assert!(w.stopping(true));
+    assert_eq!(heard(w.as_ref(), 16_000).unwrap(), ["heard 16000"]);
+    w.stopping(true);
+    assert_eq!(heard(w.as_ref(), 8_000).unwrap(), ["heard 8000"], "a stop after its request stops nothing");
+    let pid = w.pid();
+    let other = w.clone();
+    let running = std::thread::spawn(move || other.run(&transcribe(32_000), &mut |_| panic!("a stopped request says nothing")));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!running.is_finished());
+    let t = std::time::Instant::now();
+    w.stopping(true);
+    assert_eq!(running.join().unwrap().unwrap().finish, commonty_ai_runtime::backend::Finish::Stopped);
+    assert!(t.elapsed() < Duration::from_secs(5), "ended, not waited for: {:?}", t.elapsed());
+    assert_eq!(heard(w.as_ref(), 4_000).unwrap(), ["heard 4000"]);
+    assert_eq!((w.pid(), w.ended()), (pid, vec![]), "the same process all along");
+    // what it keeps of a recording is let go of when it is told
+    w.clear(0).unwrap();
+    assert_eq!(heard(w.as_ref(), 4_000).unwrap(), ["heard 4000, cleared"]);
 }

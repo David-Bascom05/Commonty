@@ -1,0 +1,13 @@
+--- a/tools/mtmd/mtmd-audio.cpp
++++ b/tools/mtmd/mtmd-audio.cpp
+@@ -700,7 +700,9 @@ bool mtmd_audio_preprocessor_qwen3a::preprocess(const float *                 sa
+     // Each window is padded to the next multiple of chunk_size for the cgraph.
+     // The mtmd caller loops over output entries, so long audio is handled automatically.
+     const int chunk_size  = 100; // conv sub-chunk size (n_window * 2, n_window=50)
+-    const int window_size = 800; // mel frames per forward pass (n_window_infer=800)
++    // Commonty: two seconds and not eight (n_window_infer=800), so that a block is whole sooner while a person speaks and is not encoded
++    // again; docs/design/dictation.md has the word errors of both
++    const int window_size = 200; // mel frames per forward pass
+ 
+     for (int64_t off = 0; off < n_eff; off += window_size) {
+         const int64_t win_eff  = std::min((int64_t)window_size, n_eff - off);

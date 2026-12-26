@@ -135,6 +135,10 @@ pub enum Job {
         /// words to expect (the member's vocabulary), most recent first
         #[serde(default)]
         context: Vec<String>,
+        /// the recording goes on: a job that begins with the same samples follows, and what was made of them may be kept for it,
+        /// until a job without this, or `clear`
+        #[serde(default)]
+        more: bool,
     },
 }
 
@@ -232,6 +236,11 @@ pub trait Backend: Send + Sync {
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>;
     /// Drops a slot's cache before another session uses it
     fn clear(&self, slot: u32) -> Result<(), Error>;
+    /// On: the job that runs now is to end as soon as it can, with no more events (`Finish::Stopped`), and none runs until it is
+    /// off again. False: this backend cannot end one, and goes on with it
+    fn stopping(&self, _on: bool) -> bool {
+        false
+    }
 }
 
 /// A backend for tests: answers from a script, records what it was asked

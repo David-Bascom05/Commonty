@@ -2,7 +2,9 @@
 # llama.cpp: https://github.com/ggml-org/llama.cpp b9999 47c786924ad1ab7e91da2cdc72fcdb563780c2bd, licence MIT (llama.cpp/LICENSE)
 # whisper.cpp: https://github.com/ggml-org/whisper.cpp v1.9.6 96ec4d9823e9d0211944172da35f9f29134af990, licence MIT (whisper.cpp/LICENSE)
 # changed by patches/llama.cpp-no-plugins.patch
+# changed by patches/llama.cpp-sound-in-blocks-of-two-seconds.patch
 # changed by patches/llama.cpp-waiting-threads-sleep.patch
+# changed by patches/llama.cpp-words-move-behind-sound.patch
 272b66f1e71b0be5bb8a59b2b92dc5f97f1292aba2a72f86c9cb3673362374cc  llama.cpp/CMakeLists.txt
 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d  llama.cpp/LICENSE
 d5cb300d2a3665eac85370617853a143a4f4a7884977f83d0635b18699f93eee  llama.cpp/cmake/build-info.cmake
@@ -104,7 +106,7 @@ fd00a6f883c11e2e2cbc9e5d3af0d7d1e8561b96e8abf2dafacd16c043e92762  llama.cpp/src/
 596f4ab0452b37e20ed95459700c48dde6168f8cc8fb3702da1e7b9395233794  llama.cpp/src/llama-kv-cache-dsv4.h
 567fe836543e1dd9cdd5b7cb3a91afd049c17c7010f0bddf9fe149b02b5243cb  llama.cpp/src/llama-kv-cache-iswa.cpp
 b42f1b166b92f1a7eadde2995ac7457c2e6ec845e1a9c72258df1e880c1f2c90  llama.cpp/src/llama-kv-cache-iswa.h
-99b2cdd5a3ecdb614f2b253fab6c6c0288f9d87f395d25a130312d549d33f3c2  llama.cpp/src/llama-kv-cache.cpp
+4a2c8d4084889098ef6a6b5f1182834df0ed38da5f86c9f6b488ac880ba410cb  llama.cpp/src/llama-kv-cache.cpp
 55ec2157e09a618f3e83ef203a67506e93ba70b97dbe87fba060e6c0744afd45  llama.cpp/src/llama-kv-cache.h
 c0a9e9571adcc2521c7cc278cb6da83086afb7d19d10bcf88ce3c83df6ae5545  llama.cpp/src/llama-kv-cells.h
 74b00eb779e216ac2447784ba1e34950aa8cb168899868e7195a590bc7daf6e3  llama.cpp/src/llama-memory-hybrid-iswa.cpp
@@ -311,7 +313,7 @@ f1400d3e33e1e8f50aa7ee3ef76af6e2eb69d0bbd69ab84870c469ffd3efdb89  llama.cpp/tool
 f91127469e9a9c3f7b5b096db6bccd4073738aa829ca35709fe2f46c5e5c3b57  llama.cpp/tools/mtmd/models/whisper-enc.cpp
 7ed9ef51c4c53ef351badda04fe2c686ad10ba6bbc89bb96a14e63e2c605f10b  llama.cpp/tools/mtmd/models/yasa2.cpp
 d9f915d798575ea47d93d5b9101c3b9a135849473ab09c42d0bd0fd1d98a4117  llama.cpp/tools/mtmd/models/youtuvl.cpp
-22ae060fedb63689d3924a625b3b9a6a4488b89d692761a18bb67e380b0c0548  llama.cpp/tools/mtmd/mtmd-audio.cpp
+f727eb024bad68b58bfb64a6155038f5adfc076246e46553c5792083c2422a98  llama.cpp/tools/mtmd/mtmd-audio.cpp
 8bf2bb7736ff8df9c72f6aeb4337d73ce191ab108359803e14cea4437a3db594  llama.cpp/tools/mtmd/mtmd-audio.h
 133d1b4ec14c2b62a4e5a8f8b199ff448cd7fb1426ccf06b3cf4b92b4cde65b5  llama.cpp/tools/mtmd/mtmd-image.cpp
 78cf27ae2ca9b608daa73bf80b38da9fa852ae732cc3f08e25719bf2074f6445  llama.cpp/tools/mtmd/mtmd-image.h

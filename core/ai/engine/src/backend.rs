@@ -6,7 +6,8 @@ use commonty_ai_runtime::backend::{
     Backend, Described, Done, Error, Event, Finish, Flow, Job, LoadSpec, Message, Role, Usage,
 };
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 enum Loaded {
     Whisper(Whisper),
@@ -23,6 +24,8 @@ struct State {
 #[derive(Default)]
 pub struct Ggml {
     state: Mutex<Option<State>>,
+    // 1: the recognition that runs is to end now
+    stop: Arc<AtomicU8>,
 }
 
 impl Ggml {
@@ -71,9 +74,9 @@ impl Backend for Ggml {
                 return Err(Error::Unsupported("a second file for a model that is not a GGUF"));
             }
             let want_gpu = spec.gpu_layers.is_none_or(|l| l > 0);
-            let asr = match Asr::open(path, projector, want_gpu, threads) {
+            let asr = match Asr::open(path, projector, want_gpu, threads, self.stop.clone()) {
                 Ok(a) => a,
-                Err(first) if want_gpu => Asr::open(path, projector, false, threads).map_err(|e| Error::Engine(format!("{first}; and without the graphics card: {e}")))?,
+                Err(first) if want_gpu => Asr::open(path, projector, false, threads, self.stop.clone()).map_err(|e| Error::Engine(format!("{first}; and without the graphics card: {e}")))?,
                 Err(e) => return Err(Error::Engine(e)),
             };
             *self.state.lock().unwrap() = Some(State { model: Loaded::Asr(asr), sha256: spec.sha256.clone(), context: spec.context });
@@ -124,17 +127,23 @@ impl Backend for Ggml {
                 }
                 Ok(Done { usage: Usage { prompt: 0, output: words }, finish })
             }
-            (Job::Transcribe { pcm, languages, context }, Loaded::Asr(a)) => {
+            (Job::Transcribe { pcm, languages, context, more }, Loaded::Asr(a)) => {
                 // one pinned language that the model has is told to it; several or none, it says which
                 let language = if languages.len() == 1 { crate::asr_lang::name_of(&languages[0]) } else { None };
                 let words = context.join(", ");
                 let mut finish = Finish::Stop;
                 let mut count = 0;
-                for (start, end) in crate::asr_lang::windows(pcm) {
-                    let said = a.recognise(&pcm[start..end], &words, language).map_err(|e| match e {
+                let windows = crate::asr_lang::windows(pcm);
+                for (i, &(start, end)) in windows.iter().enumerate() {
+                    // what is kept for the rest of the recording is of its last window
+                    let said = a.recognise(&pcm[start..end], &words, language, *more && i + 1 == windows.len()).map_err(|e| match e {
                         crate::Error::Audio => Error::TooLong,
                         e => Error::Engine(e.to_string()),
                     })?;
+                    let Some(said) = said else {
+                        finish = Finish::Stopped;
+                        break;
+                    };
                     if said.text.is_empty() {
                         continue;
                     }
@@ -178,7 +187,15 @@ impl Backend for Ggml {
     }
 
     fn clear(&self, _slot: u32) -> Result<(), Error> {
-        // nothing is kept between jobs (the chat starts from an empty cache each time)
+        // the chat starts from an empty cache each time; a recording that was to go on (`more`) leaves something
+        if let Some(State { model: Loaded::Asr(a), .. }) = self.state.lock().unwrap().as_mut() {
+            a.forget();
+        }
         Ok(())
+    }
+
+    fn stopping(&self, on: bool) -> bool {
+        self.stop.store(on as u8, Ordering::Relaxed);
+        true
     }
 }

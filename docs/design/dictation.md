@@ -988,8 +988,25 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
   capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
   **in history only**: what is typed is never overwritten, because the person may have written on.
-- **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
-  takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
+- **Recognised while it is spoken.** About once a second the recorder gives the engine what has been said so far (`core/voice/run/src/listen.rs`), on every
+  computer, so that at the end only the last piece is left. The engine keeps what it made of it: the sound is encoded in blocks of two seconds (the model's own
+  are eight; `core/ai/engine/patches/`), and one that is whole is not encoded or read in again. The words written stay in the model's memory and move
+  behind the sound that is new; the last 16 are asked for again, because they were written where the sound broke off, and are checked in one go, not one by one. A
+  stretch of 28 s is recognised for good while the person goes on. Letting go of the shortcut ends a pass that runs; it is never waited for. What is kept is let go
+  of (zeroed) at the end of the recording, on cancel and on a lock.
+
+  From the last word to the text, four threads of a shared Xeon, five LibriSpeech recordings of each length played to the recorder in their own time, before and
+  after on the same machine (median, and the range):
+
+  | Speech | Before | After |
+  |---|---|---|
+  | 5 s | 1.94 s (1.88 to 2.17) | 1.09 s (1.02 to 1.39) |
+  | 15 s | 5.66 s (5.50 to 6.14) | 1.44 s (1.24 to 2.08) |
+  | 30 s | 11.06 s (9.86 to 12.93) | 2.06 s (0.86 to 2.15) |
+
+  Word errors on 80 recordings (2285 words): before 36 (1.58 %), after, given as they are spoken, 39 (1.71 %); 73 recordings have as many as before, 5 more, 2
+  fewer. Checking every word again at the end was tried and cost 0.4 to 3 s more on long recordings; checking the last 32 had as many errors as 16.
+- **Words while speaking.** The bar shows the words of those passes. A computer where one pass takes more than 0.6 s shows none, as this processor; on a graphics card
   (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
 - **Graphics cards.** No package has a graphics backend yet, so its sources are not in the tree: Dictation computes on the processor. In a build that has one, the device is the strongest by
   memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.

@@ -5,10 +5,15 @@ use commonty_ai_runtime::backend::{Backend, Described, Done, Error, Event, Finis
 use commonty_voice_run::worker::serve;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 /// The stand-in: answers "heard N" for N samples, except as the environment says.
-struct Stand;
+#[derive(Default)]
+struct Stand {
+    stop: AtomicBool,
+    cleared: AtomicUsize,
+}
 
 impl Backend for Stand {
     fn describe(&self) -> Described {
@@ -37,18 +42,32 @@ impl Backend for Stand {
                 }
             }
         }
+        // a job as long as the test says, which can be ended in the middle
+        let slow = std::env::var("COMMONTY_TEST_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let begun = std::time::Instant::now();
+        while pcm.len() > 16_000 && begun.elapsed() < Duration::from_millis(slow) {
+            if self.stop.load(SeqCst) {
+                return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         // the first event goes out before the hang could come: nothing of it may reach the caller twice
         assert!(pcm.iter().all(|s| s.is_finite()));
         let cpu = if std::env::var_os("COMMONTY_ENGINE_CPU").is_some() { " on the processor" } else { "" };
-        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}{cpu}", pcm.len()), lang: Some("en".into()) });
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}{cpu}{}", pcm.len(), if self.cleared.load(SeqCst) > 0 { ", cleared" } else { "" }), lang: Some("en".into()) });
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
     fn clear(&self, _: u32) -> Result<(), Error> {
+        self.cleared.fetch_add(1, SeqCst);
         Ok(())
+    }
+    fn stopping(&self, on: bool) -> bool {
+        self.stop.store(on, SeqCst);
+        true
     }
 }
 
 
 fn main() {
-    std::process::exit(serve(std::io::stdin().lock(), std::io::stdout().lock(), |_| Ok(Arc::new(Stand) as Arc<dyn Backend>)));
+    std::process::exit(serve(std::io::stdin(), std::io::stdout().lock(), |_| Ok(Arc::new(Stand::default()) as Arc<dyn Backend>)));
 }

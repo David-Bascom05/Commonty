@@ -80,8 +80,9 @@ THREADS = {
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
-    "core/voice/run/src/worker.rs": (2, "no: one reads the engine process's answers and ends when that process does, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
-    "core/voice/run/src/lib.rs": (2, "no: one loads the clean-up model inside the engine's process and ends when it is in; one hears the words so far while a dictation is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is zeroed and thrown away); the process is ended with the recorder"),
+    "core/voice/run/src/worker.rs": (3, "no: one, inside the engine's process, reads what it is asked and ends with that process; one reads the engine process's answers and ends when that process does, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
+    "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process and ends when it is in; the process is ended with the recorder"),
+    "core/voice/run/src/listen.rs": (1, "no: it hears a dictation while it is spoken, and ends when the recording does (a lock drops the recorder: a pass in flight is stopped, its samples zeroed, and the engine lets go of what it kept)"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),

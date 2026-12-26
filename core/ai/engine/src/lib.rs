@@ -8,6 +8,8 @@ pub mod backend;
 pub use backend::Ggml;
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
 
 #[repr(C)]
 struct Raw {
@@ -43,9 +45,10 @@ native! {
     fn ce_vad_open(path: *const c_char, threads: c_int) -> *mut Raw;
     fn ce_vad_close(v: *mut Raw);
     fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
-    fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, why: *mut c_char, room: usize) -> *mut Raw;
+    fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, stop: *const AtomicU8, why: *mut c_char, room: usize) -> *mut Raw;
     fn ce_asr_close(a: *mut Raw);
-    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
+    fn ce_asr_forget(a: *mut Raw);
+    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, more: c_int, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
     fn ce_gpu_report_c(out: *mut c_char, cap: usize);
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
@@ -168,6 +171,8 @@ impl Whisper {
 /// said, with its punctuation and capitals, in 30 languages and 22 Chinese dialects. The same words every time.
 pub struct Asr {
     raw: *mut Raw,
+    // looked at by the C layer while it runs: it lives as long as `raw`
+    _stop: Arc<AtomicU8>,
 }
 
 // SAFETY: as Whisper: one thread at a time through `&mut self`.
@@ -189,21 +194,23 @@ pub struct Said {
 
 impl Asr {
     /// `use_gpu`: the strongest device this build can use, if there is one; the caller opens again without it if that fails.
-    pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String> {
+    /// `stop`: set to 1 by another thread, it ends a recognition within some milliseconds (`Ok(None)`), until it is 0 again.
+    pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize, stop: Arc<AtomicU8>) -> Result<Asr, String> {
         let m = CString::new(model.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
         let p = CString::new(mmproj.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
         let mut why = vec![0u8; 256];
         // SAFETY: both are NUL-terminated strings, and `why` has the room it is told.
-        let raw = unsafe { ce_asr_open(m.as_ptr(), p.as_ptr(), use_gpu as c_int, threads.clamp(1, 64) as c_int, why.as_mut_ptr().cast(), why.len()) };
+        let raw = unsafe { ce_asr_open(m.as_ptr(), p.as_ptr(), use_gpu as c_int, threads.clamp(1, 64) as c_int, Arc::as_ptr(&stop), why.as_mut_ptr().cast(), why.len()) };
         if raw.is_null() {
             return Err(CStr::from_bytes_until_nul(&why).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
         }
-        Ok(Asr { raw })
+        Ok(Asr { raw, _stop: stop })
     }
 
     /// Recognises 16 kHz mono samples (at most about thirty seconds at once). `context`: words to expect; `language`:
-    /// the language's English name, or None to let the model say.
-    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error> {
+    /// the language's English name, or None to let the model say. `more`: the recording goes on, and what was read of it is kept
+    /// for the next call, which begins with the same samples; without it, nothing of the sound is kept. None: it was told to stop.
+    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, more: bool) -> Result<Option<Said>, Error> {
         if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
             return Err(Error::Audio);
         }
@@ -216,15 +223,24 @@ impl Asr {
         let max_new = ((pcm.len() as f32 / 16_000.0) * 14.0) as c_int + 48;
         // SAFETY: pcm and the strings are valid for the call; each out buffer has the room it is told.
         let n = unsafe {
-            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
+            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), more as c_int, max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
         };
+        if n == -2 {
+            return Ok(None);
+        }
         if n < 0 {
             return Err(Error::Engine);
         }
         out.truncate(n as usize);
         let text = String::from_utf8_lossy(&out).trim().to_string();
         let language = CStr::from_bytes_until_nul(&said).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Said { text, language })
+        Ok(Some(Said { text, language }))
+    }
+
+    /// Lets go of what was kept of a recording that goes no further.
+    pub fn forget(&mut self) {
+        // SAFETY: raw is live while self is.
+        unsafe { ce_asr_forget(self.raw) }
     }
 }
 
