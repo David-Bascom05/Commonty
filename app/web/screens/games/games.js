@@ -623,6 +623,7 @@ function worldsSection(s, again) {
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
+    s.backupTooLarge ? el("p", { className: "spec", text: `The last backup is ${size(s.backupTooLarge)}, too large to keep in your storage: at most 2 GB fits. It is on the server only.` }) : null,
     w.kept.length || !(s.unheard && s.owner) ? el("h3", { text: "Kept" }) : null,
     w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,

@@ -18,16 +18,15 @@ pub const KEEP_LOCAL: usize = 3;
 pub const ARCHIVE_MAX: u64 = 2 << 30;
 const ENTRIES_MAX: usize = 100_000;
 
-pub fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64)>> {
+fn within(path: &str, at: &str) -> bool {
+    path.strip_prefix(at).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// The files of the world itself, with their sizes
+fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64)>> {
     if game.world.is_empty() {
-        // mods are put in again, not backed up
-        let put_in = game.mods.as_ref().map(|m| mods::put_in(server, m)).unwrap_or_default();
-        let mut all = Vec::new();
-        for (path, size) in shipped::own(server)? {
-            if !NOT_WORLD.iter().copied().chain(put_in.iter().map(String::as_str)).any(|n| path == n || path.starts_with(&format!("{n}/"))) && !path.starts_with(".commonty") {
-                all.push((path, size));
-            }
-        }
+        let mut all = shipped::own(server)?;
+        all.retain(|(path, _)| !NOT_WORLD.iter().any(|n| within(path, n)) && !path.starts_with(".commonty"));
         return Ok(all);
     }
     let mut out = Vec::new();
@@ -35,6 +34,22 @@ pub fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String,
         out.extend(server.files_under(w)?);
     }
     Ok(out)
+}
+
+/// The game's own settings files, as its recipe names them
+fn settings(game: &Game) -> impl Iterator<Item = &str> {
+    game.recipe.files.keys().map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
+}
+
+/// What a backup holds: the world, the mods and the game's settings files,
+/// not the install
+fn all_files(game: &Game, server: &Folder) -> std::io::Result<Vec<String>> {
+    let mut all: std::collections::BTreeSet<String> = world_files(game, server)?.into_iter().map(|f| f.0).collect();
+    if let Some(m) = &game.mods {
+        all.extend(mods::files(server, m)?);
+    }
+    all.extend(settings(game).filter(|p| server.exists(p) && !server.is_dir(p)).map(str::to_string));
+    Ok(all.into_iter().collect())
 }
 
 fn dir_of(n: u64) -> String {
@@ -48,9 +63,9 @@ fn now() -> u64 {
 /// Copy the world into `saves/<n>`; returns n and the files copied. The
 /// save is complete once `.complete` (its time) is in.
 pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<(u64, usize)> {
-    let files = world_files(game, server)?;
+    let files = all_files(game, server)?;
     let dir = dir_of(n);
-    for (path, _) in &files {
+    for path in &files {
         let bytes = server.read(path)?;
         saves.write(&format!("{dir}/{path}"), &bytes)?;
     }
@@ -176,7 +191,9 @@ pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Resul
 }
 
 /// Put save n back: the world folders emptied first, so nothing of the newer
-/// world stays mixed in. The server must be stopped.
+/// world stays mixed in. Mods and settings files come back only where they are
+/// missing now: a roll back takes none away and changes none. The server must
+/// be stopped.
 pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize> {
     let dir = dir_of(n);
     if !saves.exists(&format!("{dir}/.complete")) {
@@ -186,15 +203,22 @@ pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io:
     for w in &game.world {
         server.remove(w)?;
     }
+    let saved = saves.sub(&dir)?;
     let files = saves.files_under(&dir)?;
+    let of_mods = game.mods.as_ref().map(|m| mods::files(&saved, m)).transpose()?.unwrap_or_default();
     let mut count = 0;
     for (path, _) in files {
         let rel = &path[dir.len() + 1..];
-        if rel == ".complete" {
+        let world = game.world.iter().any(|w| within(rel, w));
+        let beside = of_mods.iter().any(|m| m == rel) || (!game.world.is_empty() && settings(game).any(|s| s == rel) && server.exists(rel));
+        if rel == ".complete" || (beside && !world) {
             continue;
         }
         server.write(rel, &saves.read(&path)?)?;
         count += 1;
+    }
+    if let Some(m) = &game.mods {
+        mods::put_back(server, m, &saved)?;
     }
     Ok(count)
 }
@@ -323,15 +347,86 @@ mod tests {
     }
 
     #[test]
-    fn mods_put_in_stay_out() {
+    fn mods_and_settings_files_come_back_only_where_they_are_missing() {
+        // one whose world is all but the install, one with world folders
+        for (id, folder, level) in [("starrupture", "StarRupture/Content/Paks", "StarRupture/Saved/a.sav"), ("minecraft", "mods", "world/level.dat")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let server = Folder::open(&tmp.path().join("server")).unwrap();
+            let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+            let mut game = bundled().game(id).unwrap().clone();
+            let m = commonty_games_core::catalogue::Mods { folder: folder.into(), ..bundled().game("starrupture").unwrap().mods.clone().unwrap() };
+            game.mods = Some(m.clone());
+            if id == "starrupture" {
+                game.world.clear();
+            }
+            // the install brings a file of its own into the mods' folder
+            shipped::begin(&server).unwrap();
+            server.write(&format!("{folder}/game.pak"), b"the game").unwrap();
+            shipped::end(&server).unwrap();
+            for (name, bytes) in [("a.pak", b"a1"), ("a.ucas", b"a1"), ("b.pak", b"b1"), ("c.pak", b"c1")] {
+                mods::install(&server, &m, name, bytes).unwrap();
+            }
+            mods::switch(&server, &m, "c.pak", false).unwrap();
+            server.write(level, b"v1").unwrap();
+            save(&game, &server, &saves, 1).unwrap();
+            assert!(!saves.exists(&format!("{}/{folder}/game.pak", dir_of(1))), "{id}: not the install's");
+            // since then: one taken out, one newer, one new, one turned on
+            mods::remove(&server, &m, "a.pak").unwrap();
+            mods::install(&server, &m, "b.pak", b"b2").unwrap();
+            mods::install(&server, &m, "d.pak", b"d1").unwrap();
+            mods::switch(&server, &m, "c.pak", true).unwrap();
+            server.write(level, b"v2").unwrap();
+            restore(&game, &server, &saves, 1).unwrap();
+            assert_eq!(server.read(level).unwrap(), b"v1", "{id}");
+            let mut on = mods::on(&server, &m);
+            on.sort();
+            assert_eq!(on, ["a.pak", "a.ucas", "b.pak", "c.pak", "d.pak"], "{id}");
+            for (name, is) in [("a.pak", "a1"), ("a.ucas", "a1"), ("b.pak", "b2"), ("c.pak", "c1"), ("d.pak", "d1"), ("game.pak", "the game")] {
+                assert_eq!(server.read(&format!("{folder}/{name}")).unwrap(), is.as_bytes(), "{id}: {name}");
+            }
+            // each is whole again: taken out, its parts go too
+            mods::remove(&server, &m, "a.pak").unwrap();
+            assert!(!server.exists(&format!("{folder}/a.ucas")), "{id}");
+        }
         let tmp = tempfile::tempdir().unwrap();
         let server = Folder::open(&tmp.path().join("server")).unwrap();
-        let game = bundled().game("conan-exiles-enhanced").unwrap().clone();
-        assert!(game.world.is_empty());
-        mods::install(&server, game.mods.as_ref().unwrap(), "Pippi.pak", b"mod").unwrap();
-        server.write("ConanSandbox/Saved/game.db", b"x").unwrap();
-        let got: Vec<String> = world_files(&game, &server).unwrap().into_iter().map(|f| f.0).collect();
-        assert_eq!(got, ["ConanSandbox/Saved/game.db"]);
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let game = bundled().game("minecraft-fabric").unwrap().clone();
+        server.write("world/level.dat", b"v1").unwrap();
+        server.write("server.properties", b"motd=then").unwrap();
+        save(&game, &server, &saves, 1).unwrap();
+        server.write("server.properties", b"motd=now").unwrap();
+        restore(&game, &server, &saves, 1).unwrap();
+        assert_eq!(server.read("server.properties").unwrap(), b"motd=now");
+        server.remove("server.properties").unwrap();
+        restore(&game, &server, &saves, 1).unwrap();
+        assert_eq!(server.read("server.properties").unwrap(), b"motd=then");
+    }
+
+    #[test]
+    fn mods_by_id_come_back_with_what_was_written_for_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let saves = Folder::open(&tmp.path().join("saves")).unwrap();
+        let mut game = bundled().game("quake-live").unwrap().clone();
+        game.world.clear();
+        let ids = game.mods.as_ref().unwrap().ids.clone().unwrap();
+        let env = Default::default();
+        crate::ids::add(&server, &ids, "111", "", &[]).unwrap();
+        assert_eq!(crate::ids::tell(&server, &ids, &env), Vec::<String>::new());
+        save(&game, &server, &saves, 1).unwrap();
+        crate::ids::remove(&server, "111").unwrap();
+        crate::ids::add(&server, &ids, "222", "", &[]).unwrap();
+        crate::ids::tell(&server, &ids, &env);
+        restore(&game, &server, &saves, 1).unwrap();
+        let named = || crate::ids::list(&server, &ids).unwrap().into_iter().map(|x| x.name).collect::<Vec<_>>();
+        assert_eq!(named(), ["222", "111"]);
+        // still ours: taken out, no line of them stays
+        crate::ids::remove(&server, "111").unwrap();
+        crate::ids::remove(&server, "222").unwrap();
+        crate::ids::tell(&server, &ids, &env);
+        let text = String::from_utf8(server.read("baseq3/workshop.txt").unwrap()).unwrap();
+        assert!(!text.contains("111") && !text.contains("222"), "{text}");
     }
 
     #[test]

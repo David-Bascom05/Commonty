@@ -954,6 +954,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "invited": players.iter().map(|(id, name, guest)| json!({ "id": id, "name": name, "guest": guest })).collect::<Vec<_>>(),
         "mods": mods_shown(g, &h.mods),
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
+        "backupTooLarge": crate::games_worlds::too_large(&h.backups),
         "worlds": if h.worlds.is_object() { h.worlds.clone() } else { json!({ "kept": [], "others": [] }) },
         "needs": { "memory_mib": memory },
         // what the owner may change; its disk only grows

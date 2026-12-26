@@ -233,9 +233,14 @@ its config like any other setting.
   Satisfactory's `SaveGames/`). For a game without such folders in the
   catalogue it is every file that its install did not put there or that has
   changed since (`core/games/runner/src/shipped.rs`): the runner notes each
-  file's size and time of last change when the install ends. Mods put in by
-  hand stay out too. In doubt a file is in the backup, and a server installed
-  before there was such a note is backed up whole.
+  file's size and time of last change when the install ends. In doubt a
+  file is in the backup, and a server installed before there was such a note
+  is backed up whole.
+- A backup also holds the server's mods and the settings files its recipe
+  names. A roll back puts those back only where they are missing: it takes no
+  mod away and changes none, on or off, whatever its version.
+- A backup of more than 2 GB is not taken into storage: the box can't hand it
+  out whole. It stays on the server, and the Worlds tab says so.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed

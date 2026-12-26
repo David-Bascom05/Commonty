@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-const RECORD: &str = ".commonty/mod-ids.json";
+pub(crate) const RECORD: &str = ".commonty/mod-ids.json";
 const MOST: usize = 500;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -55,6 +55,25 @@ fn kept(server: &Folder) -> std::io::Result<Kept> {
 
 fn keep(server: &Folder, k: &Kept) -> std::io::Result<()> {
     server.write(RECORD, &serde_json::to_vec(k)?)
+}
+
+/// The mods a backup had that are not here any more, added again. What was
+/// written then may stand in the files it brings back, and is still ours
+pub(crate) fn put_back(server: &Folder, saved: &Folder) -> std::io::Result<()> {
+    if !saved.exists(RECORD) {
+        return Ok(());
+    }
+    let (then, mut k) = (kept(saved)?, kept(server)?);
+    for x in then.mods {
+        if !k.mods.iter().any(|y| y.id == x.id) {
+            k.mods.push(x);
+        }
+    }
+    for (n, wrote) in then.wrote {
+        let now = k.wrote.entry(n).or_default();
+        now.extend(wrote.into_iter().filter(|x| !now.contains(x)).collect::<Vec<_>>());
+    }
+    keep(server, &k)
 }
 
 /// A mod's name in Project Zomboid, as it may stand in the list

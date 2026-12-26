@@ -22,6 +22,8 @@ pub const FOLDER: &str = ".commonty/games/";
 pub const PIECE: u64 = 4 << 20;
 /// a backup taken out, at most
 pub const TAKE_MOST: u64 = 16 << 30;
+/// a backup the box can hand out, unpacked (the runner's ARCHIVE_MAX)
+const HANDED_MOST: u64 = 2 << 30;
 /// servers one pass looks at, at most
 const PASS_MOST: usize = 8;
 /// a pass every this long while the app runs
@@ -68,7 +70,13 @@ pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)> {
         .filter_map(|b| Some((b["save"].as_u64()?, b["at"].as_u64().unwrap_or(0), b["bytes"].as_u64().unwrap_or(0))))
         .max_by_key(|(save, at, _)| (*at, *save))?;
     let taken = index.worlds.iter().any(|w| w.save == newest.0 && w.at == newest.1);
-    (!taken && newest.2 <= TAKE_MOST).then_some(newest)
+    (!taken && newest.2 <= HANDED_MOST).then_some(newest)
+}
+
+/// The newest backup's size, where that keeps it from the owner's storage
+pub fn too_large(backups: &Value) -> Option<u64> {
+    let newest = backups["backups"].as_array()?.iter().max_by_key(|b| (b["at"].as_u64(), b["save"].as_u64()))?;
+    newest["bytes"].as_u64().filter(|b| *b > HANDED_MOST)
 }
 
 // a backup on its way through this device
@@ -673,7 +681,10 @@ mod tests {
         assert_eq!(to_take(&box_has, &index(&[(3, 100), (4, 200)])), None, "taken by another device already");
         let rebuilt = json!({ "backups": [{ "save": 1, "at": 300, "bytes": 9 }] });
         assert_eq!(to_take(&rebuilt, &index(&[(1, 50), (4, 200)])), Some((1, 300, 9)));
-        assert_eq!(to_take(&json!({ "backups": [{ "save": 5, "at": 9, "bytes": TAKE_MOST + 1 }] }), &index(&[])), None);
+        assert_eq!(to_take(&json!({ "backups": [{ "save": 5, "at": 9, "bytes": HANDED_MOST + 1 }] }), &index(&[])), None);
+        assert_eq!(too_large(&json!({ "backups": [{ "save": 5, "at": 9, "bytes": HANDED_MOST + 1 }, { "save": 4, "at": 8, "bytes": 1 }] })), Some(HANDED_MOST + 1));
+        assert_eq!(too_large(&json!({ "backups": [{ "save": 4, "at": 8, "bytes": HANDED_MOST + 1 }, { "save": 5, "at": 9, "bytes": HANDED_MOST }] })), None, "the newest fits");
+        assert_eq!(too_large(&Value::Null), None);
         assert_eq!(to_take(&json!({ "backups": [] }), &index(&[])), None);
         assert_eq!(to_take(&json!({ "error": "x" }), &index(&[])), None);
         // an asleep server's: the copy its box took out

@@ -114,11 +114,12 @@ with subtest("one turned off or removed is gone at the next start, the game's ow
     again(files)
     assert files.succeed("cat /home/container/loaded.txt").split() == ["c.pak", "own.pak"]
 
-with subtest("a backup holds what the server made or changed, not the install or the mods"):
+with subtest("a backup holds what the server made or changed, and the mods, not the install"):
     files.succeed("mkdir -p /home/container/Saves && echo day1 > /home/container/Saves/a.sav")
     n = ok(files, {"do": "save"})["save"]
     kept = files.succeed("cd /home/commonty-game/saves/%012d && find . -type f | sort" % n).split()
-    assert kept == ["./.complete", "./Saves/a.sav", "./loaded.txt"], kept
+    assert {"./.complete", "./.commonty/mods.json", "./Saves/a.sav", "./loaded.txt", "./mods/c.pak"} <= set(kept), kept
+    assert not {"./world/index.html", "./mods/own.pak"} & set(kept), kept
     files.succeed("echo changed > /home/container/world/index.html")
     n = ok(files, {"do": "save"})["save"]
     files.succeed("grep -c changed /home/commonty-game/saves/%012d/world/index.html" % n)

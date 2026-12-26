@@ -39,6 +39,11 @@ impl Folder {
         Ok(Folder { dir: Dir::open_ambient_dir(path, cap_std::ambient_authority())? })
     }
 
+    /// A folder in this one, confined in turn
+    pub fn sub(&self, rel: &str) -> std::io::Result<Folder> {
+        Ok(Folder { dir: self.dir.open_dir(check(rel)?)? })
+    }
+
     /// A file's text; empty if there is none; refused if a link or not a file.
     pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>> {
         let p = check(rel)?;

@@ -298,11 +298,59 @@ fn tell_game(server: &Folder, m: &Mods, gone: Option<&str>) -> std::io::Result<(
     server.write(&l.file, text.as_bytes())
 }
 
-/// Where the mods put in by hand lie, on or off, and the list that names them
-pub fn put_in(server: &Folder, m: &Mods) -> Vec<String> {
-    if !by_file(m) { return vec![] }
-    let lie = recorded(server).into_iter().filter_map(|n| place(server, m, &n)).map(|p| p.0);
-    lie.chain(m.list.as_ref().map(|l| l.file.clone())).collect()
+// each mod here, its parts and where each lies; not those the game fetches itself
+type Lying = Vec<(String, Vec<(String, String)>)>;
+
+fn lying(server: &Folder, m: &Mods) -> std::io::Result<Lying> {
+    if m.ids.is_some() {
+        return Ok(vec![]);
+    }
+    let mut out = Vec::new();
+    for x in list(server, m)? {
+        let at = parts(server, m, &x.name)?.into_iter().filter_map(|p| place(server, m, &p).map(|(at, _)| (p, at))).collect();
+        out.push((x.name, at));
+    }
+    Ok(out)
+}
+
+fn files_at(server: &Folder, at: &str) -> std::io::Result<Vec<String>> {
+    Ok(if server.is_dir(at) { server.files_under(at)?.into_iter().map(|f| f.0).collect() } else { vec![at.to_string()] })
+}
+
+/// The files of a server's mods, on or off, and what is kept about them: what
+/// a backup takes of them
+pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
+    let mut all: Vec<String> = [RECORD, ids::RECORD].into_iter().filter(|p| server.exists(p)).map(str::to_string).collect();
+    for (_, at) in lying(server, m)?.into_iter().flat_map(|x| x.1) {
+        all.extend(files_at(server, &at)?);
+    }
+    Ok(all)
+}
+
+/// The mods of a backup that are not here any more, put in again as they were
+/// then. One that is here stays as it is now, on or off, whatever its version
+pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()> {
+    for (name, its) in lying(saved, m)? {
+        if place(server, m, &name).is_some() {
+            continue;
+        }
+        let mut all = recorded(server);
+        for (part, at) in its {
+            for f in files_at(saved, &at)? {
+                server.write(&f, &saved.read(&f)?)?;
+            }
+            if !all.contains(&part) {
+                all.push(part);
+            }
+        }
+        if by_file(m) {
+            record(server, &all)?;
+        }
+    }
+    if by_file(m) {
+        tell_game(server, m, None)?;
+    }
+    ids::put_back(server, saved)
 }
 
 /// Ours in the order the game is to load them
