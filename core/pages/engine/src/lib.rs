@@ -11,7 +11,7 @@ use loro::{
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod undo;
 pub use undo::{Tracked, Undone, MAX_STEPS};
@@ -370,6 +370,38 @@ impl Doc {
             .map_err(corrupt)?;
         out.sort_by(|a, b| b.at.cmp(&a.at).then(b.counter.cmp(&a.counter)));
         Ok(out)
+    }
+
+    /// Of `all` (from `history`), the places right before several lines were taken
+    /// out at once, or others written in their stead, as putting a version back
+    /// does. Read off the changes themselves, so older ones are found too
+    pub fn rewritten(&self, all: &[Version]) -> HashSet<(u64, i32)> {
+        let mut by_peer: HashMap<u64, Vec<&Version>> = HashMap::new();
+        for v in all { by_peer.entry(v.peer).or_default().push(v); }
+        let does = |peer: u64, from: i32, to: i32, what: &str| {
+            let ops = |c| serde_json::to_value(c).ok().and_then(|c| c["ops"].as_array().cloned()).unwrap_or_default();
+            self.doc.export_json_in_id_span(IdSpan::new(peer, from, to)).into_iter().flat_map(ops)
+                .any(|o| o["container"].as_str().is_some_and(|c| c.ends_with(":Tree")) && o["content"]["type"] == what)
+        };
+        let mut out = HashSet::new();
+        for (peer, mut vs) in by_peer {
+            vs.sort_by_key(|v| v.counter);
+            // the place before the run of lines taken out, how many, and when the last went
+            let mut run: Option<(i32, u32, i64)> = None;
+            for w in vs.windows(2) {
+                let (before, v) = (w[0], w[1]);
+                // (a line taken out is one operation in a change of its own)
+                if v.counter == before.counter + 1 && does(peer, v.counter, v.counter + 1, "delete") {
+                    let (from, n, _) = run.unwrap_or((before.counter, 0, 0));
+                    run = Some((from, n + 1, v.at));
+                    continue;
+                }
+                let Some((from, n, at)) = run.take() else { continue };
+                if n > 1 || (v.at - at <= 1 && does(peer, before.counter + 1, v.counter + 1, "create")) { out.insert((peer, from)); }
+            }
+            if let Some((from, 2.., _)) = run { out.insert((peer, from)); }
+        }
+        out
     }
 
     /// The page's blocks as they were after `v`
