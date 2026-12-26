@@ -57,6 +57,55 @@ fn next_track_is_opened_and_decoded_ahead() {
 }
 
 #[test]
+fn next_plays_what_was_opened_while_the_song_before_played() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)))).collect();
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    // each is open long before the one that plays ends, and is not opened again by the press
+    for (at, all) in [(0, vec!["a", "b"]), (1, vec!["a", "b", "c"]), (2, vec!["a", "b", "c"])] {
+        clock.take(441);
+        assert_eq!(p.status().at, at);
+        if at < 2 {
+            eventually("the next song is ready", || { clock.take(1); p.status().next_ready_ms.is_some_and(|ms| ms >= 1000) });
+        }
+        assert_eq!(lib.opened(), all);
+        p.next().unwrap();
+    }
+}
+
+// the next song opened ahead could not be read then: it is opened again when it is its turn
+#[test]
+fn a_next_song_that_failed_ahead_of_its_turn_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Away(Arc<AtomicUsize>, Arc<Slow>);
+    impl commonty_music_play::FileHandle for Away {
+        fn open(&self) -> std::io::Result<Arc<dyn commonty_music_play::RangeSource>> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Err(std::io::Error::other("away")) } else { Ok(self.1.clone()) }
+        }
+    }
+    struct Two(Arc<Slow>, Arc<AtomicUsize>);
+    impl commonty_music_play::Library for Two {
+        fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+            let original: Arc<dyn commonty_music_play::FileHandle> = if r.id == "b" { Arc::new(Away(self.1.clone(), self.0.clone())) } else { Arc::new(SlowFile(self.0.clone())) };
+            Ok(commonty_music_play::Item { track_ref: r.clone(), track: entry(&r.id, &self.0.bytes), original, small: None })
+        }
+    }
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(true), cv: Default::default(), reading: Default::default() });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let lib = Two(Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)), gate }), opens.clone());
+    let refs = ["a", "b"].map(|id| commonty_music_core::entry::TrackRef::new("me", id));
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    eventually("the next song is tried", || { clock.take(1); opens.load(Ordering::SeqCst) == 1 });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    p.next().unwrap();
+    assert!(clock.take(4410).iter().any(|s| *s != 0.0), "it sounds");
+    assert_eq!((p.status().at, p.status().last_error), (1, None));
+}
+
+#[test]
 fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
     let mut lib = Lib::default();
     let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();

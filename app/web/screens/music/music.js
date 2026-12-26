@@ -559,7 +559,7 @@ function press(shown, action, from = null) {
   // a pause pressed meanwhile keeps its sign: it is sent once this has begun
   return begun = ask(from ? { ...action, from } : action).then((s) => { settled = s; if (mine === newest) status = waiting ? { ...s, playing: status.playing } : s; return mine === newest; },
     (e) => { if (mine === newest) { status = settled; outputError = e; } return false; })
-    .then((stands) => { starting--; drawBar(); return stands; });
+    .then((stands) => { starting--; drawBar(); if (stands) warmNext(status); return stands; });
 }
 const ALL = { name: "Songs", to: { kind: "songs" } };
 
@@ -727,11 +727,13 @@ function warmRecord(r, song) {
   warmed.add(key);
   ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
 }
-// the song after the one that plays, for a press on Next
+// the songs after the one that plays, for a press on Next: asked for again when others follow
 let nextAsked = "";
 function warmNext(s) {
-  if (!s?.playing || !s.podcast?.record || nextAsked === `${s.track}\n${s.at}`) return;
-  nextAsked = `${s.track}\n${s.at}`;
+  if (!s?.playing || !s.podcast?.record) return;
+  const follow = s.order.slice(s.at + 1, s.at + 4).map((i) => s.queue[i]).join("\n");
+  if (!follow || nextAsked === follow) return;
+  nextAsked = follow;
   ask({ do: "catalogueWarm", next: true }).catch(() => {}); // the press asks for it then
 }
 // from its first song, or from `song` of it
@@ -1315,7 +1317,7 @@ function control(op, more = {}) {
   const over = () => { controlling--; told++; };
   const done = starting ? after() : send();
   done.then(over, over);
-  const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); } }; // an arrow pressed since goes on from where it is
+  const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); warmNext(n); } }; // an arrow pressed since goes on from where it is
   return done.then(take, (e) => { fail(e); return ask({ do: "status" }).then(take, () => {}); }); // the player is asked again within the second
 }
 // Play and Pause: shown at once, then asked; what the app says after stands

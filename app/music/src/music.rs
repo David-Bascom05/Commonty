@@ -660,6 +660,8 @@ fn started_from(p: &Player, sitting: &commonty_app_device::sitting::Sitting, fro
 /// Songs are added when fewer than this are left, this many at a time
 const RADIO_LEFT: usize = 3;
 const RADIO_MORE: usize = 5;
+/// How many of the songs that follow have their start asked for ahead: Next pressed again and again
+const NEXT_AHEAD: usize = 3;
 /// A source that is down is asked again after this
 const RADIO_REST: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -675,17 +677,24 @@ fn radio_next(n: usize, pool: &mut crate::catalogue::mix::Pool, shelf: &crate::c
     (refs, up)
 }
 
-/// A few more songs behind the radio's last ones, while it plays. One at a time; one that is no
+/// A few more songs behind the radio's last ones, while it plays: the first as soon as it is
+/// found, for a press on Next. One at a time; one that is no
 /// longer the player's queue is given nothing.
 fn radio_on(device: &Device, radio: Arc<Radio>, shelf: Arc<crate::catalogue::shelf::Shelf>, lib: Arc<RwLock<Music>>, backend: Arc<dyn Backend>, p: Arc<Player>) {
     let _ = device.behind("music", move |s| { // no thread: the next look asks again
         let Ok(mut pool) = radio.pool.try_lock() else { return };
-        let (refs, up) = radio_next(RADIO_MORE, &mut pool, &shelf, &lib, s);
-        // down, or all played: not looked at every second
-        if !up || refs.is_empty() { *radio.down.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); }
-        let refs: Vec<TrackRef> = refs.into_iter().map(|r| r.0).collect();
-        let Ok(more) = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false, ready: Some(s.clone()) }, &refs) else { return };
-        if p.add(&radio.of, more) == Ok(true) {
+        let mut added = false;
+        for n in [1, RADIO_MORE - 1] {
+            let (refs, up) = radio_next(n, &mut pool, &shelf, &lib, s);
+            // down, or all played: not looked at every second
+            let none = !up || refs.is_empty();
+            if none { *radio.down.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); }
+            let refs: Vec<TrackRef> = refs.into_iter().map(|r| r.0).collect();
+            let Ok(more) = LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: Some(s.clone()) }, &refs) else { break };
+            added |= p.add(&radio.of, more) == Ok(true);
+            if none || !radio.of.is() { break; }
+        }
+        if added {
             let own = p.snapshot().queue.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect();
             keep_queue(s.device(), lib, own);
         }
@@ -1166,15 +1175,18 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
                 Ok(json!({ "ok": true }))
             }
-            // asked ahead, before a press: the start of the song that would play, or (`next`) of the one
+            // asked ahead, before a press: the start of the song that would play, or (`next`) of the few
             // after the one that plays. Nothing is queued by it and nothing counts as played
             Some("catalogueWarm") => {
                 use crate::music_podcast::Ready as _;
                 if action["next"] == true {
                     let snap = player()?.snapshot();
-                    let next = snap.order.get(snap.at + 1).and_then(|&i| snap.queue.get(i)).and_then(|r| sitting.get(&r.id));
-                    let began = next.is_some_and(|(_, r)| { sitting.ahead(&r); self.behind("music", move |_| { let _ = r.warm(); }) }); // not there: the press asks
-                    return Ok(json!({ "ok": began }));
+                    // each by itself: the second does not wait for the first; one not there is asked for by the press
+                    for (_, r) in snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| sitting.get(&snap.queue.get(i)?.id)) {
+                        sitting.ahead(&r);
+                        self.behind("music", move |_| { let _ = r.warm(); });
+                    }
+                    return Ok(json!({ "ok": true }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
                 let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same

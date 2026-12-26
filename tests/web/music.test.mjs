@@ -154,6 +154,20 @@ function bar(castTo = "") {
 }
 const playing = (more = {}) => ({ track: "t1", ms: 1000, length: 10000, playing: true, order: [0, 1], queue: ["t1", "t2"], at: 0, ...more });
 
+test("the songs that follow are asked for ahead, and again when others follow", () => {
+  const asked = [];
+  const warmNext = new Function("ask", `let nextAsked = ""; ${cut("function warmNext(")} return warmNext;`)((a) => { asked.push(a); return Promise.resolve(); });
+  const radio = (queue, at = 0) => ({ playing: true, podcast: { record: {} }, queue, order: queue.map((_, i) => i), at });
+  warmNext(radio(["a"])); // a radio that has not found its next song yet
+  assert.equal(asked.length, 0);
+  warmNext(radio(["a", "b"])); warmNext(radio(["a", "b"]));
+  assert.equal(asked.length, 1);
+  warmNext(radio(["a", "b", "c", "d", "e"])); warmNext(radio(["a", "b", "c", "d", "e"]));
+  assert.equal(asked.length, 2);
+  warmNext(radio(["a", "b", "c", "d", "e"], 1));
+  assert.deepEqual(asked, Array(3).fill({ do: "catalogueWarm", next: true }));
+});
+
 test("a second played moves the place and leaves every button the same one, so a press over it counts", () => {
   const b = bar();
   b.set(playing()); b.drawBar();
