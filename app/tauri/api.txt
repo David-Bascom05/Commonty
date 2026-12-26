@@ -225,6 +225,7 @@ crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) 
 crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
+crate::walk_people: pub fn blocked(name: &str) -> bool
 crate::walk_people: pub fn people(action: &Value) -> Result<Value, String>
 crate::walk_people: pub fn set(value: &Value)
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>

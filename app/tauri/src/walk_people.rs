@@ -50,6 +50,11 @@ fn stand(w: &mut World, id: &str, state: &'static str) {
     }
 }
 
+/// Whether the walk's person blocked `name`
+pub fn blocked(name: &str) -> bool {
+    with(|w| w.people.iter().any(|p| p.1 == name && p.2 == "blocked"))
+}
+
 fn list(w: &World) -> Value {
     let at = commonty_app_people::now();
     let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at })).collect() };

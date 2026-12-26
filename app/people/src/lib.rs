@@ -83,6 +83,8 @@ pub trait PeopleExt {
     fn people(&self, ask: &Ask) -> Result<Value, String>;
     /// Reads the inbox and sends what waits, behind the caller
     fn people_post(&self);
+    /// Whom this person blocked, for what those would put in front of them
+    fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>;
     /// This person's game server `name` is deleted: a new one of that name is
     /// shown to nobody
     fn server_deleted(&self, name: &str) -> Result<(), String>;
@@ -309,6 +311,11 @@ impl PeopleExt for Device {
 
     fn people_post(&self) {
         self.behind(APP, post::run);
+    }
+
+    fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String> {
+        let all = reading(&self.this_sitting().ok_or("locked")?)?.all;
+        Ok(all.people.iter().filter(|(_, r)| r.state == State::Blocked).filter_map(|(who, _)| person(who).ok()).collect())
     }
 
     fn server_deleted(&self, name: &str) -> Result<(), String> {

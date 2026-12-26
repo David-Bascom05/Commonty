@@ -468,7 +468,9 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device));
+    // the list goes without what blocked people invite this person to
+    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
     // shown to friends (games.md, Friends' servers): whom the owner takes off
     // is not let in as a friend again, which is noted first; a deleted server
     // is shown to nobody, nor is a new one of its name

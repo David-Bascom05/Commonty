@@ -27,7 +27,9 @@ then join it (games.md, Friends' servers): that choice, for that server, is the 
   "Asked" until it is answered or 30 days pass, whether it was declined, dropped or
   never seen. After a decline that person's asks are dropped for 90 days.
 - **Remove** takes each off the other's list, with no message. **Block** looks the
-  same to them, and drops their asks unseen.
+  same to them, and drops their asks and their invitations to game servers unseen
+  (games.md, Joining). What the person shared themselves stays shared until they
+  stop it there.
 - Limits: 30 asks a month a person, 200 waiting in one inbox, 1000 friends.
 - It lives in the account menu, with a count while an ask waits; no Home tile. No
   ages are asked, so the safe defaults are everyone's.
@@ -79,5 +81,5 @@ wrong box would be taken for refused.
 
 Later: who is on and what they play (a box carrying it could see which devices
 listen to each other), introductions, a block
-dropping invitations too, guests as friends (they have no storage for
+hiding shared albums too, guests as friends (they have no storage for
 a list), names and pictures of friends.

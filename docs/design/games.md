@@ -63,6 +63,10 @@ opened on any router.
   organisation's grants. The network refuses everyone else; but for friends
   the owner shows it to (Friends' servers), nobody else
   on Commonty sees that it exists.
+- A server of someone the person blocked (people.md) is not listed in Games,
+  whether they were invited before the block or after; unblocked, it is there
+  again. One they lent memory to stays listed, so it can be taken back. The owner is
+  not told, and the invite list is as it was.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).

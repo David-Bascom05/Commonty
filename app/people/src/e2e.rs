@@ -333,6 +333,8 @@ fn a_no_or_a_block_looks_like_no_answer_and_an_ask_can_be_taken_back() {
     assert_eq!((names(ann, "asked"), names(cat, "asked")), (vec!["ben".to_string()], vec!["ben".to_string()]));
     assert!(names(ben, "asks").is_empty());
     assert_eq!(names(ben, "blocked"), ["cat"]);
+    assert_eq!(ben.people_blocked().unwrap(), [cat.account_key().unwrap()]);
+    assert!(cat.people_blocked().unwrap().is_empty());
     // taken back and asked anew: still nothing for ben, declined or blocked
     for d in [ann, cat] {
         d.people(&Ask::Withdraw { person: id(ben) }).unwrap();

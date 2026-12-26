@@ -45,6 +45,7 @@ crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: 
 crate::games: impl Games :: pub fn worlds_due(&self, src: &dyn Source) -> bool
 crate::games: impl Live
 crate::games: impl Live :: pub fn new(device: &Device) -> Live
+crate::games: impl Live :: pub fn without(self, blocked: Vec<[u8; 32]>) -> Live
 crate::games: impl Source for Live
 crate::games: impl State
 crate::games: pub const KEPT: &str
@@ -70,9 +71,10 @@ crate::games: pub struct Known :: pub node: String
 crate::games: pub struct Known :: pub owner: Option<String>
 crate::games: pub struct Known :: pub place: Place
 crate::games: pub struct Known :: pub thing: String
-crate::games: pub struct Live(Option<Sitting>)
+crate::games: pub struct Live(Option<Sitting>, Vec<[u8; 32]>)
 crate::games: pub trait Source: Send + Sync
 crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
+crate::games: pub trait Source: Send + Sync :: fn blocked(&self) -> Vec<[u8; 32]>
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn here(&self) -> Option<u64>
 crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>

@@ -255,6 +255,10 @@ impl Source for Stand {
         vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place: Place::Player }]
     }
 
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        if crate::walk_people::blocked("sam") { vec![SAM] } else { vec![] }
+    }
+
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
         if thing.ends_with(":midgard") {
             let names = self.members();

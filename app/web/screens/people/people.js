@@ -57,7 +57,7 @@ const remove = (p) => confirmPopup({ title: `Remove ${nameOf(p)}?`, yes: "Remove
   text: "You leave each other's lists. They get no message. What you shared stays shared until you stop it there.",
   onyes: () => act({ do: "remove", person: p.id }, `${nameOf(p)} removed`) });
 const block = (p) => confirmPopup({ title: `Block ${nameOf(p)}?`, yes: "Block",
-  text: "They can no longer ask to be your friend, and are not told. What you shared stays shared until you stop it there.",
+  text: "They can no longer ask to be your friend, and are not told. Game servers they invite you to no longer show. What you shared stays shared until you stop it there.",
   onyes: () => act({ do: "block", person: p.id }, `${nameOf(p)} blocked`) });
 
 // what can be done with someone looked up, by how things stand with them

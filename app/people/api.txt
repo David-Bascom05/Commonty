@@ -30,6 +30,7 @@ crate: pub mod kept
 crate: pub mod prelude
 crate: pub trait PeopleExt
 crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
+crate: pub trait PeopleExt :: fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>
 crate: pub trait PeopleExt :: fn people_post(&self)
 crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
