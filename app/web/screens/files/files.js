@@ -508,7 +508,7 @@ export const files = {
       const said = (text) => el("b", { className: "grow t", text, title: text });
       const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
       const lines = [
-        ...(u?.waits ?? []).map((w) => line(said(`${lost(w)}. Your change waits.`), small("Choose", () => choose(w).catch(fail)))),
+        ...(u?.waits ?? []).map((w) => el("div", { className: "fs-line fs-waits" }, said(`${lost(w)}. Your change waits.`), small("Choose", () => choose(w).catch(fail)))),
         u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
