@@ -218,7 +218,7 @@ impl Source for Stand {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "stop" => json!({ "status": { "status": "stopped" } }),
             "start" => json!({ "status": { "status": "starting" } }),
-            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
+            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
             "mods" => json!({ "mods": s.mods }),
