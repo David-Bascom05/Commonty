@@ -1035,6 +1035,12 @@ fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_auth
     }
 }
 
+// whether its writer might post when they wrote it: with no history of the
+// access record, as they may now
+fn posted(acc: &Access, r: &Rec) -> bool {
+    acc.posts_as(acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)))
+}
+
 // the threads are sorted by number once made
 fn find_thread(ts: &[Thread], n: u64) -> Option<usize> {
     ts.binary_search_by_key(&n, |t| t.number).ok()
@@ -1056,7 +1062,7 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             if o.number > out.last_number {
                 out.last_number = o.number;
             }
-            if !acc.posts(&r.author) {
+            if !posted(acc, r) {
                 continue;
             }
             match made.get(&o.number).copied() {
@@ -1165,13 +1171,13 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         let Some(t) = find_thread(&out.threads, r.body.thread()) else { continue };
         let revs = out.threads[t].revisions.len() as u64;
         match &r.body {
-            Body::Comment { text, .. } if acc.posts(&r.author) => {
+            Body::Comment { text, .. } if posted(acc, r) => {
                 out.threads[t].comments.push(comment(r, text.clone(), None));
             }
-            Body::Line { rev, at, reply, text, .. } if acc.posts(&r.author) && *rev <= revs => {
+            Body::Line { rev, at, reply, text, .. } if posted(acc, r) && *rev <= revs => {
                 out.threads[t].comments.push(comment(r, text.clone(), Some((*rev, at.clone(), *reply))));
             }
-            Body::Review { rev, verdict, text, .. } if acc.posts(&r.author) && *rev <= revs && r.author != out.threads[t].author => {
+            Body::Review { rev, verdict, text, .. } if posted(acc, r) && *rev <= revs && r.author != out.threads[t].author => {
                 out.threads[t].reviews.push(Review {
                     at: r.at,
                     author: r.author,

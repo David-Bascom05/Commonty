@@ -711,6 +711,9 @@ pub struct Local {
     // usernames and their keys as the names log has them: whose another
     // member's repository is, and who wrote what
     pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
+    // who commits here when that is not the owner: a member, in an
+    // organisation's repository
+    person: Option<String>,
     // the number of the sitting this is for while it stands (the app's); a command's
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
@@ -831,6 +834,7 @@ impl Local {
             counter: None,
             names_key: None,
             names: None,
+            person: None,
             still: std::sync::Arc::new(|| Some(0)),
             pieces: None,
             shapes: None,
@@ -875,6 +879,16 @@ impl Local {
     pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local {
         self.names = Some(names);
         self
+    }
+
+    pub fn with_person(mut self, name: &str) -> Local {
+        self.person = Some(name.to_string());
+        self
+    }
+
+    // the username a commit made here carries
+    pub fn writer(&self) -> &str {
+        self.person.as_deref().unwrap_or(&self.username)
     }
 
     pub fn with_site(mut self, url: &str) -> Local {
@@ -1774,7 +1788,7 @@ impl Local {
                 let h = crate::collabapp::held(c, self, &owner, &repo, true)?.ok_or("this repository takes no issues yet")?;
                 h.writable()?;
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
-                let me = c.owner();
+                let me = c.me();
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Issue, title.trim(), &body, None)?;
                 let n = op.number;
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Open(op)])?;
@@ -1791,7 +1805,7 @@ impl Local {
                     return Err("there is nothing to compare: the branches are the same".into());
                 }
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
-                let me = c.owner();
+                let me = c.me();
                 let pr = commonty_git_core::collab::Head { base: base.clone().into_bytes(), branch: head.clone().into_bytes(), fork: None, draft };
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Pull, title.trim(), &body, Some(pr))?;
                 let n = op.number;
@@ -1805,7 +1819,7 @@ impl Local {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such issue or pull request")?;
-                if t.locked != 0 && !h.mine {
+                if t.locked != 0 && !h.manages(&c.me()) {
                     return Err("this conversation is locked".into());
                 }
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
@@ -1816,7 +1830,7 @@ impl Local {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such pull request")?;
                 let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
-                if t.locked != 0 && !h.mine {
+                if t.locked != 0 && !h.manages(&c.me()) {
                     return Err("this conversation is locked".into());
                 }
                 let rev = t.revisions.len() as u64;
@@ -1870,7 +1884,7 @@ impl Local {
                 use commonty_git_core::collab::Field;
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, number == 0)?.ok_or("no such issue or pull request")?;
-                let me = c.owner();
+                let me = c.me();
                 let (f, k, v) = match field.as_str() {
                     "state" => (Field::State, vec![], vec![match value.as_str() { "open" => 0, "done" => 1, "notPlanned" => 2, "duplicate" => 3, _ => return Err("a state is open, done, notPlanned or duplicate".into()) }]),
                     "title" => (Field::Title, vec![], value.into_bytes()),
@@ -1907,7 +1921,7 @@ impl Local {
                 if rev == 0 {
                     return Err("not a pull request with a revision".into());
                 }
-                if t.author == c.owner() {
+                if t.author == c.me() {
                     return Err("you cannot review your own pull request".into());
                 }
                 let v = crate::collabapp::verdict(&verdict)?;

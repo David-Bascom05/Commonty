@@ -33,6 +33,11 @@ pub struct Held {
 }
 
 impl Held {
+    // whether `k` looks after others' things here: labels, locking, merging
+    pub fn manages(&self, k: &Key) -> bool {
+        self.mine && self.acc.rung(k) >= Rung::Write
+    }
+
     pub fn writable(&self) -> Result<(), String> {
         if self.mine || self.verified {
             Ok(())
@@ -98,9 +103,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
             _ => vec![],
         };
         let me = c.owner();
-        let signers = c.signers();
-        let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
-        let acc = talk::access(&me, public);
+        let (recs, acc) = talk::held(c, repo, public, &rid, &served, local.names_key.as_ref());
         let fold = collab::fold(&acc, &recs);
         return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true }));
     }
@@ -248,15 +251,17 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
         return Err("deleted".into());
     }
     let mut v = thread_json(t, names);
-    v["mine"] = json!(t.author == c.owner());
-    v["canManage"] = json!(h.mine);
+    v["mine"] = json!(t.author == c.me());
+    v["canManage"] = json!(h.manages(&c.me()));
+    v["canTalk"] = json!(!h.mine || h.manages(&c.me()));
+    v["canDelete"] = json!(h.mine && h.acc.rung(&c.me()) >= Rung::Manage);
     v["verified"] = json!(h.verified);
     if t.kind == Kind::Pull {
         if let Some(l) = t.revisions.last() {
             v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
         }
         // what merging needs, judged as the push will be
-        if h.mine && t.merged.is_none() && t.state == 0 {
+        if h.manages(&c.me()) && t.merged.is_none() && t.state == 0 {
             v["merge"] = merge_needs(c, local, h, repo, t).unwrap_or_else(|e| json!({ "ready": false, "why": [e] }));
         }
         let prs = stack_prs(c, local, h, repo);
@@ -352,7 +357,7 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     if head.fork.is_some() && t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
         return Ok(json!({ "ready": false, "why": ["The fork's branch moved since its last revision: its author's app records the new one"] }));
     }
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", &local.username)?;
+    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", local.writer())?;
     let mut why = Vec::new();
     if conflict {
         why.push("This branch has conflicts with its base".to_string());
@@ -480,10 +485,10 @@ fn oid_bytes(s: &str) -> Vec<u8> {
 // a batch of the member's records, sealed and stored where it belongs
 pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String> {
     h.writable()?;
-    let me = c.owner();
+    let me = c.me();
     let key = c.device_key();
     let place = if h.mine { Place::Own { public: h.public } } else { Place::Theirs { owner: h.owner } };
-    let b = talk::seal(&h.rid, &me, h.mine, key.as_ref(), repo::now(), None, records)?;
+    let b = talk::seal(&h.rid, &me, h.mine && me == h.owner, key.as_ref(), repo::now(), None, records)?;
     talk::store(c, repo, &place, &b)?;
     Ok(())
 }
@@ -537,7 +542,7 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     if head.fork.is_some() {
         return revise_fork(c, local, h, repo, number);
     }
-    if !(h.mine || t.author == c.owner()) {
+    if !(h.mine || t.author == c.me()) {
         return Ok(false);
     }
     let (l, _) = local.fill(c, repo)?;
@@ -613,7 +618,7 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
         Method::Merge => format!("Merge pull request #{number} from {}\n\n{}", text(&head.branch), text(&t.title)),
         _ => format!("{} (#{number})", text(&t.title)),
     };
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, &title, &local.username)?;
+    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, &title, local.writer())?;
     let merged = match (merged, conflict) {
         (Some(m), false) => m,
         _ => return Err("this branch has conflicts with its base: merge the base into it and push".into()),
@@ -643,7 +648,7 @@ pub(crate) fn land(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, num
     let mut records = vec![Body::Merged { thread: number, rev, method, commit: oid_bytes(merged) }];
     // those stacked on it move to its base, as GitHub retargets them
     for (n, base) in commonty_git_core::stack::retarget(&prs, number) {
-        records.push(set(h, n, Field::Base, vec![], base, &c.owner())?);
+        records.push(set(h, n, Field::Base, vec![], base, &c.me())?);
     }
     write(c, h, repo, &records)
 }
@@ -662,7 +667,12 @@ pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, 
             }
         }
     }
-    m.insert(c.owner(), local.username.clone());
+    match c.people() {
+        Some(p) => m.extend(p.names.iter().map(|(k, n)| (*k, n.clone()))),
+        None => {
+            m.insert(c.owner(), local.username.clone());
+        }
+    }
     m
 }
 

@@ -326,6 +326,37 @@ pub fn load(
     recs
 }
 
+// The records of the repository in `c`, as every place that judges by them
+// reads them, and who may do what there. In a shared space each batch is its
+// writer's: checked against their devices, and judged by what they held when
+// they wrote it.
+pub fn held(
+    c: &mut dyn crate::storage::Storage,
+    repo: &str,
+    public: bool,
+    rid: &[u8; 16],
+    served: &[(Vec<u8>, Signers)],
+    names_key: Option<&Key>,
+) -> (Vec<Rec>, commonty_git_core::collab::Access) {
+    let (owner, signers, people) = (c.owner(), c.signers(), c.people());
+    let mut area = crate::repo::area(c, repo, public);
+    let Some(people) = people else {
+        return (load(area.as_mut(), &owner, rid, &signers, served, names_key), access(&owner, public));
+    };
+    let mut out = Vec::new();
+    for (_, b) in batches(area.as_mut()) {
+        // the space is nobody's own: a batch with no writer named is no one's
+        match open(&b, rid, &[0; 32], &|k| people.signers(k)) {
+            Ok(o) => out.extend(recs_of(&o, rid, &b, names_key).into_iter().map(|mut r| {
+                r.stamp = Some(r.time);
+                r
+            })),
+            Err(e) => eprintln!("git: {repo}: a record passed over: {e}"),
+        }
+    }
+    (out, people.access.clone())
+}
+
 fn recs_of(o: &Opened, rid: &[u8; 16], b: &[u8], names_key: Option<&Key>) -> Vec<Rec> {
     recs(o, rid, b, names_key, None)
 }

@@ -797,8 +797,7 @@ pub fn push_with(
     // git shows a protected branch, and what was passed over said in the tip
     if let Some(rid) = meta.as_ref().and_then(|(_, m)| m.rid) {
         let served: &[(Vec<u8>, Signers)] = merging.map(|m| m.2).unwrap_or(&[]);
-        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, served, merging.and_then(|m| m.3));
-        let acc = crate::talk::access(&owner, public);
+        let (recs, acc) = crate::talk::held(c, repo, public, &rid, served, merging.and_then(|m| m.3));
         let fold = commonty_git_core::collab::fold(&acc, &recs);
         let rules = crate::protect::rules_of(&acc, &recs, &fold);
         if !rules.current.is_empty() || merging.is_some() {
@@ -1772,6 +1771,11 @@ fn create_from(
     }
     m.seq = made_again(c, repo)?;
     m.time = now();
+    // a later record is its manager's to write, and whoever writes there
+    // opens the first issue
+    if c.people().is_some() {
+        m.rid = Some(crate::talk::new_rid()?);
+    }
     if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &c.signers()) {
         return Err("a description is at most 350 characters".into());
     }
