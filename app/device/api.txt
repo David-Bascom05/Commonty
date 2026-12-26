@@ -157,6 +157,7 @@ crate::buckets: impl<H: Holds> Keep for Kept<H>
 crate::buckets: impl<H: Holds> Spaces for Own<H>
 crate::buckets: pub const PORT: u16
 crate::buckets: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::buckets: pub fn keys<H: Holds>(held: &H) -> Result<Arc<KeyStore>, String>
 crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
@@ -249,6 +250,7 @@ crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
 crate::device: impl Device :: pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String>
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
+crate::device: impl Device :: pub fn git_address(&self) -> std::sync::MutexGuard<'_, Option<Served>>
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
@@ -347,6 +349,7 @@ crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
 crate::device: pub struct Parts :: pub views: crate::reads::Views
 crate::device: pub type Page = Box<dyn Fn(&[&'static str]) + Send + Sync>
 crate::device: pub type Replacing = (Keys, Keys, u64, Vec<u8>)
+crate::device: pub type Served = (std::net::SocketAddr, Box<dyn Send>)
 crate::devkey: impl DeviceKey for HeldKey
 crate::devkey: impl HeldKey
 crate::devkey: impl HeldKey :: pub fn load(store: &dyn KeyStore, pin: Option<&str>) -> Result<HeldKey, String>
@@ -814,6 +817,7 @@ crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
+crate::testing: impl World :: pub fn device_pinning(&self, name: &str, names_key: Key) -> Device
 crate::testing: impl commonty_storage::boxes::PieceStore for Slow
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const KNOWN: [Known; 5]

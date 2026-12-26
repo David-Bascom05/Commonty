@@ -7,23 +7,38 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
+import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
-import { invoke, go, fail, toast, when } from "../../app.js";
+import { invoke, go, fail, status, toast, when } from "../../app.js";
+import { computerTerminal } from "./terminal.js";
+import { computerSettings, computersSettings } from "./settings.js";
 
-const ask = (action) => invoke("computers", { action });
+// an answer is for the sitting it was asked in: none comes after a lock
+let sitting = 0;
+export const ask = (action) => new Promise((ok, no) => {
+  const asked = sitting;
+  const here = (f) => (v) => { if (asked === sitting) f(v); };
+  invoke("computers", { action }).then(here(ok), here(no));
+});
 // the menu's own file is read when a computer is first opened, after its button's
 const withMenu = (button, ...menu) => {
   import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
   return button;
 };
 // the last answer, so the page draws at once
-let known = null;
-let room = null;
-let images = [{ id: "nixos", name: "NixOS", base: "nixos" }];
-// what each computer was doing at the last look, by id
-const nows = new Map();
+export let known = null;
+export let room = null;
+const IMAGES = [{ id: "nixos", name: "NixOS", base: "nixos" }];
+export let images = IMAGES;
+// what each computer was doing at the last look, by id, each with when
+// (`at`); the ones this device kept stand until its box answers
+export const nows = new Map();
+// the looks under way, by id: one at a time each, however slow its box
+const looking = new Map();
 // the looks while a page is open; none once it is left
 let ticker = 0;
+// the open form for a new computer reads the room again when the list comes
+let onRoom = null;
 
 const WORDS = {
   running: ["Running", "ok"], starting: ["Starting", "wait"], stopping: ["Stopping", "wait"],
@@ -38,13 +53,13 @@ const DOING = { start: "Starting…", stop: "Stopping…", restart: "Restarting�
 const DOING_MOST = 5 * 60_000;
 // what went wrong with the last change, by id, shown on its page until the next
 const failed = new Map();
-const busy = (c) => ["starting", "stopping", "purging"].includes(c.state) || doing.has(c.id);
-const gone = (c) => ["trash", "purging"].includes(c.state);
-const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
-const fmt = (n) => String(Math.round(n * 100) / 100);
-const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
+export const busy = (c) => ["starting", "stopping", "purging"].includes(c.state) || doing.has(c.id);
+export const gone = (c) => ["trash", "purging"].includes(c.state);
+export const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
+export const fmt = (n) => String(Math.round(n * 100) / 100);
+export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
 const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
-const sshLine = (c) => `commonty computer ssh ${c.name}`;
+export const sshLine = (c) => `commonty computer ssh ${c.name}`;
 
 function uptime(since) {
   const s = Math.max(0, Date.now() / 1000 - since);
@@ -53,7 +68,18 @@ function uptime(since) {
   return `${Math.floor(s / 86400)} d`;
 }
 
-function pill(c, now) {
+// how old the numbers shown are, said once they are not of now
+const AGED = 60;
+const aged = (c, now) => (c.state === "running" && now?.running && Date.now() / 1000 - now.at >= AGED ? `${uptime(now.at)} ago` : "");
+
+// a share in words: a little is never told as none
+function share(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "unknown";
+  const pct = Math.min(1, Math.max(0, n)) * 100;
+  return pct < 1 ? "under 1%" : `${Math.round(pct)}%`;
+}
+
+export function pill(c, now) {
   const d = doing.get(c.id);
   if (d) {
     return el("span", { className: "cp-pill wait", role: "status", ariaBusy: "true" },
@@ -64,23 +90,23 @@ function pill(c, now) {
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
 }
 
-// a bar filled to `share` (0 to 1), empty while it is not known
-function track(label, share) {
-  const pct = typeof share === "number" && Number.isFinite(share) ? Math.round(Math.min(1, Math.max(0, share)) * 100) : 0;
+// a bar filled to `part` (0 to 1) with what it says beside its label:
+// empty and "unknown" while a running computer's is not known, empty and
+// silent when it does not run (`part` undefined)
+export function bar(label, part, cls = "cp-bar", right = null) {
+  const known = typeof part === "number" && Number.isFinite(part);
+  const said = part === undefined ? "" : (known && right) || share(part);
+  const pct = known ? Math.min(1, Math.max(0, part)) * 100 : 0;
   const fill = el("span");
   fill.style.width = `${pct}%`;
-  return el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(pct) }, fill);
-}
-
-function bar(label, share, cls = "cp-bar", right = null) {
-  const known = typeof share === "number" && Number.isFinite(share);
-  const said = right ?? (known ? `${Math.round(Math.min(1, Math.max(0, share)) * 100)}%` : "");
+  const track = el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueText: said || "not running" }, fill);
+  if (known) track.ariaValueNow = String(Math.round(pct));
   return el("div", { className: cls },
-    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: known ? said : "" })),
-    track(label, share));
+    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: said })),
+    track);
 }
 
-function copyButton(text, label = "Copy") {
+export function copyButton(text, label = "Copy") {
   const b = el("button", { type: "button", className: "cp-copy", ariaLabel: `Copy ${text}` }, icon("copy", 14), label ? el("span", { text: label }) : null);
   b.onclick = async (e) => {
     e.stopPropagation();
@@ -138,15 +164,35 @@ function settle(c) {
 // why the last list did not come, said on the page over the last one kept
 let listError = null;
 
+/** Locked, or no account here: the page starts empty */
+export function forgetSession() {
+  sitting += 1;
+  clearInterval(ticker);
+  ticker = 0;
+  known = null;
+  room = null;
+  images = IMAGES;
+  nows.clear();
+  looking.clear();
+  doing.clear();
+  failed.clear();
+  listError = null;
+  onRoom = null;
+}
+
 function adopt(r) {
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
   room = r.room ?? null;
   if (Array.isArray(r.images) && r.images.length) images = r.images;
+  for (const [id, now] of Object.entries(r.nows ?? {})) {
+    if (!(nows.get(id)?.at >= now.at)) nows.set(id, now);
+  }
+  onRoom?.();
 }
 
-async function load() {
+export async function load() {
   let r;
-  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); throw e; }
+  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); onRoom?.(); throw e; }
   listError = r.error ?? null;
   adopt(r);
   for (const id of doing.keys()) {
@@ -156,16 +202,45 @@ async function load() {
   return known;
 }
 
-async function look(c) {
-  try { nows.set(c.id, await ask({ do: "now", id: c.id })); } catch { /* the box may be away: the card keeps its last look */ }
+export function look(c) {
+  if (!looking.has(c.id)) {
+    looking.set(c.id, ask({ do: "now", id: c.id })
+      .then((now) => { nows.set(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
+      .finally(() => looking.delete(c.id)));
+  }
+  return looking.get(c.id);
+}
+
+// a running computer's part of a whole, null while not known; undefined for
+// one that does not run
+export const partOf = (c, p) => (c.state !== "running" ? undefined : p?.used != null && p.total ? p.used / p.total : null);
+
+// `next` in the place of `old` where it says something else: what is the same
+// stays, with what is marked in it, and is not read out again
+export function put(old, next) {
+  if (old.isEqualNode(next)) return old;
+  old.replaceWith(next);
+  return next;
+}
+
+// what of a card its box's word changes
+function cardNow(c) {
+  const now = nows.get(c.id);
+  const live = now?.running ? now : null;
+  // both disks, or not known: one alone is not the whole
+  const both = live?.system && live.home ? { used: live.system.used + live.home.used, total: live.system.total + live.home.total } : null;
+  return {
+    pill: pill(c, now),
+    spec: el("span", { className: "cp-spec mono", text: [osName(c), c.box && `on ${c.box}`, aged(c, now)].filter(Boolean).join(" · ") }),
+    bars: el("div", { className: "cp-bars" },
+      bar(`CPU · ${plural(c.cores, "core")}`, c.state === "running" ? live?.cpu ?? null : undefined),
+      bar(`Memory · ${fmt(c.memory)} GB`, partOf(c, live?.memory)),
+      bar(`Disk · ${fmt(disk(c))} GB`, partOf(c, both))),
+  };
 }
 
 function card(c) {
-  const now = nows.get(c.id);
-  const on = c.state === "running" && now?.running;
-  const mem = on && now.memory?.used != null ? now.memory.used / (now.memory.total || 1) : null;
-  const used = (now?.system?.used ?? 0) + (now?.home?.used ?? 0);
-  const total = (now?.system?.total ?? 0) + (now?.home?.total ?? 0);
+  const parts = cardNow(c);
   const open = () => go("computer", { id: c.id });
   return el("article", { className: "cp-card", dataset: { id: c.id }, tabIndex: 0, role: "link", ariaLabel: c.name,
     onclick: (e) => { if (!e.target.closest(".cp-ssh")) open(); },
@@ -174,12 +249,9 @@ function card(c) {
       el("span", { className: "cp-tile" }, icon("terminal", 22)),
       el("div", { className: "cp-who" },
         el("span", { className: "cp-name", text: c.name }),
-        el("span", { className: "cp-spec mono", text: `${osName(c)}${c.box ? ` · on ${c.box}` : ""}` })),
-      pill(c, now)),
-    el("div", { className: "cp-bars" },
-      bar(`CPU · ${plural(c.cores, "core")}`, on ? now.cpu : null),
-      bar(`Memory · ${fmt(c.memory)} GB`, mem),
-      bar(`Disk · ${fmt(disk(c))} GB`, on && total ? used / total : null)),
+        parts.spec),
+      parts.pill),
+    parts.bars,
     el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), copyButton(sshLine(c), "")));
 }
 
@@ -205,7 +277,7 @@ export function imagePicker(list, value, onchange) {
 }
 
 // a slider and a number kept together, any value from min to max in steps
-function amount(label, unit, { min, max, step, value }, onchange) {
+export function amount(label, unit, { min, max, step, value }, onchange) {
   const range = el("c-slider", { bare: true, label, min, max, step, value });
   const num = el("c-field", { bare: true, mono: true, type: "number", min, max, step, value, label: `${label} in ${unit}` });
   const field = el("div", { className: "cp-amount" },
@@ -222,20 +294,30 @@ function amount(label, unit, { min, max, step, value }, onchange) {
   return field;
 }
 
-// a new computer, in a popup over the list
-function newComputer() {
+/** What the form for a new computer starts with: what the person chose in Computers settings */
+export function startsWith() {
+  const n = status?.settings?.newComputer;
+  return n ? { cores: n.cpuMillis / 1000, memory: n.memoryMb / 1024, disk: n.diskGb, image: n.image, where: n.mine ? "mine" : "any" }
+    : { cores: 2, memory: 4, disk: 32, image: images[0]?.id, where: "any" };
+}
+
+/** A new computer, in a popup over the page; the size of `like`, when given */
+export function newComputer(like = null) {
+  const from = startsWith();
+  if (like) Object.assign(from, { cores: like.cores, memory: like.memory, disk: Math.max(16, Math.round(disk(like))) });
   const name = el("c-field", { className: "cp-newname", label: "Name", mono: true, maxlength: 40, placeholder: "dev", oninput: () => { if (name.error) name.error = null; } });
-  const image = imagePicker(images, images[0]?.id, () => sum());
-  const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: 2 }, () => sum());
-  const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: 4 }, () => sum());
-  const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
+  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => sum());
+  const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: from.cores }, () => sum());
+  const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: from.memory }, () => sum());
+  const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: from.disk }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
   const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to a share of what your boxes have." });
-  const where = el("c-choice", { ariaLabel: "Runs on", value: "any", options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  const where = el("c-choice", { ariaLabel: "Runs on", value: from.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
+  let making = false;
   function fit() {
     const r = room?.[where.value];
     warn.hidden = where.value !== "any";
@@ -244,10 +326,14 @@ function newComputer() {
       cores.limit(r.cores);
       memory.limit(r.memory);
       limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
+    } else if (!known && listError) {
+      says(limit, `What your boxes have room for did not come: ${listError}`);
+    } else if (!known) {
+      limit.textContent = "";
     } else {
       limit.textContent = "No room right now";
     }
-    make.disabled = !r;
+    make.disabled = making || !r;
     sum();
   }
   function sum() {
@@ -263,20 +349,21 @@ function newComputer() {
     size,
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
-  const p = popup({ title: "New computer", className: "cp-pop", body,
+  const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
   async function create() {
     name.error = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name.value) ? null : "Lowercase letters, digits and dashes, a letter or digit at each end";
     if (name.error) { name.focus(); return; }
-    make.disabled = true;
+    making = make.disabled = true;
     try {
       const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
       known = [...(known ?? []), c];
       p.close();
       go("computer", { id: c.id });
-    } catch (err) { fail(err); make.disabled = false; }
+    } catch (err) { fail(err); making = make.disabled = false; }
   }
   make.onclick = create;
+  onRoom = fit;
   fit();
   name.focus();
 }
@@ -295,6 +382,17 @@ export const computers = {
       error.hidden = !listError;
       if (listError) error.failure = `${known ? "The list may be out of date" : "The list did not come"}: ${listError}`;
     };
+    // each computer's card, kept while its list says the same: the focus and
+    // what is under the pointer stay through every look
+    const cards = new Map(); // id -> { is, at }
+    const cardOf = (c) => {
+      const is = JSON.stringify([c, doing.get(c.id)?.what, osName(c)]);
+      let had = cards.get(c.id);
+      if (had?.is !== is) { had = { is, at: card(c) }; cards.set(c.id, had); }
+      return had.at;
+    };
+    const add = el("button", { type: "button", className: "cp-card cp-add", onclick: () => newComputer() }, icon("plus", 20), "New computer");
+    let inTrash = "";
     const draw = (list) => {
       said();
       // a late answer for a page already left
@@ -302,25 +400,40 @@ export const computers = {
       const live = list.filter((c) => !gone(c));
       const run = live.filter((c) => c.state === "running");
       summary.textContent = `${run.length} running · ${plural(run.reduce((a, c) => a + c.cores, 0), "core")} · ${fmt(run.reduce((a, c) => a + c.memory, 0))} GB in use`;
-      grid.replaceChildren(...live.map(card),
-        el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer"));
+      const now = [...live.map(cardOf), add];
+      if (now.length !== grid.children.length || now.some((x, i) => x !== grid.children[i])) grid.replaceChildren(...now);
       const out = list.filter(gone);
+      // a Purge asked about in its row is still asked about
+      const is = JSON.stringify(out);
+      if (is === inTrash) return;
+      inTrash = is;
       trash.hidden = out.length === 0;
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
-        ...out.map((c) => trashRow(c, again)));
+        el("div", { className: "card rows" }, ...out.map((c) => trashRow(c, again))));
     };
-    const looks = () => Promise.all((known ?? []).filter((c) => c.state === "running").map(look)).then(() => known && draw(known));
-    const again = () => load().then((l) => { draw(l); return looks(); }).catch(() => { if (known) draw(known); else said(); });
+    // each card's numbers as its own box answers, never behind another's
+    const seen = (id) => {
+      const c = known?.find((x) => x.id === id);
+      const at = grid.querySelector(`.cp-card[data-id="${CSS.escape(id)}"]`);
+      if (!c || !at) return;
+      const parts = cardNow(c);
+      put(at.querySelector(".cp-pill"), parts.pill);
+      put(at.querySelector(".cp-spec"), parts.spec);
+      put(at.querySelector(".cp-bars"), parts.bars);
+    };
+    const looks = () => { for (const c of known ?? []) if (c.state === "running") look(c).then(() => seen(c.id)); };
+    const again = () => load().then((l) => { draw(l); looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
-        el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer")),
+        el("div", { className: "cp-top-acts" },
+          el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }),
+          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: () => newComputer() }, icon("plus", 16), "New computer"))),
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
-    if (known) draw(known);
-    else {
-      ask({ do: "known" }).then((r) => { if (r && !known) { adopt(r); draw(known); } }).catch(() => {});
+    if (known) { draw(known); looks(); } else {
+      ask({ do: "known" }).then((r) => { if (r && !known) { adopt(r); draw(known); looks(); } }).catch(() => {});
     }
     again();
     clearInterval(ticker);
@@ -343,19 +456,17 @@ const EVENTS = {
 };
 
 function nowPanel(c, now) {
-  const live = c.state === "running" && now?.running;
+  const live = now?.running ? now : null;
   const gb = (n) => fmt(n / 2 ** 30);
-  const meter = (label, part) => {
-    const has = live && part?.used != null && part?.total;
-    return bar(label, has ? part.used / part.total : null, "cp-meter", has ? `${gb(part.used)} of ${gb(part.total)} GB` : "");
-  };
+  const meter = (label, p) => bar(label, partOf(c, p), "cp-meter", p?.used != null ? `${gb(p.used)} of ${gb(p.total)} GB` : null);
+  const old = aged(c, now);
   return el("section", { className: "cp-now", ariaLabel: "Now" },
     el("h2", { text: "Now" }),
-    bar(`CPU · ${plural(c.cores, "core")}`, live ? now.cpu : null, "cp-meter"),
-    meter("Memory", now?.memory),
-    meter("System disk", now?.system),
-    meter("Home disk", now?.home),
-    live ? null : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
+    bar(`CPU · ${plural(c.cores, "core")}`, c.state === "running" ? live?.cpu ?? null : undefined, "cp-meter"),
+    meter("Memory", live?.memory),
+    meter("System disk", live?.system),
+    meter("Home disk", live?.home),
+    live && c.state === "running" ? (old ? el("p", { className: "cp-quiet", text: old }) : null) : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
 }
 
 function activityPanel(now) {
@@ -369,14 +480,26 @@ function activityPanel(now) {
       : el("p", { className: "cp-quiet", text: "Nothing yet" }));
 }
 
+export const askReset = (c, then) => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
+  text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
+  onyes: () => ask({ do: "rebuild", id: c.id }).then(then, (e) => { fail(e); throw e; }) });
+export const askDelete = (c) => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
+  onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) });
+
 // Open terminal: busy while the device finds and starts one (it waits a
-// moment to see the terminal did not fail), and what went wrong said
+// moment to see the terminal did not fail), and what went wrong said. In the
+// app where the person chose so, or where there is no terminal to start
 function terminalButton(c) {
   const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
   b.onclick = async () => {
+    const here = () => go("computerTerminal", { id: c.id, name: c.name });
+    if (status?.settings?.terminalHere) { here(); return; }
     b.disabled = true;
     b.ariaBusy = "true";
-    try { await ask({ do: "terminal", id: c.id }); } catch (err) { fail(`Could not open a terminal: ${err}`); }
+    try {
+      const { opened } = await ask({ do: "terminal", id: c.id });
+      if (!opened && b.isConnected) { here(); return; }
+    } catch (err) { fail(`Could not open a terminal: ${err}`); }
     b.disabled = false;
     b.ariaBusy = null;
   };
@@ -391,10 +514,16 @@ export const computer = {
     const root = el("div", { className: "cp-page" });
     let last = null;
     const parts = {};
+    const back = () => el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") });
     const draw = (c) => {
       if (!root.isConnected && root.childElementCount) return;
       if (!c) { go("computers"); return; }
       last = c;
+      // the same as it is drawn: only its box's word is new, and an open
+      // menu stays open
+      const is = JSON.stringify([c, doing.get(c.id)?.what, failed.get(c.id), osName(c)]);
+      if (parts.is === is) { redrawNow(); return; }
+      parts.is = is;
       const now = nows.get(c.id);
       const d = doing.get(c.id);
       // the one asked for busy with a spinner, the others held while it goes
@@ -405,19 +534,17 @@ export const computer = {
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
         on ? act("Stop", "stop") : act("Start", "start", "primary"),
+        el("c-button", { label: "Settings", variant: "secondary", size: "small", onclick: () => go("computerSettings", { id: c.id }) }),
         withMenu(el("c-iconbutton", { className: "cp-more", icon: "more", label: "More" }), [
-          { label: "Reset system, keep my files", onpick: () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
-            text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
-            onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) }) },
-          { label: "Delete", danger: true, onpick: () => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
-            onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) }) },
+          { label: "Reset system, keep my files", onpick: () => askReset(c, refresh) },
+          { label: "Delete", danger: true, onpick: () => askDelete(c) },
         ], { align: "end" }),
       ];
       parts.pill = pill(c, now);
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
-        el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") }),
+        back(),
         el("div", { className: "cp-hero" },
           el("span", { className: "cp-tile big" }, icon("terminal", 40)),
           el("div", { className: "cp-hero-body" },
@@ -432,8 +559,7 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              terminalButton(c),
-              el("button", { type: "button", className: "c-btn", disabled: true }, icon("code", 16), "Open in VS Code")),
+              Object.assign(terminalButton(c), { disabled: c.state !== "running" })),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
           parts.activity)));
@@ -444,23 +570,28 @@ export const computer = {
       if (!c || !root.isConnected || !parts.now) return;
       const now = nows.get(c.id);
       for (const [k, make] of [["pill", () => pill(c, now)], ["now", () => nowPanel(c, now)], ["activity", () => activityPanel(now)]]) {
-        const next = make();
-        parts[k].replaceWith(next);
-        parts[k] = next;
+        parts[k] = put(parts[k], make());
       }
     };
     const find = (l) => l.find((x) => x.id === p.id);
-    const refresh = () => load().then((l) => draw(find(l))).catch(fail);
+    // with nothing kept to show, the page itself says what went wrong
+    const refresh = () => load().then((l) => draw(find(l))).catch((e) => {
+      if (last) { fail(e); return; }
+      import("../../kit/empty.js");
+      root.replaceChildren(back(), el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => { refresh().then(lookNow); } }) }));
+    });
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
-    if (c) draw(c);
+    if (c) { draw(c); lookNow(); } else root.append(back());
     refresh().then(lookNow);
     clearInterval(ticker);
     let n = 0;
+    let told = false;
     ticker = setInterval(() => {
       if (!root.isConnected) { clearInterval(ticker); return; }
       n += 1;
-      if (last && busy(last)) refresh();
+      // while it does not come it is asked for again, and told of once
+      if (last && busy(last)) load().then((l) => { told = false; draw(find(l)); }).catch((e) => { if (!told) fail(e); told = true; });
       lookNow();
     }, 4000);
     return root;
@@ -468,4 +599,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer };
+export const screens = { computers, computer, computerTerminal, computersSettings, computerSettings };

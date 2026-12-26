@@ -141,6 +141,30 @@ pub fn room(list: &Value) -> Value {
     json!({ "any": one(&list["room"]["any"]), "mine": one(&list["room"]["mine"]) })
 }
 
+/// What of the member's allowance on other people's boxes is free, and what
+/// takes the rest, each by the controller's rule (games.rs `charge`): a
+/// computer there its size while out of Trash, a game server there what its
+/// chip-ins leave while it runs, and what the member gave to others'
+/// servers. `list` is the controller's `computers`, `games` its `games`
+pub fn allowance_shown(list: &Value, games: &Value) -> Value {
+    let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+    let row = |kind: &str, c: &Value, cpu: u64, memory: u64| json!({ "kind": kind, "id": c["id"], "name": c["name"], "owner": c["owner"],
+        "cores": cpu as f64 / 1000.0, "memory": ((memory >> 20) as f64 / 1024.0 * 100.0).round() / 100.0 });
+    let there = |c: &&Value| c["ours"] != true && n(c, "trashed") == 0;
+    let each = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let mut takes: Vec<Value> = each(list, "computers").iter().filter(there)
+        .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
+        .map(|c| row("computer", c, n(c, "cpuMillis"), n(c, "memory"))).collect();
+    takes.extend(each(games, "games").iter().filter(there).filter(|g| g["running"] == true)
+        .map(|g| row("game", g, n(g, "cpuMillis").saturating_sub(n(&g["chipped"], "cpuMillis")), n(g, "memory").saturating_sub(n(&g["chipped"], "memory")))));
+    takes.extend(each(games, "chippedIn").iter().map(|g| row("given", g, n(&g["mine"], "cpuMillis"), n(&g["mine"], "memory"))));
+    takes.retain(|t| t["cores"] != 0.0 || t["memory"] != 0.0);
+    // a controller that says no allowance is told from one with none free
+    let free = &games["elsewhere"]["free"];
+    let free = if free.is_object() { row("", free, n(free, "cpuMillis"), n(free, "memory")) } else { Value::Null };
+    json!({ "free": free, "takes": takes })
+}
+
 /// The box's word on what a computer is doing now, as the page shows it
 pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
@@ -238,9 +262,10 @@ fn ssh_script() -> &'static str {
 }
 
 /// Opens `name`'s SSH in a terminal on Linux: each terminal in turn until
-/// one opens, `cmd` the commonty command, `vars` the app's environment
+/// one opens, `cmd` the commonty command, `vars` the app's environment.
+/// False when none of them is on this computer
 #[cfg(target_os = "linux")]
-pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<(), String> {
+pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<bool, String> {
     let (vars, _) = desktop_env(vars);
     let path = vars.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
     let mut tried = vec![];
@@ -251,12 +276,12 @@ pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(St
         c.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
         c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
         match c.spawn().map_err(|e| e.to_string()).and_then(|child| started(child, TERMINAL_FAILS_WITHIN)) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(true),
             Err(e) => tried.push(format!("{t}: {e}")),
         }
     }
     if tried.is_empty() {
-        return Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into());
+        return Ok(false);
     }
     Err(format!("No terminal opened. {}", tried.join("; ")))
 }
@@ -301,9 +326,8 @@ pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(path).map(|d| d.join(name)).find(|f| runnable(f))
 }
 
-/// The person's terminal, running `commonty computer ssh <name>`; an error
-/// that says why when none opened
-pub fn open_terminal(name: &str) -> Result<(), String> {
+/// The commonty command, for a computer of this name
+fn commonty_command(name: &str) -> Result<std::path::PathBuf, String> {
     if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || name.is_empty() {
         return Err("not a computer's name".into());
     }
@@ -311,6 +335,75 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
     if !cmd.is_file() {
         return Err("Turn on Developer settings first: they put the commonty command on this computer".into());
     }
+    Ok(cmd)
+}
+
+/// The same command as a terminal of the app's own runs it (terminal.rs)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn command_here(name: &str) -> Result<std::process::Command, String> {
+    let mut c = std::process::Command::new(commonty_command(name)?);
+    let vars: Vec<(String, String)> = std::env::vars().collect();
+    #[cfg(target_os = "linux")]
+    let vars = desktop_env(vars).0;
+    c.args(["computer", "ssh", name]);
+    // what the app was started from says nothing of this terminal
+    c.env_clear().envs(vars.into_iter().filter(|(k, _)| !["TERMINFO", "COLUMNS", "LINES"].contains(&k.as_str())));
+    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
+    Ok(c)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<u64, String> {
+    let (one, typing) = crate::terminal::run(command_here(name)?, cols, rows)?;
+    let n = sitting.memory(|t: &mut crate::terminal::Terminals| t.add(&one)).unwrap_or_else(|| Err("locked".into()));
+    if n.is_err() {
+        one.end(9);
+        return n;
+    }
+    let device = sitting.device();
+    device.behind("computers", move |_| typing.run());
+    device.behind("computers", move |s| one.read(|| {
+        if let Some(tell) = s.device().page.get().filter(|_| s.now()) {
+            tell(&["computers-terminal"]);
+        }
+    }));
+    n
+}
+
+/// What the page tells and asks of a terminal by its number; `memory` gives
+/// the open ones
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let n = action["terminal"].as_u64().ok_or("which terminal")?;
+    let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| (1..=1000).contains(n)).ok_or("no such size");
+    let mut one = Err("locked".to_string());
+    memory(&mut |t| one = t.of(n));
+    match action["do"].as_str().unwrap_or("") {
+        "terminalTake" => {
+            let t = one?.take();
+            return Ok(json!({ "data": b64.encode(t.data), "ended": t.ended }));
+        }
+        "terminalType" => one?.typed(b64.decode(action["data"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?)?,
+        "terminalSize" => one?.resize(size("cols")?, size("rows")?)?,
+        _ => memory(&mut |t| t.close(n)),
+    }
+    Ok(Value::Null)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const NOT_HERE: &str = "A computer's terminal in the app is on Linux and Mac only";
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn terminal_here(_: &str, _: u16, _: u16, _: &Sitting) -> Result<u64, String> {
+    Err(NOT_HERE.into())
+}
+
+/// The person's terminal, running `commonty computer ssh <name>`; an error
+/// that says why when none opened, false when this computer has none known
+pub fn open_terminal(name: &str) -> Result<bool, String> {
+    let cmd = commonty_command(name)?;
     #[cfg(target_os = "linux")]
     {
         open_terminal_linux(&cmd, name, terminals(std::env::var("TERMINAL").ok()), std::env::vars().collect())
@@ -330,7 +423,7 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
         let child = std::process::Command::new("/usr/bin/open").arg(&file)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
             .spawn().map_err(|e| format!("open: {e}"))?;
-        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("Terminal did not open: {e}"))
+        started(child, std::time::Duration::from_secs(5)).map(|()| true).map_err(|e| format!("Terminal did not open: {e}"))
     }
     // a console of its own (Windows Terminal where it is the default),
     // opened by `start` so it has the console's own input and output, and
@@ -343,7 +436,7 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
         let child = std::process::Command::new("cmd.exe").raw_arg(line).creation_flags(CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
             .spawn().map_err(|e| format!("Could not open a console: {e}"))?;
-        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("The console did not open: {e}"))
+        started(child, std::time::Duration::from_secs(5)).map(|()| true).map_err(|e| format!("The console did not open: {e}"))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -381,6 +474,10 @@ pub trait ComputersExt {
     fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>;
     fn keep_computers(&self, username: &str, all: &Value);
     fn computers_kept(&self, username: &str) -> Option<Value>;
+    fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value;
+    fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value);
+    fn seal_kept(&self, file: &str, v: &Value);
+    fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
@@ -422,6 +519,7 @@ impl ComputersExt for Device {
             "list" => {
                 let (all, error) = self.computers_listed(sitting, &username)?;
                 let mut v = list_shown(&all, &username);
+                v["nows"] = self.nows_kept(sitting, &username);
                 if let Some(e) = error {
                     v["error"] = json!(e);
                 }
@@ -437,7 +535,11 @@ impl ComputersExt for Device {
                         LIST.with(|| sitting.stands(), |l| l.keep_good(&username, v.clone()));
                     }),
                 };
-                Ok(all.map(|a| list_shown(&a, &username)).unwrap_or(Value::Null))
+                Ok(all.map(|a| {
+                    let mut v = list_shown(&a, &username);
+                    v["nows"] = self.nows_kept(sitting, &username);
+                    v
+                }).unwrap_or(Value::Null))
             }
             "create" => {
                 let mut id = [0u8; 8];
@@ -446,6 +548,7 @@ impl ComputersExt for Device {
                 let ask = ask(&hex::encode(id), &username, &public, action)?;
                 let c = self.computer_call("computer-create", ask.to_string())?;
                 LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 Ok(shown(&c, &username))
             }
             "now" => {
@@ -461,18 +564,56 @@ impl ComputersExt for Device {
                     eprintln!("computers: what one is doing now: {why}");
                 }
                 sitting.memory(|Said(last)| *last = why);
-                now
+                let mut v = now?;
+                v["at"] = json!(commonty_app_device::device::now());
+                self.keep_now(sitting, &username, id, &v);
+                Ok(v)
+            }
+            // this device's SSH key, and when each computer was last opened
+            // from here: the controller does not say whose keys one lets in
+            "access" => {
+                let mut v = key_shown(&self.ssh_key()?);
+                let all = connects(&self.dir);
+                let list = self.computers_listed(sitting, &username)?.0;
+                let opened: serde_json::Map<String, Value> = computers_only(&list, &username).iter()
+                    .filter_map(|c| Some((c["id"].as_str()?.to_string(), json!(all.get(&format!("{username}/{}", c["name"].as_str()?))?.last()?)))).collect();
+                v["opened"] = json!(opened);
+                Ok(v)
+            }
+            "allowance" => {
+                let (games, error) = paced_list(&GAMES, || sitting.stands(), &username, commonty_app_device::device::now(), || self.computer_call("games", "null".into()))?;
+                let (list, late) = self.computers_listed(sitting, &username)?;
+                let mut v = allowance_shown(&list, &games);
+                if let Some(e) = error.or(late) {
+                    v["error"] = json!(e);
+                }
+                Ok(v)
             }
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_by_id(sitting, &username, id)?;
-                open_terminal(c["name"].as_str().unwrap_or_default())?;
-                Ok(json!({ "opened": true }))
+                Ok(json!({ "opened": open_terminal(c["name"].as_str().unwrap_or_default())? }))
+            }
+            // the same in the app's own terminal: its number, then what it
+            // prints, what is typed, its size and its end by that number
+            "terminalHere" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let c = self.computer_by_id(sitting, &username, id)?;
+                let size = |k: &str, or: u16| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(or).min(1000);
+                let n = terminal_here(c["name"].as_str().unwrap_or_default(), size("cols", 80), size("rows", 24), sitting)?;
+                Ok(json!({ "terminal": n }))
+            }
+            "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                return terminal_told(action, |f| { sitting.memory(|t: &mut crate::terminal::Terminals| f(t)); });
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(NOT_HERE.into())
             }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
                 LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
@@ -491,37 +632,75 @@ impl ComputersExt for Device {
     }
 
     fn keep_computers(&self, username: &str, all: &Value) {
+        self.seal_kept(KEPT_LIST, &json!({ "who": username, "list": all }));
+    }
+
+    fn seal_kept(&self, file: &str, v: &Value) {
         let Ok(key) = self.controller_key() else { return };
-        let plain = Zeroizing::new(json!({ "who": username, "list": all }).to_string());
+        let plain = Zeroizing::new(v.to_string());
         let Ok(sealed) = commonty_storage::keys::seal_to(&key.seal_public(), plain.as_bytes()) else { return };
-        if let Err(e) = commonty_storage::boxes::atomic_write(&self.dir, KEPT_LIST, &sealed, None) {
-            eprintln!("computers: the list not kept: {e}");
+        if let Err(e) = commonty_storage::boxes::atomic_write(&self.dir, file, &sealed, None) {
+            eprintln!("computers: {file} not written: {e}");
         }
     }
 
-    // the list kept on the device, with only the key kept for this sitting:
-    // never waits on the client
     fn computers_kept(&self, username: &str) -> Option<Value> {
+        self.unsealed(KEPT_LIST, username).map(|v| v["list"].clone())
+    }
+
+    // what this account kept on the device, with only the key kept for this
+    // sitting: never waits on the client
+    fn unsealed(&self, file: &str, username: &str) -> Option<Value> {
         let key = self.this_sitting()?.memory(|k: &mut KeptKey| k.0.clone())??;
-        let sealed = std::fs::read(self.dir.join(KEPT_LIST)).ok()?;
+        let sealed = std::fs::read(self.dir.join(file)).ok()?;
         let plain = Zeroizing::new(key.unseal(&sealed).ok()?);
         let v: Value = serde_json::from_slice(&plain).ok()?;
-        (v["who"] == username).then(|| v["list"].clone())
+        (v["who"] == username).then_some(v)
+    }
+
+    // what each computer was doing when its box last said, by id, each with
+    // its `at`: this sitting's, or the ones kept on the device
+    fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value {
+        let had = sitting.memory(|k: &mut KeptNows| k.who == username).unwrap_or(false);
+        if !had {
+            let kept = self.unsealed(KEPT_NOWS, username).and_then(|v| v["nows"].as_object().cloned()).unwrap_or_default();
+            sitting.memory(|k: &mut KeptNows| {
+                if k.who != username {
+                    *k = KeptNows { who: username.into(), by: kept, wrote: 0 };
+                }
+            });
+        }
+        sitting.memory(|k: &mut KeptNows| Value::Object(k.by.clone())).unwrap_or_else(|| json!({}))
+    }
+
+    // the newest word on one, in memory at once and on the device at most
+    // once in NOWS_EVERY: an open page looks every few seconds
+    fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value) {
+        self.nows_kept(sitting, username);
+        let listed = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten();
+        let write = sitting.memory(|k: &mut KeptNows| k.keep(id, v, listed.as_ref(), commonty_app_device::device::now())).flatten();
+        if let Some(by) = write {
+            self.seal_kept(KEPT_NOWS, &json!({ "who": username, "nows": by }));
+        }
     }
 
     // one of the member's computers by id, as the controller last said
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
         let (all, _) = self.computers_listed(sitting, username)?;
-        all["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id).cloned())
-            .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
-            .ok_or_else(|| "no computer of yours by that id".into())
+        one_computer(&all, id).ok_or_else(|| "no computer of yours by that id".into())
     }
 
     /// What one of the member's computers is doing now, asked of the box it
     /// runs on over the transport (commonty_storage_net::compute_now), with
     /// this device's own connections to it
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
-        let c = self.computer_by_id(sitting, username, id)?;
+        // the list this device has names its box: a look never waits for the
+        // controller, which the page asks beside it
+        let have = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten().and_then(|l| one_computer(&l, id));
+        let c = match have {
+            Some(c) => c,
+            None => self.computer_by_id(sitting, username, id)?,
+        };
         let name = c["name"].as_str().unwrap_or_default().to_string();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
@@ -569,10 +748,7 @@ impl ComputersExt for Device {
                 let v = self.computers(&json!({ "do": "list" }))?;
                 Ok(Reply::Json(v["computers"].clone()))
             }
-            Request::ComputersKey => {
-                let raw = self.ssh_key()?.verifying_key().to_bytes();
-                Ok(Reply::Json(json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })))
-            }
+            Request::ComputersKey => Ok(Reply::Json(key_shown(&self.ssh_key()?))),
             Request::ComputersReach { name } => {
                 let (address, user) = self.computer_address(&name)?;
                 // on the member's network through the system: by name;
@@ -593,13 +769,7 @@ impl ComputersExt for Device {
                 })))
             }
             Request::ComputersSign { data } => {
-                let bytes = (0..data.len()).step_by(2)
-                    .map(|i| u8::from_str_radix(&data[i..i + 2], 16).map_err(|_| "not hex".to_string()))
-                    .collect::<Result<Vec<u8>, _>>()?;
-                let key = self.ssh_key()?;
-                login_ok(&bytes, &key.verifying_key().to_bytes())?;
-                use ed25519_dalek::Signer;
-                Ok(Reply::Json(json!({ "signature": hex::encode(key.sign(&bytes).to_bytes()) })))
+                Ok(Reply::Json(login_signed(&data, &self.ssh_key()?)?))
             }
             _ => Err("not a computers request".into()),
         }
@@ -708,6 +878,8 @@ impl OfSitting for Said {
 }
 
 static LIST: Held<Paced> = Held::new(Paced::new());
+// the controller's `games`, which says what is free of the allowance
+static GAMES: Held<Paced> = Held::new(Paced::new());
 
 /// The list: the controller asked when due, never with `list` held while
 /// it answers (2026-12-20: every look waited behind one slow ask); a failure
@@ -763,10 +935,49 @@ pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client) {
 /// Locked, by any way: the list of computers goes
 pub fn forget(ended: u64) {
     LIST.forget(ended);
+    GAMES.forget(ended);
 }
 
 // the last list, beside the device's files, sealed to its key
 const KEPT_LIST: &str = "computers-kept";
+// what each was doing at its last look, the same way
+const KEPT_NOWS: &str = "computers-now-kept";
+/// the least between two writes of KEPT_NOWS
+const NOWS_EVERY: u64 = 60;
+
+/// What each computer was doing when its box last said, by id
+#[derive(Default)]
+struct KeptNows {
+    who: String,
+    by: serde_json::Map<String, Value>,
+    wrote: u64,
+}
+impl OfSitting for KeptNows {
+    const APP: &'static str = "computers";
+}
+
+impl KeptNows {
+    /// `v` kept as `id`'s newest, those no longer in the list dropped; what
+    /// to write to the device when that is due
+    fn keep(&mut self, id: &str, v: &Value, listed: Option<&Value>, now: u64) -> Option<serde_json::Map<String, Value>> {
+        self.by.insert(id.into(), v.clone());
+        if let Some(l) = listed {
+            self.by.retain(|k, _| one_computer(l, k).is_some());
+        }
+        // a clock set back counts as due
+        if self.wrote <= now && now < self.wrote.saturating_add(NOWS_EVERY) {
+            return None;
+        }
+        self.wrote = now;
+        Some(self.by.clone())
+    }
+}
+
+/// The computer `id` in the controller's list, never a game server
+fn one_computer(list: &Value, id: &str) -> Option<Value> {
+    list["computers"].as_array()?.iter().find(|c| c["id"] == id)
+        .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER).cloned()
+}
 
 /// SSH's wire strings: a u32 length, then the bytes
 fn ssh_string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
@@ -813,6 +1024,25 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
     Ok(())
 }
 
+/// This device's key as `commonty computer ssh` is told it
+pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value {
+    let raw = key.verifying_key().to_bytes();
+    let key = openssh_public(&raw);
+    // as ssh prints it
+    let blob = key.split(' ').nth(1).and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok()).unwrap_or_default();
+    let sum = <sha2::Sha256 as sha2::Digest>::digest(&blob);
+    let print = format!("SHA256:{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, sum));
+    json!({ "key": key, "raw": hex::encode(raw), "fingerprint": print })
+}
+
+/// The signature `commonty computer ssh` asks for: of a login by `key` alone
+pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String> {
+    use ed25519_dalek::Signer;
+    let bytes = hex::decode(data).map_err(|_| "not hex")?;
+    login_ok(&bytes, &key.verifying_key().to_bytes())?;
+    Ok(json!({ "signature": hex::encode(key.sign(&bytes).to_bytes()) }))
+}
+
 /// what a box has to answer in
 const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
@@ -822,6 +1052,43 @@ const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
+
+    // what takes of the allowance is what the controller charges to it
+    #[test]
+    fn the_allowance_and_what_takes_of_it() {
+        let gb = |n: u64| n << 30;
+        let list = json!({ "computers": [
+            { "id": "a", "name": "dev", "cpuMillis": 1000, "memory": gb(1), "running": false, "trashed": 0, "ours": false },
+            { "id": "b", "name": "mine", "cpuMillis": 4000, "memory": gb(8), "running": true, "trashed": 0, "ours": true },
+            { "id": "c", "name": "old", "cpuMillis": 4000, "memory": gb(8), "running": false, "trashed": 7, "ours": false }] });
+        let games = json!({
+            "games": [
+                { "id": "g", "name": "craft", "cpuMillis": 2000, "memory": gb(3), "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1500, "memory": gb(2) } },
+                { "id": "h", "name": "off", "cpuMillis": 2000, "memory": gb(3), "running": false, "trashed": 0, "ours": false },
+                { "id": "i", "name": "given whole", "cpuMillis": 1000, "memory": gb(1), "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1000, "memory": gb(1) } }],
+            "chippedIn": [{ "server": "x", "name": "valley", "owner": "dana", "mine": { "cpuMillis": 250, "memory": gb(1) / 2 } }],
+            "elsewhere": { "free": { "cpuMillis": 250, "memory": gb(1) / 2 } } });
+        let v = allowance_shown(&list, &games);
+        let of = |k: &str| v["takes"].as_array().unwrap().iter().map(|t| t[k].clone()).collect::<Vec<_>>();
+        assert_eq!((of("kind"), of("name")), (vec![json!("computer"), json!("game"), json!("given")], vec![json!("dev"), json!("craft"), json!("valley")]));
+        assert_eq!((of("cores"), of("memory")), (vec![json!(1.0), json!(0.5), json!(0.25)], vec![json!(1.0), json!(1.0), json!(0.5)]));
+        assert_eq!((&v["free"]["cores"], &v["free"]["memory"]), (&json!(0.25), &json!(0.5)));
+        assert!(allowance_shown(&list, &json!({}))["free"].is_null(), "not said is not none");
+    }
+
+    // as `ssh-keygen -lf` prints it
+    #[test]
+    fn a_keys_fingerprint() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let v = key_shown(&key);
+        let Ok(mut p) = std::process::Command::new("ssh-keygen").args(["-lf", "-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn() else {
+            assert!(v["fingerprint"].as_str().unwrap().starts_with("SHA256:"));
+            return;
+        };
+        std::io::Write::write_all(&mut p.stdin.take().unwrap(), v["key"].as_str().unwrap().as_bytes()).unwrap();
+        let said = String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap();
+        assert!(said.contains(v["fingerprint"].as_str().unwrap()), "{said}");
+    }
 
     // a terminal of the test's own: a script, run as a terminal is
     #[cfg(target_os = "linux")]
@@ -868,12 +1135,12 @@ mod tests {
         let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term", "broken-term"]), vars.clone()).unwrap_err();
         assert!(e.contains("broken-term: Fatal Python error: init_fs_encoding"), "{e}");
         assert!(!dir.join("ran").exists());
-        open_terminal_linux(&cmd, "dev", t(&["broken-term", "good-term"]), vars.clone()).unwrap();
+        assert_eq!(open_terminal_linux(&cmd, "dev", t(&["broken-term", "good-term"]), vars.clone()), Ok(true));
         assert_eq!(std::fs::read_to_string(dir.join("ran")).unwrap(), "computer ssh dev\n");
         let env = std::fs::read_to_string(&out).unwrap();
         assert!(!env.contains("PYTHONHOME") && !env.contains("APPDIR") && !env.contains(".mount_X"), "{env}");
-        let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term"]), vars).unwrap_err();
-        assert!(e.starts_with("No terminal found"), "{e}");
+        // none known here: not a failure, the app shows it itself
+        assert_eq!(open_terminal_linux(&cmd, "dev", t(&["no-such-term"]), vars), Ok(false));
     }
 
     #[test]
@@ -990,6 +1257,23 @@ mod tests {
         tx.send(()).unwrap();
         slow.join().unwrap();
         assert!(!list.with(|| Some(0), |p| p.asking).unwrap());
+    }
+
+    // an open page looks every four seconds: the device's disk is written
+    // once a minute, and a purged computer's numbers go
+    #[test]
+    fn the_last_numbers_are_kept_a_minute_apart() {
+        let list = json!({ "computers": [{ "id": "a" }, { "id": "b" }, { "id": "g", "kind": "game-server" }] });
+        let mut k = KeptNows::default();
+        let start = 1_797_000_000u64;
+        let writes = (0..180).step_by(4).filter(|t| k.keep("a", &json!({ "at": start + t }), Some(&list), start + t).is_some()).count();
+        assert_eq!(writes, 3);
+        assert_eq!(k.by["a"]["at"], start + 176, "the newest is in memory at once");
+        k.keep("b", &json!({}), Some(&list), start + 180);
+        k.keep("b", &json!({}), Some(&json!({ "computers": [{ "id": "b" }] })), start + 181);
+        assert_eq!(k.by.keys().collect::<Vec<_>>(), ["b"]);
+        assert!(k.keep("b", &json!({}), None, start - 500).is_some(), "a clock set back");
+        assert!(one_computer(&list, "g").is_none(), "a game server is Games'");
     }
 
     #[test]

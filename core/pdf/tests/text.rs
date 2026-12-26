@@ -132,3 +132,17 @@ fn random_content_never_panics() {
         }
     }
 }
+
+#[test]
+fn a_standard_font_without_widths_goes_as_far_as_every_reader_has_it() {
+    let end = |font: &str, s: &str| {
+        let d = Document::open(page_with(&format!("BT /F1 10 Tf 0 700 Td ({s}) Tj ET"), &format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>"), &[]), Limits::default(), &Cancel::new()).unwrap();
+        let p = d.pages(&Cancel::new()).unwrap();
+        let g = d.page_text(&p[0], &Cancel::new()).unwrap().glyphs;
+        g.last().unwrap().x1 * 100.0
+    };
+    // the sums of the letters' published widths
+    for (font, s, wide) in [("Courier", "iiWW", 2400.0), ("Courier-Bold", "iiWW", 2400.0), ("Helvetica", "Will", 1610.0), ("Helvetica-Bold", "Will", 1778.0), ("Helvetica-Oblique", "Will", 1610.0), ("Times-Roman", "Will", 1778.0), ("Symbol", "ab", 1180.0)] {
+        assert!((end(font, s) - wide).abs() < 1.5, "{font}: {}", end(font, s));
+    }
+}

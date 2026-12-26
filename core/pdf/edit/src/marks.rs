@@ -87,7 +87,7 @@ pub(crate) fn reals(v: &[f64]) -> Object {
 }
 
 // `Page::to_view` undone
-fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64) {
+pub fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64) {
     let [l, b, r, t] = page.crop_box;
     match page.rotate {
         90 => (l + y, b + x),

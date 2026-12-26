@@ -6,7 +6,7 @@ use crate::arrange::{turned, whole_tree, Placed};
 use crate::{write, Refused};
 use commonty_pdf::crypt::md5;
 use commonty_pdf::lexer::{is_delim, is_space};
-use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page, PdfString, RevisionKind, Stream};
+use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page, PdfString, RevisionKind, Stream, StreamData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
@@ -27,11 +27,11 @@ fn key(s: &str) -> Name {
 type Place = (u32, Vec<&'static str>);
 
 /// The objects of the new file: number `i + 1` is `objects[i]`
-struct Plan {
+pub struct Plan {
     // each with the number it had
-    objects: Vec<(u32, Object)>,
-    trailer: Dict,
-    pages: Vec<u32>,
+    pub objects: Vec<(u32, Object)>,
+    pub trailer: Dict,
+    pub pages: Vec<u32>,
 }
 
 struct Rewrite<'a> {
@@ -666,13 +666,13 @@ fn names_in(content: &[u8]) -> HashSet<Name> {
     out
 }
 
-fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
+pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
     let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::default());
     z.write_all(b).and_then(|()| z.finish()).map_err(|_| Refused::ReadBack("a part could not be made smaller"))
 }
 
 /// The plan as a file, in the kind of cross-reference the old one has
-fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
     let packed = doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
     let mut out = format!("%PDF-{}.{}\n", doc.header().major, doc.header().minor).into_bytes();
     out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
@@ -686,13 +686,17 @@ fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused
         out.extend_from_slice(b"\nendstream\nendobj\n");
     };
     let mut small = vec![];
-    for (i, (was, o)) in plan.objects.iter().enumerate() {
+    for (i, (_, o)) in plan.objects.iter().enumerate() {
         cancel.check()?;
         let num = i + 1;
         match o {
             Object::Stream(s) => {
                 rows[num] = (1, out.len(), 0);
-                stream(&mut out, num, &s.dict, doc.stream_raw(&*doc.get(id(*was))?).unwrap_or_default());
+                let data = match &s.data {
+                    StreamData::Owned(b) => b,
+                    StreamData::InFile(_) => doc.stream_raw(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
+                };
+                stream(&mut out, num, &s.dict, data);
             }
             _ if packed => small.push((num, o)),
             o => {

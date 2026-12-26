@@ -1,9 +1,12 @@
 //! The walk's PDF: lease.pdf in Files, four pages made here, behind the
 //! viewer's own rules (`Sessions`). A save changes the open one alone:
 //! storage is not here, pdf.rs's own test has it
-use commonty_shared_pdf::Sessions;
+use commonty_shared_pdf::{Sessions, Viewer};
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+
+// the redacted PDF, made and not written yet
+static MADE: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 fn sessions() -> &'static Sessions {
     static OPEN: OnceLock<Sessions> = OnceLock::new();
@@ -63,6 +66,23 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     if action["do"] == "copy" {
         let open = action["session"].as_u64().is_some_and(|id| sessions().get(id).is_some());
         return if open { Ok(json!({ "saved": true })) } else { Err("this PDF is not open".into()) };
+    }
+    if action["do"] == "redact" || action["do"] == "redacted" {
+        let id = action["session"].as_u64().ok_or("no session")?;
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if action["do"] == "redact" {
+            let viewer = sessions().get(id).ok_or("this PDF is not open")?;
+            let (bytes, left) = viewer.redacted(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+            *made = Some(bytes);
+            return Ok(json!({ "left": left, "name": "lease (redacted).pdf" }));
+        }
+        let bytes = made.take().ok_or("nothing is redacted")?;
+        if action["replace"] != true {
+            return Ok(json!({ "name": "lease (redacted).pdf" }));
+        }
+        let new = Viewer::open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let pages = new.info().sizes();
+        return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
     if action["do"] != "save" {
         return sessions().handle(action);

@@ -77,11 +77,56 @@ pub struct Font {
     dw: f64,
     cid_widths: HashMap<u32, f64>,
     /// the width of a code of a standard font that has no /Widths
-    standard: Option<f64>,
+    standard: Option<Standard>,
 }
 
 fn num(doc: &Document, o: &Object) -> Option<f64> {
     doc.resolve(o).as_f64()
+}
+
+/// Whose widths a font has that brings none
+#[derive(Clone, Copy)]
+#[derive(Debug)]
+enum Standard {
+    Mono,
+    /// by WinAnsi code, whatever encoding the font is used with
+    Letters(&'static [u16; 256]),
+    /// by the font's own code
+    Signs(&'static [u16; 256]),
+    /// the stand-in's own: Tinos goes as far as Times, letter by letter
+    Face,
+}
+
+impl Standard {
+    fn named(base_font: &str) -> Standard {
+        let n = base_font.to_ascii_lowercase();
+        if n.contains("courier") {
+            Standard::Mono
+        } else if n.contains("dingbat") {
+            Standard::Signs(&crate::widths::DINGBATS)
+        } else if n.contains("symbol") {
+            Standard::Signs(&crate::widths::SYMBOL)
+        } else if n.contains("times") {
+            Standard::Face
+        } else if n.contains("bold") {
+            Standard::Letters(&crate::widths::HELVETICA_BOLD)
+        } else {
+            Standard::Letters(&crate::widths::HELVETICA)
+        }
+    }
+
+    fn width(self, code: u8, ch: Option<char>) -> Option<f64> {
+        let w = match self {
+            Standard::Mono => 600,
+            Standard::Signs(t) => t[code as usize],
+            Standard::Letters(t) => {
+                let ch = ch?;
+                (32..=255u8).find(|c| decode(Base::WinAnsi, *c) == Some(ch)).map_or(0, |c| t[c as usize])
+            }
+            Standard::Face => 0,
+        };
+        (w > 0).then_some(w as f64)
+    }
 }
 
 impl Font {
@@ -227,9 +272,7 @@ impl Font {
             None => f.face = type1_of(doc, dict, cancel).map(Face::Type1).unwrap_or_else(|| stand_in(&base_font)),
         }
         if f.widths.is_empty() {
-            // a standard font with no widths: nearly right is all text positions need until the stand-in fonts say
-            let n = base_font.to_ascii_lowercase();
-            f.standard = Some(if n.contains("courier") { 600.0 } else if n.contains("times") { 500.0 } else { 556.0 });
+            f.standard = Some(Standard::named(&base_font));
         }
         f
     }
@@ -298,7 +341,7 @@ impl Font {
                 i += 1;
                 let text = self.to_unicode.as_ref().and_then(|m| m.lookup(c as u32)).or_else(|| self.chars[c as usize].map(String::from)).unwrap_or_default();
                 let idx = c as i64 - self.first;
-                let width = if idx >= 0 && (idx as usize) < self.widths.len() { self.widths[idx as usize] } else if self.standard.is_some() { self.face_advance(self.chars[c as usize]).or(self.standard).unwrap_or(0.0) } else { self.missing };
+                let width = if idx >= 0 && (idx as usize) < self.widths.len() { self.widths[idx as usize] } else if let Some(s) = self.standard { s.width(c, self.chars[c as usize]).or_else(|| self.face_advance(self.chars[c as usize])).unwrap_or(500.0) } else { self.missing };
                 out.push(Glyph { code: c as u32, text, width, space: c == 32 });
             }
         }

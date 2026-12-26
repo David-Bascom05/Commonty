@@ -573,6 +573,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-git-keys" = rec {
+      packageId = "commonty-git-keys";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-git-keys";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-git-monty" = rec {
       packageId = "commonty-git-monty";
       build = internal.buildRustCrateWithFeatures {
@@ -6287,6 +6297,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null));
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6802,6 +6817,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
             features = [ "library" ];
@@ -6836,6 +6855,10 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-git-keys";
+            packageId = "commonty-git-keys";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -6867,6 +6890,14 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-authn";
+            packageId = "commonty-app-authn";
+          }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
@@ -9336,6 +9367,79 @@ rec {
         ];
 
       };
+      "commonty-git-keys" = rec {
+        crateName = "commonty-git-keys";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/git/keys; };
+        libName = "commonty_git_keys";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "commonty-agent";
+            packageId = "commonty-agent";
+          }
+          {
+            name = "commonty-git";
+            packageId = "commonty-git";
+          }
+          {
+            name = "commonty-git-core";
+            packageId = "commonty-git-core";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-git-testing";
+            packageId = "commonty-git-testing";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-git-monty" = rec {
         crateName = "commonty-git-monty";
         version = "0.1.0";
@@ -10212,7 +10316,7 @@ rec {
             name = "smoltcp";
             packageId = "smoltcp";
             usesDefaultFeatures = false;
-            features = [ "std" "medium-ip" "proto-ipv4" "proto-ipv6" "socket-tcp" "socket-udp" ];
+            features = [ "std" "medium-ip" "proto-ipv4" "proto-ipv6" "socket-tcp" "socket-tcp-cubic" "socket-udp" ];
           }
           {
             name = "tokio";
@@ -10607,6 +10711,12 @@ rec {
           {
             name = "flate2";
             packageId = "flate2";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
           }
         ];
         devDependencies = [
@@ -39626,7 +39736,7 @@ rec {
           "socket-udp" = [ "socket" ];
           "std" = [ "managed/std" "alloc" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-udp" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-tcp-cubic" "socket-udp" "std" ];
       };
       "snow" = rec {
         crateName = "snow";
