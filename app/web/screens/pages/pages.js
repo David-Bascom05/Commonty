@@ -17,7 +17,7 @@ import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
 import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
-import { asked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
 
@@ -786,11 +786,12 @@ async function pageInside(b, mirror, kind) {
 
 // the page goes to Deleted, with its way back there
 async function removeLine(b, mirror) {
+  const gone = goneWords(tree, b.page, b.title);
   mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
   send({ do: "delete_block", block: b.id });
   redrawBlocks(mirror, null, 0);
   await flush();
-  toast(`${b.title || "Untitled"} is in Deleted`);
+  toast(gone);
   if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
 }
 
