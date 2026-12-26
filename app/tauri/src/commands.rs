@@ -445,7 +445,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     // the page a player installs a mod from
     if action["do"] == "modPage" {
         device.unlocked_here()?;
-        return if action["url"].as_str().is_some_and(|u| u.starts_with("https://ficsit.app/mod/")) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
+        return if action["url"].as_str().is_some_and(|u| ["https://ficsit.app/mod/", "https://steamcommunity.com/sharedfiles/filedetails/?id=", "https://reforger.armaplatform.com/workshop/"].iter().any(|p| u.starts_with(p))) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
     }
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod ficsit;
+pub mod named;
 
 pub const USER_AGENT: &str = concat!("commonty-games/", env!("CARGO_PKG_VERSION"), " (+https://commonty.org)");
 const MODRINTH: &str = "https://api.modrinth.com/v2";
@@ -52,6 +53,10 @@ pub enum Error {
     NotFromTheSource,
     HashMismatch,
     TooLarge,
+    /// no Workshop item by that id, or a hidden one
+    NoItem,
+    /// a Workshop item of another game
+    OtherGame,
 }
 
 impl std::fmt::Display for Error {
@@ -65,6 +70,8 @@ impl std::fmt::Display for Error {
             Error::NotFromTheSource => f.write_str("a download from somewhere other than the mod source"),
             Error::HashMismatch => f.write_str("the file is not the one the mod source lists"),
             Error::TooLarge => f.write_str("the file is too large for a mod"),
+            Error::NoItem => f.write_str("Steam has no Workshop item by that id that everyone may see"),
+            Error::OtherGame => f.write_str("that Workshop item is for another game"),
         }
     }
 }

@@ -13,7 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
 use commonty_accounts_guests::access::{may, Action, Place};
-use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource, Mods};
+use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource, Mods, Site};
 use commonty_games_core::state::{word, Status, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -97,6 +97,8 @@ pub trait Source: Send + Sync {
     fn ssh_key(&self) -> Result<String, String>;
     /// a GET from a mod source (commonty_games_mods::fetch)
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>;
+    /// what Steam says of a Workshop item (commonty_games_mods::named)
+    fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> { Err("Steam did not answer".into()) }
     /// what was just dropped on the window, taken once
     fn dropped(&self) -> Vec<std::path::PathBuf> { vec![] }
     /// the last answers as kept on this device, readable to it alone and only
@@ -770,9 +772,14 @@ impl Games {
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a box of an older release: it knows no mods for this game, or not how its files lie
-        let files = catalogue().game(p["game"].as_str().unwrap_or_default()).and_then(|g| g.mods.as_ref()).is_some_and(|m| m.source == ModSource::Files);
-        p["modsOlder"] = json!(heard.mods["older"] == true || (files && heard.mods.is_object() && heard.mods["files"] != true));
-        p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true);
+        let source = catalogue().game(p["game"].as_str().unwrap_or_default()).and_then(|g| g.mods.as_ref()).map(|m| m.source);
+        let word = match source {
+            Some(ModSource::Files) => Some("files"),
+            Some(ModSource::Ids) => Some("ids"),
+            _ => None,
+        };
+        p["modsOlder"] = json!(heard.mods["older"] == true || word.is_some_and(|w| heard.mods.is_object() && heard.mods[w] != true));
+        p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true && source != Some(ModSource::Ids));
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // one tap for someone already on another server of theirs; anyone else
         // is invited by typing their exact username. The page is never given
@@ -796,13 +803,21 @@ impl Games {
     }
 }
 
-/// A server's mods as the page lists them: Satisfactory's with the page each
-/// is installed from
+/// A server's mods as the page lists them, each with its own page where one
+/// is known
 pub fn mods_shown(g: Option<&Game>, heard: &Value) -> Value {
-    let ficsit = g.and_then(|g| g.mods.as_ref()).is_some_and(|m| m.source == ModSource::Ficsit);
+    let of = g.and_then(|g| g.mods.as_ref());
     let mut mods = heard["mods"].as_array().cloned().unwrap_or_default();
-    for m in mods.iter_mut().filter(|_| ficsit) {
-        m["page"] = json!(commonty_games_mods::ficsit::page(m["name"].as_str().unwrap_or_default()));
+    for m in &mut mods {
+        let name = m["name"].as_str().unwrap_or_default();
+        let page = match of {
+            Some(o) if o.source == ModSource::Ficsit => Some(json!(commonty_games_mods::ficsit::page(name))),
+            Some(Mods { ids: Some(i), .. }) => commonty_games_mods::named::page(i.site, name).map(Value::from),
+            _ => None,
+        };
+        if let Some(page) = page {
+            m["page"] = page;
+        }
     }
     json!(mods)
 }
@@ -979,6 +994,7 @@ impl Games {
             }
             "modSearch" => self.mod_search(&*src, id, a["q"].as_str().unwrap_or_default()),
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
+            "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
             "modDropped" => self.mods_put(&*src, id, &src.dropped()),
             what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;
@@ -1343,6 +1359,7 @@ impl Games {
                 ficsit::search(&get(&ficsit::search_url(q))?, &build)
             }
             ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
+            ModSource::Ids => return Err("this game's mods are added by id".into()),
         }
         .map_err(|e| e.to_string())?;
         Ok(json!(found.iter().take(20).map(|f| json!({ "project": f.project, "name": f.name, "summary": f.summary, "downloads": f.downloads })).collect::<Vec<_>>()))
@@ -1398,6 +1415,7 @@ impl Games {
                 ficsit::choose(project, &held, &build, &mut |r| ficsit::read(&get(&ficsit::mods_url(r))?))
             }
             ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
+            ModSource::Ids => return Err("this game's mods are added by id".into()),
         }
         .map_err(|e| e.to_string())?;
         // all of it is here before any of it goes
@@ -1424,6 +1442,31 @@ impl Games {
         }
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({ "restart": true, "installed": installed }))
+    }
+
+    /// A mod the game's server fetches itself, by its id or its page's address
+    fn mod_add(&self, src: &dyn Source, id: &str, text: &str) -> Result<Value, String> {
+        use commonty_games_mods::named;
+        let (k, m, on) = self.mods_open(src, id)?;
+        let site = m.ids.as_ref().ok_or("this game's mods are not added by id")?.site;
+        if on["ids"] != true {
+            return Err("this server's box takes mods for this game after its update".into());
+        }
+        let (mod_id, mut title) = named::read(site, text)?;
+        let mut names = vec![];
+        if site == Site::Steam {
+            let (g, _) = self.mods_of(src, &k)?;
+            // Steam away keeps nothing out; Steam saying it is no mod of this game does
+            let said = src.steam_item(&mod_id).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            match said.map(|v| named::item(&v, g.steam.game)) {
+                Some(Ok(i)) => (title, names) = (i.title, i.names),
+                Some(Err(e @ (commonty_games_mods::Error::NoItem | commonty_games_mods::Error::OtherGame))) => return Err(e.to_string()),
+                _ => {}
+            }
+        }
+        self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-id", "id": mod_id, "title": title, "names": names })), LOOK_WAIT)?;
+        self.look_soon(src, id)?;
+        Ok(json!({ "restart": true }))
     }
 
     // a server whose mods this member may change, and what is on it now
@@ -1749,6 +1792,11 @@ impl Source for Live {
         commonty_games_mods::fetch(url).map_err(|e| e.to_string())
     }
 
+    fn steam_item(&self, id: &str) -> Result<Vec<u8>, String> {
+        self.on()?;
+        commonty_games_mods::named::ask(id).map_err(|e| e.to_string())
+    }
+
     fn kept(&self) -> Result<Option<Vec<u8>>, String> {
         let d = self.on()?;
         read_sealed(&d.dir, d.read_copy()?.device_key().as_ref())
@@ -1941,7 +1989,7 @@ mod tests {
                 if what == "mods" {
                     if let Some(m) = self.mods.lock().unwrap().clone() { return m; }
                 }
-                if what == "mod-write" || what == "mod-install" { self.sent.lock().unwrap().push(ask["req"].clone()); }
+                if ["mod-write", "mod-install", "mod-id"].contains(&what) { self.sent.lock().unwrap().push(ask["req"].clone()); }
                 if what == "stop" {
                     let m = self.meanwhile.lock().unwrap().take();
                     if let Some(m) = m { m() }
@@ -1985,6 +2033,10 @@ mod tests {
         }
         fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
         fn ssh_key(&self) -> Result<String, String> { Ok("ssh-ed25519 AAAA".into()) }
+        fn steam_item(&self, id: &str) -> Result<Vec<u8>, String> {
+            let app = match id { "222" => 108600, "444" => 4000, _ => return Err("away".into()) };
+            Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": app, "title": "Tools", "description": "Mod ID: Alpha\nMod ID: Beta" }] } }).to_string().into_bytes())
+        }
         fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
             // two of ficsit.app's mods, SML larger than one piece
             let file = |r: &str| if r == "SML" { vec![7u8; 5 << 20] } else { b"smart".to_vec() };
@@ -2102,6 +2154,32 @@ mod tests {
         assert!(r.is_err() && sent == 0);
         let (r, sent) = put(json!({ "mods": [], "pieces": true }), "a.zip");
         assert!(r.unwrap_err().contains("after its update") && sent == 0);
+    }
+
+    #[test]
+    fn a_mod_by_id_is_named_by_steam_and_goes_in_without_it() {
+        let (g, f, src) = fake(1);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "knox", "game": "project-zomboid", "boxKey": hex::encode([2u8; 32]) }] })));
+        let add = |on: Value, what: &str| {
+            *f.mods.lock().unwrap() = Some(Ok(on));
+            f.sent.lock().unwrap().clear();
+            let r = g.mod_add(&*src, "00000000000000a1", what);
+            (r, f.sent.lock().unwrap().clone())
+        };
+        let new = json!({ "mods": [], "ids": true });
+        let (r, sent) = add(new.clone(), "https://steamcommunity.com/sharedfiles/filedetails/?id=222");
+        assert_eq!((r.unwrap(), sent), (json!({ "restart": true }), vec![json!({ "do": "mod-id", "id": "222", "title": "Tools", "names": ["Alpha", "Beta"] })]));
+        // Steam away: in without its name
+        assert_eq!(add(new.clone(), "333").1, vec![json!({ "do": "mod-id", "id": "333", "title": "", "names": [] })]);
+        // another game's, or no id at all: nothing is asked of the box
+        let (r, sent) = add(new.clone(), "444");
+        assert!(r.unwrap_err().contains("another game") && sent.is_empty());
+        let (r, sent) = add(new, "Tools");
+        assert!(r.unwrap_err().contains("a number") && sent.is_empty());
+        let (r, sent) = add(json!({ "mods": [], "files": true }), "222");
+        assert!(r.unwrap_err().contains("after its update") && sent.is_empty());
+        let shown = mods_shown(catalogue().game("project-zomboid"), &json!({ "mods": [{ "name": "222" }] }));
+        assert_eq!(shown[0]["page"], "https://steamcommunity.com/sharedfiles/filedetails/?id=222");
     }
 
     #[test]

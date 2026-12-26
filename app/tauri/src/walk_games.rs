@@ -125,6 +125,10 @@ pub fn set(value: &Value) {
             let mut s = server("conan-exiles-enhanced", &[], vec![json!({ "name": "Pippi.pak", "on": true })]);
             s.settings = json!({});
             w.boxes.insert("exiles.david".into(), s);
+            w.games.push(entry("00000000000000f6", "knox", "project-zomboid", 6144));
+            let mut s = server("project-zomboid", &[], vec![]);
+            s.settings = json!({});
+            w.boxes.insert("knox.david".into(), s);
         } else {
             let mut s = server("valheim-bepinex", &[], vec![]);
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
@@ -253,7 +257,7 @@ impl Source for Stand {
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
-            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true }),
+            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true, "ids": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;
                 json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
@@ -285,7 +289,19 @@ impl Source for Stand {
                 s.mods.sort_by_key(|m| names.iter().position(|n| *n == m["name"]));
                 json!({ "restart": true })
             }
+            "mod-id" => {
+                let names: Vec<Value> = req["names"].as_array().into_iter().flatten().map(|n| json!({ "name": n, "on": true })).collect();
+                let mut m = json!({ "name": req["id"], "title": req["title"], "on": true });
+                if names.len() > 1 { m["parts"] = json!(names); }
+                s.mods.push(m);
+                json!({ "restart": true })
+            }
             "mod-switch" => {
+                if let Some((id, part)) = req["name"].as_str().and_then(|n| n.split_once('/')) {
+                    for p in s.mods.iter_mut().filter(|m| m["name"] == id).flat_map(|m| m["parts"].as_array_mut().into_iter().flatten()).filter(|p| p["name"] == part) {
+                        p["on"] = req["on"].clone();
+                    }
+                }
                 for m in s.mods.iter_mut().filter(|m| m["name"] == req["name"]) {
                     m["on"] = req["on"].clone();
                 }
@@ -353,6 +369,10 @@ impl Source for Stand {
     }
 
     fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
+    fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())
+    }
+
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         // ficsit.app's answers, two mods of them
         if url.starts_with("https://api.ficsit.app/v2/query?") {
