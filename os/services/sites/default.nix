@@ -82,6 +82,7 @@ in
     # strangers talk to this program: the store lets it read and nothing else,
     # though its group's socket is where others write
     systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS = "commonty-sites";
+    commonty.storage.publicAccounts = [ "commonty-sites" ];
     # Of the network it needs two things: to answer the front door, and to ask
     # the users service, over https on the internet, whose a username is (that
     # name is looked up by nscd, not by this program). Everything else its

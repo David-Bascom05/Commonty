@@ -685,6 +685,8 @@ in
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
     assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;
     assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_READERS);
+    assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_PUBLIC == unit.User;
+    assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_PUBLIC);
     assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
     # the program's own network: answers, and https outward (tests/lib/egress.sh
     # tries these very rules)

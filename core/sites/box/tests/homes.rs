@@ -301,6 +301,8 @@ struct Counted {
     of: DirStore,
     read: AtomicU64,
     names: AtomicU64,
+    now: AtomicU64,
+    most_at_once: AtomicU64,
 }
 
 impl Counted {
@@ -320,7 +322,12 @@ impl PieceStore for Counted {
         self.count(self.of.get(name))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
-        self.count(self.of.get_range(name, offset, len))
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_at_once.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let got = self.count(self.of.get_range(name, offset, len));
+        self.now.fetch_sub(1, Ordering::SeqCst);
+        got
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
         self.of.exists(name)
@@ -357,7 +364,7 @@ impl PieceStore for Counted {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0), names: AtomicU64::new(0) });
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: Default::default(), names: Default::default(), now: Default::default(), most_at_once: Default::default() });
     let bobs = Scoped::new(store.clone(), &public(BOB));
     for n in 0..40 {
         bobs.put(&format!("sites/blog--bob/live/{n:020}-{}", "a".repeat(64)), &vec![b'x'; 4 << 20]).unwrap();
@@ -379,7 +386,7 @@ async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_s_junk_names_are_listed_only_so_far() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0), names: AtomicU64::new(0) });
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: Default::default(), names: Default::default(), now: Default::default(), most_at_once: Default::default() });
     let of: Arc<dyn PieceStore> = store.clone();
     for (by, label) in [(ANN, SITE), (BOB, "shop--bob")] {
         let made = make(dir.path(), by, label, label);
@@ -410,4 +417,31 @@ async fn a_member_s_junk_names_are_listed_only_so_far() {
     junk("sites/a--bob/live", 20_000);
     let most = look();
     assert!(most.0 <= 16 * 1_024 + 20 && (most.1, most.2) == (200, 200), "{most:?}");
+}
+
+// the box's store keeps this program a small queue and drops what does not fit:
+// however many visitors come, they take turns, and each is answered
+#[tokio::test(flavor = "multi_thread")]
+async fn sixty_four_visitors_take_turns_at_the_store() {
+    use commonty_buckets::public::{checked, Body, Request};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: Default::default(), names: Default::default(), now: Default::default(), most_at_once: Default::default() });
+    let made = make(dir.path(), ANN, SITE, "x");
+    let live = Live::of(SITE, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
+    bring(&OnBox(Arc::new(Scoped::new(store.clone(), &public(ANN)))), &live, &live.sign(&key(ANN)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
+    let shown = Shown::new(store.clone(), "sites.example", vec![]);
+    shown.look(&members());
+    store.most_at_once.store(0, Ordering::SeqCst);
+    std::thread::scope(|s| {
+        for _ in 0..64 {
+            s.spawn(|| {
+                let a = shown.sites.serve(&Request { method: "GET", host: "blog--ann.sites.example", path: "/long.bin", query: "", headers: &[], address: [127, 0, 0, 1].into() });
+                let Body::Chunks(all) = a.body else { panic!("{}", a.status) };
+                for (c, from, to) in &all {
+                    checked(&shown, c, *from, *to).expect("each visitor is answered");
+                }
+            });
+        }
+    });
+    assert_eq!(store.most_at_once.load(Ordering::SeqCst), 4);
 }
