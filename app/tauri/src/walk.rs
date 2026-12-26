@@ -2695,6 +2695,8 @@ fn desktop() -> Vec<Step> {
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         // before an ask can be taken nothing of Friends shows
+        // from another page, whichever section was walked before
+        s("FriendsAway", "__w.menu('Settings')", "=document.querySelector('.settings c-sidenav') && !document.querySelector('.home-page')"),
         s("FriendsHomeTile", "__w.click('c-header .home')", "=document.querySelector('.home-page .app[data-key=friends] .count')?.textContent === '1'"),
         s("FriendsNotLive", "__w.world({ friendsLive: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=!document.querySelector('c-header .me .dot') && !document.querySelector('.home-page [data-key=friends]') && ![...document.querySelectorAll('c-header [role=menuitem]')].some((b) => b.textContent.startsWith('Friends'))"),
         s("FriendsNotLiveSearch", "__w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.results .sect') && ![...document.querySelectorAll('.results h2')].some((h) => h.textContent === 'People') && !document.querySelector('.results').textContent.includes('Lindqvist')"),
@@ -2714,7 +2716,7 @@ fn desktop() -> Vec<Step> {
         s("FriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'ben'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Add as a friend'))"),
         s("FriendsSearchGo", "[...document.querySelectorAll('.results .hit')].find((h) => h.textContent.includes('Add as a friend')).click()", "=document.querySelector('.friends .looked-up .name')?.textContent === 'ben' && document.querySelector('#friend-name input').value === 'ben'"),
         // Friends, from the account menu: an ask waits there, counted
-        s("FriendsMenu", "__w.click('c-header .me')", "=document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 3).map((b) => b.textContent).join() === 'Friends1,Settings,Docs'"),
+        s("FriendsMenu", "__w.click('c-header .me')", "=!document.querySelector('c-header [role=menu]').hidden && document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 3).map((b) => b.textContent).join() === 'Friends1,Settings,Docs'"),
         s("Friends", "__w.click('c-header [role=menuitem]', 'Friends')", "=document.querySelector('.friends [data-part=asks] .name')?.textContent === 'sam' && document.querySelectorAll('.friends [data-part=friends] .who-row').length === 2"),
         s("FriendsAccept", "__w.click('.friends [data-part=asks] c-button button', 'Accept')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length === 3 && !document.querySelector('.friends [data-part=asks]') && !document.querySelector('c-header .me .dot')"),
         // only a whole username finds somebody

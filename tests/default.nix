@@ -836,6 +836,7 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
+        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
