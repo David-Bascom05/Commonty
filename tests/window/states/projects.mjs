@@ -385,11 +385,29 @@ async function rowsOfProjects(p, width) {
     no("My issues shows groups of nothing", ![...document.querySelectorAll(".pj-group .n")].some((n) => n.textContent === "0"));
     return found; })()`);
 }
+// one issue changed: its row is made anew, every other one is left as it is
+async function oneRow(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
+    const rows = () => Object.fromEntries([...document.querySelectorAll(".pj-row")].map((r) => [r.dataset.id, r]));
+    const dot = (id) => rows()[id].querySelector(".status").ariaLabel;
+    const set = async (word) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true })); await wait(250);
+      const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(word)); const was = rows(), said = was.i1 && dot("i1"); o?.click(); return { was, said, picked: Boolean(o) }; };
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(300);
+    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(300);
+    rows().i1.querySelector(".pj-pick-box").click(); await wait(100);
+    const { was, said, picked } = await set("In progress"), now = rows();
+    no("no status to pick", picked); no("the changed row says the old status", dot("i1") !== said && dot("i1").includes("In progress"));
+    no("a row that did not change was made anew", now.i2 === was.i2 && now.i3 === was.i3 && now.i1 !== was.i1);
+    no("the changed row is not picked any more", now.i1.classList.contains("picked") && now.i1.draggable && now.i1.dataset.g === was.i1.dataset.g);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(150);
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  views.clear(); changedAt.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -743,7 +743,22 @@ function rowEl(r, depth, triage) {
 function drawRows(ans, triage) {
   const { group, hide } = shape();
   queueMicrotask(() => markCursor(false));
-  return keptView("list", ans, `${group} ${hide}`, (had, used) => buildRows(ans, triage, had, used));
+  return keptView("list", ans, `${group} ${hide}`, (had, used) => buildRows(ans, triage, had, used),
+    place.kind === "mine" ? null : (v, ids) => renewRows(v, ids, triage)); // there a group wears its first issue's mark
+}
+
+// these issues' rows made anew where they stand, the hundreds of others not
+// touched
+function renewRows(v, ids, triage) {
+  for (const old of v.node.querySelectorAll(".pj-row")) {
+    const { id, g } = old.dataset;
+    if (!ids.has(id)) continue;
+    const depth = v.ans.groups.flatMap((x) => x.rows).find((x) => x[0] === id)?.[1] ?? 0;
+    const row = rowFor(v.ans.rows[id], depth, triage, null, new Map());
+    if (old.draggable) { row.draggable = true; row.dataset.g = g; }
+    old.replaceWith(row);
+    v.cards.delete(id); // made again at the next whole build
+  }
 }
 
 function buildRows(ans, triage, had, used) {
@@ -865,7 +880,7 @@ function moveRows(ans, g, ids, spot) {
     const { custom, ...own } = set;
     if (ans.rows[id]) Object.assign(ans.rows[id], own, "project" in own ? { milestone: null } : {});
   }
-  rev++;
+  whole = ++rev;
   draw();
   behindPage(ask({ do: "move", ids, ...spot, ...set }));
 }
@@ -928,11 +943,13 @@ function cardEl(r, had, used) {
 const VIEWS = 4;
 const views = new Map(); // place and layout -> { ans, stamp, node, shown, picked, cards }
 let rev = 0;
+let whole = 0; // of those, the last that was not only the values of some issues
+const changedAt = new Map(); // issue id -> the `rev` that last changed only its values
 let held = null; // { spot, node }: a page of thousands of elements, put in its spot once, by draw(), when the rest is there
 
-function keptView(kind, ans, looks, build) {
+function keptView(kind, ans, looks, build, renew = null) {
   const k = `${placeKey()} ${kind}`;
-  const stamp = [rev, new Date().toDateString(), looks, ...[...metas.values()].map((m) => m.version)].join();
+  const stamp = [renew ? whole : rev, new Date().toDateString(), looks, ...[...metas.values()].map((m) => m.version)].join();
   const picked = [...selected].join();
   let v = views.get(k);
   if (v?.ans !== ans || v.stamp !== stamp) {
@@ -940,9 +957,12 @@ function keptView(kind, ans, looks, build) {
     const cards = new Map(); // issue id -> { card, shown }: its card or row
     const node = build(v?.cards, cards);
     v = { ans, stamp, node, shown: shownRows, cards };
-  } else if (v.picked !== picked) {
-    for (const r of v.node.querySelectorAll(".pj-card, .pj-row")) paintPicked(r);
+  } else {
+    const ids = new Set([...changedAt].filter(([, at]) => at > v.rev).map(([id]) => id));
+    if (renew && ids.size) renew(v, ids);
+    if (v.picked !== picked) for (const r of v.node.querySelectorAll(".pj-card, .pj-row")) paintPicked(r);
   }
+  v.rev = rev;
   v.picked = picked;
   shownRows = v.shown;
   views.delete(k); // the last seen is the last let go of
@@ -1025,7 +1045,7 @@ function dropCard(e, col, s, cell) {
     const at = before ? target.indexOf(before.dataset.id) : -1;
     target.splice(at < 0 ? target.length : at, 0, id);
     if (field === "status" && ans.rows[id]) ans.rows[id].status = col.key;
-    rev++;
+    whole = ++rev;
     draw();
   }
   ask(a).then(() => refresh(), (err) => { fail(err); refresh(); });
@@ -1174,6 +1194,7 @@ function paint(ids, change) {
 // `change` made to every copy of these issues the page holds
 function paintRows(ids, change) {
   rev++;
+  for (const id of ids) changedAt.set(id, rev);
   const rows = new Set();
   for (const id of ids) {
     for (const ans of lists.values()) rows.add(ans.rows?.[id]);
@@ -1186,7 +1207,7 @@ function paintRows(ids, change) {
 
 // issues gone from every list the page holds
 function paintGone(ids) {
-  rev++;
+  whole = ++rev;
   for (const ans of lists.values()) {
     for (const id of ids) delete ans.rows?.[id];
     for (const g of ans.groups ?? []) g.rows = g.rows.filter(([id]) => !ids.includes(id));
@@ -1239,7 +1260,7 @@ function paintNew(r) {
   if (g) { g.rows.push([r.id, 0]); g.count++; }
   const at = ans.board?.columns.findIndex((c) => c.key === key) ?? -1;
   if (at >= 0 && ans.board.lanes[0]) { ans.board.lanes[0][2][at].push(r.id); ans.board.columns[at].count++; }
-  rev++;
+  whole = ++rev;
   draw();
 }
 
@@ -1600,7 +1621,7 @@ async function triageSend(a) {
   const ans = listNow();
   if (ans) {
     for (const g of ans.groups) g.rows = g.rows.filter(([id]) => id !== a.id);
-    rev++;
+    whole = ++rev;
     draw();
   }
   try { await ask(a); } catch (e) { fail(e); }
