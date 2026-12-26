@@ -2,8 +2,9 @@
 // refused and not answered yet, at a desktop's, a small laptop's and a phone's
 // size. `look` opens every page in every state and says what is wrong there.
 import { mkdir, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { browser, page, serve } from "./corner.mjs";
+import { SETTLES, browser, page, serve } from "./corner.mjs";
 
 const SIZES = [[1440, 900], [1280, 720], [390, 844]];
 
@@ -40,40 +41,44 @@ const WRONG = `(() => {
 
 // `app`: the page's made-up app, which answers as window.__mode says; `views`:
 // [name, screen, its params, what is pressed there, what must be read there by
-// mode]; `also`: more to look at in each window; `script`: the hash of an
+// mode]; `also`: more to look at in each window; `alone`: by mode, what takes
+// long there and has a page of its own; `script`: the hash of an
 // inline script the app's own policy allows
-export async function look({ app, views, also = null, script = "" }) {
+export async function look({ app, views, also = null, alone = {}, script = "" }) {
   const [web, chromium, pictures] = process.argv.slice(2);
   if (pictures) await mkdir(pictures, { recursive: true });
-  const failed = [];
+  const failed = [], jobs = SIZES.flatMap(([width, height]) => ["full", "empty", "refused", "waiting"].flatMap((mode) => [null, ...(alone[mode] ?? [])].map((does) => ({ width, height, mode, does, faults: [] })))), all = [...jobs];
+  jobs.sort((a, z) => Boolean(z.does) - Boolean(a.does)); // the long ones first
   let looked = 0;
   const site = await serve(web, script), b = await browser(chromium);
-  for (const [width, height] of SIZES) {
-    for (const mode of ["full", "empty", "refused", "waiting"]) {
-      const p = await page(b, { width, height, script: `window.__mode = "${mode}"; ${app}` });
-      await p.open(site.url);
-      await p.until("document.querySelector('.home-page .app')", "Home");
-      for (const [view, screen, params, press, says = {}] of views) {
-        const what = `${view}, ${mode}, ${width}x${height}`;
-        await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params ?? {})}); })`);
-        await p.run("new Promise((r) => setTimeout(r, 200))");
-        if (press) await p.run(`(() => { ${press} })()`);
-        await p.run("new Promise((r) => setTimeout(r, 100))");
-        // what the view must say is waited for, up to 10 s: a slow machine draws later, never differently
-        const READ = "([...document.querySelectorAll('.c-popup')].pop() ?? document.querySelector('#view')).innerText";
-        let read0 = await p.run(READ);
-        const must = (says[mode] ?? []).filter(([, there]) => there).map(([words]) => words);
-        for (let i = 0; i < 100 && must.length && !must.every((w) => String(read0).includes(w)); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); read0 = await p.run(READ); }
-        for (const w of await p.run(WRONG)) failed.push(`${what}: ${w}`);
-        const read = await p.run(READ);
-        for (const [words, there] of says[mode] ?? []) if (read.includes(words) !== there) failed.push(`${what}: ${there ? "does not say" : "says"} ${JSON.stringify(words)}`);
-        looked++;
-        if (pictures) await writeFile(join(pictures, `${view}-${mode}-${width}.png`), await p.shot());
-      }
-      if (also) for (const w of await also(p, mode, width)) failed.push(`${mode}, ${width}x${height}: ${w}`);
-      await p.close();
+  const one = async ({ width, height, mode, does, faults }) => {
+    const p = await page(b, { width, height, script: `${SETTLES} window.__mode = "${mode}"; ${app}` });
+    await p.open(site.url);
+    await p.until("document.querySelector('.home-page .app')", "Home");
+    for (const [view, screen, params, press, says = {}] of does ? [] : views) {
+      const what = `${view}, ${mode}, ${width}x${height}`;
+      await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params ?? {})}); })`);
+      await p.settled();
+      if (press) { await p.run(`(async () => { ${press} })()`); await p.settled(); }
+      // what the view must say is waited for, up to 10 s: a slow machine draws later, never differently
+      const READ = "([...document.querySelectorAll('.c-popup')].pop() ?? document.querySelector('#view')).innerText";
+      const must = (says[mode] ?? []).filter(([, there]) => there).map(([words]) => words);
+      let read0 = await p.run(READ);
+      for (const end = Date.now() + 10000; Date.now() < end && !must.every((w) => String(read0).includes(w));) { await p.run("new Promise(requestAnimationFrame)"); read0 = await p.run(READ); }
+      for (const w of await p.run(WRONG)) faults.push(`${what}: ${w}`);
+      const read = await p.run(READ);
+      for (const [words, there] of says[mode] ?? []) if (read.includes(words) !== there) faults.push(`${what}: ${there ? "does not say" : "says"} ${JSON.stringify(words)}`);
+      looked++;
+      if (pictures) await writeFile(join(pictures, `${view}-${mode}-${width}.png`), await p.shot());
     }
-  }
+    if (does ?? also) for (const w of await (does ? does(p, width) : also(p, mode, width))) faults.push(`${mode}, ${width}x${height}: ${w}`);
+    await p.close();
+  };
+  // each size and state on a page of its own, side by side, one for each processor
+  await Promise.all(Array.from({ length: availableParallelism() }, async () => {
+    for (let j; (j = jobs.shift());) await one(j).catch((e) => j.faults.push(`${j.mode}, ${j.width}x${j.height}: ${e.stack ?? e}`));
+  }));
+  for (const j of all) failed.push(...j.faults);
   await b.close();
   site.close();
   for (const f of failed) console.error(f);

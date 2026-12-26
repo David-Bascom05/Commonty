@@ -84,6 +84,42 @@ export async function browser(chromium) {
   return { send, close: async () => { if (ended) return; const over = new Promise((done) => child.once("exit", done)); send("Browser.close").catch(() => {}); await over; } };
 }
 
+// A page's script (page's `script`) that lets a test wait until the page has
+// settled (p.settled, or window.__settled() in the page): nothing changed or
+// moving in two of the screen's pictures in a row, no timer left that is due
+// within 300 ms, and the same again after a request of its own has come back
+// from the server, with no script come meanwhile: one the page asked for late
+// is there by then. (Not Monty's timers: after every change he looks for a free
+// place in his corner, which is no part of a screen.) A page that never settles
+// is an error, said with why
+export const SETTLES = `{
+  const due = new Map(), set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch.bind(window);
+  window.setTimeout = (f, ms = 0, ...a) => { const n = set(() => { due.delete(n); if (typeof f === "function") f(...a); }, ms); if (ms <= 300 && !new Error().stack.includes("/monty/")) due.set(n, f); return n; };
+  window.clearTimeout = (n) => { due.delete(n); clear(n); };
+  let changes = 0;
+  new MutationObserver((l) => { changes += l.length; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  performance.setResourceTimingBufferSize(100000);
+  const moving = () => document.getAnimations().filter((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity);
+  const come = () => performance.getEntriesByType("resource").filter((r) => !r.name.endsWith("?settled")).length;
+  window.__settled = async () => {
+    const from = performance.now();
+    const quiet = async () => {
+      for (let still = 0, was = -1; still < 2;) {
+        await new Promise(requestAnimationFrame);
+        still = !due.size && changes === was && !moving().length ? still + 1 : 0;
+        was = changes;
+        if (performance.now() - from > 10000) throw new Error("the page does not settle: " + [...due.values(), ...moving().map((a) => a.animationName ?? a.transitionProperty), changes + " changes"].join("; ").slice(0, 600));
+      }
+      return changes + " " + come();
+    };
+    for (let one = await quiet(), two; ; one = two) {
+      await ask("/index.html?settled", { cache: "no-store" }).then((r) => r.text());
+      two = await quiet();
+      if (one === two) return;
+    }
+  };
+}`;
+
 export async function page(b, { width = 1000, height = 700, scale = 1, coarse = false, dark = false, still = false, script = "" } = {}) {
   // in a window of its own: of a window's tabs only the one in front is drawn at full speed
   const { targetId } = await b.send("Target.createTarget", { url: "about:blank", newWindow: true });
@@ -130,6 +166,23 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     // by the page: one it does not hold may be collected before the answer)
     rest: () => run(`window.__rested = (async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
       while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
+    settled: () => run("window.__settled()"),
+    // the page's sandboxed frame has been drawn twice with `words` in it: it is
+    // a process of its own, and may be ready after the page is
+    drawn: async (words) => {
+      for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
+        for (const f of (await b.send("Target.getTargets", { filter: [{ type: "iframe" }] })).targetInfos.filter((x) => x.parentId === targetId)) {
+          const there = await (async () => {
+            const { sessionId } = await b.send("Target.attachToTarget", { targetId: f.targetId, flatten: true });
+            const r = await b.send("Runtime.evaluate", { expression: `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.body.innerText.includes(${JSON.stringify(words)})))))`, awaitPromise: true, returnByValue: true }, sessionId);
+            await b.send("Target.detachFromTarget", { sessionId });
+            return r.result.value;
+          })().catch(() => false); // a frame that went away meanwhile
+          if (there) return;
+        }
+      }
+      throw new Error(`never drawn: a frame with ${words}`);
+    },
     shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
     resize: (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: coarse }),
     close: () => b.send("Target.closeTarget", { targetId }),

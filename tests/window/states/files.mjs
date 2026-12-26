@@ -41,11 +41,11 @@ await look({
   // the way back stands where nothing could be read, and Try again asks again
   also: async (p, mode) => {
     if (mode === "full") {
-      const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
+      const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return window.__settled(); }).then(() => {
         const row = document.querySelector(".fs-row"), words = row.querySelector(".nm").getBoundingClientRect(), button = row.querySelector(".fs-small").getBoundingClientRect();
         return words.right > button.left; })`);
       // however long the reason, what is done about it can be reached
-      const off = await p.run(`import("./app.js").then((m) => { m.go("files", { folder: "Work" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
+      const off = await p.run(`import("./app.js").then((m) => { m.go("files", { folder: "Work" }); return window.__settled(); }).then(() => {
         const ask = document.querySelector(".fs-ask"); return !ask || ask.lastElementChild.getBoundingClientRect().right > innerWidth; })`);
       // on a phone the box is behind a button: that is what he points at
       const points = await p.run(`Promise.all([import("./app.js"), import("./kit/monty.js")]).then(([a, m]) => { a.go("files");
@@ -54,7 +54,7 @@ await look({
       return [...(over ? ["Put back lies over the name in Trash"] : []), ...(off ? ["a failed upload's buttons are off the page"] : []), ...(points ? [] : ["Monty has no search to point at"])];
     }
     if (mode !== "refused") return [];
-    const wrong = [], wait = "new Promise((r) => setTimeout(r, 300))", read = "document.querySelector('#view').innerText";
+    const wrong = [], wait = "window.__settled()", read = "document.querySelector('#view').innerText";
     const go = (screen, params) => p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); return ${wait}; })`);
     await go("file", { name: "Work/notes.txt" });
     await p.run(`document.querySelector('.fv-bar [aria-label=Back]')?.click(); ${wait}`);
