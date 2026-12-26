@@ -179,6 +179,7 @@ crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
 crate::smoke: pub fn seen_status()
+crate::smoke: pub fn shipped() -> Vec<String>
 crate::smoke: pub fn start()
 crate::tell: pub fn account(app: &tauri::AppHandle)
 crate::tell: pub fn changed(app: &tauri::AppHandle, services: &[&str])
@@ -207,6 +208,7 @@ crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
+crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>

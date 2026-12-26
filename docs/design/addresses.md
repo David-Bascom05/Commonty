@@ -336,8 +336,9 @@ and `read_by_0_46`; `arbiter::legacy_reach`; the `released` flake input and
 
 ## Tests
 
-- Mixed releases: `storage-mixed` runs the released 0.46 boxes, device and
-  Worker beside this tree's: every box lost in turn under the old Worker,
+- Mixed releases: `storage-mixed` runs the boxes, device and
+  Worker of the release before (`flake.nix`, `released`) beside this tree's:
+  every box lost in turn under the old Worker,
   under the new one, and after each old box is updated in place, with the
   relay's budget held throughout. `control-vm` runs the released agent on a
   journal this one wrote and back. The controller's tests take every order

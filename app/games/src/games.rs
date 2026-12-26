@@ -153,6 +153,23 @@ struct Kept {
     configuring: BTreeMap<String, Form>,
 }
 
+impl Heard {
+    /// This look with what an earlier one heard and this one did not ask or
+    /// was not told: a status alone, a box that did not answer, or one that
+    /// left the settings or backups unanswered
+    fn after(mut self, old: Heard, page: bool) -> Heard {
+        if page && self.error.is_none() {
+            if self.settings.is_null() { self.settings = old.settings; }
+            if self.backups.is_null() { self.backups = old.backups; }
+            return self;
+        }
+        // but for who was on
+        let players = if self.error.is_some() { Value::Null } else { old.players };
+        let worlds = if self.worlds.is_null() { old.worlds } else { self.worlds.clone() };
+        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, worlds, ..self }
+    }
+}
+
 /// A new server's settings, waiting for its box
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Form {
@@ -263,23 +280,72 @@ fn listed(src: &dyn Source, thing: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Someone may still join `thing` by the records: an invite list's members or
-/// managers, or a guest's grant
-fn people_left(src: &dyn Source, thing: &str) -> bool {
-    !listed(src, thing).is_empty() || !src.players_of(thing).is_empty()
-}
-
-/// A network name for a new server of game `g` none of `taken` has
-pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
+/// A new server's network name: its game's, with a random ending. Who may
+/// join hangs on `game:<owner>:<name>` (invite lists, guests' grants), and no
+/// device can know it holds every record ever made for a plain name, so none
+/// is taken twice
+pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
     let mut base = label(&g.id);
-    base.truncate(34);
+    base.truncate(33);
     while base.ends_with('-') {
         base.pop();
     }
     if base.is_empty() {
         base = "server".into();
     }
-    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| !taken.contains(n)).unwrap_or(base)
+    format!("{base}-{}", hex::encode(ending))
+}
+
+/// The controller's refusal of a new server as a person reads it: without
+/// the code before it, and with the game's name where it says "this server".
+/// Controllers up to 0.48 name a rule and no numbers: those say what the game
+/// needs and what helps. They also keep the last box's reason alone, so a full
+/// box hides that another had room and a rule stood in the way: which rule, if
+/// one does, is read from `elsewhere`, their word on the member's own use of
+/// other people's boxes
+fn refused(e: String, g: &Game, mine: bool, elsewhere: &Value) -> String {
+    let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
+    if let Some(rest) = words.strip_prefix("this server") {
+        return format!("{}{rest}", g.name);
+    }
+    let cores = g.cores.max(1);
+    let needs = format!("{} needs {} GB of memory and {cores} core{}", g.name, f64::from(g.memory_mib.max(512)) / 1024.0, if cores == 1 { "" } else { "s" });
+    let words = if !mine && matches!(words, NO_ROOM | NO_IMAGE) {
+        let (running, most) = (elsewhere["running"].as_u64().unwrap_or(0), elsewhere["most"].as_u64().unwrap_or(u64::MAX));
+        let free = |what: &str| elsewhere["free"][what].as_u64().unwrap_or(u64::MAX);
+        if running >= most {
+            return at_a_time(&format!("{most} game server{}", if most == 1 { "" } else { "s" }));
+        }
+        let past = u64::from(cores) * 1000 > free("cpuMillis") || u64::from(g.memory_mib.max(512)) << 20 > free("memory");
+        if past { PAST_ALLOWANCE } else { words }
+    } else {
+        words
+    };
+    match words {
+        PAST_ALLOWANCE => format!("{needs}: more than you may use on other people's boxes now, and none of your own can take it. Make room on one of your boxes, or add a box with room for it."),
+        NO_ROOM | NONE_HOSTS if mine => format!("{needs}. None of your boxes can take it now. Stop something on one, or choose Any box."),
+        NO_ROOM => format!("{needs}. No box you may use can take it now. Make room on one of your boxes, or add a box with room for it."),
+        PAST_PIN => format!("{needs}: more than My hardware only may use on your boxes now. Choose Any box: it takes your own boxes first."),
+        w => one_elsewhere(w).unwrap_or_else(|| w.to_string()),
+    }
+}
+
+// what controllers up to 0.48 answer
+const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with what was chipped in";
+const NO_ROOM: &str = "no box that may run it has room for it now";
+const NO_IMAGE: &str = "no box that may run it has the games image ready";
+// said also where one hosts them and is full
+const NONE_HOSTS: &str = "none of your boxes hosts game servers";
+const PAST_PIN: &str = "your boxes keep their fleet share: no room for more on My hardware only";
+const ITS_BOX_FULL: &str = "its box has no room for it now";
+
+fn one_elsewhere(words: &str) -> Option<String> {
+    let most = words.strip_suffix(" at a time on other people's boxes: stop one, or run this on your own")?;
+    Some(at_a_time(most))
+}
+
+fn at_a_time(most: &str) -> String {
+    format!("You may run {most} at a time on other people's boxes, and that many run there now. Stop one first, or make room on one of your own boxes.")
 }
 
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
@@ -370,7 +436,13 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
 
 /// A refusal in its words, without the controller's code for it
 fn said(e: String) -> String {
-    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+    let Some((_, words)) = e.split_once("not-changed: ") else { return e };
+    match words {
+        PAST_ALLOWANCE => "That is more than you may use on other people's boxes now. Make this server smaller, or stop something else of yours there.".into(),
+        ITS_BOX_FULL => "Its box has no room for that now. Make this server smaller, or stop something else on that box.".into(),
+        PAST_PIN => "That is more than My hardware only may use on its box now. Make this server smaller, or stop something else there.".into(),
+        w => one_elsewhere(w).unwrap_or_else(|| w.replacen("this server", "This server", 1)),
+    }
 }
 
 /// The page's new size as the controller takes it
@@ -617,8 +689,7 @@ impl Games {
                 st.looking.remove(&id);
                 if let Some(h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
-                    // a look at the status alone keeps what the page heard
-                    let h = if page { h } else { Heard { players: old.players, mods: old.mods, settings: old.settings, ..h } };
+                    let h = h.after(old, page);
                     st.heard.insert(id.clone(), h);
                 }
                 // a Join is over once the server says it runs
@@ -637,7 +708,11 @@ impl Games {
         let at = src.now();
         let status = match self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT) {
             Ok(s) => s,
-            Err(e) => return Some(Heard { at, error: Some(e), ..Heard::default() }),
+            // the worlds kept in storage need no box
+            Err(e) => {
+                let worlds = if page && k.entry.is_some() { self.worlds_of(src, id).unwrap_or(Value::Null) } else { Value::Null };
+                return Some(Heard { at, error: Some(e), worlds, ..Heard::default() });
+            }
         };
         let mut h = Heard { at, status, ..Heard::default() };
         if !page {
@@ -652,7 +727,8 @@ impl Games {
             }
         }
         if h.players.is_null() {
-            h.players = json!({ "players": [] });
+            // nobody is on one that is off; of one that is up, who is on is not known
+            h.players = json!({ "players": if h.status["vm"] == true { Value::Null } else { json!([]) } });
         }
         if may(k.place, Action::Settings) {
             h.settings = self.ask(src, &k, box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null);
@@ -677,9 +753,12 @@ impl Games {
         let short = |id: &str, name: &str, game: &str, owner: Option<&str>, c: Option<&Value>| {
             json!({ "id": id, "name": name, "game": game, "owner": owner, "state": state(c, heard.get(id), joining.contains_key(id)) })
         };
-        let mine: Vec<Value> = mine.iter().filter(|c| c["trashed"].as_u64().unwrap_or(0) == 0)
-            .map(|c| short(c["id"].as_str().unwrap_or_default(), c["name"].as_str().unwrap_or_default(), c["game"].as_str().unwrap_or_default(), None, Some(c)))
-            .collect();
+        // the deleted ones apart: Restore and Delete forever until they are gone
+        let (trash, mine): (Vec<_>, Vec<_>) = mine.iter().partition(|c| c["trashed"].as_u64().unwrap_or(0) != 0);
+        let own = |l: Vec<&Value>| -> Vec<Value> {
+            l.into_iter().map(|c| short(c["id"].as_str().unwrap_or_default(), c["name"].as_str().unwrap_or_default(), c["game"].as_str().unwrap_or_default(), None, Some(c))).collect()
+        };
+        let (trash, mine) = (own(trash), own(mine));
         let invited: Vec<Value> = invited.iter()
             .map(|i| short(&i.node, &i.name, heard.get(&i.node).and_then(|h| h.status["game"].as_str()).unwrap_or_default(), Some(&i.owner), None))
             .collect();
@@ -688,7 +767,7 @@ impl Games {
                 self.look_later(src, s["id"].as_str().unwrap_or_default(), false);
             }
         }
-        Ok(json!({ "mine": mine, "invited": invited, "listed": listed, "failed": failed }))
+        Ok(json!({ "mine": mine, "invited": invited, "trash": trash, "listed": listed, "failed": failed }))
     }
 
     /// A server's page, as last heard; its box asked again behind it
@@ -701,6 +780,8 @@ impl Games {
             (st.heard.get(id).cloned().unwrap_or_default(), st.joining.contains_key(id), st.list.clone().unwrap_or(Value::Null), st.rolling.get(id).cloned(), st.took.get(id).cloned())
         })?;
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
+        // how many are on, where the game counts more than it names
+        p["on"] = heard.players["on"].clone();
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
@@ -727,6 +808,33 @@ impl Games {
         }
         Ok(p)
     }
+}
+
+/// A server's state as its box tells a guest: the same words as on a member's page
+pub fn guests_state(status: Option<&Value>) -> Value {
+    let h = Heard { status: status.cloned().unwrap_or(Value::Null), ..Heard::default() };
+    state(None, Some(&h), false)
+}
+
+/// What the page offers this place at the server, as it is now
+fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
+    // its VM is off, as far as is known: the game takes nothing then, and only
+    // its owner, or a player's packet to an asleep one, brings it up
+    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false;
+    let asleep = h.status["asleep"] == true;
+    json!({
+        "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
+        "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
+        "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
+        // the owner's device signs the invite list, and the guests' book knows its owner alone
+        "invite": may(p, Action::Invite) && c.is_some(),
+        "mods": may(p, Action::Mods), "modsNow": may(p, Action::Mods) && !off,
+        "worlds": may(p, Action::Worlds), "backUp": may(p, Action::Worlds) && !off, "rollBack": may(p, Action::Worlds) && (c.is_some() || !off),
+        "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
+        // a packet wakes an asleep one, and nothing else: one that was stopped is started
+        "join": may(p, Action::Join), "up": !off,
+    })
 }
 
 /// A server's page from what is known of it
@@ -763,7 +871,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         Some(c) => c["address"].as_str().map(String::from).unwrap_or_else(|| format!("{}.internal", k.node)),
         None => format!("{}.internal", k.node),
     };
-    let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
+    // null: its game does not say who is on
+    let online = if h.players.is_object() { h.players["players"].clone() } else { json!([]) };
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
@@ -794,15 +903,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
-        "can": {
-            "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
-            "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
-            "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
-            "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
-            "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            "join": may(p, Action::Join),
-        },
+        "why": h.error,
+        "can": can(p, c, h, g),
     })
 }
 
@@ -824,7 +926,13 @@ impl Games {
         let id = a["id"].as_str().unwrap_or_default();
         match a["do"].as_str().unwrap_or_default() {
             "servers" => self.servers(&src),
-            "server" => self.server(&src, id),
+            "server" => {
+                // Try again: the box is asked now, not when its turn comes
+                if a["again"] == true {
+                    let _ = self.at(&*src, |st| if let Some(h) = st.heard.get_mut(id) { h.at = 0 });
+                }
+                self.server(&src, id)
+            }
             "create" => self.create(&src, a),
             what @ ("start" | "stop" | "restart") => {
                 let k = self.known(&*src, id)?;
@@ -834,7 +942,11 @@ impl Games {
                 if !may(k.place, Action::StartStop) {
                     return Err("only the server's owner and managers may".into());
                 }
-                // a manager starts and stops the game; its VM is the owner's
+                // a manager starts and stops the game; its VM is the owner's,
+                // and an asleep one is woken as by any player
+                if what == "start" && self.at(&*src, |st| st.heard.get(id).is_some_and(|h| h.status["asleep"] == true))? {
+                    return self.join(&src, id);
+                }
                 if what != "start" {
                     if let Some(late) = self.unsaved(&*src, &k, id) {
                         return Ok(json!({ "unsaved": true, "late": late, "anyway": false }));
@@ -978,6 +1090,34 @@ impl Games {
         Ok(json!({}))
     }
 
+    /// A server stopped outside its page: the controller's answer is the
+    /// list's newest word on it
+    pub fn stopped(&self, src: &dyn Source, entry: &Value) {
+        let _ = self.at(src, |st| {
+            let at = st.asked.unwrap_or(0);
+            st.changed(at, entry);
+        });
+    }
+
+    /// The member's servers that run, for Settings, Apps: id and name
+    pub fn running(&self, src: &dyn Source) -> Vec<Value> {
+        let all = self.at(src, |st| st.games()).unwrap_or_default();
+        all.iter().filter(|c| c["running"] == true && c["trashed"].as_u64().unwrap_or(0) == 0).map(|c| json!({ "id": c["id"], "name": c["name"] })).collect()
+    }
+
+    /// As a page's Stop, for each: one whose game has not said it saved is
+    /// left running, and said
+    pub fn stop_all(&'static self, src: &Arc<dyn Source>, ids: &[String]) -> Result<(), String> {
+        let mut left = 0;
+        for id in ids {
+            left += usize::from(self.handle(src.clone(), &json!({ "do": "stop", "id": id }))?["unsaved"] == true);
+        }
+        match left {
+            0 => Ok(()),
+            _ => Err("a game has not confirmed that it saved, so its server is still running: stop it from its page".into()),
+        }
+    }
+
     fn let_go(&self, id: &str) -> bool {
         self.waits.lock().unwrap_or_else(|p| p.into_inner()).remove(id).is_some()
     }
@@ -1065,32 +1205,21 @@ impl Games {
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
         let settings = settings_ask(&g.id, a)?;
         let key = src.ssh_key()?;
-        let mut taken: BTreeSet<String> = self.at(&**src, |st| st.games())?.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect();
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let id = hex::encode(id);
         let mut tries = 0;
-        let account = src.me()?.1;
-        let mut left = 0;
         let c = loop {
-            let name = new_name(g, &taken);
-            // the records still hold who could join an earlier server of this
-            // name: a new one by it would let them in
-            if people_left(&**src, &commonty_accounts_guests::game_thing(&account, &name)) {
-                left += 1;
-                if left > 100 {
-                    return Err("could not find a name nobody is invited to".into());
+            let mut ending = [0u8; 3];
+            getrandom::getrandom(&mut ending).map_err(|e| e.to_string())?;
+            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
+                // a computer of theirs has that very name
+                Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
+                Ok(c) => break c,
+                Err(e) => {
+                    let list = src.controller("games", &json!({})).or_else(|_| self.at(&**src, |st| st.list.clone().unwrap_or(Value::Null)))?;
+                    return Err(refused(e, g, a["placement"] == "mine", &list["elsewhere"]));
                 }
-                taken.insert(name);
-                continue;
-            }
-            match src.controller("game-create", &create_ask(&id, &name, g, a["placement"].as_str().unwrap_or("any"), &key)) {
-                // a name a computer of theirs has, which this list does not show
-                Err(e) if e.contains("by that name already") && tries < 4 => {
-                    tries += 1;
-                    taken.insert(name);
-                }
-                r => break r?,
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1707,6 +1836,11 @@ mod tests {
         did: Mutex<Vec<String>>,
         refuses: std::sync::atomic::AtomicBool,
         silent: std::sync::atomic::AtomicBool,
+        // this member manages sam's server, and what its box says of it
+        manages: std::sync::atomic::AtomicBool,
+        status: Mutex<Value>,
+        poked: Mutex<Vec<String>>,
+        players: Mutex<Option<Value>>,
         // what the box says when its game is to stop; none: as one that saved
         stops: Mutex<Option<Result<Value, String>>>,
         waited: Mutex<Vec<(String, Duration)>>,
@@ -1720,6 +1854,8 @@ mod tests {
         // grant, and the name the controller was last asked for
         listed: Mutex<Vec<String>>,
         granted: Mutex<Vec<String>>,
+        // lists this device holds and cannot read
+        garbled: Mutex<Vec<String>>,
         asked_name: Mutex<String>,
     }
 
@@ -1757,7 +1893,10 @@ mod tests {
             if let Some(what) = ask["req"]["do"].as_str() {
                 self.waited.lock().unwrap().push((what.into(), wait));
                 if what == "status" {
-                    return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(json!({})) };
+                    return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(self.status.lock().unwrap().as_object().map_or(json!({}), |s| json!(s))) };
+                }
+                if let Some(p) = self.players.lock().unwrap().clone().filter(|_| what == "players") {
+                    return Ok(p);
                 }
                 self.did.lock().unwrap().push(format!("game {what}"));
                 if what == "stop" {
@@ -1773,7 +1912,12 @@ mod tests {
             }
             Err("its box did not answer".into())
         }
-        fn invited(&self) -> Vec<Invited> { vec![] }
+        fn invited(&self) -> Vec<Invited> {
+            if !self.manages.load(std::sync::atomic::Ordering::SeqCst) {
+                return vec![];
+            }
+            vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: [3; 32], carrier: [2; 32], thing: commonty_accounts_guests::game_thing(&[3; 32], "craft"), place: Place::Manager }]
+        }
         fn names(&self) -> BTreeMap<String, String> { self.members() }
         fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
         fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -1783,6 +1927,9 @@ mod tests {
             self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect()
         }
         fn invites(&self, thing: &str) -> Option<Value> {
+            if self.garbled.lock().unwrap().iter().any(|t| t == thing) {
+                return Some(json!({ "body": "{\"thing\":" }));
+            }
             if self.listed.lock().unwrap().iter().any(|t| t == thing) {
                 return Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": [], "invited": [hex::encode([3u8; 32])] }).to_string() }));
             }
@@ -1798,7 +1945,7 @@ mod tests {
             *self.managing.lock().unwrap() = managers.to_vec();
             Ok(())
         }
-        fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
+        fn poke(&self, address: &str, _: u16) -> Result<(), String> { self.poked.lock().unwrap().push(address.into()); Ok(()) }
         fn ssh_key(&self) -> Result<String, String> { Ok("ssh-ed25519 AAAA".into()) }
         fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
         fn kept(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.kept.lock().unwrap().clone()) }
@@ -1822,6 +1969,57 @@ mod tests {
 
     // the person picked a file that is there: it stays whole until the new
     // one is, and nothing half written is left beside it
+    #[test]
+    fn a_refused_server_names_the_game() {
+        let g = |id: &str| catalogue().game(id).unwrap();
+        let no = |e: &str, id: &str| refused(e.into(), g(id), false, &Value::Null);
+        assert_eq!(no("refused no-box: this server needs 12 GB", "satisfactory"), "Satisfactory needs 12 GB");
+        assert_eq!(no("refused not-made: a server by that name", "terraria"), "a server by that name");
+        assert_eq!(no("could not reach the controller", "terraria"), "could not reach the controller");
+    }
+
+    // the words are the 0.48 controller's own, taken from its engine
+    #[test]
+    fn a_controller_up_to_048_is_said_with_what_is_needed_and_what_helps() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let no = |words: &str, mine: bool| refused(format!("refused no-box: {words}"), g, mine, &Value::Null);
+        let needs = "Satisfactory needs 12 GB of memory and 4 cores";
+        for (words, mine, helps) in [
+            ("past your allowance on other people's boxes, with what was chipped in", false, "add a box with room for it"),
+            ("no box that may run it has room for it now", false, "add a box with room for it"),
+            ("no box that may run it has room for it now", true, "choose Any box"),
+            ("none of your boxes hosts game servers", true, "choose Any box"),
+            ("your boxes keep their fleet share: no room for more on My hardware only", true, "Choose Any box"),
+        ] {
+            let said = no(words, mine);
+            assert!(said.starts_with(needs) && said.contains(helps) && !said.contains("chipped") && !said.contains("fleet share"), "{said}");
+        }
+        let one = "1 game server at a time on other people's boxes: stop one, or run this on your own";
+        assert!(no(one, false).starts_with("You may run 1 game server at a time on other people's boxes"), "{}", no(one, false));
+        for words in [one, PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
+            assert_ne!(said(format!("refused not-changed: {words}")), words);
+        }
+    }
+
+    // a 0.48 controller keeps the last box's reason: one full box after one with
+    // room, and it says no box has room. What stood in the way is said instead
+    #[test]
+    fn no_room_is_not_said_when_a_box_had_it() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let free = |cpu: u64, gib: u64| json!({ "running": 0, "most": 1, "free": { "cpuMillis": cpu, "memory": gib << 30 } });
+        let no = |words: &str, elsewhere: &Value| refused(format!("refused no-box: {words}"), g, false, elsewhere);
+        for words in [NO_ROOM, NO_IMAGE] {
+            for short in [free(2000, 4), free(4000, 4), free(2000, 12)] {
+                assert!(no(words, &short).contains("more than you may use on other people's boxes"), "{}", no(words, &short));
+            }
+            let one = json!({ "running": 1, "most": 1, "free": { "cpuMillis": 9000, "memory": 64u64 << 30 } });
+            assert!(no(words, &one).starts_with("You may run 1 game server at a time on other people's boxes"));
+        }
+        assert!(no(NO_ROOM, &free(4000, 12)).contains("No box you may use can take it now"));
+        // with My hardware only the others were never asked
+        assert!(!refused(format!("refused no-box: {NO_ROOM}"), g, true, &free(2000, 4)).contains("other people's"));
+    }
+
     #[test]
     fn a_download_that_stops_leaves_the_file_it_was_to_replace() {
         let (g, f, src) = fake(1);
@@ -1899,6 +2097,91 @@ mod tests {
         assert!(f.signed.lock().unwrap().contains(&[4; 32]));
     }
 
+    // A manager is offered what goes through: never the invite list, which the
+    // owner's device signs, nor what needs a VM that only its owner brings up
+    #[test]
+    fn a_manager_is_offered_what_goes_through() {
+        let (g, f, src) = fake(1_000);
+        f.manages.store(true, std::sync::atomic::Ordering::SeqCst);
+        let id = "craft.sam";
+        let can = |status: Value| {
+            *f.status.lock().unwrap() = status;
+            g.handle(src.clone(), &json!({ "do": "server", "id": id, "again": true })).unwrap();
+            g.handle(src.clone(), &json!({ "do": "server", "id": id })).unwrap()["can"].clone()
+        };
+        let on = |c: &Value, names: &[&str]| names.iter().map(|n| c[*n].as_bool().unwrap_or_else(|| panic!("{n}"))).collect::<Vec<_>>();
+        let vm = ["start", "modsNow", "backUp", "rollBack"];
+
+        let up = can(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "game": "minecraft" }));
+        assert_eq!(on(&up, &vm), [true; 4]);
+        assert_eq!(on(&up, &["startStop", "settings", "console", "kick", "worlds"]), [true; 5]);
+        assert_eq!(on(&up, &["invite", "delete", "upload"]), [false; 3]);
+        for refused in ["invite", "manager", "revoke"] {
+            assert_eq!(g.handle(src.clone(), &json!({ "do": refused, "id": id, "who": "m4" })).unwrap_err(), "only the server's owner may", "{refused}");
+        }
+
+        let off = can(json!({ "vm": false, "status": null, "want_running": false, "asleep": false, "game": "minecraft" }));
+        assert_eq!(on(&off, &vm), [false; 4], "its owner turned it off");
+
+        // asleep: Start wakes it as a player's packet does, and asks nothing of a game that is not there
+        let asleep = can(json!({ "vm": false, "status": null, "want_running": true, "asleep": true, "game": "minecraft" }));
+        assert_eq!(on(&asleep, &vm), [true, false, false, false]);
+        f.did.lock().unwrap().clear();
+        g.handle(src.clone(), &json!({ "do": "start", "id": id })).unwrap();
+        assert_eq!(*f.poked.lock().unwrap(), ["craft.sam.internal"]);
+        assert!(!f.did.lock().unwrap().iter().any(|d| d == "game start"));
+    }
+
+    // the box's word as it comes (commonty-games-box), not a made-up shape
+    #[test]
+    fn a_guest_sees_the_state_a_member_does() {
+        let says = |v: Value| guests_state(Some(&v))["state"].as_str().unwrap().to_string();
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false })), "running");
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "starting" }, "want_running": true, "asleep": false })), "starting");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
+        assert_eq!(guests_state(None)["state"], "unknown");
+    }
+
+    // most games do not say who is on: that is never told as nobody
+    #[test]
+    fn a_game_that_does_not_say_who_is_on_is_not_said_to_be_empty() {
+        let (g, f, src) = fake(1_000);
+        f.manages.store(true, std::sync::atomic::Ordering::SeqCst);
+        let page = |status: Value, players: Value| {
+            *f.status.lock().unwrap() = status;
+            *f.players.lock().unwrap() = Some(players);
+            g.handle(src.clone(), &json!({ "do": "server", "id": "craft.sam", "again": true })).unwrap();
+            g.handle(src.clone(), &json!({ "do": "server", "id": "craft.sam" })).unwrap()["online"].clone()
+        };
+        let up = || json!({ "vm": true, "spec": true, "status": { "status": "running" }, "game": "valheim" });
+        assert_eq!(page(up(), json!({ "players": null })), Value::Null);
+        assert_eq!(page(up(), json!({ "players": [] })), json!([]));
+        assert_eq!(page(up(), json!({ "players": ["ana"] })), json!(["ana"]));
+    }
+
+    // a deleted server is Restore's and Delete forever's until it is gone:
+    // the list has it, apart from the ones that run or could
+    #[test]
+    fn a_deleted_server_stays_listed_until_it_is_gone() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let server = |id: &str, name: &str, more: Value| {
+            let mut c = json!({ "id": id, "name": name, "game": "minecraft", "boxKey": hex::encode([2u8; 32]), "trashed": 0 });
+            c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            c
+        };
+        g.at(&*src, |st| {
+            st.asked = Some(1_000);
+            st.list = Some(json!({ "games": [server("00000000000000a1", "craft", json!({})), server("00000000000000a2", "old", json!({ "trashed": 900 })),
+                server("00000000000000a3", "going", json!({ "trashed": 900, "purging": true }))] }));
+        }).unwrap();
+        let l = g.servers(&src).unwrap();
+        let ids = |v: &Value| v.as_array().unwrap_or(&vec![]).iter().map(|s| (s["name"].as_str().unwrap().to_string(), s["state"]["state"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        assert_eq!(ids(&l["mine"]).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["craft"]);
+        assert_eq!(ids(&l["trash"]), [("old".to_string(), "trash".to_string()), ("going".to_string(), "purging".to_string())]);
+    }
+
     #[test]
     fn a_new_server_takes_no_name_an_earlier_one_left_people_on() {
         let (g, f, src) = fake(1_000);
@@ -1907,11 +2190,96 @@ mod tests {
             let _ = g.handle(src.clone(), &json!({ "do": "create", "game": id, "settings": {} }));
             f.asked_name.lock().unwrap().clone()
         };
-        let game = "valheim";
-        assert_eq!(asked(game), "valheim");
         f.listed.lock().unwrap().push(thing("valheim"));
         f.granted.lock().unwrap().push(thing("valheim-2"));
-        assert_eq!(asked(game), "valheim-3", "no one invited before is on the new server");
+        let (first, second) = (asked("valheim"), asked("valheim"));
+        assert!(first.starts_with("valheim-") && second.starts_with("valheim-") && first != second, "{first} {second}");
+        for n in [first, second] {
+            assert!(n != "valheim-2" && listed(&*src, &thing(&n)).is_empty(), "no one invited before is on the new server");
+        }
+    }
+
+    // a new server's thing, made while this device holds `before`; `after`
+    // then arrives. Whoever is on it is returned: nobody may be
+    fn who_is_on_a_new_server(before: impl Fn(&Fake, &str), after: impl Fn(&Fake, &str)) -> Vec<String> {
+        let (g, f, src) = fake(1_000);
+        let thing = |n: &str| commonty_accounts_guests::game_thing(&[1; 32], n);
+        // the name an earlier server of this game had
+        let earlier = thing("valheim");
+        before(&f, &earlier);
+        let _ = g.handle(src.clone(), &json!({ "do": "create", "game": "valheim", "settings": {} }));
+        let new = thing(&f.asked_name.lock().unwrap());
+        after(&f, &earlier);
+        listed(&*src, &new).into_iter().chain(src.players_of(&new).into_iter().map(|p| p.0)).collect()
+    }
+
+    fn list_arrives(f: &Fake, thing: &str) {
+        f.garbled.lock().unwrap().clear();
+        f.listed.lock().unwrap().push(thing.into());
+    }
+
+    // a new device, or offline: the lists are not here yet
+    #[test]
+    fn with_no_lists_a_new_server_has_its_owner_alone() {
+        assert!(who_is_on_a_new_server(|_, _| {}, list_arrives).is_empty());
+    }
+
+    #[test]
+    fn with_a_list_that_does_not_read_a_new_server_has_its_owner_alone() {
+        assert!(who_is_on_a_new_server(|f, t| f.garbled.lock().unwrap().push(t.into()), list_arrives).is_empty());
+    }
+
+    #[test]
+    fn an_older_list_arriving_late_puts_nobody_on_a_new_server() {
+        // the list of the server before this one is here, the one of the
+        // server before that is not
+        let older = |f: &Fake, _: &str| list_arrives(f, &commonty_accounts_guests::game_thing(&[1; 32], "valheim-2"));
+        assert!(who_is_on_a_new_server(older, list_arrives).is_empty());
+    }
+
+    #[test]
+    fn a_guests_grant_arriving_late_puts_nobody_on_a_new_server() {
+        assert!(who_is_on_a_new_server(|_, _| {}, |f, t| f.granted.lock().unwrap().push(t.into())).is_empty());
+    }
+
+    #[test]
+    fn settings_a_box_leaves_unanswered_stay_as_last_heard() {
+        let old = || Heard { settings: json!({ "settings": { "A": "1" } }), backups: json!({ "backups": [] }), players: json!({ "players": ["ana"] }), ..Heard::default() };
+        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after(old(), true);
+        assert_eq!((now.settings, now.backups, now.players), (old().settings, old().backups, json!({ "players": [] })));
+        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after(old(), true);
+        assert_eq!(newer.settings["settings"]["A"], "2");
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(old(), true);
+        assert_eq!((silent.settings, silent.players), (old().settings, Value::Null));
+    }
+
+    // a box that stops answering takes who is on with it, never what it said
+    // before; Try again asks it at once
+    #[test]
+    fn what_a_silent_box_said_stays_and_try_again_asks_at_once() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| {
+            st.asked = Some(1_000);
+            st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }] }), ..Heard::default() });
+        }).unwrap();
+        f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+        f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
+        let page = || g.handle(src.clone(), &json!({ "do": "server", "id": id })).unwrap();
+        page();
+        let p = page();
+        assert_eq!((&p["unheard"], &p["why"]), (&json!(true), &json!("its box did not answer")), "{p}");
+        assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
+        assert_eq!(p["backups"], json!([{ "save": 3 }]));
+        assert_eq!(p["autoStopMins"], 7);
+        let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
+        let before = asks();
+        page();
+        assert_eq!(asks(), before, "not asked again so soon");
+        g.handle(src.clone(), &json!({ "do": "server", "id": id, "again": true })).unwrap();
+        assert_eq!(asks(), before + 1);
     }
 
     #[test]
@@ -1956,6 +2324,14 @@ mod tests {
             assert_eq!((&r["unsaved"], &r["late"]), (&json!(true), &json!(true)), "{with}");
             assert!(!f.did.lock().unwrap().contains(&"controller".to_string()), "{with}");
         }
+        // a resize restarts it, and what stops from Settings is no different
+        let size = json!({ "do": "resize", "id": id, "cores": 2, "memoryMib": 4096, "diskGib": 20 });
+        *f.stops.lock().unwrap() = Some(Err("connection lost".to_string()));
+        run();
+        f.did.lock().unwrap().clear();
+        assert_eq!(g.handle(src.clone(), &size).unwrap()["unsaved"], true);
+        assert!(g.stop_all(&src, &[id.to_string()]).unwrap_err().contains("still running"));
+        assert!(!f.did.lock().unwrap().contains(&"controller".to_string()));
         for yes in [None, Some(Err("the server is asleep".to_string()))] {
             *f.stops.lock().unwrap() = yes.clone();
             for what in ["stop", "restart", "delete", "resize"] {
@@ -2086,6 +2462,18 @@ mod tests {
         assert_eq!(said("not signed in".into()), "not signed in");
     }
 
+    // what Settings, Apps lists: the servers that run, until one is stopped
+    #[test]
+    fn the_servers_that_run_are_the_ones_listed() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let entry = |id: &str, running: bool, trashed: u64| json!({ "id": id, "name": id, "game": "minecraft", "running": running, "trashed": trashed });
+        g.at(&*src, |st| st.list = Some(json!({ "games": [entry("a1", true, 0), entry("b2", false, 0), entry("c3", true, 5)] }))).unwrap();
+        assert_eq!(g.running(&*src), [json!({ "id": "a1", "name": "a1" })]);
+        g.stopped(&*src, &entry("a1", false, 0));
+        assert!(g.running(&*src).is_empty());
+    }
+
     #[test]
     fn a_resize_is_asked_in_the_controllers_units() {
         let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });
@@ -2145,9 +2533,8 @@ mod tests {
         assert!(disk - root >= v.disk_bytes.unwrap().div_ceil(GIB) * 2, "{disk}");
         // a game with no depot size is taken as 4 GiB: twice that and 4 GiB of room, past the root
         assert_eq!(disk_gib(g("terraria")), 20);
-        let taken: BTreeSet<String> = ["valheim".to_string(), "valheim-2".to_string()].into();
-        assert_eq!(new_name(v, &taken), "valheim-3");
-        assert_eq!(new_name(g("minecraft"), &BTreeSet::new()), "minecraft");
+        assert_eq!(new_name(v, [0x3f, 0xa9, 0xc1]), "valheim-3fa9c1");
+        assert_eq!(new_name(g("minecraft"), [0, 0, 1]), "minecraft-000001");
         assert_eq!(port(v, &json!({})), 2456);
         assert_eq!(port(g("minecraft"), &json!({ "SERVER_PORT": "25570" })), 25570);
     }

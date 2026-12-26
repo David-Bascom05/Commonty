@@ -27,6 +27,61 @@ const INVITES: &[u8] = b"commonty network invites v1\0";
 /// accounts one invite list names, at most (commonty-network's MOST_INVITED)
 const MOST_INVITED: usize = 1000;
 
+/// Cores and memory as a refusal says them: 12 GB of memory and 4 cores
+fn said(r: Res) -> String {
+    let tenths = |n: u64, one: u64| (n.saturating_mul(10) / one) as f64 / 10.0;
+    let cores = tenths(r.cpu_millis, 1000);
+    format!("{} GB of memory and {cores} core{}", tenths(r.memory, GIB), if cores == 1.0 { "" } else { "s" })
+}
+
+/// What a guest may still have on a box of `cap` whose `used` is taken: the
+/// QEMU's own memory off it
+fn free_of(cap: Res, used: Res) -> Res {
+    cap.less(used).less(Res { cpu_millis: 0, memory: OVERHEAD })
+}
+
+/// What was found of one kind of place (the member's own boxes, or other
+/// people's) when none of it had room
+#[derive(Default)]
+struct Full {
+    /// the most one box there has free
+    free: Option<Res>,
+    /// a box there large enough, were nothing else on it
+    fits: Option<String>,
+}
+
+impl Full {
+    fn saw(&mut self, b: &Candidate, cap: Res, used: Res, need: Res) {
+        let free = free_of(cap, used);
+        if self.free.is_none_or(|f| (free.memory, free.cpu_millis) > (f.memory, f.cpu_millis)) {
+            self.free = Some(free);
+        }
+        if self.fits.is_none() && need.within(free_of(cap, Res::default())) {
+            self.fits = Some(b.name.clone());
+        }
+    }
+}
+
+/// Why no box has room: what the server needs, the most free on which kind
+/// of place, and what the member can do now. The app puts the game's name
+/// for "this server"
+fn no_room(need: Res, own: &Full, others: &Full, mine_only: bool) -> Option<String> {
+    let free = match (own.free, others.free) {
+        (Some(o), Some(t)) => format!("{} on your boxes, and {} on other people's", said(o), said(t)),
+        (Some(o), None) => format!("{} on your boxes", said(o)),
+        (None, Some(t)) => format!("{} on other people's boxes", said(t)),
+        (None, None) => return None,
+    };
+    let help = match (&own.fits, &others.fits) {
+        (Some(b), _) if mine_only => format!("Stop something on {b}, or choose Any box."),
+        (Some(b), _) => format!("Stop something on {b} to make room."),
+        (None, _) if mine_only => "None of your boxes is large enough: choose Any box.".into(),
+        (None, Some(_)) => "It can start when something on another box stops, or on a larger box of yours.".into(),
+        (None, None) => "No box is large enough: it needs a larger one added.".into(),
+    };
+    Some(format!("this server needs {}. The most free on one box is {free}. {help}", said(need)))
+}
+
 /// What a member asks for (the app's Start on a game)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -200,12 +255,26 @@ impl Computers {
         self.of(owner).filter(|(id, _)| Some(id.as_str()) != except).fold(Res::default(), |r, (_, k)| r.add(charge(k)))
     }
 
-    /// The member's allowance on other people's boxes left for one more
-    /// thing (all but `except`): the always-on allowance less what they
-    /// gave (`placement::kept`) and what their things there take
+    /// What counts against the member's allowance, all but `except`: what
+    /// their things on other people's boxes are charged, and what runs on
+    /// those of their own whose size is in it
+    fn runs(&self, owner: &str, except: Option<&str>) -> Res {
+        let counted = self.allowances.get(owner);
+        self.of(owner)
+            .filter(|(id, k)| Some(id.as_str()) != except && k.ours && k.running && k.trashed == 0 && counted.is_some_and(|c| c.boxes.contains(&k.box_id)))
+            .fold(self.charged(owner, except), |r, (_, k)| r.add(k.held()))
+    }
+
+    /// The member's allowance in all
+    fn allowance(&self, owner: &str, policy: &Policy) -> Res {
+        self.allowances.get(owner).map_or(policy.always_on, |c| c.all)
+    }
+
+    /// What the member may still take on other people's boxes for one more
+    /// thing (all but `except`)
     pub fn free_elsewhere(&self, owner: &str, policy: &Policy, except: Option<&str>) -> Res {
-        use commonty_compute_core::placement::kept;
-        Res::of(kept(policy.always_on.core(), self.given(owner).core())).less(self.charged(owner, except))
+        use commonty_compute_core::placement::elsewhere;
+        Res::of(elsewhere(self.allowance(owner, policy).core(), self.given(owner).core(), self.runs(owner, except).core()))
     }
 
     /// The member's game servers running on other people's boxes (asleep
@@ -214,44 +283,41 @@ impl Computers {
         self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).count() as u64
     }
 
-    /// What the member pins on box `b` (My hardware only on their own box),
-    /// all but `except`
-    fn pinned_on(&self, b: u64, except: Option<&str>) -> Res {
-        self.kept
-            .iter()
-            .filter(|(id, k)| k.box_id == b && k.mine_only && k.trashed == 0 && Some(id.as_str()) != except)
-            .fold(Res::default(), |r, (_, k)| r.add(k.held()))
-    }
-
-    fn pin_ok(&self, b: &Candidate, cap: Res, res: Res, except: Option<&str>, policy: &Policy) -> bool {
-        use commonty_compute_core::placement::pin_allowed;
-        pin_allowed(cap.core(), self.pinned_on(b.id, except).core(), res.core(), policy.pin_percent)
-    }
-
     /// Whether a game server of `res`, `chips` given to it, may run on
     /// other people's boxes now, beside the member's other things there
     fn elsewhere_ok(&self, owner: &str, res: Res, chips: Res, except: Option<&str>, policy: &Policy) -> Result<(), String> {
         use commonty_compute_core::placement::pool;
         if self.games_elsewhere(owner, except) >= policy.games_elsewhere {
-            return Err(format!("{} game server{} at a time on other people's boxes: stop one, or run this on your own", policy.games_elsewhere, if policy.games_elsewhere == 1 { "" } else { "s" }));
+            let there: Vec<&str> = self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).map(|(_, k)| k.name.as_str()).collect();
+            let (most, s) = (policy.games_elsewhere, if policy.games_elsewhere == 1 { "" } else { "s" });
+            return Err(format!("you may run {most} game server{s} at a time on other people's boxes, and {} runs there now: stop it first", there.join(", ")));
         }
         let room = pool(self.free_elsewhere(owner, policy, except).core(), &[chips.core()]).map(Res::of).unwrap_or_default();
         if !res.within(room) {
-            return Err("past your allowance on other people's boxes, with what was chipped in".into());
+            return Err(format!(
+                "this server needs {}. On other people's boxes your allowance has {} left for it: stop something of yours, or add a box",
+                said(res),
+                said(room)
+            ));
         }
         Ok(())
     }
 
     /// Where a member's new game server goes: as a computer (a box that
-    /// hosts them, KVM, the games image, room, the pin share on their own
+    /// hosts them, KVM, the games image, room, the half rule on their own
     /// boxes for My hardware only), and on other people's boxes within the
-    /// owner's free allowance and the one-elsewhere rule. Their own box
+    /// owner's allowance (the whole of every box they added) and the
+    /// one-elsewhere rule, which counts nothing on their own. Their own box
     /// first, then the most memory free.
     pub fn choose_game<'a>(&self, owner: &str, ask: &GameAsk, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
         let mine_only = ask.place == "myHardwareOnly";
         let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts game servers yet".to_string();
+        // what was found full, and another rule's refusal, which is said
+        // before it
+        let (mut own, mut others) = (Full::default(), Full::default());
+        let mut rule = None;
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active {
@@ -267,18 +333,18 @@ impl Computers {
                 why = "no box that may run it has the games image ready".into();
                 continue;
             }
-            let used = self.running_on(b.id);
-            if !used.add(need).within(cap) {
-                why = "no box that may run it has room for it now".into();
+            if mine_only && b.ours && !ask.res().within(self.reservable(owner, None, policy)) {
+                rule = Some(self.past_half(owner, ask.res(), None, policy));
                 continue;
             }
-            if mine_only && b.ours && !self.pin_ok(b, cap, ask.res(), None, policy) {
-                why = "your boxes keep their fleet share: no room for more on My hardware only".into();
+            let used = self.running_on(b.id).add(b.jobs);
+            if !used.add(need).within(cap) {
+                if b.ours { &mut own } else { &mut others }.saw(b, cap, used, ask.res());
                 continue;
             }
             if !b.ours {
                 if let Err(e) = self.elsewhere_ok(owner, ask.res(), Res::default(), None, policy) {
-                    why = e;
+                    rule = Some(e);
                     continue;
                 }
             }
@@ -287,7 +353,7 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or(why)
+        best.map(|(b, _, _)| b).ok_or_else(|| rule.or_else(|| no_room(ask.res(), &own, &others, mine_only)).unwrap_or(why))
     }
 
     /// The settings a game server's box is ordered with
@@ -381,6 +447,11 @@ impl Computers {
     /// charged meanwhile; the disks only grow), so no server stays resizing.
     /// Returns whether one was.
     pub fn settle_resizes(&mut self, now: u64) -> bool {
+        !self.settled_resizes(now).is_empty()
+    }
+
+    // the servers whose resize was settled
+    fn settled_resizes(&mut self, now: u64) -> Vec<String> {
         let ids: Vec<String> = self.kept.iter().filter(|(id, k)| k.resizing.is_some() && !self.game_order_waits(k, id, "resize", now)).map(|(id, _)| id.clone()).collect();
         for id in &ids {
             let k = self.kept.get_mut(id).expect("listed");
@@ -392,18 +463,23 @@ impl Computers {
                 k.failed = "its box never said whether it took the resize: kept at the larger size".into();
             }
         }
-        !ids.is_empty()
+        ids
     }
 
     /// After a box's outcomes: resizes no longer waited for are settled, and
-    /// each running game server on other people's boxes whose pool no
-    /// longer covers it stops. Returns whether anything changed.
+    /// each game server running on other people's boxes whose resize was
+    /// settled or refused now stops if its pool does not cover the size it
+    /// is left with. No other server is looked at: when a box of its
+    /// owner's stops counting, what runs is not stopped (compute.md,
+    /// Allowance). Returns whether anything changed.
     pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool {
-        let settled = self.settle_resizes(now);
-        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.kind == KIND_GAME && k.running && !k.ours && k.trashed == 0).map(|(id, _)| id.clone()).collect();
-        let mut any = settled;
-        for id in ids {
-            any |= self.stop_if_short(&id, policy, now);
+        let settled = self.settled_resizes(now);
+        let mut any = !settled.is_empty();
+        let refused = std::mem::take(&mut self.refused_resizes);
+        for id in refused.into_iter().chain(settled) {
+            if self.kept.get(&id).is_some_and(|k| k.kind == KIND_GAME) {
+                any |= self.stop_if_short(&id, policy, now);
+            }
         }
         any
     }
@@ -411,17 +487,40 @@ impl Computers {
     /// Whether `k` (as it would be) may run on its box now: room there
     /// beside the rest, and on other people's boxes the allowance
     fn admit_game(&self, id: &str, k: &Kept, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
-        if let Some(cap) = boxes.iter().find(|b| b.id == k.box_id).and_then(Candidate::capacity) {
-            let mut used = self.running_on(k.box_id);
+        self.room_there(id, k, boxes)?;
+        if !k.ours {
+            self.elsewhere_ok(&k.owner, k.held(), chipped(k), Some(id), policy)?;
+        }
+        Ok(())
+    }
+
+    /// Why My hardware only takes no more: past half of all their boxes
+    fn past_half(&self, owner: &str, need: Res, except: Option<&str>, policy: &Policy) -> String {
+        format!(
+            "this server needs {}. My hardware only takes up to half of what your boxes have, all together, and {} of that is left: choose Any box, or delete something kept there",
+            said(need),
+            said(self.reservable(owner, except, policy))
+        )
+    }
+
+    /// Whether game server `id`, as `k`, has room on its box beside the rest
+    pub(crate) fn room_there(&self, id: &str, k: &Kept, boxes: &[Candidate]) -> Result<(), String> {
+        if let Some((b, cap)) = boxes.iter().find(|b| b.id == k.box_id).and_then(|b| Some((b, b.capacity()?))) {
+            let jobs = b.jobs;
+            let mut used = self.running_on(k.box_id).add(jobs);
             if let Some(old) = self.kept.get(id).filter(|o| o.running && o.trashed == 0) {
                 used = used.less(Res { cpu_millis: old.held().cpu_millis, memory: old.held().memory + OVERHEAD });
             }
             if !used.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }).within(cap) {
-                return Err("its box has no room for it now".into());
+                let help = if !k.held().within(free_of(cap, Res::default())) {
+                    "It is too small for that size, even empty."
+                } else if k.ours {
+                    "Stop something else there first."
+                } else {
+                    "It can start when something else there stops."
+                };
+                return Err(format!("this server needs {}. Its box, {}, has {} free. {help}", said(k.held()), b.name, said(free_of(cap, used))));
             }
-        }
-        if !k.ours {
-            self.elsewhere_ok(&k.owner, k.held(), chipped(k), Some(id), policy)?;
         }
         Ok(())
     }
@@ -459,12 +558,11 @@ impl Computers {
                 if to.running {
                     self.admit_game(id, &to, boxes, policy)?;
                 }
-                if to.mine_only && to.ours {
-                    if let Some((b, cap)) = boxes.iter().find(|b| b.id == to.box_id).and_then(|b| Some((b, b.capacity()?))) {
-                        if !self.pin_ok(b, cap, to.held(), Some(id), policy) {
-                            return Err("your boxes keep their fleet share: no room for more on My hardware only".into());
-                        }
-                    }
+                // one reserved past the share stays, and may shrink: only a
+                // change that takes more must fit it
+                let grows = cpu_millis > k.res.cpu_millis || memory > k.res.memory;
+                if to.mine_only && to.ours && grows && !to.res.within(self.reservable(&to.owner, Some(id), policy)) {
+                    return Err(self.past_half(&to.owner, to.res, Some(id), policy));
                 }
                 let me = crate::compute::label(member);
                 let settings = Self::game_settings(id, &to, &me);
@@ -539,8 +637,8 @@ impl Computers {
                 return Err("an older invite list than one already seen".into());
             }
             k.invites_seen = version;
-            // the giver's own: the allowance less what their own things there take
-            let own = policy.always_on.less(self.charged(giver, None));
+            // the giver's own: the allowance less all they run
+            let own = self.allowance(giver, policy).less(self.runs(giver, None));
             let others = self.given(giver).less(now_given);
             if !chip_in_allowed(true, own.core(), others.core(), amount.core()) {
                 return Err("more than your allowance on other people's boxes has left".into());
@@ -623,7 +721,30 @@ mod tests {
             capabilities: vec!["compute".into(), "compute-cpu:16000".into(), "compute-memory:65536".into()],
             kvm: true,
             images: vec!["games".into(), "nixos".into()],
+            jobs: Default::default(),
         }
+    }
+
+    // a game server is not placed, started or resized onto memory CI jobs
+    // hold
+    #[test]
+    fn a_game_server_never_takes_what_ci_jobs_hold() {
+        let p = Policy::default();
+        let free = cand(1, true, false);
+        let mut busy = free.clone();
+        busy.capabilities.push("compute-shared".into());
+        busy.jobs = Res { cpu_millis: 1000, memory: 63 * GIB };
+        let mut c = Computers::default();
+        let ask = ask("0123456789abcdef", "craft");
+        let refused = c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id).unwrap_err();
+        assert_eq!(refused, "this server needs 2 GB of memory and 1 core. The most free on one box is 0.7 GB of memory and 15 cores on your boxes. Stop something on home1 to make room.");
+        c.create_game(&A, "alice", &ask, &free, 100).unwrap();
+        let id = "0123456789abcdef";
+        let mut change = |what: &str, size, on: &Candidate| c.change_game(&A, "alice", id, what, size, std::slice::from_ref(on), &p, 101).map(|_| ());
+        assert_eq!(change("resize", Some((1000, 4 * GIB, 16 * GIB)), &busy).unwrap_err(), "this server needs 4 GB of memory and 1 core. Its box, home1, has 0.7 GB of memory and 15 cores free. Stop something else there first.");
+        change("stop", None, &free).unwrap();
+        assert!(change("start", None, &busy).unwrap_err().starts_with("this server needs 2 GB of memory and 1 core. Its box, home1, has"));
+        change("start", None, &free).unwrap();
     }
 
     fn orders(c: &Computers, box_id: u64, after: u64) -> Vec<(u64, serde_json::Value)> {
@@ -821,6 +942,144 @@ mod tests {
         assert!(c.kept["0123456789abcdef"].running);
         assert_eq!(c.games_elsewhere(&hex::encode(A), None), 1);
         assert!(c.choose_game(&hex::encode(A), &ask("1123456789abcdef", "two"), std::slice::from_ref(&fleet), &p).is_err());
+    }
+
+    /// Alice's allowance, from boxes of hers as big as `all`
+    fn added(c: &mut Computers, all: Res) {
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { all, boxes: [6].into(), own: all });
+    }
+
+    const SATISFACTORY: Res = Res { cpu_millis: 4000, memory: 12 * GIB };
+
+    fn satisfactory(id: &str) -> GameAsk {
+        GameAsk { cpu_millis: SATISFACTORY.cpu_millis, memory: SATISFACTORY.memory, ..ask(id, "factory") }
+    }
+
+    // Any box: whoever added hardware of a game's size runs it on whichever
+    // box has the room, with nobody chipping in
+    #[test]
+    fn a_large_game_runs_on_the_one_box_with_room() {
+        let mut c = Computers::default();
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        let small = Candidate { capabilities: ["compute", "compute-cpu:8000", "compute-memory:3072"].map(String::from).into(), ..cand(6, true, true) };
+        let boxes = [small, cand(5, false, true)];
+        let game = satisfactory("0123456789abcdef");
+        added(&mut c, Res { memory: SATISFACTORY.memory - 1, ..SATISFACTORY });
+        assert!(c.choose_game(&owner, &game, &boxes, &p).unwrap_err().contains("allowance"));
+        added(&mut c, SATISFACTORY);
+        let on = c.choose_game(&owner, &game, &boxes, &p).unwrap().clone();
+        assert_eq!(on.id, 5);
+        c.create_game(&A, "alice", &game, &on, 100).unwrap();
+        assert!(c.kept[&game.id].running);
+    }
+
+    // Any box over many small fleets: refused only when no box has the room or
+    // a rule for other people's boxes stands in the way, which is then what is
+    // said; and My hardware only's rule is never named to one who chose Any box
+    #[test]
+    fn any_box_is_refused_for_what_is_true() {
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        let mut n = 7u64;
+        let mut roll = |most: u64| {
+            n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (n >> 33) % most
+        };
+        let (mut placed, mut full, mut ruled) = (0, 0, 0);
+        for _ in 0..5000 {
+            let mut c = Computers::default();
+            added(&mut c, Res { cpu_millis: roll(9) * 1000, memory: roll(24) * GIB });
+            if roll(4) == 0 {
+                c.create_game(&A, "alice", &ask("4123456789abcdef", "away"), &cand(9, false, true), 100).unwrap();
+            }
+            let boxes: Vec<Candidate> = (1..=1 + roll(4)).map(|id| {
+                let (cores, gib) = (1 + roll(8), 2 + roll(30));
+                Candidate {
+                    capabilities: vec!["compute".into(), format!("compute-cpu:{}", cores * 1000), format!("compute-memory:{}", gib * 1024)],
+                    jobs: Res { cpu_millis: 0, memory: roll(gib) * GIB },
+                    active: roll(8) > 0,
+                    kvm: roll(8) > 0,
+                    ..cand(id, roll(3) == 0, roll(6) > 0)
+                }
+            }).collect();
+            let game = GameAsk { cpu_millis: (1 + roll(4)) * 1000, memory: (1 + roll(12)) * GIB, ..ask("0123456789abcdef", "game") };
+            let need = Res { cpu_millis: game.cpu_millis, memory: game.memory + OVERHEAD };
+            let can: Vec<&Candidate> = boxes.iter().filter(|b| b.active && b.kvm && (b.ours || b.genuine) && b.capacity().is_some_and(|cap| c.running_on(b.id).add(b.jobs).add(need).within(cap))).collect();
+            match c.choose_game(&owner, &game, &boxes, &p) {
+                Ok(b) => {
+                    placed += 1;
+                    assert!(can.iter().any(|x| x.id == b.id) && (b.ours || !can.iter().any(|x| x.ours)));
+                }
+                Err(e) => {
+                    assert!(!e.contains("hardware only") && !e.contains("half of"), "{e}");
+                    assert!(!can.iter().any(|b| b.ours), "their own box had room: {e}");
+                    let rule = e.contains("your allowance has") || e.contains("at a time on other people's boxes");
+                    assert_eq!(rule, !can.is_empty(), "{e}");
+                    if rule { ruled += 1 } else { full += 1 }
+                }
+            }
+        }
+        assert!(placed > 500 && full > 500 && ruled > 500, "{placed} {full} {ruled}");
+    }
+
+    // one at a time on other people's boxes, said in those words; their own
+    // boxes' servers are never counted
+    #[test]
+    fn servers_on_ones_own_boxes_are_not_the_one_elsewhere() {
+        let mut c = Computers::default();
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        added(&mut c, Res { cpu_millis: 32_000, memory: 128 * GIB });
+        let (mine, theirs) = (cand(6, true, true), cand(5, false, true));
+        for n in 1..=3 {
+            c.create_game(&A, "alice", &ask(&format!("{n}123456789abcdef"), &format!("home{n}")), &mine, 100).unwrap();
+        }
+        assert_eq!(c.games_elsewhere(&owner, None), 0);
+        let away = ask("4123456789abcdef", "away");
+        assert_eq!(c.choose_game(&owner, &away, std::slice::from_ref(&theirs), &p).unwrap().id, 5);
+        c.create_game(&A, "alice", &away, &theirs, 101).unwrap();
+        let next = ask("5123456789abcdef", "next");
+        assert_eq!(
+            c.choose_game(&owner, &next, std::slice::from_ref(&theirs), &p).unwrap_err(),
+            "you may run 1 game server at a time on other people's boxes, and away runs there now: stop it first"
+        );
+        assert_eq!(c.choose_game(&owner, &next, &[theirs, mine], &p).unwrap().id, 6, "their own still take more");
+    }
+
+    // when a box of its owner's stops counting, what runs stays running,
+    // whatever the boxes say meanwhile
+    #[test]
+    fn a_running_server_outlives_its_owners_allowance() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let game = satisfactory("0123456789abcdef");
+        added(&mut c, SATISFACTORY);
+        c.create_game(&A, "alice", &game, &cand(5, false, true), 100).unwrap();
+        c.allowances.clear();
+        ack(&mut c, 5);
+        assert!(!c.settle_games(&p, 101));
+        assert!(c.kept[&game.id].running);
+    }
+
+    #[test]
+    fn a_server_no_box_has_room_for_is_refused_in_numbers() {
+        let c = Computers::default();
+        let p = Policy::default();
+        let owner = hex::encode(A);
+        let big = GameAsk { cpu_millis: 4000, memory: 12 * GIB, ..ask("0123456789abcdef", "big") };
+        let small = |id, ours, mib: u64| Candidate { capabilities: vec!["compute".into(), "compute-cpu:2000".into(), format!("compute-memory:{mib}")], ..cand(id, ours, true) };
+        let whys = |boxes: &[Candidate], place: &str| c.choose_game(&owner, &GameAsk { place: place.into(), ..big.clone() }, boxes, &p).unwrap_err();
+        // the most free on one box of each kind, whichever comes last
+        assert_eq!(
+            whys(&[small(6, true, 3328), small(7, true, 2048), small(5, false, 5376)], "any"),
+            "this server needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 5 GB of memory and 2 cores on other people's. No box is large enough: it needs a larger one added."
+        );
+        let busy = |id, ours| Candidate { jobs: Res { cpu_millis: 0, memory: 60 * GIB }, ..cand(id, ours, true) };
+        // what helps, by where it would fit were something stopped
+        assert!(whys(&[busy(6, true), busy(5, false)], "any").ends_with("Stop something on home6 to make room."));
+        assert!(whys(&[small(6, true, 3328), busy(5, false)], "any").ends_with("It can start when something on another box stops, or on a larger box of yours."));
+        let theirs = whys(&[busy(5, false)], "any");
+        assert!(theirs.contains("is 3.7 GB of memory and 16 cores on other people's boxes. "), "{theirs}");
+        // no box to speak of: the reason as before
+        assert_eq!(c.choose_game(&owner, &big, &[], &p).unwrap_err(), "no box hosts game servers yet");
     }
 
     #[test]
@@ -1042,28 +1301,60 @@ mod tests {
     }
 
     // a game server mid-resize on its owner's box holds the larger size in
-    // the pin share that computers' placement reads too
+    // the half that computers' placement reads too
     #[test]
     fn a_resize_holds_the_pin_share_for_computers() {
         let mut c = Computers::default();
         let p = Policy::default();
         let mut mine = cand(6, true, false);
-        mine.capabilities = vec!["compute".into(), "compute-cpu:10000".into(), "compute-memory:20480".into()];
+        mine.capabilities = vec!["compute".into(), "compute-cpu:10000".into(), "compute-memory:20480".into(), "box-cpu:12000".into(), "box-memory:28672".into()];
         let id = "0123456789abcdef";
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { own: Res { cpu_millis: 12000, memory: 28 * GIB }, ..Default::default() });
         let only = GameAsk { place: "myHardwareOnly".into(), cpu_millis: 5000, memory: 2 * GIB, ..ask(id, "craft") };
         c.create_game(&A, "alice", &only, &mine, 100).unwrap();
         ack(&mut c, 6);
         c.change_game(&A, "alice", id, "stop", None, &[mine.clone()], &p, 101).unwrap();
         ack(&mut c, 6);
-        // 60% of 10 cores is 6: shrunk to one core, it holds 5 till its box answers
+        // half of 12 cores is 6: shrunk to one core, it holds 5 till its box answers
         c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), &[mine.clone()], &p, 102).unwrap();
         let comp = crate::compute::Ask {
             id: "1123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), image: None, cpu_millis: 2000, memory: GIB,
             root_bytes: 8 * GIB, home_bytes: GIB, place: "myHardwareOnly".into(), user: "dana".into(), ssh_keys: vec![SSH.into()],
         };
-        assert!(c.choose(&hex::encode(A), &comp, std::slice::from_ref(&mine), &p).unwrap_err().contains("fleet share"));
+        assert_eq!(c.choose(&hex::encode(A), &comp, std::slice::from_ref(&mine), &p).unwrap_err(), crate::compute::MOST_RESERVED);
         let (room, _) = c.room(&hex::encode(A), true, "nixos", std::slice::from_ref(&mine), &p).unwrap();
         assert_eq!(room.cpu_millis, 1000);
+    }
+
+    // My hardware only: the half that is left is said first, then its boxes'
+    // room, and Any box is always the way out
+    #[test]
+    fn my_hardware_only_is_refused_in_numbers() {
+        let mut c = Computers::default();
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        let only = GameAsk { place: "myHardwareOnly".into(), ..satisfactory("0123456789abcdef") };
+        let full = [Candidate { jobs: Res { cpu_millis: 0, memory: 60 * GIB }, ..cand(6, true, true) }];
+        added(&mut c, Res { cpu_millis: 8000, memory: 16 * GIB });
+        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().contains("and 8 GB of memory and 4 cores of that is left: choose Any box"));
+        added(&mut c, Res { cpu_millis: 16_000, memory: 64 * GIB });
+        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().ends_with("Stop something on home6, or choose Any box."));
+    }
+
+    // a game server reserved past the half may shrink, and may not grow
+    #[test]
+    fn a_reservation_past_the_half_may_only_shrink() {
+        let (mut c, p) = (Computers::default(), Policy::default());
+        let mut mine = cand(6, true, false);
+        mine.capabilities = ["compute", "compute-cpu:10000", "compute-memory:20480", "box-cpu:12000", "box-memory:28672"].map(String::from).into();
+        let id = "0123456789abcdef";
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { own: Res { cpu_millis: 12000, memory: 28 * GIB }, ..Default::default() });
+        let only = GameAsk { place: "myHardwareOnly".into(), cpu_millis: 8000, memory: 2 * GIB, ..ask(id, "craft") };
+        // reserved before the limit came down
+        c.create_game(&A, "alice", &only, &mine, 100).unwrap();
+        ack(&mut c, 6);
+        let e = c.change_game(&A, "alice", id, "resize", Some((9000, 2 * GIB, 20 * GIB)), &[mine.clone()], &p, 101).unwrap_err();
+        assert_eq!(e, "this server needs 2 GB of memory and 9 cores. My hardware only takes up to half of what your boxes have, all together, and 14 GB of memory and 6 cores of that is left: choose Any box, or delete something kept there");
+        c.change_game(&A, "alice", id, "resize", Some((7000, 2 * GIB, 20 * GIB)), &[mine.clone()], &p, 102).unwrap();
     }
 
     // taking back is the giver's alone: one who gave nothing, invited or

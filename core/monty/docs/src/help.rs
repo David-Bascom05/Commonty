@@ -15,9 +15,9 @@ pub struct HelpApp<'a> {
     pub bundle: &'a Bundle,
 }
 
-/// `help.<page>`.
+/// `help.<page>`; a place's id has no `/`.
 pub fn place_id(page: &str) -> String {
-    format!("{APP}.{page}")
+    format!("{APP}.{}", page.replace('/', "-"))
 }
 
 impl MontyApp for HelpApp<'_> {
