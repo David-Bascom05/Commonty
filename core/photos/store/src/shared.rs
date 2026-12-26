@@ -36,11 +36,12 @@ impl Shared {
 
     /// `Photos::image` of the library as it stands. A change under way can
     /// have put a tile in another pack already and not be in place yet: a tile
-    /// not found waits for that change, and is looked for once more.
+    /// not found where it was waits for that change, and is looked for once
+    /// more. One that never was in a pack is answered at once.
     pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
         let before = self.read();
         let got = before.image(b, size, id, open);
-        if got.is_ok() || !matches!(size, Size::Grid | Size::Grid2x) || before.get(id, open).is_none() { return got; }
+        if got.is_ok() || before.get(id, open).is_none() || !before.packed(size, id) { return got; }
         drop(self.changing.lock());
         let now = self.read();
         if Arc::ptr_eq(&before, &now) { got } else { now.image(b, size, id, open) }

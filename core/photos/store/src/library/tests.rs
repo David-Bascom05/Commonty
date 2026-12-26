@@ -977,3 +977,23 @@ fn a_tile_that_moves_with_a_change_under_way_comes_all_the_same() {
         assert!(lib.image(b, Size::Grid, &[9; 32], false).is_err());
     });
 }
+
+// a video without a picture has no tile: asked for during a long change, it is
+// said so at once, and takes no place from the tiles that are there
+#[test]
+fn a_photo_without_a_tile_waits_for_no_change() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    one.packs.at.remove(&at_key(Size::Grid, &a));
+    let lib = crate::Shared::new(one);
+    let (said, hears) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let change = lib.write();
+        let (lib, b) = (&lib, &b);
+        s.spawn(move || said.send(lib.image(b, Size::Grid, &a, false)));
+        let answer = hears.recv_timeout(std::time::Duration::from_secs(10));
+        drop(change);
+        assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
+    });
+}
