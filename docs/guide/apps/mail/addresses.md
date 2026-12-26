@@ -9,7 +9,7 @@ An extra address brings mail to the same inbox. Give each site its own: you see 
 
 ## Make an address
 
-1. On a computer, open **Mail** and click **Manage addresses** at the bottom left.
+1. On a computer, open **Mail** and click **Manage addresses**, at the end of the list on the left.
 2. In **New address**, type a word such as `shopping`. A few random characters are added to it.
 3. Click **Make address**.
 

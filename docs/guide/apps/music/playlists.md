@@ -14,7 +14,7 @@ Your playlists are on all your devices.
 ## Put songs in
 
 1. Open an album, an artist or a list of songs.
-2. At the end of a song's row, click the button with the dots. A right click on the row, or a long press, opens the same menu.
+2. At the end of a song's row, click the button with the dots. On a computer it shows when you point at the row. A right click on the row, or a long press, opens the same menu.
 3. Click **Add to a playlist…**, then the playlist. **New playlist…** makes one with that song in it.
 
 To add a whole album, artist or free record, click the plus at the top of its page.
@@ -27,7 +27,7 @@ You can add your own songs and those of [free records](free-records.md), not pod
 
 ## Take a song out
 
-1. Open the playlist.
+1. Under **Your library**, click **Playlists**, then the playlist.
 2. At the end of the song's row, click the button with the dots.
 3. Click **Remove from this playlist**. The song stays in your music.
 

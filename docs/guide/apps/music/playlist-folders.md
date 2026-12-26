@@ -10,8 +10,7 @@ description: Group your playlists in folders in Your library.
 1. Open **Music**. On a phone, tap **Library**.
 2. Beside **Your library**, click the plus (**New playlist or folder**), then **New folder**.
 3. Type a name and click **Create**.
-
-Folders show when **Your library** is set to playlists, at the top of the list.
+4. Click **Playlists** under **Your library**. Your folders are there, above the playlists in no folder.
 
 ## Put a playlist in
 

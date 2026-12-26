@@ -10,6 +10,8 @@ description: Correct an item, move it to the Trash, and what to do when it says 
 3. Change what you like. **New** makes a fresh password.
 4. Click **Save**.
 
+Of a card or an identity, change only the name, the folder and the notes here. For the rest, use a [Bitwarden app](bitwarden-apps.md).
+
 The website field holds one address. If an item came with several, change them in a [Bitwarden app](bitwarden-apps.md) instead.
 
 When a site wants a new password, change it on the site too. Copy the old one first: the site may ask for it, and the old one cannot be seen here once you save.

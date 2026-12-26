@@ -6,7 +6,7 @@ description: Mark junk so that Mail learns what to keep out of your inbox.
 ## Mark a message as spam
 
 1. In **Mail**, open the message.
-2. Click **Spam**.
+2. Click **Spam** at the top, over the message. On a phone it is under the message.
 
 It moves from the inbox to **Spam**, and Mail learns from it.
 

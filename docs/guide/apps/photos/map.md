@@ -7,7 +7,7 @@ description: Find photos by where they were taken.
 
 1. Open **Photos**, then **Map**. It opens on all your photos that have a place.
 2. Click a circle with a number to look closer. The number is how many photos are there.
-3. Click a dot without a number to open that photo.
+3. Click a dot without a number to open that photo. **Back** then leads to **Photos**; click **Map** to return here.
 
 Use **Zoom in**, **Zoom out** or the mouse wheel to zoom, and drag to move.
 

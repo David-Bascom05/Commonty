@@ -11,7 +11,7 @@ Music plays the songs you add from a computer, on every device you have added. I
 
 1. On a computer, open **Music** from Home.
 2. Click **Add music**, then **Add songs…**, and pick some files.
-3. Wait until the line at the top is gone. Your albums show under **Recently added**.
+3. Wait until the line at the top is gone. Your albums show on the left, and under **Recently added** further down.
 4. Click an album, then click a song.
 
 On a phone, **Home**, **Search** and **Library** are at the foot. **Add music** and your playlists are in **Library**.

@@ -8,9 +8,9 @@ A server on other people's boxes uses its owner's allowance. Members who play on
 ## Chip in
 
 1. Open **Games** and click the server you were invited to.
-2. Click **Chip in**.
+2. Click **Chip in**, in the row under the server.
 3. Choose the memory and the cores to give.
-4. Click **Chip in** again.
+4. Click the button **Chip in** beside them.
 
 Choosing other amounts later replaces what you gave. What you give is not free for your own servers and computers meanwhile.
 
@@ -18,7 +18,7 @@ Choosing other amounts later replaces what you gave. What you give is not free f
 
 ## See what a server has
 
-Everyone on the server sees how much memory it needs. Once you gave some, you also see how much was given in all. The owner sees who gave what. An owner cannot chip in to their own server, and neither can a guest.
+Under **Chip in**, everyone on the server sees how much memory it needs. Once you gave some, you also see how much was given in all. The owner sees who gave what. An owner cannot chip in to their own server, and neither can a guest.
 
 ## Use it on your server
 
@@ -30,7 +30,7 @@ Everyone on the server sees how much memory it needs. Once you gave some, you al
 ## If something goes wrong
 
 - "more than your allowance on other people's boxes has left": choose less, or stop something of your own.
-- "past your allowance on other people's boxes, with what was chipped in": the server needs more. Ask for more, or make it smaller.
+- The server does not start, and the app says what your allowance has left for it: the server needs more than that. Ask for more, or make it smaller.
 
 ## Related
 

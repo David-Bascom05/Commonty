@@ -49,6 +49,9 @@ picture() {
     PhotoTrashSettings) echo apps/photos/backup ;;
     GitCommit) echo apps/git/commit ;;
     GitBranches) echo apps/git/branches ;;
+    GitPartDrawn) echo apps/git/part ;;
+    GitPartOverlay) echo apps/git/part-changed ;;
+    GitBoardDrawn) echo apps/git/board ;;
     GitSearchCode) echo apps/git/search ;;
     GitIssueLabel) echo apps/git/issue ;;
     ProjectsTeam) echo apps/projects/list ;;
@@ -59,7 +62,7 @@ picture() {
     MusicSuggest) echo apps/music/search ;;
     MusicQueue) echo apps/music/queue ;;
     MusicNewList) echo apps/music/playlists ;;
-    MusicRecord) echo apps/music/record ;;
+    MusicRecordSave) echo apps/music/record ;;
     GameInvite) echo apps/games/invite ;;
     GameWorlds) echo apps/games/worlds ;;
     GameMods) echo apps/games/mods ;;
@@ -83,7 +86,7 @@ if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
   [ -z "$p" ] && exit 0
   sleep 3 # painted, and any passing notice gone
-  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip -colors 128 "PNG8:$guide/$p.png"
+  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip +dither -colors 256 "PNG8:$guide/$p.png"
   exit 0
 fi
 

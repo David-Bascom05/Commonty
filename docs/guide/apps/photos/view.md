@@ -23,7 +23,7 @@ You move within the month of the photo you opened. For another month, go back an
 
 ## Read its details
 
-Click **Details**, or scroll down. You see when it was taken, the file's name and size in pixels and, where they are known, the camera, the place and how it came in.
+Click **Details**, or scroll down. You see when it was taken, the file's name and size in pixels and, where they are known, the camera, the place and how it came in. Scroll up to get back to the photo and its buttons.
 
 ## Play a video
 
@@ -31,6 +31,7 @@ A video shows its length on its tile, and plays when you open it.
 
 ## If something goes wrong
 
+- The buttons are gone while you are zoomed in: double-click the picture to fit it to the window again.
 - **This video can't play here yet.**: on a computer, click **Download** to save the original, and play it with another program.
 - **This photo has no picture on this device yet**: the app cannot draw that kind of file, or could not fetch it. If you are offline, go online and open it again.
 

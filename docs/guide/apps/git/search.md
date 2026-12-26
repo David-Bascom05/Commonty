@@ -14,7 +14,7 @@ The search box at the top of **Git** looks through your own repositories and the
 3. Under **Owner** or **Language**, tick one to narrow the list. Click it again to undo that.
 4. Click a result to open it. **More results** shows the next ones.
 
-Every word must match. Code search looks in files and their paths, on each repository's default branch.
+Every word must match, and as a whole word: `plant` does not find `plants`. Only names of repositories and owners are also found by a part. Code search looks in files and their paths, on each repository's default branch.
 
 ## Search more exactly
 

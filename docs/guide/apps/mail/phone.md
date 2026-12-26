@@ -13,7 +13,7 @@ To be told while it is locked too, install the ntfy app, then open and unlock Co
 
 With Commonty locked and ntfy installed, the phone shows who wrote and the subject. To show only that there is new mail:
 
-1. Open the menu at the top right and choose **Settings**.
+1. Tap the round button with your initial, at the top right, and choose **Settings**.
 2. Tap **This device**.
 3. Under **Lock screen**, switch off **Mail previews**.
 
