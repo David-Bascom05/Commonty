@@ -22,7 +22,7 @@ crate: impl Movies :: pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc
 crate: impl Movies :: pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate: impl Movies :: pub fn art_missing(&self) -> Vec<String>
 crate: impl Movies :: pub fn art_object(name: &str) -> Result<String, String>
-crate: impl Movies :: pub fn change_title(&mut self, b: &dyn Blobs, id: &str, f: impl FnOnce(&mut Title)) -> Result<(), String>
+crate: impl Movies :: pub fn change_title(&mut self, b: &dyn Blobs, id: &str, mut f: impl FnMut(&mut Title)) -> Result<(), String>
 crate: impl Movies :: pub fn details(&self, title: &str) -> Option<&Details>
 crate: impl Movies :: pub fn download_done(&mut self, video: &str) -> Result<(), String>
 crate: impl Movies :: pub fn download_part(&self, b: &dyn Blobs, video: &str, i: u64) -> Result<bool, String>
@@ -55,7 +55,7 @@ crate: impl Movies :: pub fn records(&self) -> &Records
 crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
 crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
 crate: impl Movies :: pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String>
-crate: impl Movies :: pub fn sent(&mut self, title: &str) -> Result<(), String>
+crate: impl Movies :: pub fn sent(&mut self, title: &str, r: &Record) -> Result<(), String>
 crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>
 crate: impl Movies :: pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String>
 crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String>

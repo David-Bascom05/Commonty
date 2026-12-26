@@ -78,7 +78,8 @@ only opaque, padded objects.
   was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
-  counted again just before).
+  counted again just before). A file another device added to a title already
+  in Trash goes with the title, its days counted from when it was added.
 
 Kept on the device, sealed under its own key as Photos does: the library's
 index, every title's details, every poster and backdrop at the sizes drawn,
@@ -295,6 +296,9 @@ Always per person (M5), never shared, even in a shared library:
   the title is in: no one else in a family, and no box, reads it.
 - Saved on pause, on close, every two minutes while playing, and kept on
   the device at once; the later of two devices' records wins per video.
+- A rating and My list are kept on the device at once too. What the person's
+  own storage cannot take now, offline or with the boxes away, is never
+  refused: it is marked, and sent with the next sync.
 - Continue watching: titles part-way watched, newest first; a show stands
   for its newest episode part-way watched, else the one after the last
   watched. Play on a show plays its next episode; the end of an episode
@@ -440,6 +444,13 @@ that made them).
     before it feeds them from the new place.
 - If the window's decoder stops all the same, the film goes on from the same
   place, encoded anew, and that film is encoded anew while the app runs.
+  One case is known: GStreamer 1.24.2's software H.264 decoder stops when it
+  begins at a key picture of an open group (it makes up the pictures before it
+  and loses count of them; `gst-launch-1.0` alone shows it, with nothing cut).
+- A jump whose place is loaded and that has not landed in 3 s is made again;
+  if that does not land in 3 s either, the player is begun again there, playing
+  or paused as it was (AV1, now and then: WebKitGTK's player never landed any
+  jump again), three times in half a minute at most.
 - `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
   (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:

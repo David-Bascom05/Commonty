@@ -51,6 +51,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub kind: Kind
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub main: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub still: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub tmdb: Option<u64>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub trashed: Option<i64>
@@ -65,6 +66,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub episode: Option<u32>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub id: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub parsed: Parsed
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub season: Option<u32>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub size: u64

@@ -63,6 +63,15 @@ ALLOWED = {
 # built as part of the VM tests that boot them (their very derivation)
 BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos"}
 
+# folders whose *.test.mjs are found and run by themselves, at any depth: a new
+# one needs no line anywhere. (the file that finds them, its line)
+FOUND = {
+    "app/web": ("tests/default.nix", "find web -name '*.test.mjs'"),
+    "tests/kit": (".github/tests/test_web.py", '"tests/kit"'),
+    "tests/movies": (".github/tests/test_web.py", '"tests/movies"'),
+    "tests/web": (".github/tests/test_web.py", '"tests/web"'),
+}
+
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
@@ -71,69 +80,7 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
-    # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
-    # the guides against the screens: run by a test in .github/tests
-    "tests/web/guide.test.mjs": (".github/tests/test_guide.py", "tests/web/guide.test.mjs"),
-    "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
-    "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
-    "app/web/kit/strength.test.mjs": ("tests/default.nix", "${../app/web/kit/strength.test.mjs}"),
-    "app/web/kit/sidenav.test.mjs": ("tests/default.nix", "${../app/web/kit/sidenav.test.mjs}"),
-    "app/web/screens/passwords/views.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/views.test.mjs}"),
-    "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
-    "app/web/screens/git/trail.test.mjs": ("tests/default.nix", "${../app/web/screens/git/trail.test.mjs}"),
-    "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
-    "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
-    "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
-    "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
-    "app/web/screens/pages/fields.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/fields.test.mjs}"),
-    "app/web/screens/pages/filter.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/filter.test.mjs}"),
-    "app/web/screens/pages/history.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/history.test.mjs}"),
-    "app/web/screens/pages/files.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/files.test.mjs}"),
-    "app/web/shared/emoji/search.test.mjs": ("tests/default.nix", "${../app/web/shared/emoji/search.test.mjs}"),
-    "app/web/screens/pages/links.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/links.test.mjs}"),
-    "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
-    "app/web/screens/photos/glances.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/glances.test.mjs}"),
-    "app/web/shared/editor/kinds.test.mjs": ("tests/default.nix", " web/shared/editor/kinds.test.mjs"),
-    "app/web/shared/editor/lines.test.mjs": ("tests/default.nix", " web/shared/editor/lines.test.mjs"),
-    "app/web/shared/editor/marks.test.mjs": ("tests/default.nix", " web/shared/editor/marks.test.mjs"),
-    "app/web/shared/editor/nest.test.mjs": ("tests/default.nix", " web/shared/editor/nest.test.mjs"),
-    "app/web/shared/editor/table.test.mjs": ("tests/default.nix", " web/shared/editor/table.test.mjs"),
-    "app/web/shared/editor/take.test.mjs": ("tests/default.nix", " web/shared/editor/take.test.mjs"),
-    "app/web/shared/editor/undo.test.mjs": ("tests/default.nix", " web/shared/editor/undo.test.mjs"),
-    "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
-    "app/web/screens/passwords/draft.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/draft.test.mjs}"),
-    "app/web/screens/passwords/codes.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/codes.test.mjs}"),
-    "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
-    "app/web/screens/photos/facts.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/facts.test.mjs}"),
-    "app/web/screens/photos/edit.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/edit.test.mjs}"),
-    "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),
-    "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
-    "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
-    "tests/movies/direct.test.mjs": (".github/tests/test_web.py", "tests/movies/direct.test.mjs"),
-    "tests/movies/pieces.test.mjs": (".github/tests/test_web.py", "tests/movies/pieces.test.mjs"),
-    "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
-    "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
-    "tests/web/photos_editor.test.mjs": (".github/tests/test_web.py", "tests/web/photos_editor.test.mjs"),
-    "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
-    "tests/web/preview.test.mjs": (".github/tests/test_web.py", "tests/web/preview.test.mjs"),
-    "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
-    "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
-    "tests/web/drawings.test.mjs": (".github/tests/test_web.py", "tests/web/drawings.test.mjs"),
-    "tests/web/robots.test.mjs": (".github/tests/test_web.py", "tests/web/robots.test.mjs"),
-    "tests/web/objs.test.mjs": (".github/tests/test_web.py", "tests/web/objs.test.mjs"),
-    "tests/web/shapes.test.mjs": (".github/tests/test_web.py", "tests/web/shapes.test.mjs"),
-    "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
-    "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
-    "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
-    "tests/web/git_runs.test.mjs": (".github/tests/test_web.py", "tests/web/git_runs.test.mjs"),
-    "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
-    "tests/web/projects_finder.test.mjs": (".github/tests/test_web.py", "tests/web/projects_finder.test.mjs"),
-    "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
-    "tests/web/projects_order.test.mjs": (".github/tests/test_web.py", "tests/web/projects_order.test.mjs"),
-    "tests/web/terminal.test.mjs": (".github/tests/test_web.py", "tests/web/terminal.test.mjs"),
-    "tests/web/terminal_view.test.mjs": (".github/tests/test_web.py", "tests/web/terminal_view.test.mjs"),
-    "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
-    "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
+    "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
@@ -170,6 +117,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
+    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # makes the recordings that tests/web/terminal.test.mjs reads
     "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check
@@ -178,8 +127,6 @@ UNUSED = {
     # the unlock service's first stand-in; the VM tests run the real Worker
     # (tests/disks/worker.nix) and nothing has read this since
     "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",
-    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
-    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # a tuned adapter's making, on the laptop with a GPU and a teacher model
     # (tests/monty/tuning/README.md)
     "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
@@ -257,7 +204,15 @@ class Files(unittest.TestCase):
         for pattern in ("**/*.test.mjs", "**/test_*.py", "**/*_test.py", "tests/**/*.sh", ".github/**/test_*.py"):
             found |= {os.path.relpath(f, ROOT) for f in glob.glob(f"{ROOT}/{pattern}", recursive=True)}
         found = {f for f in found if not {"node_modules", "target"} & set(f.split("/"))}
+        for where, line in FOUND.values():
+            self.assertIn(line, text(where))
+        listed = [f for f in FILES if f.endswith(".test.mjs") and any(f.startswith(d + "/") for d in FOUND)]
+        self.assertEqual(listed, [], "found and run by themselves now: take these lines out, and their cp and node --test in tests/default.nix")
         for f in sorted(found):
+            if f.endswith(".test.mjs"):
+                self.assertIn("node:test", text(f), f"{f} holds no test node would run")
+                if any(f.startswith(d + "/") for d in FOUND):
+                    continue
             rule = [p for p in FILES if pathlib.PurePath(f).match(p)]
             self.assertTrue(rule, f"nothing runs {f}: add the job, and it here")
             if FILES[rule[0]] is None:
