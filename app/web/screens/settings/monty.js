@@ -26,11 +26,17 @@ export function montyTab() {
   }
 
   function noteRow(n) {
-    const text = el("input", { type: "text", value: n.text, maxLength: 300, ariaLabel: "What Monty remembers", className: "monty-note" });
+    // as wide as its row and as high as its words: `under` holds the same words
+    const text = el("textarea", { value: n.text, rows: 1, maxLength: 300, ariaLabel: "What Monty remembers" });
+    const under = el("div", { className: "monty-note" }, text), words = () => { under.dataset.words = text.value; };
+    // one line of words, however it is typed or pasted; Enter is done
+    text.addEventListener("input", () => { if (/[\r\n]/.test(text.value)) text.value = text.value.replace(/[\r\n]+/g, " "); words(); });
+    text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); text.blur(); } });
     text.addEventListener("change", () => call({ do: "memory_edit", id: n.id, text: text.value }));
+    words();
     const del = el("c-button", { label: "Delete", variant: "quiet", size: "tiny" });
     del.addEventListener("click", () => call({ do: "memory_delete", id: n.id }));
-    return el("c-row", { icon: "info", title: "Note", badge: n.new ? "New" : undefined, end: el("span", { className: "monty-note-end" }, text, del) });
+    return el("div", { className: "monty-note-row" }, under, el("span", { className: "end" }, n.new ? el("c-badge", { text: "New", tone: "green" }) : null, del));
   }
 
   const clear = el("c-button", { label: "Delete all", variant: "danger", size: "small" });
