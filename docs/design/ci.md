@@ -1415,7 +1415,8 @@ The log of a private or public job can be read while it runs. The guest has
 the engine say what each step prints (`--stream-output`), keeps the last
 64 KB, masks it as the log is, and sends it at most every two seconds, sealed
 with the delivery's output key (`private::seal_live`), ahead of its result
-(guest protocol 5). The host keeps the newest and `commonty-ci-executor
+(guest protocol 5). The host writes the newest every two seconds at most,
+however often a guest sends, and `commonty-ci-executor
 local-live` gives it to the box's agent, which looks every three seconds
 while jobs run and writes it to `ci/live/<job>` in the sender's space on this
 box. One name, written over, deleted when the job is over: the whole log is

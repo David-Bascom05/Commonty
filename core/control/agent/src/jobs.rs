@@ -130,7 +130,13 @@ pub fn follow(config: &Config, journal_path: &Path) {
             for (a, space) in assignments(&journal_path) {
                 let put = store(&config, &space).and_then(|s| private::follow(&a, last.entry(a.job.clone()).or_default(), &s, &mut exec));
                 match put {
-                    Ok(true) => live_to_storage(&config, &space, &a.job),
+                    // the storage service's to serve; root here, in folders it owns
+                    Ok(true) => {
+                        let parts = ["o", space.as_str(), "ci", "live", a.job.as_str()];
+                        if let Err(e) = commonty_storage::nofollow::give(Path::new(&config.storage_dir), &parts) {
+                            eprintln!("the log of job {} not given to storage: {e}", &a.job[..12]);
+                        }
+                    }
                     Ok(false) => {}
                     Err(e) => eprintln!("the log of job {} not followed: {e}", &a.job[..12]),
                 }
@@ -142,20 +148,10 @@ pub fn follow(config: &Config, journal_path: &Path) {
     });
 }
 
-/// That one file, and the folders it is in, the storage service's
-fn live_to_storage(config: &Config, space: &str, job: &str) {
-    let ci = Path::new(&config.storage_dir).join("o").join(space).join("ci");
-    let _ = std::process::Command::new("chown")
-        .args(["--from=root:root", "commonty-storage:commonty-storage"])
-        .args([ci.clone(), ci.join("live"), ci.join("live").join(job)])
-        .status();
-}
-
-/// Takes out the logs so far of the jobs that ended since `before`
-fn unfollow(config: &Config, journal_path: &Path, before: &[(commonty_control_worker::protocol::JobAssignment, String)]) {
+/// Takes out the logs so far of the jobs of `before` that run no more
+fn unfollow(config: &Config, runs: &std::collections::BTreeSet<String>, before: &[(commonty_control_worker::protocol::JobAssignment, String)]) {
     let _held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
-    let now = assignments(journal_path);
-    for (a, space) in before.iter().filter(|(a, _)| now.iter().all(|(n, _)| n.job != a.job)) {
+    for (a, space) in before.iter().filter(|(a, _)| !runs.contains(&a.job)) {
         if let Ok(s) = store(config, space) {
             private::unfollow(&a.job, &s);
         }
@@ -280,6 +276,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         }
     }
     commonty_control_agent::save_value(&running_path, &still)?;
+    let mut runs: std::collections::BTreeSet<String> = still.into_iter().map(|r| r.assignment.job).collect();
     let mut still = Vec::new();
     for mut job in public_running {
         let now = super::now()?;
@@ -302,7 +299,8 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         }
     }
     commonty_control_agent::save_value(&public_path, &still)?;
-    unfollow(config, journal_path, &before);
+    runs.extend(still.into_iter().map(|r| r.assignment.job));
+    unfollow(config, &runs, &before);
     Ok(())
 }
 
