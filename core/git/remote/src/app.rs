@@ -1519,7 +1519,14 @@ impl Local {
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
-            Action::Activity => Ok(self.activity(&self.saved_cards().unwrap_or_default())),
+            // a change here dropped the kept list: read again, as Git's home does
+            Action::Activity => {
+                let cards = match self.saved_cards() {
+                    Some(cards) => cards,
+                    None => serde_json::from_value(self.run(c, Action::Repos)?).map_err(|e| e.to_string())?,
+                };
+                Ok(self.activity(&cards))
+            }
             Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
             }),

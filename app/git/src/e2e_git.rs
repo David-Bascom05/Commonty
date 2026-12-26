@@ -196,3 +196,22 @@ fn a_file_s_bytes_are_given_to_a_viewer() {
     let none = crate::git::action(json!({ "do": "bytes", "repo": "parts", "path": "src/none.stl" })).unwrap();
     assert!(w.run(none).is_err());
 }
+
+/// A change here drops the kept list of repositories: the account's year is
+/// counted all the same, without Git's home opened first
+#[test]
+fn the_accounts_year_is_there_after_a_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.push_example("year-orchard").unwrap();
+    commonty_git::app::tell_moved("year-orchard");
+    ask(&w, json!({ "do": "refresh" }));
+    ask(&w, json!({ "do": "repo", "repo": "year-orchard" }));
+    w.local().count_about("year-orchard", None).unwrap();
+    let year = |w: &World| ask(w, json!({ "do": "activity" }))["repos"].clone();
+    let before = year(&w);
+    assert_eq!(before[0]["name"], "year-orchard");
+    // as every change does first (git.rs, before_client)
+    w.local().forget_cards();
+    assert_eq!(year(&w), before);
+}
