@@ -219,7 +219,7 @@ mod tests {
             assert_eq!(home["icon"], "🏠");
             assert!(files::a_picture(home["own"].as_str().unwrap()), "{home}");
             assert_eq!((&trip["icon"], &trip["own"]), (&json!("🚀"), &Value::Null), "what was chosen there holds");
-            assert_eq!(of("Garden")["parent"], home["id"]);
+            assert_eq!(of("")["parent"], home["id"]);
         }
     }
 
