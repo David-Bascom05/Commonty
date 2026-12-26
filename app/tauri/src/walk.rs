@@ -3088,6 +3088,8 @@ fn desktop() -> Vec<Step> {
         s("ProjectsPopField", "__w.chain(['.pj-prop .v[title=Customer]'])", "=__w.popped('Customer')"),
         s("ProjectsPopKeys", "__w.chain('?')", "=__w.popped('Keys')"),
         s("ProjectsPopTeam", "__w.chain(['.pj-nav-item', 'New team'])", "=__w.popped('New team')"),
+        // who sees a new team: only the person, or everyone in a space of theirs
+        s("ProjectsTeamSpace", "__w.chain(['.pj-nav-item', 'New team'])", "=__w.popped('New team') && ((o) => o?.[0]?.label === 'Only you' && o.length > 1 && o.slice(1).every((x) => x.value && x.label.startsWith('Everyone in ')))(document.querySelector('.c-veil .pj-form c-select')?.options)"),
         s("ProjectsPopView", "__w.chain(['.pj-nav-item', 'Issues'], ['.pj-display button'], ['.pj-display-body c-button button', 'Save view'])", "=__w.popped('Save view')"),
         s("ProjectsPopLabels", "__w.chain('l')", "=document.querySelector('.c-picker')?.ariaLabel === 'Labels'"),
         s("ProjectsPopDependency", "__w.chain(['.pj-nav-item', 'Gantt'], ['.pj-bar c-button button', 'Add dependency'])", "=__w.popped('Add dependency')"),
