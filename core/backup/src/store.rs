@@ -5,6 +5,7 @@
 
 use crate::chunker::chunk_stream;
 use crate::enc::{Reader, Writer};
+use crate::snapshot::CheckRecord;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
@@ -41,6 +42,8 @@ pub enum ChunkCheck {
     // its pieces or keyed hash did not match, and repair could not make it whole
     Bad,
     Missing,
+    // a box that may hold it did not answer: nothing is known, now
+    Unknown,
 }
 
 pub trait BackupStore {
@@ -58,6 +61,11 @@ pub trait BackupStore {
     fn get_record(&self, device: &str, time: &str) -> Result<Vec<u8>>;
     fn list_records(&self, device: &str) -> Result<Vec<String>>;
     fn delete_record(&mut self, device: &str, time: &str) -> Result<()>;
+    // a check of a committed backup, kept beside its record and never in it:
+    // each is a thing of its own, so two devices that check, or one that
+    // checks while another changes something, take nothing from each other
+    fn put_check(&mut self, device: &str, time: &str, check: &CheckRecord) -> Result<()>;
+    fn checks(&self, device: &str, time: &str) -> Result<Vec<CheckRecord>>;
     fn unpin(&mut self, session: &str) -> Result<()>;
     // read back from the boxes, decoded from pieces, never the device's cache
     fn verify_from_boxes(&self, ids: &[ChunkId]) -> Result<Vec<ChunkCheck>>;
@@ -119,6 +127,9 @@ pub struct MemStore {
     pub pins: HashMap<String, BTreeSet<ChunkId>>,
     pub uploaded: u64,
     pub fetches: std::cell::Cell<u64>,
+    pub checks: BTreeMap<(String, String), Vec<CheckRecord>>,
+    // chunks only a box that is away holds
+    pub away: BTreeSet<ChunkId>,
 }
 
 impl MemStore {
@@ -131,6 +142,8 @@ impl MemStore {
             pins: HashMap::new(),
             uploaded: 0,
             fetches: std::cell::Cell::new(0),
+            checks: BTreeMap::new(),
+            away: BTreeSet::new(),
         }
     }
     // one box's copy of a chunk changed (a byte flipped)
@@ -180,6 +193,13 @@ impl BackupStore for MemStore {
         self.records.remove(&(device.to_string(), time.to_string()));
         Ok(())
     }
+    fn put_check(&mut self, device: &str, time: &str, check: &CheckRecord) -> Result<()> {
+        self.checks.entry((device.into(), time.into())).or_default().push(check.clone());
+        Ok(())
+    }
+    fn checks(&self, device: &str, time: &str) -> Result<Vec<CheckRecord>> {
+        Ok(self.checks.get(&(device.to_string(), time.to_string())).cloned().unwrap_or_default())
+    }
     fn unpin(&mut self, session: &str) -> Result<()> {
         self.pins.remove(session);
         Ok(())
@@ -188,6 +208,7 @@ impl BackupStore for MemStore {
         Ok(ids
             .iter()
             .map(|id| match self.chunks.get(id) {
+                _ if self.away.contains(id) => ChunkCheck::Unknown,
                 None => ChunkCheck::Missing,
                 // repair: any whole copy makes the chunk good
                 Some(c) if c.iter().any(|d| self.name(d) == *id) => ChunkCheck::Good,

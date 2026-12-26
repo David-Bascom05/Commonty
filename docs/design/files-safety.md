@@ -248,6 +248,9 @@ called complete.
 - All on its branch, and tested: `backup_not_listed_until_stored`,
   `readback_detects_missing_piece`, `restore_refuses_altered_chunk`, each
   filesystem restored and checked with its own tools (`filesystems.rs`).
+- A disk goes only if the backup holds what is on it now
+  (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
+  the erase only the disk's edges and each partition's start are looked at again.
 - Names that climb out are refused (`restore_never_escapes_target`), and nothing
   is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
@@ -379,6 +382,20 @@ only. The tests come with the fixes.
    question now, and everything that marks or frees asks it.
 7. *(k)* Mended. A backup's commit, deletion or return that was told as failed
    could still be there, and one whose chunks were gone waited for ever.
+
+Of images and whole computers, from the second reading; all mended, each with a
+test that failed:
+
+- *(j)* Blocks were left out with nothing said: striped, thin and RAID volumes,
+  a volume with an older filesystem's mark, one not shut down cleanly.
+- *(j)* A volume copied as its non-zero blocks kept a used disk's old bytes
+  where it had zeros, and the read-back did not see it.
+- *(j)* A disk could be erased that was only listed in a backup, or written to
+  after it; a restore wrote over a disk without any permit.
+- *(j)* Onto a smaller disk the new partition table was written before the
+  filesystem had shrunk.
+- *(j)* A box that was away marked a backup damaged for good; saving a check
+  could undo what another device had written of the backup.
 
 ## The order of proving
 

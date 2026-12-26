@@ -79,6 +79,7 @@ crate::check: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ReadBackPlan
 crate::check: #[derive(Debug, Default)] pub struct ReadBack
 crate::check: #[derive(Debug, Default)] pub struct ReadBack :: pub bad: Vec<ChunkId>
 crate::check: #[derive(Debug, Default)] pub struct ReadBack :: pub checked: u64
+crate::check: #[derive(Debug, Default)] pub struct ReadBack :: pub unknown: Vec<ChunkId>
 crate::check: #[derive(Default, Clone, Debug)] pub struct Expect
 crate::check: #[derive(Default, Clone, Debug)] pub struct Expect :: pub bytes: Option<u64>
 crate::check: #[derive(Default, Clone, Debug)] pub struct Expect :: pub files: Option<u64>
@@ -94,7 +95,7 @@ crate::check: pub fn completeness(store: &dyn BackupStore, s: &Snapshot, expect:
 crate::check: pub fn plan_for(s: &Snapshot, first_computer_backup: bool) -> ReadBackPlan
 crate::check: pub fn plan_monthly(store: &dyn BackupStore, backups: &[Snapshot], rng: &mut Rng) -> Result<MonthlyPlan>
 crate::check: pub fn read_back(store: &dyn BackupStore, ids: &[ChunkId]) -> Result<ReadBack>
-crate::check: pub fn record_check(store: &mut dyn BackupStore, s: &mut Snapshot, kind: CheckKind, rb: &ReadBack, now: u64) -> Result<()>
+crate::check: pub fn record_check(store: &mut dyn BackupStore, s: &mut Snapshot, kind: CheckKind, rb: &ReadBack, now: u64) -> Result<bool>
 crate::check: pub fn restore_files_to_memory(store: &dyn BackupStore, files: &[(usize, Vec<Vec<u8>>, Entry)]) -> Vec<Vec<Vec<u8>>>
 crate::check: pub struct MonthlyPlan
 crate::check: pub struct MonthlyPlan :: pub chunks: Vec<ChunkId>
@@ -258,10 +259,11 @@ crate::image: impl VolumeImage :: pub fn empty(fs: FsKind, size: u64) -> Self
 crate::image: impl VolumeImage :: pub fn read(r: &mut Reader) -> Result<Self>
 crate::image: impl VolumeImage :: pub fn write(&self, w: &mut Writer)
 crate::image: pub const FILE_ORDER_MIN: u64
+crate::image: pub fn holds_nothing_more(name: &dyn Fn(&[u8]) -> ChunkId, vol: &VolumeImage, dev: &dyn ReadAt, now: &UsedMap) -> Result<bool>
 crate::image: pub fn read_back(store: &dyn BackupStore, vol: &VolumeImage, dev: &dyn ReadAt) -> Result<Vec<ChunkRef>>
 crate::image: pub fn read_image_file(store: &dyn BackupStore, vol: &VolumeImage, e: &Entry, out: &mut dyn std::io::Write) -> Result<()>
 crate::image: pub fn restore_volume(store: &dyn BackupStore, vol: &VolumeImage, out: &mut dyn WriteAt) -> Result<RangeSet>
-crate::image: pub fn write_streams(store: &mut dyn BackupStore, session: &str, dev: &dyn ReadAt, used: &RangeSet, files: &[FileMap], drop: &[Dropped]) -> Result<Streams>
+crate::image: pub fn write_streams(store: &mut dyn BackupStore, session: &str, dev: &dyn ReadAt, map: &UsedMap, files: &[FileMap], drop: &[Dropped]) -> Result<Streams>
 crate::image: pub struct Streams
 crate::image: pub struct Streams :: pub dropped: Vec<Dropped>
 crate::image: pub struct Streams :: pub extents: Vec<Extent>
@@ -324,6 +326,7 @@ crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity ::
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub model: String
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub serial: String
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub size: u64
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub starts_hash: [u8; 32]
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub table_hash: [u8; 32]
 crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub tail_hash: [u8; 32]
 crate::permit: #[derive(Debug)] pub struct ErasePermit
@@ -337,19 +340,31 @@ crate::permit: impl DiskIdentity :: pub fn same_disk(&self, other: &DiskIdentity
 crate::permit: impl ErasePermit
 crate::permit: impl ErasePermit :: pub fn disk(&self) -> &DiskIdentity
 crate::permit: impl ErasePermit :: pub fn grant(&self) -> &Grant
+crate::permit: impl ReadAt for AsRead<'_>
 crate::permit: impl std::fmt::Debug for BootSession
 crate::permit: impl<'a> InstallGate<'a>
 crate::permit: impl<'a> InstallGate<'a> :: pub fn add(&mut self, permits: Vec<ErasePermit>)
 crate::permit: impl<'a> InstallGate<'a> :: pub fn erase_disk(&mut self, layer: &mut dyn DiskLayer, disk: &str, backup_targets: &[DiskIdentity]) -> Result<&Grant>
 crate::permit: impl<'a> InstallGate<'a> :: pub fn new(session: &'a BootSession) -> Self
+crate::permit: impl<'a> Target<'a>
+crate::permit: impl<'a> Target<'a> :: pub fn disk(&mut self) -> &mut dyn Disk
+crate::permit: impl<'a> Target<'a> :: pub fn id(&self) -> &DiskIdentity
+crate::permit: impl<'a> Target<'a> :: pub fn new(s: &BootSession, permit: ErasePermit, serial: &str, model: &str, sector: u32, disk: &'a mut dyn Disk, backup_targets: &[DiskIdentity]) -> Result<Target<'a>>
+crate::permit: impl<T: ReadAt + WriteAt> Disk for T
 crate::permit: pub fn check_backup_target(target: &DiskIdentity, to_erase: &[DiskIdentity]) -> Result<()>
-crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &crate::snapshot::Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[DiskIdentity]) -> Result<Vec<ErasePermit>>
-crate::permit: pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[DiskIdentity]) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>
 crate::permit: pub fn confirm_skip(s: &BootSession, disks: &[DiskIdentity], typed: &[String]) -> Result<Vec<ErasePermit>>
 crate::permit: pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()>
 crate::permit: pub fn shown_size(bytes: u64) -> String
 crate::permit: pub struct BootSession
+crate::permit: pub struct Candidate<'a>
+crate::permit: pub struct Candidate<'a> :: pub dev: &'a dyn ReadAt
+crate::permit: pub struct Candidate<'a> :: pub id: DiskIdentity
+crate::permit: pub struct Candidate<'a> :: pub sector: u32
 crate::permit: pub struct InstallGate<'a>
+crate::permit: pub struct Target<'a>
+crate::permit: pub trait Disk: ReadAt + WriteAt
 crate::permit: pub trait DiskLayer
 crate::permit: pub trait DiskLayer :: fn erase(&mut self, disk: &str) -> Result<()>
 crate::permit: pub trait DiskLayer :: fn identity(&mut self, disk: &str) -> Result<DiskIdentity>
@@ -366,6 +381,7 @@ crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub new_lens: 
 crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub overflow: u64
 crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub steps: Vec<Step>
 crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub table: Vec<(u64, Vec<u8>)>
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub target: TargetDisk
 crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk
 crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk :: pub model: String
 crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk :: pub serial: String
@@ -378,23 +394,22 @@ crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: BootEntr
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: FsCheck { volume: usize, fs: FsKind }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: OpenLuks { volume: usize, uuid: String }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: ReadBack { volume: usize }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: ReadBackInner { volume: usize }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: Shrink { volume: usize, tool: ShrinkTool, new_len: u64 }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteInner { volume: usize }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteTable { regions: Vec<(u64, u64)> }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteVolume { volume: usize, start: u64, len: u64, overflow: u64 }
+crate::restore: #[derive(Debug)] pub struct Ran
+crate::restore: #[derive(Debug)] pub struct Ran :: pub waits: Option<usize>
+crate::restore: #[derive(Debug)] pub struct Ran :: pub written: RangeSet
 crate::restore: impl ReadAt for Window<'_>
 crate::restore: impl ShrinkTool
 crate::restore: impl ShrinkTool :: pub fn for_fs(fs: FsKind) -> std::result::Result<ShrinkTool, &'static str>
 crate::restore: impl WriteAt for Window<'_>
-crate::restore: impl<T: ReadAt + WriteAt> Disk for T
 crate::restore: pub fn boot_action(snap: &Snapshot, table: &PartitionTable, esp_has_fallback: bool) -> BootAction
 crate::restore: pub fn min_size(v: &VolumeImage) -> u64
 crate::restore: pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[AttachedDisk], memory: u64, esp_has_fallback: bool) -> Result<RestorePlan>
-crate::restore: pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &mut dyn Disk) -> Result<Pending>
-crate::restore: pub struct Pending
-crate::restore: pub struct Pending :: pub steps: Vec<Step>
-crate::restore: pub struct Pending :: pub written: RangeSet
-crate::restore: pub trait Disk: ReadAt + WriteAt
+crate::restore: pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: usize, target: &mut Target) -> Result<Ran>
 crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy
 crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub keep_all: bool
 crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub keep_on_demand: bool
@@ -493,6 +508,7 @@ crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Bad
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Good
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Missing
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Unknown
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef :: pub id: ChunkId
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef :: pub len: u32
@@ -510,6 +526,8 @@ crate::store: pub fn put_stream(store: &mut dyn BackupStore, session: &str, r: &
 crate::store: pub fn read_refs(r: &mut Reader) -> Result<Vec<ChunkRef>>
 crate::store: pub fn write_refs(w: &mut Writer, refs: &[ChunkRef])
 crate::store: pub struct MemStore
+crate::store: pub struct MemStore :: pub away: BTreeSet<ChunkId>
+crate::store: pub struct MemStore :: pub checks: BTreeMap<(String, String), Vec<CheckRecord>>
 crate::store: pub struct MemStore :: pub chunks: HashMap<ChunkId, Vec<Vec<u8>>>
 crate::store: pub struct MemStore :: pub copies: usize
 crate::store: pub struct MemStore :: pub fetches: std::cell::Cell<u64>
@@ -517,6 +535,7 @@ crate::store: pub struct MemStore :: pub pins: HashMap<String, BTreeSet<ChunkId>
 crate::store: pub struct MemStore :: pub records: BTreeMap<(String, String), Vec<u8>>
 crate::store: pub struct MemStore :: pub uploaded: u64
 crate::store: pub trait BackupStore
+crate::store: pub trait BackupStore :: fn checks(&self, device: &str, time: &str) -> Result<Vec<CheckRecord>>
 crate::store: pub trait BackupStore :: fn delete_record(&mut self, device: &str, time: &str) -> Result<()>
 crate::store: pub trait BackupStore :: fn fetch(&self, id: &ChunkId, source: usize) -> Result<Option<Vec<u8>>>
 crate::store: pub trait BackupStore :: fn forget(&mut self, id: &ChunkId) -> Result<()>
@@ -524,6 +543,7 @@ crate::store: pub trait BackupStore :: fn get_record(&self, device: &str, time: 
 crate::store: pub trait BackupStore :: fn has(&self, id: &ChunkId) -> bool
 crate::store: pub trait BackupStore :: fn list_records(&self, device: &str) -> Result<Vec<String>>
 crate::store: pub trait BackupStore :: fn name(&self, data: &[u8]) -> ChunkId
+crate::store: pub trait BackupStore :: fn put_check(&mut self, device: &str, time: &str, check: &CheckRecord) -> Result<()>
 crate::store: pub trait BackupStore :: fn put_chunk(&mut self, session: &str, data: &[u8]) -> Result<ChunkRef>
 crate::store: pub trait BackupStore :: fn put_record(&mut self, device: &str, time: &str, bytes: &[u8]) -> Result<()>
 crate::store: pub trait BackupStore :: fn unpin(&mut self, session: &str) -> Result<()>
@@ -600,11 +620,14 @@ crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: 
 crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Zfs
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub block: u32
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub end: u64
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub fs: FsKind
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub label: String
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub note: String
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub size: u64
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub used: RangeSet
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub uuid: Vec<u8>
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub zeros: RangeSet
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub inner: Option<(u64, Box<VolumeMap>)>
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub lvs: Vec<LogicalVolume>
@@ -615,7 +638,10 @@ crate::usedmap: impl FsKind :: pub fn name(&self) -> String
 crate::usedmap: impl FsKind :: pub fn read(r: &mut Reader) -> Result<Self>
 crate::usedmap: impl FsKind :: pub fn write(&self, w: &mut Writer)
 crate::usedmap: impl Opener for NoOpener
+crate::usedmap: impl UsedMap
+crate::usedmap: impl UsedMap :: pub fn plain(fs: FsKind, size: u64, used: RangeSet) -> UsedMap
 crate::usedmap: pub fn detect(dev: &dyn ReadAt) -> Result<FsKind>
+crate::usedmap: pub fn everything(dev: &dyn ReadAt, fs: FsKind, why: &str) -> Result<UsedMap>
 crate::usedmap: pub fn map_volume(dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap>
 crate::usedmap: pub fn nonzero(dev: &dyn ReadAt, block: u64) -> Result<UsedMap>
 crate::usedmap: pub fn used_map(dev: &dyn ReadAt) -> Result<UsedMap>
@@ -637,6 +663,7 @@ crate::usedmap::btrfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::btrfs: pub struct Fs<'a>
 crate::usedmap::ext: impl Super
 crate::usedmap::ext: pub fn read_super(dev: &dyn ReadAt) -> Result<Super>
+crate::usedmap::ext: pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>>
 crate::usedmap::ext: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::ext: pub fn version(sb: &[u8]) -> FsKind
 crate::usedmap::ext: pub struct Super
@@ -659,6 +686,7 @@ crate::usedmap::fat: impl Geometry :: pub fn data_start(&self) -> u64
 crate::usedmap::fat: pub fn entry(fat: &[u8], bits: u8, n: u64) -> u32
 crate::usedmap::fat: pub fn fat_bits(head: &[u8]) -> Option<u8>
 crate::usedmap::fat: pub fn geometry(bs: &[u8]) -> Option<Geometry>
+crate::usedmap::fat: pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>>
 crate::usedmap::fat: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::fat: pub struct Geometry
 crate::usedmap::fat: pub struct Geometry :: pub bits: u8
@@ -705,6 +733,7 @@ crate::usedmap::ntfs: pub fn free_clusters(dev: &dyn ReadAt) -> Result<u64>
 crate::usedmap::ntfs: pub fn read_runs(dev: &dyn ReadAt, cluster: u64, runs: &[(Option<u64>, u64)], len: u64) -> Result<Vec<u8>>
 crate::usedmap::ntfs: pub fn record(dev: &dyn ReadAt, b: &Boot, n: u64) -> Result<Vec<u8>>
 crate::usedmap::ntfs: pub fn runs(attr: &[u8]) -> Result<Vec<(Option<u64>, u64)>>
+crate::usedmap::ntfs: pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>>
 crate::usedmap::ntfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::ntfs: pub struct Boot
 crate::usedmap::ntfs: pub struct Boot :: pub bps: u64
@@ -718,6 +747,7 @@ crate::usedmap::swap: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::xfs: pub fn agfl_blocks(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<u64>>
 crate::usedmap::xfs: pub fn free_extents(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<(u64, u64)>>
 crate::usedmap::xfs: pub fn read_super(dev: &dyn ReadAt) -> Result<Super>
+crate::usedmap::xfs: pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>>
 crate::usedmap::xfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
 crate::usedmap::xfs: pub struct Super
 crate::usedmap::xfs: pub struct Super :: pub agblocks: u64

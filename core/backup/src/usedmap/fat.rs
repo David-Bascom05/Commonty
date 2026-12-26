@@ -80,6 +80,33 @@ pub fn entry(fat: &[u8], bits: u8, n: u64) -> u32 {
     }
 }
 
+// FAT has no journal: what can be known is its own mark of an orderly end (not
+// on FAT12), and that its copies of the table agree
+pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>> {
+    let bs = dev.read_vec(0, 512)?;
+    let Some(g) = geometry(&bs) else { return corrupt("FAT boot sector") };
+    let table = |n: u64| dev.read_vec((g.reserved + n * g.fat_sectors) * g.bps, (g.fat_sectors * g.bps) as usize);
+    let first = table(0)?;
+    // the second entry's top bits: put away in order, and no read or write failed
+    let (own, orderly) = match g.bits {
+        16 => (bs[0x25], le16(&first, 2) & 0xc000 == 0xc000),
+        32 => (bs[0x41], le32(&first, 4) & 0x0c00_0000 == 0x0c00_0000),
+        _ => (0, true),
+    };
+    if !orderly || own & 1 != 0 {
+        return Ok(Some("it was not shut down cleanly".into()));
+    }
+    if g.bits == 32 && le16(&bs, 40) & 0x80 != 0 {
+        return Ok(Some("only one of its tables is kept up".into()));
+    }
+    for n in 1..g.fats {
+        if table(n)? != first {
+            return Ok(Some("its two tables differ".into()));
+        }
+    }
+    Ok(None)
+}
+
 pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
     let bs = dev.read_vec(0, 512)?;
     let Some(g) = geometry(&bs) else { return corrupt("FAT boot sector") };
@@ -108,5 +135,65 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
         used,
         label: cstr(&bs[label_at..label_at + 11]),
         uuid: bs[id_at..id_at + 4].to_vec(),
+        end: data + g.clusters * cb,
+        zeros: RangeSet::new(),
+        note: String::new(),
     })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::usedmap::used_map;
+
+    // an empty FAT12 filesystem of `size` bytes, sectors and clusters of 512
+    pub fn small(size: usize) -> Vec<u8> {
+        let mut d = vec![0u8; size];
+        d[11..13].copy_from_slice(&512u16.to_le_bytes());
+        d[13] = 1;
+        d[14..16].copy_from_slice(&1u16.to_le_bytes());
+        d[16] = 2;
+        d[17..19].copy_from_slice(&16u16.to_le_bytes());
+        d[19..21].copy_from_slice(&((size / 512) as u16).to_le_bytes());
+        d[22..24].copy_from_slice(&12u16.to_le_bytes());
+        d[510..512].copy_from_slice(&[0x55, 0xaa]);
+        for table in [512, 13 * 512] {
+            d[table..table + 3].copy_from_slice(&[0xf8, 0xff, 0xff]);
+        }
+        d
+    }
+
+    // cluster `n` taken, in both tables
+    pub fn take(d: &mut [u8], n: usize) {
+        for table in [512, 13 * 512] {
+            let at = table + n + n / 2;
+            let v = le16(d, at) | if n % 2 == 0 { 0x0fff } else { 0xfff0 };
+            d[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn tables_that_differ_are_not_believed() {
+        let mut d = small(1 << 20);
+        let g = geometry(&d).unwrap();
+        let at = (g.data_start() + 50 * 512) as usize;
+        d[at] = 7;
+        assert!(!used_map(&d).unwrap().used.contains_range(at as u64, at as u64 + 1), "a free cluster");
+        d[13 * 512 + 80] = 1;
+        let m = used_map(&d).unwrap();
+        assert!(m.used.contains_range(at as u64, at as u64 + 1) && m.note.contains("differ"), "{}", m.note);
+    }
+
+    // sectors behind the last cluster are no cluster of its
+    #[test]
+    fn what_lies_behind_the_filesystem_is_copied() {
+        let mut d = small(1 << 20);
+        d.extend(vec![0u8; 1 << 20]);
+        let behind = (1 << 20) + 70_000;
+        d[behind] = 1;
+        let m = used_map(&d).unwrap();
+        assert_eq!(m.fs, FsKind::Fat(12));
+        assert!(m.used.contains_range(behind as u64, behind as u64 + 1));
+        assert!(m.zeros.contains_range((2 << 20) - 4096, 2 << 20));
+    }
 }

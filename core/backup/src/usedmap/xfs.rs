@@ -112,6 +112,54 @@ pub fn free_extents(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<(u64, u6
     Ok(out)
 }
 
+// The free-space trees are XFS' word only when its log has nothing left to do:
+// the last record in it is then the one an unmount writes (xfs_log_unmount_write
+// in the kernel). A frozen filesystem is not told apart from one that crashed.
+pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>> {
+    const MAGIC: u32 = 0xfeed_babe;
+    const UNMOUNT: u8 = 0x20;
+    let s = read_super(dev)?;
+    let sb = dev.read_vec(0, 512)?;
+    if sb[126] != 0 {
+        return Ok(Some("it was being made".into()));
+    }
+    let (start, blocks, log2) = (be64(&sb, 48), be32(&sb, 96) as u64, sb[124] as u32);
+    if start == 0 {
+        return Ok(Some("its log is on another disk".into()));
+    }
+    if log2 >= 32 || (start >> log2) >= s.agcount {
+        return corrupt("XFS log start");
+    }
+    let at = ((start >> log2) * s.agblocks + (start & ((1 << log2) - 1))) * s.block;
+    let len = blocks * s.block;
+    // the record with the highest number: (it, whether it is an unmount)
+    let mut last: Option<(u64, bool)> = None;
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(1 << 20);
+        let part = dev.read_vec(at + done, n as usize)?;
+        for (i, h) in part.chunks_exact(512).enumerate() {
+            if be32(h, 0) != MAGIC || !matches!(be32(h, 8) & 0xff, 1..=3) {
+                continue;
+            }
+            let lsn = be64(h, 16);
+            if last.is_some_and(|l| lsn <= l.0) {
+                continue;
+            }
+            let heads = (be32(h, 320) as u64).div_ceil(32 << 10).max(1);
+            let body = (done + i as u64 * 512 + heads * 512) % len;
+            let op = dev.read_vec(at + body, 512)?;
+            last = Some((lsn, be32(h, 40) == 1 && op[9] & UNMOUNT != 0));
+        }
+        done += n;
+    }
+    Ok(match last {
+        Some((_, true)) => None,
+        Some((_, false)) => Some("it was not shut down cleanly".into()),
+        None => Some("its log says nothing".into()),
+    })
+}
+
 pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
     let s = read_super(dev)?;
     if s.dblocks * s.block > dev.size() {
@@ -129,7 +177,7 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
         }
     }
     let sb = dev.read_vec(0, 512)?;
-    Ok(UsedMap { fs: FsKind::Xfs, block: s.block as u32, size: dev.size(), used, label: cstr(&sb[108..120]), uuid: sb[32..48].to_vec() })
+    Ok(UsedMap { fs: FsKind::Xfs, block: s.block as u32, size: dev.size(), used, label: cstr(&sb[108..120]), uuid: sb[32..48].to_vec(), end: s.dblocks * s.block, zeros: RangeSet::new(), note: String::new() })
 }
 
 #[cfg(test)]

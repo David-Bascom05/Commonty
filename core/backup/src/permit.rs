@@ -6,10 +6,18 @@
 // backup and the check's result, and this boot's session; it is sealed with a
 // key made at boot and kept in memory, so a permit from another boot cannot
 // be used. Just before erasing, the disk's identity is read again.
+//
+// "A backup of this disk" is never taken from the backup's list of disks: the
+// disk itself is read and compared with it (`holds_nothing_more`). One that
+// was only listed, of which a partition was left out, or that anything was
+// written to since, gets no permit.
 
-use crate::bytes::ReadAt;
+use crate::bytes::{ReadAt, Slice, WriteAt};
 use crate::check::LocalDisk;
+use crate::image::holds_nothing_more;
+use crate::snapshot::Snapshot;
 use crate::store::{BackupStore, ChunkCheck, ChunkId, ChunkRef};
+use crate::usedmap::{map_volume, nonzero, Opener};
 use crate::{Error, Result};
 
 const EDGE: u64 = 16 << 20;
@@ -22,6 +30,9 @@ pub struct DiskIdentity {
     pub table_hash: [u8; 32],
     pub head_hash: [u8; 32],
     pub tail_hash: [u8; 32],
+    // the first MiB of each partition: a filesystem written to, or only
+    // mounted, says so there
+    pub starts_hash: [u8; 32],
 }
 
 impl DiskIdentity {
@@ -29,22 +40,29 @@ impl DiskIdentity {
     pub fn read(serial: &str, model: &str, dev: &dyn ReadAt, sector: u32) -> Result<Self> {
         let size = dev.size();
         let edge = EDGE.min(size);
-        let hash_range = |start: u64| -> Result<[u8; 32]> {
+        let hash_range = |start: u64, end: u64| -> Result<[u8; 32]> {
             let mut h = blake3::Hasher::new();
             let mut at = start;
-            while at < start + edge {
-                let n = (start + edge - at).min(1 << 20);
+            while at < end {
+                let n = (end - at).min(1 << 20);
                 h.update(&dev.read_vec(at, n as usize)?);
                 at += n;
             }
             Ok(*h.finalize().as_bytes())
         };
+        let mut starts = blake3::Hasher::new();
         let table_hash = match crate::parttable::read_table(dev, sector) {
-            Ok(t) => t.hash(),
+            Ok(t) => {
+                for p in &t.parts {
+                    let end = p.start.saturating_add(p.len.min(1 << 20)).min(size);
+                    starts.update(&hash_range(p.start.min(end), end)?);
+                }
+                t.hash()
+            }
             // an unreadable table is still part of what the disk is
             Err(_) => *blake3::hash(&dev.read_vec(0, (sector as u64 * 34).min(size) as usize)?).as_bytes(),
         };
-        Ok(DiskIdentity { serial: serial.into(), model: model.into(), size, table_hash, head_hash: hash_range(0)?, tail_hash: hash_range(size - edge)? })
+        Ok(DiskIdentity { serial: serial.into(), model: model.into(), size, table_hash, head_hash: hash_range(0, edge)?, tail_hash: hash_range(size - edge, size)?, starts_hash: *starts.finalize().as_bytes() })
     }
 
     fn encode(&self, h: &mut blake3::Hasher) {
@@ -56,6 +74,7 @@ impl DiskIdentity {
         h.update(&self.table_hash);
         h.update(&self.head_hash);
         h.update(&self.tail_hash);
+        h.update(&self.starts_hash);
     }
 
     // the same physical disk, whatever was written to it since
@@ -166,61 +185,132 @@ fn results_hash(ids: &[ChunkId], res: &[ChunkCheck]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
-fn covers(s: &crate::snapshot::Snapshot, d: &DiskIdentity) -> bool {
-    s.source.disks.iter().any(|x| x.serial == d.serial && x.model == d.model && x.size == d.size && x.table.hash() == d.table_hash)
+// a disk to erase, as it is now
+pub struct Candidate<'a> {
+    pub id: DiskIdentity,
+    pub dev: &'a dyn ReadAt,
+    pub sector: u32,
 }
 
-// the checker's end: a committed backup of these disks, read back in full
-// from the boxes, every chunk good. A backup that was interrupted has no
-// committed record and gets no permit.
-pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[DiskIdentity]) -> Result<Vec<ErasePermit>> {
-    let snap = crate::snapshot::load(store, device, time).map_err(|e| Error::Refused(format!("no finished backup to check ({e}). Nothing was erased.")))?;
-    if !snap.checks.iter().any(|c| c.kind == crate::snapshot::CheckKind::Commit && c.ok) {
-        return Err(Error::Refused("the backup was never committed. Nothing was erased.".into()));
-    }
-    for d in disks {
-        if !covers(&snap, d) {
-            return Err(Error::Refused(format!("the backup does not cover the disk {} {}. Nothing was erased.", d.model, d.serial)));
+fn no<T>(why: impl std::fmt::Display) -> Result<T> {
+    Err(Error::Refused(format!("{why}. Nothing was erased.")))
+}
+
+// Whether the backup holds everything that is on the disk now. Reads the disk
+// whole: its table, and of each partition every block copied, compared with
+// the backup's chunks by name, and a new map for what came since
+fn holds_all_of(s: &Snapshot, name: &dyn Fn(&[u8]) -> ChunkId, d: &Candidate, opener: &mut dyn Opener) -> Result<()> {
+    let who = format!("{} {}", d.id.model, d.id.serial);
+    let table = crate::parttable::read_table(d.dev, d.sector).or_else(|_| no(format!("the partition table of {who} cannot be read")))?;
+    let Some(at) = s.source.disks.iter().position(|x| x.serial == d.id.serial && x.model == d.id.model && x.size == d.dev.size() && x.table.hash() == table.hash()) else {
+        return no(format!("the backup does not cover the disk {who}"));
+    };
+    let parts: Vec<(Option<u32>, u64, u64)> = match &table.parts[..] {
+        [] => vec![(None, 0, d.dev.size())],
+        all => all.iter().map(|p| (Some(p.index), p.start, p.len)).collect(),
+    };
+    for (index, start, len) in parts {
+        let part = index.map_or("the whole disk".into(), |i| format!("partition {}", i + 1));
+        let dev = Slice { dev: d.dev, start, len };
+        let Some(v) = s.volumes.iter().find(|v| v.disk as usize == at && v.partition == index && v.start == start && v.size == len) else {
+            if nonzero(&dev, 4096)?.used.is_empty() {
+                continue;
+            }
+            return no(format!("{part} of {who} is not in the backup, and it is not empty"));
+        };
+        let now = map_volume(&dev, opener)?;
+        let mut same = holds_nothing_more(name, v, &dev, &now.map)?;
+        // the content of a LUKS container, through the mapping: opened then, it
+        // has to be opened now, or nobody can say that it did not change
+        match (&v.inner, &now.inner) {
+            (None, None) => {}
+            (Some(image), Some((_, inner))) => {
+                let uuid = String::from_utf8_lossy(&now.map.uuid).into_owned();
+                let Some(open) = opener.open_luks(&uuid) else { return no(format!("{part} of {who} was not opened")) };
+                same &= inner.inner.is_none() && image.inner.is_none() && holds_nothing_more(name, image, &*open, &inner.map)?;
+            }
+            _ => return no(format!("{part} of {who} was opened for the backup and has to be opened to be checked")),
+        }
+        if !same {
+            return no(format!("{part} of {who} is not as it was backed up: back it up again"));
         }
     }
-    let ids: Vec<ChunkId> = snap.read_chunk_list(store)?.into_iter().collect();
+    Ok(())
+}
+
+// the checker's end: a committed backup of these disks, holding all that is on
+// them now, read back in full from the boxes, every chunk good. A backup that
+// was interrupted has no committed record and gets no permit.
+pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>> {
+    let snap = match crate::snapshot::load(store, device, time) {
+        Ok(s) => s,
+        Err(e) => return no(format!("no finished backup to check ({e})")),
+    };
+    if !snap.checks.iter().any(|c| c.kind == crate::snapshot::CheckKind::Commit && c.ok) {
+        return no("the backup was never committed");
+    }
+    // the list is not taken at its word either: what the volumes name is in it
+    let ids = snap.read_chunk_list(store)?;
+    if let Some(c) = snap.volumes.iter().flat_map(named).find(|c| !ids.contains(c)) {
+        return no(format!("the backup's list does not name chunk {}", &crate::hex(&c)[..12]));
+    }
+    for d in disks {
+        holds_all_of(&snap, &|b| store.name(b), d, opener)?;
+    }
+    let ids: Vec<ChunkId> = ids.into_iter().collect();
     let res = store.verify_from_boxes(&ids)?;
     if res.len() != ids.len() {
-        return Err(Error::Refused("the check did not read every chunk. Nothing was erased.".into()));
+        return no("the check did not read every chunk");
+    }
+    let away = res.iter().filter(|r| **r == ChunkCheck::Unknown).count();
+    if away > 0 {
+        return no(format!("{away} chunks could not be read now, as a box did not answer. Check again later"));
     }
     let bad = res.iter().filter(|r| **r != ChunkCheck::Good).count();
     if bad > 0 || ids.is_empty() {
-        return Err(Error::Refused(format!("The check failed: {bad} chunks did not match. Nothing was erased.")));
+        return no(format!("The check failed: {bad} chunks did not match"));
     }
     let results = results_hash(&ids, &res);
     let backup = format!("{device}/{time}");
-    Ok(disks.iter().map(|d| ErasePermit::issue(s, d.clone(), Grant::Checked { backup: backup.clone(), chunks: ids.len() as u64, results })).collect())
+    Ok(disks.iter().map(|d| ErasePermit::issue(s, d.id.clone(), Grant::Checked { backup: backup.clone(), chunks: ids.len() as u64, results })).collect())
+}
+
+// every chunk a volume needs to come back, the layers inside it included
+fn named(v: &crate::image::VolumeImage) -> Vec<ChunkId> {
+    let mut out: Vec<ChunkId> = v.all_chunks().map(|c| c.id).collect();
+    if let Some(i) = &v.inner {
+        out.extend(named(i));
+    }
+    out
 }
 
 // the same for a backup on a local disk: synced, caches dropped, every chunk
 // read from the device itself
+#[allow(clippy::too_many_arguments)]
 pub fn check_local(
     s: &BootSession,
     disk: &mut dyn LocalDisk,
     backup: &str,
-    snapshot: &crate::snapshot::Snapshot,
+    snapshot: &Snapshot,
     chunks: &[(ChunkRef, u64)],
     name: &dyn Fn(&[u8]) -> ChunkId,
-    disks: &[DiskIdentity],
+    disks: &[Candidate],
+    opener: &mut dyn Opener,
 ) -> Result<Vec<ErasePermit>> {
+    let ids: std::collections::BTreeSet<ChunkId> = chunks.iter().map(|c| c.0.id).collect();
+    if snapshot.volumes.iter().flat_map(named).any(|c| !ids.contains(&c)) {
+        return no("not every chunk of the backup is on the disk that holds it");
+    }
     for d in disks {
-        if !covers(snapshot, d) {
-            return Err(Error::Refused(format!("the backup does not cover the disk {} {}. Nothing was erased.", d.model, d.serial)));
-        }
+        holds_all_of(snapshot, name, d, opener)?;
     }
     let bad = crate::check::check_local(disk, chunks, name)?;
     if !bad.is_empty() || chunks.is_empty() {
-        return Err(Error::Refused(format!("The check failed: {} chunks did not match. Nothing was erased.", bad.len())));
+        return no(format!("The check failed: {} chunks did not match", bad.len()));
     }
-    let ids: Vec<ChunkId> = chunks.iter().map(|c| c.0.id).collect();
-    let res = vec![ChunkCheck::Good; ids.len()];
-    let results = results_hash(&ids, &res);
-    Ok(disks.iter().map(|d| ErasePermit::issue(s, d.clone(), Grant::Checked { backup: backup.into(), chunks: ids.len() as u64, results })).collect())
+    let ids: Vec<ChunkId> = ids.into_iter().collect();
+    let results = results_hash(&ids, &vec![ChunkCheck::Good; ids.len()]);
+    Ok(disks.iter().map(|d| ErasePermit::issue(s, d.id.clone(), Grant::Checked { backup: backup.into(), chunks: ids.len() as u64, results })).collect())
 }
 
 // a size as the warning shows it: decimal, as disks are sold ("512 GB")
@@ -270,21 +360,67 @@ pub trait DiskLayer {
     fn erase(&mut self, disk: &str) -> Result<()>;
 }
 
-pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()> {
+// whether what is on the disk may go, by this permit, as the disk is now
+fn may_go(s: &BootSession, permit: &ErasePermit, now: &DiskIdentity, backup_targets: &[DiskIdentity]) -> Result<()> {
     if !permit.valid(s) {
         return Err(Error::Refused("this permit was not made in this boot".into()));
     }
-    let now = layer.identity(disk)?;
-    if backup_targets.iter().any(|t| t.same_disk(&now)) {
+    if backup_targets.iter().any(|t| t.same_disk(now)) {
         return Err(Error::Refused("this disk holds the backup and cannot be erased".into()));
     }
-    if !permit.disk.same_disk(&now) {
+    if !permit.disk.same_disk(now) {
         return Err(Error::Refused("the permit is for another disk".into()));
     }
-    if now != permit.disk {
+    if *now != permit.disk {
         return Err(Error::Refused("the disk changed since it was checked; check it again".into()));
     }
+    Ok(())
+}
+
+pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()> {
+    let now = layer.identity(disk)?;
+    may_go(s, permit, &now, backup_targets)?;
     layer.erase(disk)
+}
+
+// A disk that a restore may write over: there is no other way to one than a
+// permit for it, as it is when the restore begins
+pub struct Target<'a> {
+    disk: &'a mut dyn Disk,
+    id: DiskIdentity,
+}
+
+impl<'a> Target<'a> {
+    pub fn new(s: &BootSession, permit: ErasePermit, serial: &str, model: &str, sector: u32, disk: &'a mut dyn Disk, backup_targets: &[DiskIdentity]) -> Result<Target<'a>> {
+        let now = DiskIdentity::read(serial, model, &AsRead(&*disk), sector)?;
+        may_go(s, &permit, &now, backup_targets)?;
+        Ok(Target { disk, id: now })
+    }
+
+    // for the steps `restore::run` leaves to its caller
+    pub fn disk(&mut self) -> &mut dyn Disk {
+        &mut *self.disk
+    }
+
+    // as the disk was when the restore began
+    pub fn id(&self) -> &DiskIdentity {
+        &self.id
+    }
+}
+
+// both a write target and its read-back
+pub trait Disk: ReadAt + WriteAt {}
+impl<T: ReadAt + WriteAt> Disk for T {}
+
+struct AsRead<'a>(&'a dyn Disk);
+
+impl ReadAt for AsRead<'_> {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        ReadAt::read_at(self.0, off, buf)
+    }
+    fn size(&self) -> u64 {
+        ReadAt::size(self.0)
+    }
 }
 
 // what the install engine holds: the permits it was given, one per disk
@@ -297,8 +433,13 @@ impl<'a> InstallGate<'a> {
     pub fn new(session: &'a BootSession) -> Self {
         InstallGate { session, permits: vec![] }
     }
+    // a newer permit for a disk takes the place of the older: that one was for
+    // the disk as it was then
     pub fn add(&mut self, permits: Vec<ErasePermit>) {
-        self.permits.extend(permits);
+        for p in permits {
+            self.permits.retain(|old| !old.disk.same_disk(&p.disk));
+            self.permits.push(p);
+        }
     }
     pub fn erase_disk(&mut self, layer: &mut dyn DiskLayer, disk: &str, backup_targets: &[DiskIdentity]) -> Result<&Grant> {
         let now = layer.identity(disk)?;
@@ -316,7 +457,9 @@ mod tests {
     use crate::check::Expect;
     use crate::parttable::{read_table, ESP_TYPE};
     use crate::snapshot::{commit, BackupKind, Disk, Snapshot};
+    use crate::image::{write_streams, VolumeImage};
     use crate::store::{put_bytes, MemStore};
+    use crate::usedmap::NoOpener;
     use std::collections::HashMap;
 
     struct FakeDisk {
@@ -335,6 +478,8 @@ mod tests {
     impl FakeDisks {
         fn add(&mut self, name: &str, serial: &str, size: usize, fill: u8) {
             let mut data = crate::parttable::tests::make_gpt(size as u64, &[(2048, 4095, ESP_TYPE, [fill; 16])], [fill; 16]);
+            // in the partition, and in none of the disk's edges alone
+            data[(1 << 20) + 5000] = fill;
             data[3 << 20] = fill;
             self.disks.insert(name.into(), FakeDisk { serial: serial.into(), model: "Disk".into(), data });
         }
@@ -355,6 +500,11 @@ mod tests {
         }
     }
 
+    fn check(s: &BootSession, store: &MemStore, time: &str, disks: &FakeDisks, names: &[&str]) -> Result<Vec<ErasePermit>> {
+        let c: Vec<Candidate> = names.iter().map(|n| Candidate { id: disks.id(n), dev: &disks.disks[*n].data, sector: 512 }).collect();
+        check_storage(s, store, "pc", time, &c, &mut NoOpener)
+    }
+
     fn setup() -> (FakeDisks, MemStore) {
         let mut disks = FakeDisks::default();
         disks.add("sda", "A1", 4 << 20, 1);
@@ -363,18 +513,33 @@ mod tests {
         (disks, MemStore::new([5; 32]))
     }
 
-    // a committed backup of the disks named
+    // a committed backup of the disks named: every partition of each, but those
+    // `leaving` says
     fn backed_up(store: &mut MemStore, disks: &FakeDisks, names: &[&str]) -> String {
+        backed_up_leaving(store, disks, names, &|_, _| false)
+    }
+
+    fn backed_up_leaving(store: &mut MemStore, disks: &FakeDisks, names: &[&str], leaving: &dyn Fn(&str, u32) -> bool) -> String {
         let mut s = Snapshot::new("pc", "t1", BackupKind::Computer);
         for n in names {
             let d = &disks.disks[*n];
             s.source.disks.push(Disk { serial: d.serial.clone(), model: d.model.clone(), size: d.data.len() as u64, table: read_table(&d.data, 512).unwrap() });
         }
-        let chunks = put_bytes(store, "t1", &disks.disks[names[0]].data[..1 << 20]).unwrap();
-        let mut v = crate::image::VolumeImage::empty(crate::usedmap::FsKind::Unknown, 1 << 20);
-        v.streams.push(crate::image::Stream { chunks, len: 1 << 20, file: false });
-        v.extents.push(crate::image::Extent { stream: 0, stream_off: 0, vol_off: 0, len: 1 << 20 });
-        s.volumes.push(v);
+        for (at, n) in names.iter().enumerate() {
+            let d = &disks.disks[*n].data;
+            for p in read_table(d, 512).unwrap().parts {
+                if leaving(n, p.index) {
+                    continue;
+                }
+                let dev = Slice { dev: d, start: p.start, len: p.len };
+                let map = map_volume(&dev, &mut NoOpener).unwrap().map;
+                let st = write_streams(store, "t1", &dev, &map, &[], &[]).unwrap();
+                let mut v = VolumeImage::empty(map.fs, p.len);
+                (v.disk, v.partition, v.start) = (at as u32, Some(p.index), p.start);
+                (v.streams, v.extents, v.dropped) = (st.streams, st.extents, st.dropped);
+                s.volumes.push(v);
+            }
+        }
         commit(store, "t1", &mut s, &Expect::default(), 1).unwrap();
         "t1".into()
     }
@@ -384,11 +549,62 @@ mod tests {
         let (mut disks, mut store) = setup();
         let t = backed_up(&mut store, &disks, &["sda"]);
         let s = BootSession::new();
-        let permits = check_storage(&s, &store, "pc", &t, &[disks.id("sda")]).unwrap();
+        let permits = check(&s, &store, &t, &disks, &["sda"]).unwrap();
         assert!(matches!(permits[0].grant(), Grant::Checked { .. }));
         let usb = disks.id("usb");
         erase(&s, &mut disks, "sda", &permits[0], &[usb]).unwrap();
         assert_eq!(disks.writes, 1);
+    }
+
+    // named in the backup's list of disks, and nothing of it, or not all, kept
+    #[test]
+    fn a_disk_that_is_only_listed_gets_no_permit() {
+        let s = BootSession::new();
+        for left_out in ["sda", "sdb"] {
+            let (disks, mut store) = setup();
+            let t = backed_up_leaving(&mut store, &disks, &["sda", "sdb"], &|n, _| n == left_out);
+            let err = check(&s, &store, &t, &disks, &[left_out]).unwrap_err().to_string();
+            assert!(err.contains("partition 1") && err.contains("not in the backup"), "{err}");
+            assert!(check(&s, &store, &t, &disks, &["sda", "sdb"]).is_err(), "one of the two is enough");
+            let kept = if left_out == "sda" { "sdb" } else { "sda" };
+            check(&s, &store, &t, &disks, &[kept]).unwrap();
+        }
+    }
+
+    // a partition with nothing in it needs no backup
+    #[test]
+    fn an_empty_partition_may_be_left_out() {
+        let (mut disks, mut store) = setup();
+        disks.disks.get_mut("sda").unwrap().data[1 << 20..2 << 20].fill(0);
+        let t = backed_up_leaving(&mut store, &disks, &["sda", "sdb"], &|n, _| n == "sda");
+        check(&BootSession::new(), &store, &t, &disks, &["sda"]).unwrap();
+    }
+
+    // anything in a partition that is another now than it was: a block that
+    // was copied, one that was empty, and one the filesystem called free
+    #[test]
+    fn a_disk_written_to_after_its_backup_gets_no_permit() {
+        let s = BootSession::new();
+        for at in [(1 << 20) + 5000, (1 << 20) + 300_000, (2 << 20) - 1] {
+            let (mut disks, mut store) = setup();
+            let t = backed_up(&mut store, &disks, &["sda"]);
+            check(&s, &store, &t, &disks, &["sda"]).unwrap();
+            disks.disks.get_mut("sda").unwrap().data[at] ^= 0x55;
+            let err = check(&s, &store, &t, &disks, &["sda"]).unwrap_err().to_string();
+            assert!(err.contains("not as it was backed up"), "{err}");
+        }
+        // a FAT filesystem of which a free cluster was taken since
+        let (mut disks, mut store) = setup();
+        let fat = crate::usedmap::fat::tests::small(1 << 20);
+        disks.disks.get_mut("sda").unwrap().data[1 << 20..2 << 20].copy_from_slice(&fat);
+        let t = backed_up(&mut store, &disks, &["sda"]);
+        check(&s, &store, &t, &disks, &["sda"]).unwrap();
+        let g = crate::usedmap::fat::geometry(&fat).unwrap();
+        let free = (1 << 20) + (g.data_start() + 100 * g.cluster_bytes()) as usize;
+        disks.disks.get_mut("sda").unwrap().data[free..free + 9].copy_from_slice(b"deleted, ");
+        check(&s, &store, &t, &disks, &["sda"]).expect("what is left of a deleted file is nothing to keep");
+        crate::usedmap::fat::tests::take(&mut disks.disks.get_mut("sda").unwrap().data[1 << 20..2 << 20], 100);
+        assert!(check(&s, &store, &t, &disks, &["sda"]).is_err());
     }
 
     #[test]
@@ -400,7 +616,7 @@ mod tests {
         let mut gate = InstallGate::new(&s);
         assert!(gate.erase_disk(&mut disks, "sda", &[]).is_err());
         // a backup of a different disk gives no permit for this one
-        assert!(check_storage(&s, &store, "pc", "t1", &[disks.id("sdb")]).is_err());
+        assert!(check(&s, &store, "t1", &disks, &["sdb"]).is_err());
         assert_eq!(disks.writes, 0);
     }
 
@@ -413,7 +629,7 @@ mod tests {
         store.alter(&id, 0);
         store.alter(&id, 1);
         let s = BootSession::new();
-        let err = check_storage(&s, &store, "pc", &t, &[disks.id("sda")]).unwrap_err();
+        let err = check(&s, &store, &t, &disks, &["sda"]).unwrap_err();
         assert!(err.to_string().contains("1 chunks did not match"), "{err}");
         let mut gate = InstallGate::new(&s);
         assert!(gate.erase_disk(&mut disks, "sda", &[]).is_err());
@@ -426,12 +642,12 @@ mod tests {
         // chunks uploaded and pinned, but the record never committed
         put_bytes(&mut store, "t1", &disks.disks["sda"].data[..1 << 20]).unwrap();
         let s = BootSession::new();
-        assert!(check_storage(&s, &store, "pc", "t1", &[disks.id("sda")]).is_err());
+        assert!(check(&s, &store, "t1", &disks, &["sda"]).is_err());
         // nor a record written by hand without the commit check
         let mut snap = Snapshot::new("pc", "t2", BackupKind::Computer);
         snap.source.disks.push(Disk { serial: "A1".into(), model: "Disk".into(), size: 4 << 20, table: read_table(&disks.disks["sda"].data, 512).unwrap() });
         store.put_record("pc", "t2", &snap.encode()).unwrap();
-        assert!(check_storage(&s, &store, "pc", "t2", &[disks.id("sda")]).is_err());
+        assert!(check(&s, &store, "t2", &disks, &["sda"]).is_err());
         let mut gate = InstallGate::new(&s);
         assert!(gate.erase_disk(&mut disks, "sda", &[]).is_err());
         assert_eq!(disks.writes, 0);
@@ -442,7 +658,7 @@ mod tests {
         let (mut disks, mut store) = setup();
         let t = backed_up(&mut store, &disks, &["sda"]);
         let s = BootSession::new();
-        let permits = check_storage(&s, &store, "pc", &t, &[disks.id("sda")]).unwrap();
+        let permits = check(&s, &store, &t, &disks, &["sda"]).unwrap();
         assert!(erase(&s, &mut disks, "sdb", &permits[0], &[]).is_err());
         assert_eq!(disks.writes, 0);
     }
@@ -452,7 +668,7 @@ mod tests {
         let (mut disks, mut store) = setup();
         let t = backed_up(&mut store, &disks, &["sda"]);
         let earlier = BootSession::new();
-        let permits = check_storage(&earlier, &store, "pc", &t, &[disks.id("sda")]).unwrap();
+        let permits = check(&earlier, &store, &t, &disks, &["sda"]).unwrap();
         let now = BootSession::new();
         assert!(erase(&now, &mut disks, "sda", &permits[0], &[]).is_err());
         // nor with its fields changed to this boot's session
@@ -468,7 +684,7 @@ mod tests {
         let (mut disks, mut store) = setup();
         let t = backed_up(&mut store, &disks, &["sda"]);
         let s = BootSession::new();
-        let permits = check_storage(&s, &store, "pc", &t, &[disks.id("sda")]).unwrap();
+        let permits = check(&s, &store, &t, &disks, &["sda"]).unwrap();
         // something wrote to the disk after the check (not us)
         disks.disks.get_mut("sda").unwrap().data[3 << 20] ^= 0xff;
         let err = erase(&s, &mut disks, "sda", &permits[0], &[]).unwrap_err();

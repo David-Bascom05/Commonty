@@ -8,9 +8,9 @@
 
 use crate::bytes::{RangeSet, ReadAt, WriteAt};
 use crate::enc::{Reader, Writer};
-use crate::store::{get_verified, put_stream, read_refs, write_refs, BackupStore, ChunkRef};
+use crate::store::{get_verified, put_stream, read_refs, write_refs, BackupStore, ChunkId, ChunkRef};
 use crate::tree::{Content, Entry, ImageLoc, Kind, TreeWriter};
-use crate::usedmap::FsKind;
+use crate::usedmap::{FsKind, UsedMap};
 use crate::{corrupt, Error, Result};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -35,7 +35,8 @@ pub struct Extent {
 }
 
 // a file dropped from the image by its extents (a swap file, the device key
-// file); restore writes its ranges as zeros so it comes back empty
+// file); restore writes its ranges as zeros so it comes back empty. Without a
+// path: blocks that held zeros, in a volume of which all was copied
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Dropped {
     pub path: Vec<u8>,
@@ -233,16 +234,21 @@ pub struct Streams {
 }
 
 // cuts a volume's used blocks into streams and stores them. `drop` names
-// files left out by their extents; their ranges leave the used map.
+// files left out by their extents; their ranges leave the used map. The map's
+// zeros are kept as one more such, without a name: a restore writes them.
 pub fn write_streams(
     store: &mut dyn BackupStore,
     session: &str,
     dev: &dyn ReadAt,
-    used: &RangeSet,
+    map: &UsedMap,
     files: &[FileMap],
     drop: &[Dropped],
 ) -> Result<Streams> {
-    let mut remaining = used.clone();
+    let mut dropped = drop.to_vec();
+    if !map.zeros.is_empty() {
+        dropped.push(Dropped { path: vec![], ranges: map.zeros.iter().collect() });
+    }
+    let mut remaining = map.used.clone();
     for d in drop {
         for &(a, b) in &d.ranges {
             remaining.remove(a, b);
@@ -296,8 +302,8 @@ pub fn write_streams(
         streams.push(Stream { chunks, len, file: false });
     }
     let extents = merge_extents(extents);
-    let index = if files.is_empty() { None } else { Some(write_index(store, session, files, drop, &extents)?) };
-    Ok(Streams { streams, extents, dropped: drop.to_vec(), index })
+    let index = if files.is_empty() { None } else { Some(write_index(store, session, files, drop, &map.zeros, &extents)?) };
+    Ok(Streams { streams, extents, dropped, index })
 }
 
 fn merge_extents(mut ex: Vec<Extent>) -> Vec<Extent> {
@@ -340,7 +346,7 @@ struct Node {
     children: BTreeMap<Vec<u8>, Node>,
 }
 
-fn write_index(store: &mut dyn BackupStore, session: &str, files: &[FileMap], drop: &[Dropped], extents: &[Extent]) -> Result<Vec<ChunkRef>> {
+fn write_index(store: &mut dyn BackupStore, session: &str, files: &[FileMap], drop: &[Dropped], zeros: &RangeSet, extents: &[Extent]) -> Result<Vec<ChunkRef>> {
     let by_vol: BTreeMap<u64, Extent> = extents.iter().map(|e| (e.vol_off, *e)).collect();
     let dropped: Vec<Vec<u8>> = drop.iter().map(|d| d.path.clone()).collect();
     let mut root = Node::default();
@@ -351,7 +357,13 @@ fn write_index(store: &mut dyn BackupStore, session: &str, files: &[FileMap], dr
         let mut e = f.entry.clone();
         e.name = f.path.last().unwrap().clone();
         if e.kind == Kind::File {
-            let mut exts = f.extents.clone();
+            // a part that holds zeros is a hole: nothing was copied of it
+            let mut exts: Vec<(u64, u64, u64)> = Vec::new();
+            for &(logical, phys, len) in &f.extents {
+                let mut held = RangeSet::from_ranges([(phys, phys + len)]);
+                held.subtract(zeros);
+                exts.extend(held.iter().map(|(a, b)| (logical + (a - phys), a, b - a)));
+            }
             exts.sort();
             let mut locs: Vec<ImageLoc> = Vec::new();
             let mut holes = Vec::new();
@@ -460,6 +472,46 @@ pub fn restore_volume(store: &dyn BackupStore, vol: &VolumeImage, out: &mut dyn 
 // reads every stream back from the written volume and compares each chunk's
 // keyed name with the one recorded; returns the chunks that differ
 pub fn read_back(store: &dyn BackupStore, vol: &VolumeImage, dev: &dyn ReadAt) -> Result<Vec<ChunkRef>> {
+    let bad = differs(&|d| store.name(d), vol, dev)?;
+    if !all_zero(dev, &vol.dropped_ranges())? {
+        return Err(Error::Refused("a dropped file's blocks were not empty after restore".into()));
+    }
+    Ok(bad)
+}
+
+fn all_zero(dev: &dyn ReadAt, ranges: &RangeSet) -> Result<bool> {
+    for (a, b) in ranges.iter() {
+        let mut at = a;
+        while at < b {
+            let n = (b - at).min(1 << 20);
+            if dev.read_vec(at, n as usize)?.iter().any(|&x| x != 0) {
+                return Ok(false);
+            }
+            at += n;
+        }
+    }
+    Ok(true)
+}
+
+// Whether a volume as it is now holds nothing that the image of it does not:
+// every block copied is the same still, the blocks noted as zeros are zeros,
+// and nothing is in use that was not then. `now`: its map, taken just now
+pub fn holds_nothing_more(name: &dyn Fn(&[u8]) -> ChunkId, vol: &VolumeImage, dev: &dyn ReadAt, now: &UsedMap) -> Result<bool> {
+    if dev.size() != vol.size || !differs(name, vol, dev)?.is_empty() {
+        return Ok(false);
+    }
+    let zeros = RangeSet::from_ranges(vol.dropped.iter().filter(|d| d.path.is_empty()).flat_map(|d| d.ranges.iter().copied()));
+    if !all_zero(dev, &zeros)? {
+        return Ok(false);
+    }
+    let mut more = now.used.clone();
+    more.subtract(&vol.covered());
+    more.subtract(&vol.dropped_ranges());
+    Ok(more.is_empty())
+}
+
+// the chunks of an image that are not on the volume as recorded
+fn differs(name: &dyn Fn(&[u8]) -> ChunkId, vol: &VolumeImage, dev: &dyn ReadAt) -> Result<Vec<ChunkRef>> {
     let mut bad = Vec::new();
     for (sid, s) in vol.streams.iter().enumerate() {
         let mut exts: Vec<Extent> = vol.extents.iter().filter(|e| e.stream == sid as u32).copied().collect();
@@ -468,20 +520,9 @@ pub fn read_back(store: &dyn BackupStore, vol: &VolumeImage, dev: &dyn ReadAt) -
         let mut r = Pieces { dev, pieces: &pieces, idx: 0, pos: 0 };
         for c in &s.chunks {
             let mut buf = vec![0u8; c.len as usize];
-            if r.read_exact(&mut buf).is_err() || store.name(&buf) != c.id {
+            if r.read_exact(&mut buf).is_err() || name(&buf) != c.id {
                 bad.push(*c);
             }
-        }
-    }
-    let dropped = vol.dropped_ranges();
-    for (a, b) in dropped.iter() {
-        let mut at = a;
-        while at < b {
-            let n = (b - at).min(1 << 20);
-            if dev.read_vec(at, n as usize)?.iter().any(|&x| x != 0) {
-                return Err(Error::Refused("a dropped file's blocks were not empty after restore".into()));
-            }
-            at += n;
         }
     }
     Ok(bad)
@@ -611,7 +652,7 @@ mod tests {
     }
 
     fn image(store: &mut MemStore, v: &Volume, drop: &[Dropped]) -> VolumeImage {
-        let s = write_streams(store, "s", &v.bytes, &v.used, &v.files, drop).unwrap();
+        let s = write_streams(store, "s", &v.bytes, &UsedMap::plain(FsKind::Unknown, v.bytes.len() as u64, v.used.clone()), &v.files, drop).unwrap();
         let mut vol = VolumeImage::empty(FsKind::Unknown, v.bytes.len() as u64);
         vol.streams = s.streams;
         vol.extents = s.extents;

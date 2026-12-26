@@ -5,6 +5,7 @@
 
 use crate::bytes::{RangeSet, ReadAt, WriteAt};
 use crate::image::{read_back, restore_volume, Layer, VolumeImage};
+use crate::permit::{Disk, Target};
 use crate::parttable::{guid_text, PartitionTable, TableKind, ESP_TYPE};
 use crate::snapshot::Snapshot;
 use crate::store::BackupStore;
@@ -69,6 +70,8 @@ pub enum Step {
     OpenLuks { volume: usize, uuid: String },
     WriteInner { volume: usize },
     ReadBack { volume: usize },
+    // the same of a LUKS container's content, through the mapping
+    ReadBackInner { volume: usize },
     Shrink { volume: usize, tool: ShrinkTool, new_len: u64 },
     FsCheck { volume: usize, fs: FsKind },
     BootEntry(BootAction),
@@ -76,6 +79,7 @@ pub enum Step {
 
 #[derive(Clone, Debug)]
 pub struct RestorePlan {
+    pub target: TargetDisk,
     pub steps: Vec<Step>,
     pub table: Vec<(u64, Vec<u8>)>,
     pub new_lens: Vec<(u32, u64)>,
@@ -191,6 +195,7 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
             let uuid = String::from_utf8_lossy(&v.fs_uuid).into_owned();
             steps.push(Step::OpenLuks { volume: *i, uuid });
             steps.push(Step::WriteInner { volume: *i });
+            steps.push(Step::ReadBackInner { volume: *i });
         }
         steps.push(Step::ReadBack { volume: *i });
         if let Some(&(_, tool, new_len)) = shrink {
@@ -198,18 +203,16 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
             steps.push(Step::FsCheck { volume: *i, fs: v.fs });
         }
     }
+    // only now: a table with the new sizes over a filesystem that still has its
+    // old one would cut it off, and a crash in between would leave that
     if shrinking {
         steps.push(Step::WriteTable { regions });
     }
     steps.push(Step::BootEntry(boot_action(snap, t, esp_has_fallback)));
     let last_end = vols.iter().map(|(_, v)| v.start + v.size).max().unwrap_or(0);
     let free_after = if shrinking { 0 } else { target.size.saturating_sub(tail).saturating_sub(last_end.max(src.size.saturating_sub(tail))) };
-    Ok(RestorePlan { steps, table, new_lens, free_after, overflow })
+    Ok(RestorePlan { target: target.clone(), steps, table, new_lens, free_after, overflow })
 }
-
-// both a write target and its read-back
-pub trait Disk: ReadAt + WriteAt {}
-impl<T: ReadAt + WriteAt> Disk for T {}
 
 struct Window<'a> {
     disk: &'a mut dyn Disk,
@@ -241,18 +244,29 @@ impl ReadAt for Window<'_> {
     }
 }
 
-// what `run` leaves to the caller: steps needing a passphrase, a tool or the firmware
-pub struct Pending {
-    pub steps: Vec<Step>,
+// how far `run` came
+#[derive(Debug)]
+pub struct Ran {
+    // the step it stands before, which is the caller's to do: one that needs a
+    // passphrase, a tool, the firmware, or the join of a shrinking volume.
+    // Done, `run` goes on from the step after it. None: the restore is done
+    pub waits: Option<usize>,
     pub written: RangeSet,
 }
 
-// runs the steps that are ours alone (the table, volumes, read-back) on a
-// disk the member confirmed; stops at the first mismatch
-pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &mut dyn Disk) -> Result<Pending> {
-    let mut pending = Vec::new();
+// Runs the plan's steps from `from` on, in their order, on the disk its permit
+// opened, and stops before the first that is not its own: nothing later is
+// done before it, as the steps after it stand on it. Stops for good at the
+// first mismatch.
+pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: usize, target: &mut Target) -> Result<Ran> {
+    if (&target.id().serial, &target.id().model, target.id().size) != (&plan.target.serial, &plan.target.model, plan.target.size) {
+        return Err(Error::Refused("this plan was made for another disk".into()));
+    }
+    let disk = target.disk();
+    // a volume on a join of the disk and memory is written, and read back, there
+    let joined = |v: usize| plan.steps.iter().any(|s| matches!(s, Step::WriteVolume { volume, overflow, .. } if *volume == v && *overflow > 0));
     let mut written = RangeSet::new();
-    for step in &plan.steps {
+    for (at, step) in plan.steps.iter().enumerate().skip(from) {
         match step {
             Step::WriteTable { .. } => {
                 for (o, b) in &plan.table {
@@ -260,11 +274,7 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &
                     written.insert(*o, *o + b.len() as u64);
                 }
             }
-            Step::WriteVolume { volume, start, len, overflow } => {
-                if *overflow > 0 {
-                    pending.push(step.clone());
-                    continue;
-                }
+            Step::WriteVolume { volume, start, len, .. } if !joined(*volume) => {
                 let v = &snap.volumes[*volume];
                 if v.layer != Layer::Partition {
                     return Err(Error::Corrupt("a top-level volume inside a mapping".into()));
@@ -274,7 +284,7 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &
                     written.insert(start + a, start + b);
                 }
             }
-            Step::ReadBack { volume } => {
+            Step::ReadBack { volume } if !joined(*volume) => {
                 let v = &snap.volumes[*volume];
                 let w = Window { disk: &mut *disk, start: v.start, len: v.size };
                 let bad = read_back(store, v, &w)?;
@@ -282,10 +292,10 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &
                     return Err(Error::Refused(format!("{} chunks read back different from the disk", bad.len())));
                 }
             }
-            other => pending.push(other.clone()),
+            _ => return Ok(Ran { waits: Some(at), written }),
         }
     }
-    Ok(Pending { steps: pending, written })
+    Ok(Ran { waits: None, written })
 }
 
 #[cfg(test)]
@@ -398,6 +408,75 @@ mod tests {
         for fs in [FsKind::Ntfs, FsKind::Btrfs] {
             plan(&snap_with(fs, 4 * MIB), 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap();
         }
+    }
+
+    // The table with the new sizes is written once the filesystem fits them, and
+    // nothing that stands on a step of the caller's is done before it
+    fn to_erase<'a>(boot: &crate::permit::BootSession, size: u64, disk: &'a mut dyn Disk) -> Target<'a> {
+        let id = crate::permit::DiskIdentity::read("T", "New", &vec![0u8; size as usize], 512).unwrap();
+        let permit = crate::permit::confirm_skip(boot, &[id], &[crate::permit::shown_size(size)]).unwrap().remove(0);
+        Target::new(boot, permit, "T", "New", 512, disk, &[]).unwrap()
+    }
+
+    // The table with the new sizes is written once the filesystem fits them, and
+    // nothing that stands on a step of the caller's is done before it
+    #[test]
+    fn nothing_is_done_before_what_it_stands_on() {
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let store = crate::store::MemStore::new([1; 32]);
+        let boot = crate::permit::BootSession::new();
+        let p = plan(&s, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap();
+        // nothing to write but the table: what matters is when
+        let mut snap = s.clone();
+        for v in &mut snap.volumes {
+            v.streams.clear();
+            v.extents.clear();
+        }
+        let mut disk = vec![0u8; 48 * MIB as usize];
+        let mut target = to_erase(&boot, 48 * MIB, &mut disk);
+        let (mut from, mut waited) = (0, Vec::new());
+        while let Some(at) = run(&store, &snap, &p, from, &mut target).unwrap().waits {
+            let mut head = vec![0u8; MIB as usize];
+            ReadAt::read_at(&*target.disk(), 0, &mut head).unwrap();
+            let shrunk = waited.iter().any(|w| matches!(w, Step::FsCheck { .. }));
+            assert!(shrunk || head.iter().all(|b| *b == 0), "the new table is on the disk before {:?}", p.steps[at]);
+            waited.push(p.steps[at].clone());
+            from = at + 1;
+        }
+        let kinds: Vec<&str> = waited.iter().map(|w| match w {
+            Step::WriteVolume { volume: 1, .. } => "write",
+            Step::ReadBack { volume: 1 } => "read back",
+            Step::Shrink { .. } => "shrink",
+            Step::FsCheck { .. } => "check",
+            Step::BootEntry(_) => "boot",
+            other => panic!("not the caller's: {other:?}"),
+        }).collect();
+        assert_eq!(kinds, ["write", "read back", "shrink", "check", "boot"]);
+        assert!(read_table(&disk, 512).is_ok());
+    }
+
+    #[test]
+    fn a_disk_is_written_over_only_by_its_permit() {
+        let boot = crate::permit::BootSession::new();
+        let size = 48 * MIB;
+        let mut disk = vec![0u8; size as usize];
+        let read = |s: &str, d: &Vec<u8>| crate::permit::DiskIdentity::read(s, "New", d, 512).unwrap();
+        let permit = |id| crate::permit::confirm_skip(&boot, &[id], &[crate::permit::shown_size(size)]).unwrap().remove(0);
+        let (mine, other) = (read("T", &disk), read("U", &disk));
+        // another disk's, one from before the disk changed, and the disk that holds the backup
+        assert!(Target::new(&boot, permit(other), "T", "New", 512, &mut disk, &[]).is_err());
+        assert!(Target::new(&boot, permit(mine.clone()), "T", "New", 512, &mut disk, std::slice::from_ref(&mine)).is_err());
+        let old = permit(mine.clone());
+        disk[9] = 1;
+        assert!(Target::new(&boot, old, "T", "New", 512, &mut disk, &[]).is_err());
+        disk[9] = 0;
+        // and a plan for another disk is not run on it
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let elsewhere = TargetDisk { serial: "U".into(), model: "New".into(), size };
+        let p = plan(&s, 0, &elsewhere, &[], 8 * GIB, true).unwrap();
+        let mut t = Target::new(&boot, permit(mine), "T", "New", 512, &mut disk, &[]).unwrap();
+        assert!(run(&crate::store::MemStore::new([1; 32]), &s, &p, 0, &mut t).is_err());
+        assert!(disk.iter().all(|b| *b == 0));
     }
 
     #[test]

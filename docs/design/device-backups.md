@@ -196,6 +196,14 @@ format serves every partition and filesystem:
   logical volume's used blocks mapped through its segments. Anything else
   (ZFS in version one, an OEM's tools, a filesystem we do not read) is kept
   as its non-zero blocks.
+- A map is believed only where it can be: the volume carries the marks of one
+  filesystem and no layer below it (RAID, bcache, BitLocker), that filesystem
+  was put away in order, and its records read well. Otherwise every non-zero
+  block is copied, and the volume's note says why. The same holds behind the
+  filesystem's end, and on an LVM disk with a volume that is not plain
+  (striped, thin, RAID, a cache, over several disks) for all that no plain
+  volume accounts for. The blocks of zeros among these are noted, written as
+  zeros by a restore, and read back.
 - To keep dedup with the member's other machines and their Files, the
   blocks are put in file order where the filesystem can be walked: a file of
   64 KiB or more gives its blocks in the file's own order (from
@@ -597,6 +605,10 @@ that reads no file's content:
   USB starts on this hardware, its network works, and the backup reads. The
   app suggests it after the first computer backup and every six months.
 
+A check is kept beside the backup's record, each by itself, so devices take
+nothing from each other. A box that did not answer says nothing: a check that
+could not ask for every chunk, and found none bad, is not recorded.
+
 The Backups screen shows, per backup, "Checked" with the date and kind of
 the last check, or what failed. A chunk that fails is fetched from other
 pieces (repair), and if it cannot be made whole the backup is marked
@@ -834,17 +846,23 @@ the backup engine, the sign-in and the transport already.
 - The install engine (`core/cli`'s install, and the graphical installer on
   top of it) erases a disk only when it holds an erase permit for that disk.
 - A permit is made in two ways only: by the checker, after a full
-  read-back passed; or by the skip confirmation (What the member sees, 8),
+  read-back passed and the disk itself was read and compared with the backup
+  (every partition is in it or holds only zeros, every block copied is the same
+  still, and nothing is in use that was not then; what a dropped file held, as
+  a swap file, is not asked); or by the skip confirmation (What the member sees, 8),
   for the disks it named. A permit says which it is, and the install log
   and the box's first report say a disk was erased without a backup. A
   permit names: the disk's identity (serial number, model, size, the partition
-  table's hash, and hashes of its first and last 16 MiB), the backup
+  table's hash, and hashes of its first and last 16 MiB and of each
+  partition's first MiB), the backup
   checked, the check's result over every chunk, and this boot's random
   session id. It is sealed with a key made at boot and kept in memory, so
   a permit from another boot, another USB or a file cannot be used.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
-  erased.
+  erased. Checked again, it gets a new permit, which replaces the old.
+- A restore writes over a disk by the same permit and no other way
+  (`permit::Target`).
 - In the code, the permit type has no public constructor: only the
   checker's successful end and the skip confirmation (which takes the typed
   answers and checks them against the disks) return one, and the erase
