@@ -1,9 +1,9 @@
 ---
 title: Find and open a file
-description: Browse folders, search by name and read a text file.
+description: Browse folders, search by name and open a file.
 ---
 
-You get to any file by folder or by name, and read it if it is text.
+You get to any file by folder or by name, and open it if it is text, a picture, video or sound.
 
 ## Steps
 
@@ -14,7 +14,15 @@ You get to any file by folder or by name, and read it if it is text.
 
 ![A text file open in Files](open.png)
 
-A text file shows its words. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
+A text file shows its words. Pictures, videos and sound open too. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
+
+## See your photos in Files
+
+1. In Files, open **Files settings** at the top right and turn on **Show apps' folders**.
+2. Open **Apps' folders** at the side, then **Photos**. Your photos are in folders by year and month.
+3. Double-click a photo to look at it; on a phone, tap it.
+
+Files only shows photos. To change or delete one, open it in **Photos**.
 
 ## See your photos in Files
 

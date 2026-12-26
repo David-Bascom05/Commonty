@@ -5,7 +5,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
-import { play as playVideo, takeHeld as takeVideo } from "./video.js";
+import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";

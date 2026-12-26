@@ -322,7 +322,7 @@ impl Device {
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "token": self.files_token()?, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;

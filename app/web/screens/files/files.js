@@ -9,10 +9,11 @@ import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
-import { kindOf, iconOf } from "./kinds.js";
+import { kindOf, iconOf, isDrawn } from "./kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
+import { smallPictures } from "./small.js";
 import { base, parent, join, within } from "./store.js";
 
 export { file } from "./view.js";
@@ -198,10 +199,14 @@ export const files = {
       if (items.length) parts().then(([m]) => { if (page.isConnected) m.menu(rowOf(idOf(t)) ?? body, items[0] === "-" ? items.slice(1) : items, { label: base(t.name), at: { x: e.clientX, y: e.clientY } }); }).catch(fail);
     };
 
+    const pictures = smallPictures(body);
     const face = (t, big) => {
       const i = icon(t.folder ? "folder" : iconOf(t.name), big ? 40 : 20);
       i.classList.add(t.folder ? "dir" : `k-${kindOf(t.name)}`);
-      return big ? el("span", { className: "pic" }, i) : i;
+      const src = !t.folder && (t.id || isDrawn(t.name)) ? store.tileOf(t) : null;
+      const box = big ? el("span", { className: "pic" }, i) : src ? el("span", { className: "thumb" }, i) : i;
+      if (src) pictures.put(box, src, i); // takes the sign's place once it is there
+      return box;
     };
     const small = (label, f) => el("c-button", { className: "fs-small", label, variant: "secondary", size: "small", onclick: (e) => { e.stopPropagation(); f(); } });
     const nameField = (t) => {
@@ -274,7 +279,7 @@ export const files = {
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t)]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], (t.id || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t)]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -589,7 +594,7 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { this.first = null; unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    this.leave = () => { this.first = null; unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } if (services.includes("photos")) readPhotos(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });

@@ -12,7 +12,7 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";

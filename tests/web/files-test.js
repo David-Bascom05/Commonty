@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
+  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -320,12 +320,12 @@ const tests = {
       for (const name of kinds) {
         go("file", { name }); // as from the search over every app, which says no size
         const words = () => all(".fv-stage *").filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length);
-        await until(`${name} open`, () => words().length);
+        await until(`${name} open`, () => words().length || document.querySelector(".fv-stage :is(img, video, audio)"));
         for (const e of words()) {
           const [a, b] = [rgb(getComputedStyle(e).color).l, ground(e)].sort((x, y) => y - x), contrast = (a + .05) / (b + .05);
           check(`${name}: "${e.textContent.slice(0, 20)}" can be read`, contrast >= 4.5, contrast.toFixed(1));
         }
-        if (!/words/.test(document.querySelector(".fv-stage").textContent)) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other").textContent), document.querySelector(".fv-other").textContent);
+        if (document.querySelector(".fv-other")) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other").textContent), document.querySelector(".fv-other").textContent);
         check(`${name}: the stage is the viewer's own dark`, ground(document.querySelector(".fv-stage")) < .05, kindOf(name));
       }
     } finally { delete answers.open_thing; }
@@ -401,6 +401,57 @@ const tests = {
     line.querySelector("[aria-label=Close]").click();
     await until("closed", () => line.hidden);
   },
+  async "small pictures are asked for where the list stands, not where it was scrolled past"() {
+    performance.setResourceTimingBufferSize(20_000);
+    performance.clearResourceTimings();
+    await fresh(Array.from({ length: 10_000 }, (_, i) => `p${String(i).padStart(5, "0")}.jpg`));
+    const box = document.querySelector(".fs-body");
+    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; await frame(); }
+    const view = box.getBoundingClientRect();
+    const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
+    const t = performance.now();
+    await until("those in view", () => seen().length > 5 && seen().every((r) => r.querySelector("img")?.naturalWidth));
+    const ms = Math.round(performance.now() - t), asked = performance.getEntriesByType("resource").filter((r) => r.name.includes("/ft/")).length;
+    said["small pictures after scrolling by 2700 rows, ms"] = ms; said["small pictures asked for"] = asked;
+    check(`no more than what stood in view: ${asked}`, asked < 120); // of 2700 rows scrolled past
+    check(`they hang: ${ms} ms`, ms < 20_000); // the count above is the limit; this is for a hang alone
+    check("and back at the top", (box.scrollTop = 0, true));
+    await until("the first ones", () => row("p00000.jpg")?.querySelector("img")?.naturalWidth && !row("p00000.jpg").querySelector(".thumb .icon"));
+  },
+};
+
+// made-up photos, by the names the device gives them
+tests["photos are shown by their names, opened, and changed nowhere here"] = async () => {
+  const { go, status } = await import("/app.js");
+  const id = (n) => String(n).repeat(64), dir = "Photos/2026/12 December";
+  device.photos = ["lake.jpg", "lake (2).jpg"].map((n, i) => ({ id: id(i + 1), name: `${dir}/${n}`, size: 9, time: now, media: 0, w: 40, h: 30 }));
+  const list = doing.list;
+  doing.list = () => ({ ...list(), apps: [{ app: "photos", name: `photos/o/${id("a")}`, size: 5, time: now }, { app: "git", name: "git/tips", size: 5, time: now }] });
+  const shown = () => all(".fs-body .t").map((t) => t.textContent);
+  try {
+    // off: they are nowhere, and Photos is not asked
+    await fresh([`${dir}/lake.jpg`, "b.txt"]);
+    go("files", { view: "search", query: "lake" }); await until("the search", () => names().length === 1);
+    status.settings.filesApps = true;
+    go("files", { view: "apps" }); await until("the apps' folders", () => shown().join() === "git,Photos");
+    go("files", { view: "apps", folder: dir }); await until("the photos", () => shown().join() === "lake (2).jpg,lake.jpg");
+    // asked for as Photos has it, not by a name of Files
+    const pictures = () => performance.getEntriesByType("resource").map((e) => e.name).filter((n) => n.includes("/t/g/"));
+    await until("their small pictures", () => pictures().length >= 2);
+    check("each its own", [1, 2].every((n) => pictures().some((u) => u.endsWith(id(n)))), pictures());
+    check("no letters", !document.querySelector(".fs").textContent.includes("aaaa"));
+    // one of the person's own is called the same: Delete is for theirs alone
+    go("files", { view: "search", query: "lake" }); await until("both kinds", () => names().length === 3);
+    click(id(1)); key("Delete"); key("F2"); await frame();
+    check("a photo is not deleted or renamed", !device.asked.length && !document.querySelector(".fs-name") && device.things.length === 2, device.asked);
+    go("files", { view: "apps", folder: dir }); await until("the photos again", () => names().length === 2);
+    row(id(1)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until("the viewer", () => document.querySelector(".ph-viewer .ph-fact"));
+    check("only looked at", all(".ph-bar button").map((b) => b.ariaLabel).join() === "Back,Details" && !document.querySelector(".ph-viewer textarea"), all(".ph-bar button").map((b) => b.ariaLabel));
+    check("nothing of Photos changed", !device.changed.some((d) => ["trash", "hide", "edit", "caption", "favourite"].includes(d)), device.changed);
+    document.querySelector(".ph-bar button").click();
+    await until("back at it", () => picked().join() === id(1));
+  } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
 };
 
 // made-up photos, by the names the device gives them

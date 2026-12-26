@@ -10,19 +10,34 @@ import { hold, tell as tellApp } from "../../leaving.js";
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
+let photosAt = null; // where Photos' own pictures are, in this unlocking
 let photos = null; // Photos' library by names a person reads, as Photos says them, read last
 let mixed = {}; // the apps' files, made once for each list: { of, photos, all }
 const unread = new Map(); // why a list never read could not be: by space, and "trash"
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0, locks = 0;
+// where a file's bytes are, for this sitting (files_open.rs)
+const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
+let token = null;
+const address = (kind, t) => (token && !spaceKey() && !t.app && !t.fresh && !t.version ? `${scheme}${token}/${kind}/${t.time}-${t.size}/${hex(t.name)}` : null);
+const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
+// a file opened by its name alone (from Home, Monty): as the list has it
+export async function known(t) {
+  if (!token) await read();
+  return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
+}
+// a photo of the library has its small picture in Photos
+export const tileOf = (t) => (t.id ? photosAt && `${photosAt}g/${t.id}` : address("ft", t));
+export const pictureOf = (t) => address("fp", t);
+export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = undone = sending = cut = null; mixed = {}; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = photosAt = undone = sending = token = cut = null; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -105,6 +120,7 @@ export async function read(bySent) {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
+    token = r.token ?? token;
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
@@ -116,8 +132,9 @@ export async function read(bySent) {
 export async function readPhotos() {
   const mine = locks;
   try {
-    const l = await invoke("photos", { action: { do: "named" } });
+    const [l, s] = await Promise.all(["named", "session"].map((d) => invoke("photos", { action: { do: d } })));
     if (mine !== locks) return;
+    photosAt = `${scheme}${s.token}/`;
     photos = l.map((t) => ({ ...t, app: "photos" })); tell();
   } catch (e) { if (mine === locks) fail(e); }
 }
