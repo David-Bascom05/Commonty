@@ -655,7 +655,12 @@ fn status() -> Value {
 fn list_things(space: Option<&str>) -> Value {
     let picked = world().space.clone();
     match space.or(picked.as_deref()).filter(|s| !s.is_empty()) {
-        None => things(),
+        None => {
+            let mut all = things().as_array().cloned().unwrap_or_default();
+            let more = crate::walk_files::things().into_iter().filter(|t| all.iter().all(|a| a["name"] != t["name"])).collect::<Vec<_>>();
+            all.extend(more);
+            json!(all)
+        }
         Some(id) if id == "b1".repeat(32) => json!([{ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() }]),
         Some(_) => json!([]),
     }
@@ -2622,6 +2627,19 @@ fn desktop() -> Vec<Step> {
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
         s("FilesSearchOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".fv-stage"),
+        // what the files say inside: the line in the list, and the file opened there
+        s("FilesInside", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'ladder'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Lake house plan.md' && document.querySelector('.fs-row .found-line').textContent.includes('Ask Ravi for the long ladder') && document.querySelector('.fs-row .found-line b').textContent === 'ladder' && document.querySelector('.fs-foot').textContent === '3 files not read yet' && document.querySelectorAll('.fs-row').length === 1"),
+        s("FilesInsideOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-page.md') && (!CSS.highlights || [...CSS.highlights.get('found') ?? []].map(String).join() === 'ladder')"),
+        s("FilesInsideSheet", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'tall wide'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Budget.xlsx' && document.querySelector('.found-line .at').textContent === 'Merged, row 2'"),
+        s("FilesInsideSheetOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pv-sheets [role=tab][aria-selected=true]')?.textContent === 'Merged' && document.querySelector('.pv-sheet .found')?.offsetHeight > 0"),
+        s("FilesInsideTable", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'february'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Summer/Budget 2027.csv'"),
+        s("FilesInsideTableOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelectorAll('.pv-table .found').length === 1 && document.querySelector('.pv-table .found').textContent.includes('February')"),
+        s("FilesInsideWord", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'what the note'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Report.docx'"),
+        s("FilesInsideWordOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && (!CSS.highlights || CSS.highlights.get('found')?.size === 3)"),
+        s("FilesInsidePdf", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'page 3'); }, 400); })", "=[...document.querySelectorAll('.fs-row.said .at')].some((e) => e.textContent === 'Page 3')"),
+        s("FilesInsidePdfOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pdfv-where input')?.value === '3' && document.querySelector('.pdfv-found').textContent === '1 of 1'"),
+        s("SearchInside", "import('./app.js').then((a) => a.go('search', { query: 'ladder' }))", "=document.querySelector('.results .hit.said .found-line')?.textContent.includes('long ladder')"),
+        s("SearchInsideOpen", "document.querySelector('.results .hit.said').click()", ".fv-page.md"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),

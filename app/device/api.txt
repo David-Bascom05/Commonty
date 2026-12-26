@@ -33,6 +33,7 @@ crate: pub mod reads
 crate: pub mod saves
 crate: pub mod send
 crate: pub mod shared
+crate: pub mod shelf
 crate: pub mod signin
 crate: pub mod sitting
 crate: pub mod trust
@@ -416,6 +417,12 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub content: [u8; 32]
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub name: String
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub size: u64
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub stored: String
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub time: u64
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub name: String
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub version: String
@@ -437,6 +444,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gon
 crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Restore { name: String, version: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
+crate::files: #[derive(Deserialize)] pub enum Action :: Search { query: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
@@ -445,6 +453,7 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files: pub fn shown(c: &Client) -> Vec<Shown>
 crate::files_open: impl Device
 crate::files_open: impl Device :: pub fn file_beside(&self, name: &str, most: u64) -> Result<Option<Vec<u8>>, String>
 crate::files_open: impl Device :: pub fn file_part(&self, name: &str, start: u64, len: u64) -> Result<Played, String>
@@ -786,6 +795,29 @@ crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Nam
 crate::shared: impl Drop for PendingFile
 crate::shared: impl Speaker for Way
 crate::shared: pub const ORGANISATIONS: bool
+crate::shelf: #[derive(Clone)] pub struct Shelf
+crate::shelf: impl Shelf
+crate::shelf: impl Shelf :: pub fn each(&self, part: usize, f: &mut dyn FnMut(&Arc<str>, &str)) -> Option<()>
+crate::shelf: impl Shelf :: pub fn has(&self, id: &str) -> bool
+crate::shelf: impl Shelf :: pub fn ids_in(&self, part: usize) -> impl Iterator<Item = &Arc<str>>
+crate::shelf: impl Shelf :: pub fn parts(&self) -> usize
+crate::shelf: impl Shelf :: pub fn place(&self, id: &str) -> Option<(usize, bool)>
+crate::shelf: impl Shelf :: pub fn size(&self) -> u64
+crate::shelf: impl Shelf :: pub fn turn(&self) -> u64
+crate::shelf: impl<A: Shelved> OfSitting for Opened<A>
+crate::shelf: impl<A> Default for Opened<A>
+crate::shelf: pub fn add<A: Shelved>(d: &Device, new: Vec<Kept>)
+crate::shelf: pub fn of<A: Shelved>(d: &Device) -> Option<Shelf>
+crate::shelf: pub fn tidy<A: Shelved>(d: &Device, gone: &dyn Fn(&str) -> bool)
+crate::shelf: pub struct Kept
+crate::shelf: pub struct Kept :: pub id: Arc<str>
+crate::shelf: pub struct Kept :: pub text: String
+crate::shelf: pub struct Kept :: pub whole: bool
+crate::shelf: pub struct Part
+crate::shelf: pub trait Shelved: Send + 'static
+crate::shelf: pub trait Shelved: Send + 'static :: const APP: &'static str
+crate::shelf: pub trait Shelved: Send + 'static :: const FOLDER: &'static str
+crate::shelf: pub trait Shelved: Send + 'static :: const SEALED: &'static str
 crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
@@ -935,6 +967,7 @@ crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub en
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Version
 crate::uploads: impl AsRef<[u8]> for ArcBytes
 crate::uploads: impl Device
+crate::uploads: impl Device :: pub fn taking_in(&self) -> bool
 crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_answer(&self, id: Option<u64>, how: How) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String>

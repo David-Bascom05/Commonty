@@ -1313,6 +1313,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
             return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
         }
     }
+    if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
     if let commonty_app_device::files::Action::Download { names } = &action {
         device.unlocked_here()?;
         let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));

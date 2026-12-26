@@ -49,9 +49,8 @@ crate::mail: pub use crate::words::WORDS
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
 crate::texts: impl OfSitting for Last
-crate::texts: impl OfSitting for Opened
 crate::texts: impl Search
-crate::texts: impl Shelf
+crate::texts: impl Shelved for Mail
 crate::words: impl Looking
 crate::words: impl Mergeable for Words
 crate::words: impl OfSitting for Last

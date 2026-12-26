@@ -28,6 +28,7 @@ adopt("preview-sheets", `
 .pv-sheet .pane > * { grid-area: 1 / 1; place-self: start; position: relative; box-sizing: border-box; min-width: 0; }
 .pv-sheet .h { display: grid; place-items: center; background: var(--bar); color: var(--ink-4); font: 12px var(--sans); border: 0 solid var(--line); border-width: 0 1px 1px 0; overflow: hidden; user-select: none; }
 .pv-sheet .l { background: var(--line-soft); }
+.pv-sheet .found { background: var(--mark); }
 .pv-sheet .c { display: flex; align-items: flex-end; padding: 0 ${CELL}px 1px; line-height: 1.25; }
 .pv-sheet .c > :is(span, a) { flex: none; } .pv-sheet .c > span, .pv-sheet .c > a > span { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pv-sheet .c.full { overflow: hidden; } .pv-sheet .c.wrap > :is(span, a) { flex: 0 1 auto; max-width: 100%; } .pv-sheet .c.wrap > span, .pv-sheet .c.wrap > a > span { white-space: pre-wrap; overflow-wrap: break-word; }
@@ -43,7 +44,7 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
 export function make({ of, root, body, size, offer, ask, plainly }) {
-  let books = null, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "";
+  let books = null, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
   const looks = { old: new Map(), now: new Map() }, kept = new Map(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
@@ -97,6 +98,8 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     const rows = count(sheet.rows, "row", "rows"), less = sheet.shown < sheet.rows ? `, the first ${sheet.shown.toLocaleString("en")} shown` : "";
     size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
     [over.scrollLeft, over.scrollTop] = places.get(`${sheet.side} ${sheet.no}`) ?? [0, 0];
+    // the row a search found, a third down
+    if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
     root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
     draw();
   }
@@ -171,6 +174,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     for (const up of [0, 1]) {
       for (const by of [0, 1]) {
         const [a, z] = rows[up], [m, n] = cols[by], line = lines[up][by];
+        if (found?.no === at.no && found.r >= a && found.r < z && m < n) line.push(put(up, by, el("div", { className: "found" }), lefts[m], tops[found.r], lefts[n] - lefts[m], tops[found.r + 1] - tops[found.r]));
         if (a >= z || m >= n || !at.lines) continue;
         for (let r = a; r < z; r++) if (tops[r + 1] > tops[r]) line.push(put(up, by, el("div", { className: "l" }), lefts[m], tops[r + 1] - 1, lefts[n] - lefts[m], 1));
         for (let c = m; c < n; c++) if (lefts[c + 1] > lefts[c]) line.push(put(up, by, el("div", { className: "l" }), lefts[c + 1] - 1, tops[a], 1, tops[z] - tops[a]));
@@ -221,7 +225,10 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       body.replaceChildren(box);
       taps(side);
       wants = `${side} ${data.sheet.no}`;
+      const no = of.found?.row ? books[side].names.indexOf(of.found.sheet) : -1;
+      if (no >= 0) found = { no, r: of.found.row - 1 };
       lay(data.sheet);
+      if (no >= 0 && no !== data.sheet.no) pick(no);
       sized = new ResizeObserver(() => {
         if (!at || !over.clientWidth) return;
         if (still(at).join() === frozen.join()) { later(); return; }

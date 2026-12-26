@@ -264,6 +264,7 @@ crate::walk_emoji: pub fn picture(id: &str) -> Option<(String, String)>
 crate::walk_files: pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>>
 crate::walk_files: pub fn files(action: &Value) -> Result<Value, String>
 crate::walk_files: pub fn text(name: &str) -> Option<&'static str>
+crate::walk_files: pub fn things() -> Vec<Value>
 crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>

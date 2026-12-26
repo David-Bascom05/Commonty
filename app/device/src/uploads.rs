@@ -421,6 +421,11 @@ impl Device {
         self.uploads()
     }
 
+    /// Whether files are being taken in now: work behind the window waits
+    pub fn taking_in(&self) -> bool {
+        queue(self, |q| q.running).unwrap_or(false)
+    }
+
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
         let mut u = queue(self, Queue::view)?;

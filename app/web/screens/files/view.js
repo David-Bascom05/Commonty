@@ -22,6 +22,7 @@ function had(t) {
       return v.text;
     },
     url: async () => bytesOf(await known(t)), shapes: async () => shapesOf(await known(t)), picture: async () => pictureOf(await known(t)),
+    found: t.found,
     // files are named by others beside them in the person's own folders alone
     beside: t.page ? undefined : async (path) => { const o = other(path); return o ? bytesOf(o) : null; },
     // a shared space's PDF has no viewer yet

@@ -1,0 +1,13 @@
+[package]
+name = "commonty-words"
+description = "The words in a file, for a search on the device (docs/design/search.md): text, code, Markdown, PDF, Word, Excel and OpenDocument, line by line, and the line a search found. Hostile input: safe Rust only, with limits and a stop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-pdf = { path = "../pdf" }
+# a package's files unpacked, and their XML: both already in the tree (pdf, passwords)
+flate2 = "1"
+quick-xml = "0.42"
