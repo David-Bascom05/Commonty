@@ -1283,7 +1283,7 @@ fn a_friends_new_key_is_used_while_the_removal_is_only_asked_for() {
 }
 
 // However late the new key comes, and with two devices taken off, after the first
-// new key the second: neither is missed, and the users service is asked once a week
+// new key the second: neither is missed. The users service is asked before each message
 #[test]
 fn a_friends_new_key_is_used_however_late_it_comes() {
     for n in [1, 2] {
@@ -1300,10 +1300,9 @@ fn a_friends_new_key_is_used_however_late_it_comes() {
                 week();
                 assert_eq!(says(), by - 1, "still the one before");
                 let before = asked();
-                assert_eq!((says(), asked()), (by - 1, before), "at most once a week by now");
+                assert_eq!((says(), asked()), (by - 1, before + 1), "asked for every one");
                 not_taken(ann, ben);
-                assert_eq!((says(), asked()), (by - 1, before + 1), "and once more for what was not taken");
-                assert_eq!((says(), asked()), (by - 1, before + 1));
+                assert_eq!((says(), asked()), (by - 1, before + 2));
                 moved(by);
                 week();
                 assert_eq!(says(), by, "{n} taken off");
@@ -1314,6 +1313,90 @@ fn a_friends_new_key_is_used_however_late_it_comes() {
             assert_eq!((says(), asked()), (u64::from(n), before));
         });
     }
+}
+
+// The key read six days after a device was taken off is not the one of the day
+// after it: no day passes on which it is used unasked
+#[test]
+fn a_key_that_may_have_moved_is_never_used_unasked() {
+    asked_off(1, |w, ann, ben, moved, says| {
+        let days = |n: u64| {
+            for d in [ann, ben] {
+                days_later(d, n);
+                w.reach(d);
+            }
+        };
+        assert_eq!(says(), 0);
+        days(6);
+        assert_eq!(says(), 0);
+        moved(1);
+        days(2);
+        assert_eq!(says(), 1);
+    });
+}
+
+// The users service is silent, for however long: what is said to a friend who took
+// a device off waits, says so, and goes by itself once there is an answer
+#[test]
+fn without_an_answer_a_message_waits_for_the_newest_key_and_goes_by_itself() {
+    asked_off(1, |w, ann, ben, moved, says| {
+        assert_eq!(says(), 0);
+        w.cut("ann", true);
+        moved(1);
+        ann.people(&Ask::SetName { name: "Waits".into() }).unwrap();
+        let old = crate::kept::read(ann).unwrap().all.keys[&id(ben)].key.clone();
+        for _ in 0..5 {
+            rounds(ann);
+            rounds(ben);
+            assert_ne!(face(ben, ann)["name"], "Waits");
+            let r = crate::kept::read(ann).unwrap();
+            assert!(!r.mine.out.is_empty() && r.mine.out.iter().all(|o| o.sealed.is_none()), "nothing is sealed to {old}");
+            assert_eq!((&list(ann)["unsent"], &list(ann)["noKey"], &list(ann)["away"]), (&json!(1), &json!(true), &json!(false)));
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+        }
+        w.cut("ann", false);
+        w.until(&[ann, ben], "it goes", || face(ben, ann)["name"] == "Waits" && sent(ann));
+        assert_eq!((&list(ann)["noKey"], crate::kept::read(ann).unwrap().all.keys[&id(ben)].owed), (&json!(false), 0));
+    });
+}
+
+// Sealed and taken by no box yet, and a device taken off before it went: it is
+// sealed anew, to the newest key
+#[test]
+fn what_waits_for_a_box_goes_under_the_newest_key() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    befriend(&w, ann, ben, &[ann, ben]);
+    let phone = Phone::of(ben, ann);
+    phone.on(ben);
+    // boxes that have yet to hear of ann's pass
+    let space = owner_prefix(&ben.with_client(|c| Ok(c.owner())).unwrap());
+    for b in &w.boxes {
+        b.store.put(&format!("{space}people/passes"), b"").unwrap();
+    }
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    rounds(ann);
+    let to = || crate::kept::read(ann).unwrap().mine.out[0].sealed.clone().map(|s| s.to);
+    let (key, gen, _) = ben.test_mail_key();
+    assert_eq!(to(), Some(hex::encode(key)));
+    phone.ask_off(ben);
+    let new = [9; 32];
+    ben.test_publish_mail_key(gen + 1, new);
+    rounds(ann);
+    assert_eq!(to(), Some(hex::encode(new)));
+    // ben's own again, to read it with
+    let other = Phone { key: SigningKey::from_bytes(&[61; 32]), ..phone };
+    other.on(ben);
+    w.ahead.fetch_add(3700, Ordering::SeqCst);
+    other.ask_off(ben);
+    ben.test_publish_mail_key(gen + 2, key);
+    ben.lock(commonty_app_core::lock::Why::Asked);
+    ben.unlock(Some("654321")).unwrap();
+    w.reach(ben);
+    w.until(&[ann, ben], "it goes", || names(ben, "friends").is_empty() && sent(ann));
 }
 
 // A removal asked for and called off is in no list any more, yet it moved the key:
