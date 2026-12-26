@@ -146,7 +146,10 @@ async function bar(tab) {
   if (!s?.first || s.port) return;
   try {
     const [top] = await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["box.js"] });
-    s.document = top.documentId;
+    // asked for twice at once (the app has answered, the page is ready): one
+    // question, or the second, empty, would lie over the first
+    if (s.port || s.putting === top.documentId) return;
+    s.document = s.putting = top.documentId;
     await chrome.tabs.sendMessage(tab, { do: "bar", token: s.token }, { documentId: top.documentId });
   } catch { /* a page that no extension may touch: asked on the next */ }
 }
@@ -156,7 +159,7 @@ function keep(p, token) {
   if (!s || s.port) return p.disconnect();
   s.port = p;
   const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
-  p.onDisconnect.addListener(() => { if (s.port === p) s.port = null; });
+  p.onDisconnect.addListener(() => { if (s.port === p) s.port = s.putting = null; });
   const say = (v) => { s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
   const end = () => { forget(tab); page({ do: "close" }); };
   const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same") end(); else say(v); };
