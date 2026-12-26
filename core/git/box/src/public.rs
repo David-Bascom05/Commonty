@@ -6,7 +6,7 @@
 // blame, a pull request's diff) runs a few at once, for a repository and for
 // a visitor too, and never without end.
 
-use crate::http::{client_key, err, from_view, json_out, now, plain, read, repo_name, served, Sending};
+use crate::http::{client_of, err, from_view, json_out, now, read, repo_name, served, Sending};
 use crate::scan::{Entry, Shared};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -64,7 +64,7 @@ fn places(repo: &str, client: &str) -> Option<Sending> {
 
 async fn work(e: &Entry, headers: &HeaderMap) -> Result<Work, Response> {
     let busy = || err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
-    let client = client_key(&plain(headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default());
+    let client = client_of(headers);
     let counted = places(&format!("{}/{}", e.card.owner, e.card.name), &client).ok_or_else(busy)?;
     match tokio::time::timeout(WORK_WAIT, WORKS.acquire()).await {
         Ok(Ok(slot)) => Ok(Work { _slot: slot, _counted: counted }),
