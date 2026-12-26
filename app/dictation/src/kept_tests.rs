@@ -151,6 +151,7 @@ fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
     until("no shortcut", || HELD.load(Ordering::SeqCst) == 1);
     shortcut(&d, hold);
 
+    recorder(&d).unwrap();
     turn(&d, false);
     until("the shortcut is still held", || HELD.load(Ordering::SeqCst) == 0);
     until("still a helper by its record", || !recorded());
@@ -158,6 +159,8 @@ fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
     assert!(!recorded(), "and none is written while it is off");
     let refused = ask().unwrap_err();
     assert!(refused.contains("Off"), "{refused}");
+    until("the recorder is still held", || sitting(&d).unwrap().memory(|l: &mut Live| l.recorder.is_none()) == Some(true));
+    assert_eq!(recorder(&d).err().unwrap(), OFF, "and none is made again");
     for action in ["state", "start", "models", "level", "stop"] {
         assert_eq!(d.dictation(&json!({ "do": action }), no_decoder).unwrap_err(), OFF, "{action}");
     }

@@ -250,12 +250,16 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
     device.this_sitting().ok_or_else(|| "locked".to_string())
 }
 
-/// The recorder of this sitting, made when first asked for
+/// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
+/// was turned off makes none again
 fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
     let s = sitting(device)?;
     let d = device.clone();
     s.memory(|l: &mut Live| {
-        l.recorder
+        if !on(&d) {
+            return Err(OFF.to_string());
+        }
+        Ok(l.recorder
             .get_or_insert_with(|| {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
                 // the models run in a process of their own, which is ended and started again if it stops answering
@@ -264,9 +268,9 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
                 r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
             })
-            .clone()
+            .clone())
     })
-    .ok_or_else(|| "locked".to_string())
+    .unwrap_or_else(|| Err("locked".to_string()))
 }
 
 fn model_state(device: &Device) -> Result<Value, String> {
@@ -416,6 +420,9 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                 let id = id.to_string();
                 device.behind(APP, move |sitting| {
                     let Some(cleaned) = rec.tidy(&dir, &t) else { return };
+                    if !working(sitting) {
+                        return;
+                    }
                     let device = sitting.device();
                     let own = Own::new(device);
                     let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
