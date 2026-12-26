@@ -305,7 +305,15 @@ impl Backend for AppBackend {
                         Ok(())
                     })
                 };
-                commonty_git::serve::handle(&with, &local, req, input, confirm)
+                let site = match &req {
+                    Request::GitSite { repo, change: Some(_) } => Some(repo.clone()),
+                    _ => None,
+                };
+                let done = commonty_git::serve::handle(&with, &local, req, input, confirm)?;
+                if let Some(repo) = site {
+                    commonty_app_git::sites::show_soon(&device, &repo);
+                }
+                Ok(done)
             }
             Service::Files => files(&device, req, input),
             Service::Mail => mail(&device, req),

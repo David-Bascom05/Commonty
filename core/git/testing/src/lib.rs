@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub mod site;
+
 static TOLD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 type Opened = Result<(u64, Arc<dyn PieceStore>), Error>;
@@ -129,7 +131,11 @@ impl TestAgent {
                 .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()));
             commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built.into_iter().chain(exec)));
         }
-        let mut local = Local::new(&storage.join("agent-git"), username);
+        let mut local = Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into()));
+        // the walk's: without one, a workflow's actions are asked of the live site
+        if let Ok(url) = std::env::var("COMMONTY_TEST_GIT_SITE") {
+            local = local.with_site(&url);
+        }
         local.names_key = std::fs::read_to_string(storage.join("names-key")).ok().and_then(|k| commonty_git::record::unhex32(k.trim()));
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),

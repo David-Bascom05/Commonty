@@ -1176,6 +1176,12 @@ pub fn move_to_with(
         runs.extend(r);
         runs.extend(k);
         runs.extend(a);
+        // and its site, both ways: what it shows visitors stays as it is
+        let (s, _) = crate::signed::for_move::<crate::sites::Site>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (d, d_o) = crate::signed::for_move::<crate::sites::Deployed>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        runs.extend(s);
+        runs.extend(d);
+        run_objects.extend(d_o);
         runs.extend(p);
         run_objects.extend(ro);
         run_objects.extend(po);
@@ -1274,7 +1280,7 @@ fn finish_move(
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
-    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages", "sites", "deployments"]
         .iter()
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();
@@ -2033,6 +2039,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::sites::Site>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::sites::Deployed>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);

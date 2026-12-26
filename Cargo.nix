@@ -1023,6 +1023,36 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sites" = rec {
+      packageId = "commonty-sites";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sites";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-sites-box" = rec {
+      packageId = "commonty-sites-box";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sites-box";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-sites-testing" = rec {
+      packageId = "commonty-sites-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sites-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -6878,8 +6908,20 @@ rec {
             packageId = "commonty-shapes";
           }
           {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
+            name = "commonty-sites-box";
+            packageId = "commonty-sites-box";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
           }
           {
             name = "ed25519-dalek";
@@ -6931,6 +6973,11 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
           }
           {
             name = "tempfile";
@@ -8435,6 +8482,12 @@ rec {
             packageId = "zeroize";
           }
         ];
+        devDependencies = [
+          {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+        ];
 
       };
       "commonty-compute-box" = rec {
@@ -9154,6 +9207,10 @@ rec {
             packageId = "commonty-held";
           }
           {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -9346,12 +9403,24 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
             name = "commonty-ci-workflow";
             packageId = "commonty-ci-workflow";
           }
           {
             name = "commonty-git-testing";
             packageId = "commonty-git-testing";
+          }
+          {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
+            name = "commonty-sites-box";
+            packageId = "commonty-sites-box";
           }
           {
             name = "ed25519-dalek";
@@ -9504,6 +9573,14 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
+            name = "commonty-sites-box";
+            packageId = "commonty-sites-box";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -9526,6 +9603,10 @@ rec {
           {
             name = "blake3";
             packageId = "blake3";
+          }
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
           }
           {
             name = "tempfile";
@@ -11197,6 +11278,193 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-sites" = rec {
+        crateName = "commonty-sites";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sites; };
+        libName = "commonty_sites";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "net" "rt" "time" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "net" "rt-multi-thread" ];
+          }
+        ];
+
+      };
+      "commonty-sites-box" = rec {
+        crateName = "commonty-sites-box";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-site-box";
+            path = "src/bin/commonty-site-box.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sites/box; };
+        libName = "commonty_sites_box";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "net" "rt-multi-thread" "time" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-sites-testing" = rec {
+        crateName = "commonty-sites-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-test-site";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sites/testing; };
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "net" "rt-multi-thread" ];
           }
         ];
 

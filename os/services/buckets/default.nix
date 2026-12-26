@@ -64,7 +64,7 @@ in
     };
     port = lib.mkOption {
       type = lib.types.port;
-      default = 7495;
+      default = 7496;
     };
     tunnelled = lib.mkOption {
       type = lib.types.bool;
@@ -145,7 +145,7 @@ in
         "commonty-buckets.service"
       ];
       serviceConfig = {
-        # its routes live at Cloudflare: each site to http://127.0.0.1:7495
+        # its routes live at Cloudflare: each site to http://127.0.0.1:7496
         ExecStart = "${lib.getExe cfg.tunnelPackage} tunnel --no-autoupdate --metrics 127.0.0.1:20243 run --token-file %d/token";
         LoadCredential = "token:${config.sops.secrets.buckets-tunnel-token.path}";
         DynamicUser = true;

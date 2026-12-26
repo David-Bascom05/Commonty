@@ -44,6 +44,7 @@ const allowed = new Set([
   "buckets",
   "git_keys",
   "git_save",
+  "git_site",
   "projects",
   "passwords",
   "explain",
