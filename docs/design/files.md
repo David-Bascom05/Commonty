@@ -107,6 +107,11 @@ behind the window, each step by step (storage.md, Taking in a large file).
 - With no room, on this computer or in the account, the queue pauses and says
   it once. A file of 64 MB or more is held against the room left first; the
   person may go on with it all the same, as some of it may be here already.
+- A file that is stopped, skipped or taken off the list lets go of what came in
+  of it (storage.md, Taking in a large file). One that failed keeps it for a
+  day, so Retry, or the same file given again, goes on from there.
+- A part that another device's cleanup took meanwhile is stored again, or the
+  file read again, by itself.
 - A sync holds nothing up: what is dropped shows at once, and goes in when the
   storage is free.
 - A lock ends the queue and forgets its names. What was in stays, and Files
@@ -130,4 +135,6 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| a stopped upload fills the account | its own parts are let go of, by cleanup's rules | `what_a_stopped_upload_left_goes_by_itself`, `an_upload_given_up_lets_go_of_its_own_parts_alone` (storage's `client.rs`) |
+| letting go takes what a file or another device uses | only bundles of noted chunks alone, unused, once every device saw the mark | `parts_another_device_uses_stay`, `a_file_given_again_goes_on_from_there` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
