@@ -25,6 +25,7 @@ crate::computers: impl Paced :: pub fn get(&mut self, who: &str, now: u64, ask: 
 crate::computers: impl Paced :: pub fn good(&self, who: &str) -> Option<Value>
 crate::computers: impl Paced :: pub fn keep_good(&mut self, who: &str, v: Value)
 crate::computers: pub const MIN_DISK: u64
+crate::computers: pub fn allowance_shown(list: &Value, games: &Value) -> Value
 crate::computers: pub fn ask(id: &str, username: &str, key: &str, a: &Value) -> Result<Value, String>
 crate::computers: pub fn computers_only(list: &Value, username: &str) -> Vec<Value>
 crate::computers: pub fn forget(ended: u64)

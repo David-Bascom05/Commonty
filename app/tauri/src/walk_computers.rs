@@ -38,6 +38,9 @@ static OPEN: Mutex<Option<commonty_app_computers::terminal::Terminals>> = Mutex:
 /// Settings, Open terminal in: Commonty
 pub(crate) static TERMINAL_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Computers settings, what a new computer starts with
+pub(crate) static NEW: Mutex<Value> = Mutex::new(Value::Null);
+
 /// the next change is refused, as a controller with its box's orders full
 pub(crate) static REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -163,6 +166,20 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        "access" => {
+            let mut v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+            v["opened"] = json!({ "0123456789abcdef": 1_797_092_800u64 });
+            Ok(v)
+        }
+        "allowance" => {
+            let gib = 1u64 << 30;
+            let list = json!({ "computers": w.iter().map(raw).collect::<Vec<_>>() });
+            Ok(commonty_app_computers::computers::allowance_shown(&list, &json!({
+                "games": [{ "id": "00000000000000a1", "name": "valley", "cpuMillis": 2000, "memory": 4 * gib, "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1000, "memory": 2 * gib } }],
+                "chippedIn": [{ "server": "craft.dana", "name": "craft", "owner": "dana", "mine": { "cpuMillis": 500, "memory": gib } }],
+                "elsewhere": { "free": { "cpuMillis": 500, "memory": gib } },
+            })))
+        }
         "create" => {
             let a = commonty_app_computers::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
             if w.iter().any(|m| m.c["name"] == a["name"]) {
