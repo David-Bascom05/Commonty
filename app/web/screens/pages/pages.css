@@ -194,6 +194,8 @@
 .pages-pop .fcard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a picture, a film or a sound put into the page is seen or played there; its card is behind it */
 .pages-screen .filecard.seen { position: relative; width: fit-content; max-width: 100%; }
+/* as wide as the two buttons on it, however small the picture is */
+.pages-screen .filecard.pic.seen { min-width: min(128px, 100%); }
 .pages-screen .filecard.seen > .fcard,
 .pages-screen .filecard.seen > c-iconbutton:not(.dbx) { display: none; }
 .pages-screen .filecard > .fshow { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
