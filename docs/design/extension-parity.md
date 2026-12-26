@@ -40,8 +40,8 @@ tried in it. How ours works: [extension.md](extension.md).
 | --- | --- | --- | --- | --- |
 | Offers to save a new login and to update a changed one, on one or two pages | **Built**; the old password is kept | – | L | 1 |
 | Title and place changed before saving; no doubles | **Built** for the title and user name | The folder | S | 1 |
-| Suggests a strong password in a new-password field | Generator in the app's screen | Generator in the shared part | S | 1 |
-| Generator in the popup: length, digits, symbols | Length and symbols | The popup's page | S | 1 |
+| Suggests a strong password in a new-password field | **Built** | – | S | 1 |
+| Generator in the popup: length, digits, symbols | Length and symbols in the shared part (`made.rs`); under a field, with or without symbols | The popup's page | S | 1 |
 | Saves by hand from a form it missed | – | Right-click, popup | S | 1 |
 | Saves cards and addresses typed in a form | Items yes | The same question | M | 2 |
 | Easy-to-say passwords from words, in several languages; PINs | No | Word lists we may use, in the shared part | M | 2 |

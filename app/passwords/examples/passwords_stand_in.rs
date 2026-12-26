@@ -58,6 +58,11 @@ impl Backend for StandIn {
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            // nothing of the vault, and nothing to ask
+            Request::PasswordsMake { length, symbols } => {
+                println!("make {length} {symbols}");
+                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, symbols) })));
+            }
             _ => return Err("not in this stand-in".into()),
         };
         let said = |k: &str| action[k].as_str().map(str::to_string);
