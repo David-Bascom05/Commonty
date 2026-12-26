@@ -12,6 +12,8 @@ description: Save a website's username and password, with a strong password made
 
 To sort items, pick a **Folder** before you save.
 
+To keep a card, a note or an identity, pick it under **Kind** in the new entry, or pick **Cards**, **Notes** or **Identities** in the sidebar before you click **New**.
+
 ## If something goes wrong
 
 - A badge says **Conflict**: the item was changed in two places. Compare the two and keep the one you want.
