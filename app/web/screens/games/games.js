@@ -164,6 +164,12 @@ export async function find(q) {
   };
 }
 
+// the placement choice's line (docs/design/compute.md, Where things run)
+const RUNS_ON = {
+  any: "Your boxes first, then others",
+  mine: "Up to half of what yours have",
+};
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
@@ -171,6 +177,10 @@ function ribbon(g, close) {
   const fields = el("div", { className: "fields" }, ...settingsFields(g));
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  // what the choice means, by what is chosen
+  const runsOn = el("span", { className: "spec runs-on" });
+  const say = () => { runsOn.textContent = RUNS_ON[where.value] ?? ""; };
+  where.addEventListener("change", say);
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
   // why it was not made stays by the button, not in a passing word
   const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
@@ -191,7 +201,8 @@ function ribbon(g, close) {
       fields),
     el("div", { className: "actions" }, start, refusal, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
-      el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
+      runsOn));
+  queueMicrotask(say);
   // no fade over the last setting once it is in view
   const fade = () => fields.classList.toggle("end", fields.scrollTop + fields.clientHeight >= fields.scrollHeight - 2);
   fields.addEventListener("scroll", fade, { passive: true });
@@ -241,6 +252,8 @@ export const games = {
     const none = el("c-empty", { quiet: true, title: "No game by that name here", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
+    // what the game was opened from, which has the focus again after it
+    let from = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
       // all read before any is changed: one by one, the page is laid out again
@@ -249,31 +262,38 @@ export const games = {
       const seen = all.map((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
       all.forEach((n, i) => n.classList.toggle("soft", seen[i]));
     };
+    // the library scrolled under the open game: what comes into view is blurred too
+    const onScroll = (e) => { if (!open?.[1].contains(e.target)) soften(); };
+    // the library stays where it was scrolled, on opening and on closing
     const close = () => {
-      open?.forEach((n) => n.remove()); open = null;
+      if (!open) return;
+      open.forEach((n) => n.remove()); open = null;
       page.querySelectorAll(".soft").forEach((n) => n.classList.remove("soft"));
       page.classList.remove("veiled");
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("scroll", onScroll, true);
       removeEventListener("resize", soften);
-      q.focus();
+      (from?.isConnected ? from : q).focus({ preventScroll: true });
     };
     const onKey = (e) => { if (e.key === "Escape") close(); };
-    const show = (g) => {
+    const show = (g, tile = null) => {
       close();
+      from = tile;
       open = ribbon(g, close);
       page.append(...open);
       page.classList.add("veiled");
       soften();
       addEventListener("resize", soften);
+      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
       document.addEventListener("keydown", onKey);
-      (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus();
+      (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus({ preventScroll: true });
     };
     const tiles = [];
     const draw = (l) => {
       const later = [];
       for (const [i, g] of l.entries()) {
         const t = el("li", { dataset: { n: g.name.toLowerCase() } },
-          el("button", { type: "button", className: "tile", onclick: () => show(g) }, cover(g, "", true, i < HELD ? null : later),
+          el("button", { type: "button", className: "tile", onclick: (e) => show(g, e.currentTarget) }, cover(g, "", true, i < HELD ? null : later),
             el("span", { className: "t" }, el("span", { className: "n", text: g.name }), g.wine ? el("span", { className: "tag", text: "Wine" }) : null)));
         tiles.push(t);
       }

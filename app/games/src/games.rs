@@ -377,7 +377,7 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
 
 /// A refusal in its words, without the controller's code for it
 fn said(e: String) -> String {
-    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.replacen("this server", "This server", 1))
 }
 
 /// The page's new size as the controller takes it
