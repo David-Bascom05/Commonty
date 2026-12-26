@@ -42,7 +42,7 @@ commonty files get Work/2026/report.pdf copy.pdf
 commonty files get Work/notes.txt -
 ```
 
-The first form writes `report.pdf` in the folder you are in, over any file of that name there. A `-` prints the file instead.
+The first form writes `report.pdf` in the folder you are in. If a file of that name is there, it stays, and the command stops: add `--force` to replace it. A `-` prints the file instead.
 
 ## Delete a file
 
