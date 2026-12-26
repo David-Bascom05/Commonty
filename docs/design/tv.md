@@ -67,11 +67,20 @@ name, no title, and no key that opens anything.
 | It writes to storage | one note of its own, of a fixed most size; nothing else is taken |
 | A false note from a TV | it can move where a film was stopped, only for titles on its shelf |
 | A code photographed, or someone standing between | the six digits and the press on the signed-in device (accounts.md, Adding a device) |
-| Approved as a full device by mistake | the TV says it is a TV in what the code's secret seals, and the approver can answer it only with a limited key |
+| Approved as a full device by mistake | a TV's code is not a device's: "Add a device", in an app from before TVs too, finds nobody waiting under it |
 | A box or the users Worker swaps the shelf | sealed to the TV and signed by a device of the account; an older one is refused |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
+
+## Letting it in
+
+`commonty_storage::adding::tv`: the exchange of accounts.md, Adding a device,
+its commitment and its six digits, with another ending. What both sides post
+under is made from the TV's code for TVs alone. Nothing is added to the
+account; the TV gets one letter, sealed to its key and bound to the request
+the person saw, and only once there were digits to compare. The letter will
+say whose TV it is, where the boxes are and what opens its shelf.
 
 ## The pass
 
@@ -92,13 +101,16 @@ does. To the transport a TV is a kind of its own: it may send storage requests
 and is let into no other protocol (the feed, converting, computers, games),
 those added later with it.
 
-Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`.
+Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`,
+`core/storage/store/tests/adding_tv.rs`.
 
 ## Built
 
 - The box's side: the pass, and serving a TV by it. No TV can be let in yet, so
   no box holds a pass.
 
-Not yet: letting a TV in from a phone or computer, writing its shelf and pass,
+- The exchange that lets a TV in, with no screen that uses it.
+
+Not yet: the screens that let a TV in, writing its shelf and pass,
 Devices showing and removing it, reaching a box through a relay, and the TV's
 own screens.
