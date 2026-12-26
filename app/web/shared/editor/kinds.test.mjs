@@ -96,3 +96,7 @@ test("a command is asked for behind / within a line, right before the cursor", (
   assert.deepEqual(ask("milk /turn into h"), { from: 5, to: 17, query: "turn into h" });
   for (const t of ["and/or", "https://a", "1 / 2", "1 /2 ", "a //b", "a /b/c", `a /${"x".repeat(40)}`]) assert.equal(ask(t), null, t);
 });
+
+test("a bookmark is a link, or its preview", () => {
+  assert.deepEqual(found("bookmark").map((k) => k.label), ["Web link", "Show preview"]);
+});
