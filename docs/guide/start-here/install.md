@@ -38,7 +38,7 @@ Install the APK on a phone with Android 9 or later, and allow installs from your
 
 ## Updates
 
-The app updates itself. Every update is signed, and the app refuses one that isn't, or one older than what it runs.
+The app updates itself. When it says a new version is ready, click **Lock to update**. Every update is signed, and the app refuses one that isn't, or one older than what it runs.
 
 ## Check the download
 
