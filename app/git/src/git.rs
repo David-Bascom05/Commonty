@@ -94,6 +94,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Rulesets { .. }
         | Action::RulesetSave { .. }
         | Action::RulesetDelete { .. }
+        | Action::Posting { .. }
         // a saved image and an entry's settings need no git
         | Action::LibrarySave { .. }
         | Action::LibraryChange { .. } => false,
@@ -183,6 +184,8 @@ pub fn writes(a: &Action) -> bool {
                 | Action::SecretSet { .. }
                 | Action::SecretDelete { .. }
                 | Action::OnFailure { choice: Some(_), .. }
+                | Action::Posting { everyone: Some(_), .. }
+                | Action::Posting { member: Some(_), .. }
         )
 }
 
@@ -206,6 +209,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
         | Action::RunDelete { repo, .. }
+        | Action::Posting { repo, .. }
         | Action::SetIssue { repo, .. } => (repo, false),
         _ => return None,
     })
