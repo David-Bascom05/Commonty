@@ -1481,6 +1481,8 @@ function writer(p, over, under = null) {
     };
     const changed = () => keeper.changed();
     for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
+    // what was said of the people before is not so of these
+    for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
     body.addEventListener("input", drawOwn);
 
     const drawAttached = () => {

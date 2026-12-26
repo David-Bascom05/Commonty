@@ -736,6 +736,11 @@ await look({
       await see(`document.querySelector(".compose").textContent.includes("at most 2 people outside")`, "too many outside are not refused at once");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; ${sends}`);
       await see(`document.querySelector(".compose").textContent.includes("can be read on its way") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "the first mail to somebody outside goes without a word");
+      // the names changed: it is no longer said of them
+      await fillsTo("friend@elsewhere.exampl");
+      if (await p.run(`document.querySelector(".compose").innerText.includes("can be read on its way")`)) found.push("what was said of other names stays");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; ${sends}`);
+      await see(`document.querySelector(".compose .confirm button")?.checkVisibility()`, "the first mail to somebody outside is not asked about again");
       await clicksIn(".compose .confirm", "Send");
       await see(tells("Sending"), "a mail to somebody outside is not sent");
       await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
