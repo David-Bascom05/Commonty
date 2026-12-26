@@ -175,6 +175,7 @@ Surveyed 2026-12-22 across the branches.
 | Music Subsonic password and API key (music-subsonic) | per device, plain file | API key yes; password partly | Subsonic's token login is MD5 of password and salt, so the server must hold the password itself: a sealed secret a checker opens, as for S3. After music merges. |
 | Passwords' loopback server (passwords-7) | URL secret, then PIN | no | Bitwarden clients have nowhere to put a key; it opens the whole vault and must keep needing the PIN. |
 | Computers and sites (compute.md, planned) | "limited devices" | yes, by proof | Build on this. |
+| TVs (tv.md) | none | yes, by proof | The box's side is built; letting one in is not. |
 | Buckets (buckets.md) | none | yes | With buckets. |
 | Git push by agents (git-host-gaps) | device keys only | yes, service `repo` | With that work. |
 | CI job token, OIDC grants (ci.md) | one job, signed by the owner's device, checked by the Worker | no | Already narrower than a key and ends with its job; OIDC's form is the clouds'. |
@@ -204,8 +205,9 @@ verifies them. Public buckets are ordered the same way.
 
 Not yet, each needed before any service is served: queued asks; sealing secrets to checkers; making and cancelling
 in Settings and the CLI; the Programs list; last use; moving the agent's
-Allow and Deny state itself into the shared crate. Only `Bucket` has
-`served` true, for the S3 handler in `core/buckets`, which nothing runs
+Allow and Deny state itself into the shared crate. `Tv` has `served`
+true for the box's handler (tv.md), though no TV can be let in yet; `Bucket`
+has it for the S3 handler in `core/buckets`, which nothing runs
 outside its tests: no key opens anything yet.
 
 Open for David: compute.md allows a secret "on other hardware" for attested

@@ -11497,6 +11497,10 @@ rec {
             packageId = "commonty-accounts-guests";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }

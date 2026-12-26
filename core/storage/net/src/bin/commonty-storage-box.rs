@@ -266,6 +266,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(gate) => s.with_shared(Arc::new(gate)),
                     None => s,
                 };
+                let s = match dcfg.tv_gate()? {
+                    Some(gate) => s.with_tvs(Arc::new(gate)),
+                    None => s,
+                };
                 // chains only at the root the users log holds, when the box reads it
                 // one users log for both: the removals and the roots
                 let s = match &repairer.users {

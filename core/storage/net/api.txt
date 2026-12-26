@@ -34,6 +34,7 @@ crate: pub mod service
 crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
+crate: pub mod tv
 crate: pub mod wire
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub at: u64
@@ -231,6 +232,7 @@ crate::config: impl BoxConfig :: pub fn shared_gate(&self, me: Key) -> Result<Op
 crate::config: impl BoxConfig :: pub fn state(&self) -> &Path
 crate::config: impl BoxConfig :: pub fn store(&self, read_only: bool) -> io::Result<commonty_storage::boxes::DirStore>
 crate::config: impl BoxConfig :: pub fn time_policy(&self) -> commonty_storage::time_evidence::Policy
+crate::config: impl BoxConfig :: pub fn tv_gate(&self) -> Result<Option<crate::tv::TvGate>, Error>
 crate::config: impl BoxConfig :: pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error>
 crate::config: impl BoxConfig :: pub fn worker_key(&self) -> Result<Option<Key>, Error>
 crate::config: impl Peer
@@ -942,6 +944,7 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_tvs(mut self, tvs: Arc<crate::tv::TvGate>) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64
 crate::server: pub const STAGED_FOR: u64
@@ -1064,6 +1067,15 @@ crate::turns: impl Turns :: pub fn next(&mut self, below: u32) -> Option<Item>
 crate::turns: impl Turns :: pub fn put_back(&mut self, (owner, at, frames): Item, first: bool)
 crate::turns: impl Turns :: pub fn read_whole(&mut self)
 crate::turns: pub type Item = (Key, At, u32)
+crate::tv: impl Heads for Users
+crate::tv: impl TvGate
+crate::tv: impl TvGate :: pub fn answer(&self, req: &Request, owner: &Key, inner: &str, store: &dyn PieceStore, maker: Maker, now: u64) -> Answer
+crate::tv: impl TvGate :: pub fn known(&self, store: &dyn PieceStore, owner: &Key, tv: &Key) -> bool
+crate::tv: impl TvGate :: pub fn new(heads: Arc<dyn Heads>) -> TvGate
+crate::tv: pub fn pass_name(tv: &Key, number: u64) -> String
+crate::tv: pub struct TvGate
+crate::tv: pub trait Heads: Send + Sync
+crate::tv: pub trait Heads: Send + Sync :: fn head(&self, account: &Key, id: &Key) -> Result<Option<Order>, String>
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20

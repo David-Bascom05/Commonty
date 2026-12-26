@@ -705,6 +705,8 @@ impl Hub {
                     self.follower(conn, s).await;
                 }
             }
+            // it follows nothing
+            Kind::Tv => conn.close("no feed for a TV"),
         }
     }
 

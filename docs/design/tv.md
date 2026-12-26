@@ -73,6 +73,32 @@ name, no title, and no key that opens anything.
 
 Each gets its test with the part that meets it.
 
+## The pass
+
+What a box goes by (`commonty_accounts_limited::tv`, `commonty-storage-net`'s
+`tv.rs`). It holds the TV's key, by proof and under no telling name, and the
+stored objects its videos are in. The person's devices write each next one to
+`tv/<the TV's key>/pass/<number>` in their space on each box, then order it at
+the users Worker as any key list. A box serves the TV:
+
+- the files of its own shelf (`tv/<key>/shelf/`), sealed to it, to read;
+- the pieces and stripe records of the objects named, to read;
+- its note (`tv/<key>/note`, 64 KiB, one file written over).
+
+It asks the Worker which pass counts at most every 5 seconds while the TV
+plays, and goes by no word 10 seconds old. So a removal counts at a box it
+never reached, a short silence of the Worker stops no film, and a longer one
+does. To the transport a TV is a kind of its own: it may send storage requests
+and is let into no other protocol (the feed, converting, computers, games),
+those added later with it.
+
+Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`.
+
 ## Built
 
-Nothing yet.
+- The box's side: the pass, and serving a TV by it. No TV can be let in yet, so
+  no box holds a pass.
+
+Not yet: letting a TV in from a phone or computer, writing its shelf and pass,
+Devices showing and removing it, reaching a box through a relay, and the TV's
+own screens.
