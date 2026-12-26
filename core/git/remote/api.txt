@@ -35,6 +35,7 @@ crate: pub mod shared
 crate: pub mod signed
 crate: pub mod storage
 crate: pub mod talk
+crate::about: pub fn last_year(days: &[(i64, usize)], now: i64) -> Vec<(i64, usize)>
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock :: pub lock: Lock
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock :: pub owner: Key
@@ -70,6 +71,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: A
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdate { repo: String, uses: String, to: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdates { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Actions { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Activity
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Blob { repo: String, reference: Option<String>, path: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Bytes { repo: String, reference: Option<String>, path: String, from: u64}

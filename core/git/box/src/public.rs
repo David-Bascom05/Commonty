@@ -370,6 +370,7 @@ pub fn blame_runs(out: &str) -> Vec<Value> {
 static PEOPLE: Mutex<BTreeMap<PathBuf, (String, Value)>> = Mutex::new(BTreeMap::new());
 const MOST_PEOPLE_KEPT: usize = 512;
 const MOST_PEOPLE: usize = 500;
+const MOST_DAYS: usize = 374;
 
 pub async fn contributors(State(app): State<App>, Path((o, r)): Path<(String, String)>, headers: HeaderMap) -> Response {
     match served(&app, &o, &r) {
@@ -387,8 +388,11 @@ pub async fn contributors(State(app): State<App>, Path((o, r)): Path<(String, St
                 if let Some((_, v)) = PEOPLE.lock().unwrap_or_else(|e| e.into_inner()).get(&e.dir).filter(|(c, _)| *c == id) {
                     return Ok(v.clone());
                 }
-                let all = repo.contributors(commit)?;
-                let v = json!({ "total": all.len(), "contributors": all.iter().take(MOST_PEOPLE).collect::<Vec<_>>() });
+                let about = repo.about(None, &e.card.default_branch)?;
+                let all = &about.contributors;
+                // the last year of days, by the reader's own clock
+                let days = &about.days[about.days.len().saturating_sub(MOST_DAYS)..];
+                let v = json!({ "total": all.len(), "contributors": all.iter().take(MOST_PEOPLE).collect::<Vec<_>>(), "days": days });
                 let mut kept = PEOPLE.lock().unwrap_or_else(|e| e.into_inner());
                 if kept.len() >= MOST_PEOPLE_KEPT {
                     kept.clear();
