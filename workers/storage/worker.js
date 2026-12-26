@@ -64,6 +64,15 @@ const BEHIND = 2 * 24 * 60 * 60;
 // a box's state is written when it changes, otherwise at most this often
 const REFRESH = 24 * 60 * 60;
 const WAIT = 60_000;
+// how long (seconds) the requests waiting on a box's socket that closed are
+// held for the box to come back, before they are told it is not connected. A
+// box drops the work of a connection that ends, so nothing sent down the old
+// socket is answered on a new one: a frame held is sent again. That can do
+// nothing twice, as a box takes no nonce a second time and nothing signed
+// before it started; the answer is the real one if the frame never reached it
+// or it restarted, and a refusal if it had it
+export const RELAY_HOLD = 5;
+const GONE = Symbol('gone');
 const BLOCK = 64 * 1024;
 const MOST_FRAME = 30 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -1206,7 +1215,32 @@ export class Mailbox {
       }
     }
     this.ctx.acceptWebSocket(socket);
+    // once the upgrade is answered (the tests' stand-in writes that next)
+    setTimeout(() => this.resend(socket), 0);
     return true;
+  }
+
+  // what waits on an earlier socket goes down this one
+  resend(socket) {
+    for (const waiting of this.waiting.values()) {
+      if (waiting.socket === socket) continue;
+      clearTimeout(waiting.hold);
+      waiting.hold = null;
+      waiting.socket = socket;
+      try {
+        socket.send(waiting.sent);
+      } catch {
+        this.dropped(socket);
+      }
+    }
+  }
+
+  // a socket closed: what waits on it is held for RELAY_HOLD
+  dropped(socket) {
+    for (const waiting of this.waiting.values()) {
+      if (waiting.socket !== socket || waiting.hold) continue;
+      waiting.hold = setTimeout(() => waiting.done(GONE), Number(this.env.RELAY_HOLD ?? RELAY_HOLD) * 1000);
+    }
   }
 
   async send(frame) {
@@ -1216,23 +1250,26 @@ export class Mailbox {
     this.next = (this.next % 0xffffffff) + 1;
     const head = new Uint8Array(4);
     new DataView(head.buffer).setUint32(0, id, true);
+    const sent = join(head, frame);
     const answer = new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.waiting.delete(id);
-        resolve(null);
-      }, WAIT);
-      this.waiting.set(id, (bytes) => {
+      const waiting = { socket, sent, hold: null };
+      waiting.done = (bytes) => {
         clearTimeout(timer);
+        clearTimeout(waiting.hold);
+        this.waiting.delete(id);
         resolve(bytes);
-      });
+      };
+      const timer = setTimeout(() => waiting.done(null), WAIT);
+      this.waiting.set(id, waiting);
     });
     try {
-      socket.send(join(head, frame));
+      socket.send(sent);
     } catch {
-      this.waiting.delete(id);
+      this.waiting.get(id).done(null);
       return away(502, 'that box went away');
     }
     const bytes = await answer;
+    if (bytes === GONE) return away(502, 'that box is not connected');
     return bytes ? new Response(bytes) : away(504, 'that box did not answer');
   }
 
@@ -1241,18 +1278,20 @@ export class Mailbox {
     const bytes = new Uint8Array(message);
     if (bytes.length < 4) return;
     const id = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
-    const done = this.waiting.get(id);
-    if (!done) return;
-    this.waiting.delete(id);
-    done(bytes.slice(4));
+    this.waiting.get(id)?.done(bytes.slice(4));
   }
 
   webSocketClose(socket, code) {
+    this.dropped(socket);
     try {
       socket.close(code, 'closing');
     } catch {
       // already closed
     }
+  }
+
+  webSocketError(socket) {
+    this.dropped(socket);
   }
 }
 
