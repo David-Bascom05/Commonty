@@ -199,7 +199,13 @@ pub fn own(s: &Sitting) -> Option<String> {
     if candidates(d).is_empty() {
         look(s);
     }
-    candidates(d).into_iter().next().map(|c| c.name)
+    known_own(d)
+}
+
+/// As `own`, of what is known by now: nothing is asked of the network
+pub fn known_own(d: &Device) -> Option<String> {
+    let set = d.ai_settings();
+    (set.on && set.where_.allows(Route::Own)).then(|| candidates(d).into_iter().next().map(|c| c.name))?
 }
 
 /// `what` asked of the box `own` gave; each line of its answer, its signs of

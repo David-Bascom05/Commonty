@@ -143,6 +143,20 @@ fn places(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds
     Some(found)
 }
 
+/// The place a small model names among its words ("open **photos.import** and
+/// choose"): steps it makes up, where the page is the answer. `whole`: no
+/// more words come
+pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String> {
+    let of_a_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    codes.place_order.iter().map(|(name, _)| name).find_map(|name| {
+        words.match_indices(name.as_str()).find(|(i, _)| {
+            let after = words[i + name.len()..].chars().next();
+            !words[..*i].ends_with(|c| of_a_name(c) || c == '.') && after.map_or(whole, |c| !of_a_name(c))
+        })?;
+        codes.places.get(name).cloned()
+    })
+}
+
 pub enum Written {
     Words(String),
     Places(Vec<Decision>),

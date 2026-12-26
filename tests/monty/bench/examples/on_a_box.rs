@@ -130,7 +130,9 @@ impl Generate for Box_ {
                         if self.first.get().is_zero() {
                             self.first.set(began.elapsed());
                         }
-                        said(&t);
+                        if !said(&t) {
+                            return Flow::Stop;
+                        }
                     }
                     Event::Choice { options } => choices.push(commonty_monty::backend::choice(r.open, options)),
                     _ => {}

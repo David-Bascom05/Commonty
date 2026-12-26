@@ -256,6 +256,18 @@ impl Runner for AppRunner<'_> {
     }
 }
 
+/// The model already on this device that may answer another part of the app
+/// (Monty), where AI is on and may run here. Nothing is downloaded for it
+pub fn on_this_device(d: &Device) -> Option<String> {
+    let set = d.ai_settings();
+    (set.on && set.where_.allows(Route::Device)).then(|| local::candidates(d).into_iter().next().map(|c| c.model))?
+}
+
+/// `job` asked of the `on_this_device` model
+pub fn run_on_this_device(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String> {
+    local::run(d, model, job, false, out).map(|(done, _)| done)
+}
+
 /// The candidates this device can offer: its own model, the member's boxes, and each provider key for the model asked
 pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate> {
     let mut all = local::candidates(d);

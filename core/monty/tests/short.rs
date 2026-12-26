@@ -109,3 +109,49 @@ fn a_stopped_answer_stays_in_the_conversation() {
     assert_eq!(sess.send("go on", &e, &mut |_| true), [Event::Working, Event::Text("Four".into())]);
     assert!(b.seen.borrow()[1].prompt.contains("One two"));
 }
+
+/// As this device's small model is asked
+fn small(message: &str, text: &str, chosen: &[(&str, f64)]) -> (Outcome, Scripted, String) {
+    let choices = if chosen.is_empty() { vec![] } else { vec![choice("[", chosen.iter().map(|(id, p)| (id.to_string(), *p)))] };
+    let b = Scripted::new(vec![Ok(Generation { text: text.into(), choices, prompt_tokens: 0, output_tokens: 0 })]);
+    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let mut told = String::new();
+    let o = decide(&b, Route::Device, &Settings::on_a_device(), &mut Extras::new(), &NoReference, &i, &mut |w| {
+        told += w;
+        true
+    });
+    (o, b, told)
+}
+
+fn goes(o: &Outcome) -> &str {
+    match o {
+        Outcome::Decided { decision: Decision::Go { target, .. }, .. } => &target.place,
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn a_small_model_writes_places_by_name() {
+    let (o, b, told) = small("my repos", "[git.repos]", &[("git.repos", 0.95)]);
+    assert_eq!((goes(&o), told.as_str()), ("git.repos", ""));
+    let (o, ..) = small("deleted files", "[files.trash]", &[("files.trash", 0.6), ("files.home", 0.3), ("fil", 0.06)]);
+    assert!(matches!(o, Outcome::Buttons { options, .. } if options.len() == 2));
+    let asked = &b.seen.borrow()[0];
+    assert!(asked.prompt.contains("\ngit.repos ") && asked.prompt.contains("repos => [git.repos]"));
+    // what is open now is not named to it: it would take that for the answer
+    assert!(!asked.prompt.contains("The page open now"));
+    assert_eq!(warm(&registry(), &Settings::on_a_device()).prompt[..asked.start], asked.prompt[..asked.start]);
+    assert_eq!((asked.grammar.matches("\"git.repos\"").count(), asked.open), (1, "["));
+}
+
+#[test]
+fn a_page_a_small_model_names_in_steps_it_makes_up_is_opened_instead() {
+    let (o, _, told) = small("how do I see my code?", "Open the **git.repos** page and choose one.", &[]);
+    assert_eq!((goes(&o), told.as_str()), ("git.repos", "Open the **git.repos"));
+    // the last word
+    assert_eq!(goes(&small("where?", "It is in files.trash", &[]).0), "files.trash");
+    // part of another word is no page
+    for text in ["See git.repository for it.", "My files.homes are here.", "At www.git.repos there is none."] {
+        assert!(matches!(small("x", text, &[]).0, Outcome::Decided { decision: Decision::Say { text: t }, .. } if t == text), "{text}");
+    }
+}

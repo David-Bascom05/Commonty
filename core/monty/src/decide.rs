@@ -234,10 +234,19 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
     let (mut raw, tainted) = (String::new(), built.tainted);
     let mut words = |piece: &str| {
         raw.push_str(piece);
+        if form == short::Form::Names && !raw.starts_with('[') && short::named(&raw, &codes, false).is_some() {
+            return false;
+        }
         said(if raw.starts_with('[') { "" } else { piece })
     };
     let request = GenerateRequest { prompt: built.text, start: built.cached_prefix, grammar: form.grammar(&codes), open: form.open(), max_tokens: s.max_output_tokens, seed: 0 };
-    match backend.generate(&request, &mut words) {
+    let done = backend.generate(&request, &mut words);
+    if form == short::Form::Names && !raw.starts_with('[') {
+        if let Some(place) = short::named(&raw, &codes, done.is_ok()) {
+            return Outcome::Decided { decision: Decision::Go { target: crate::decision::Target { place, item: None }, alt: None }, tainted };
+        }
+    }
+    match done {
         Ok(g) => match short::parse(&g.text, &codes, &g.choices, &s.thresholds) {
             short::Written::Words(text) if text.is_empty() => Outcome::Unclear,
             short::Written::Words(text) => {
