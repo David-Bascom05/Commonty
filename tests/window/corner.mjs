@@ -122,6 +122,7 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     rest: () => run(`window.__rested = (async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
       while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
     shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
+    resize: (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: coarse }),
     close: () => b.send("Target.closeTarget", { targetId }),
   };
 }
