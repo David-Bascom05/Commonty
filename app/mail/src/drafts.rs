@@ -184,7 +184,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
 
 // a text as the window shows it
 fn shown(t: &DraftText, stamp: Stamp) -> Value {
-    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "stamp": stamp.to_string() })
+    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "filesOf": t.files_of, "stamp": stamp.to_string() })
 }
 
 /// The draft as the window opens it, another device's text beside it; none
