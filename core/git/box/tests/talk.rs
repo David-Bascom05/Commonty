@@ -469,6 +469,8 @@ fn the_owner_merges_a_pull_request() {
     sh(&w, "git", &["commit", "-q", "-m", "First"]);
     sh(&w, "git", &["push", "-q", "commonty://ann/demo", "main"]);
     let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    // git in a terminal checks the numbers with it too, as with the app
+    std::fs::write(storage.join("names-key"), hex(names_key.verifying_key().as_bytes())).unwrap();
     let ann = Local::new(&p("ann-git"), "ann").with_counter(Arc::new(Numbers(names_key.clone(), std::sync::Mutex::new(0))), Some(names_key.verifying_key().to_bytes()));
     for (i, method) in ["squash", "merge", "rebase"].iter().enumerate() {
         let branch = format!("b{i}");
