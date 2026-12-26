@@ -23,6 +23,8 @@ RULES = {
     "colour": ("*.css", re.compile(DECLARED + r"(#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\()"), "a colour of its own: one of kit.css (var(--ink), var(--panel), ...)"),
     "size": ("*.css", re.compile(r"\bfont(-size)?\s*" + DECLARED + r"\d(px|r?em)"), "a font size of its own: one of kit.css (var(--t), var(--t-sm), ...)"),
 }
+# the window's own questions: the dialog plugin answers them with a promise, which is always true
+ASKS = re.compile(r"(?<![\w.$-])(?:(?:window|globalThis|self)\s*\??\.\s*)?(?:confirm|alert|prompt)\s*(?:\?\.)?\s*\(")
 HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
 
 IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
@@ -134,6 +136,21 @@ class Web(unittest.TestCase):
                 if now > had:
                     more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
         self.assertEqual(more, [], "\n" + "\n".join(more))
+
+    def test_questions_are_the_kits(self):
+        for bad in ('if (!confirm("Go?")) return;', 'window.confirm("Go?")', "alert(1)", 'const n = window.prompt("Name")', "globalThis.alert (x)"):
+            self.assertRegex(bad, ASKS)
+        for good in ("confirmPopup({ title })", "x.confirm(1)", "app-confirm(1)", 'el("c-prompt")', "askConfirm(y)"):
+            self.assertNotRegex(good, ASKS)
+        found = []
+        for path in sorted((ROOT / "app/web").rglob("*")):
+            name = path.relative_to(ROOT).as_posix()
+            if path.suffix not in (".js", ".mjs", ".html") or "/vendor/" in name or name.endswith(".test.mjs"):
+                continue
+            for n, line in enumerate(path.read_text().split("\n"), 1):
+                if ASKS.search(re.sub(r"(^|\s)//.*", "", line)):
+                    found.append(f"{name}:{n}: ask with confirmPopup (kit/popup.js), or say it with toast")
+        self.assertEqual(found, [], "\n" + "\n".join(found))
 
     def test_the_terminals_reader(self):
         self.run_node("tests/web/terminal.test.mjs")

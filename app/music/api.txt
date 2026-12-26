@@ -22,7 +22,9 @@ crate::catalogue::mix: impl Dice
 crate::catalogue::mix: impl Pool
 crate::catalogue::radio: impl Catalogue for Radio
 crate::catalogue::radio: impl Radio
+crate::catalogue::shelf: impl Ask for AtOnce<'_>
 crate::catalogue::shelf: impl Ask for Through<'_>
+crate::catalogue::shelf: impl Drop for Opening<'_>
 crate::catalogue::shelf: impl Shelf
 crate::catalogue::shelf: impl Shelf :: pub fn after_played(&self, dice: &mut Dice) -> (Vec<Found>, Vec<String>)
 crate::catalogue::shelf: impl Shelf :: pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String>

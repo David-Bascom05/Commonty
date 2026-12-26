@@ -177,6 +177,12 @@
 .mu-panel-over p { margin: 0; color: var(--mu-muted); }
 .mu-panel-over p.past { color: var(--mu-ink); }
 .mu-q { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: 6px; background: none; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
+.mu-qrow { display: flex; align-items: center; border-radius: 6px; user-select: none; -webkit-user-select: none; }
+.mu-qrow .mu-q, .mu-qrow .mu-q:hover { flex: 1; min-width: 0; background: none; }
+.mu-qrow:hover, .mu-qrow:focus-within, .mu-qrow.held { background: var(--mu-lift); }
+.mu-qmove { cursor: grab; touch-action: none; }
+.mu-qrow.held, .mu-qrow.held .mu-qmove { cursor: grabbing; }
+@media (hover: hover) { .mu-qrow:not(:hover):not(:focus-within):not(.held) > c-iconbutton { opacity: 0; } }
 .mu-q .mu-art { width: 40px; height: 40px; }
 .mu-q > span:last-child { flex: 1; min-width: 0; display: grid; }
 .mu-qp { display: inline-flex; flex: none; }
