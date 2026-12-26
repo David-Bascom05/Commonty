@@ -103,6 +103,8 @@ struct Ai {
     endpoint: Mutex<Option<endpoint::Running>>,
     /// a turn, and nothing in it
     going_on: Mutex<()>,
+    /// the person's turn at the address for programs, or the unlock's: neither opens it over the other's off
+    switching: Mutex<()>,
 }
 
 fn ai() -> &'static Ai {

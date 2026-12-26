@@ -20,7 +20,6 @@ use commonty_ai::route::Limit;
 use commonty_ai::runtime::backend::{Event, Flow, ToolCall};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::sync::Mutex;
 
 pub const OFFERED: bool = cfg!(target_os = "linux");
 /// The port asked for first, so a program set up once keeps working
@@ -56,11 +55,8 @@ fn wanted(d: &Device) -> Loaded<bool> {
     }
 }
 
-/// The person's turn, or the unlock's: neither opens it over the other's off
-static TURN: Mutex<()> = Mutex::new(());
-
 pub fn go_on(device: &Device) {
-    let _turn = held(&TURN);
+    let _turn = held(&ai().switching);
     if wanted(device).for_view(false) {
         if let Err(e) = open(device) {
             eprintln!("AI: the address for programs did not open again: {e}");
@@ -75,7 +71,7 @@ pub(crate) fn port(device: &Device) -> Option<u16> {
 }
 
 pub fn set(device: &Device, on: bool) -> Result<Value, String> {
-    let _turn = held(&TURN);
+    let _turn = held(&ai().switching);
     let port = if on {
         Some(open(device)?)
     } else {
