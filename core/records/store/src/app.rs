@@ -322,6 +322,8 @@ pub struct Db {
     log: LogId,
     declared: Declared,
     view: View<Local>,
+    /// what is read in place of a view found damaged, until it is built again
+    mended: OnceLock<Option<View<Local>>>,
     dir: PathBuf,
 }
 
@@ -346,7 +348,7 @@ impl Db {
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -360,7 +362,7 @@ impl Db {
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
-        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), dir: dir.to_path_buf() }, recovered))
     }
 
     fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
@@ -466,6 +468,7 @@ impl Db {
             }
             _ => self.view = copy::save(&self.dir, &self.keys, &self.declared, store)?,
         }
+        self.mended = OnceLock::new();
         *seen = Some(Mark::of(store, log));
         Ok(())
     }
@@ -502,13 +505,28 @@ impl Db {
         self.store().map_or(0, |s| s.not_on_boxes())
     }
 
+    /// Reads the copy, or, where a page of it turns out damaged, one built from
+    /// the store there and then: what is not shown would be taken for gone
+    fn read<T>(&self, f: impl Fn(&View<Local>) -> T) -> T {
+        let out = f(&self.view);
+        if !self.view.damaged() {
+            return out;
+        }
+        let mended = self.mended.get_or_init(|| {
+            let store = self.store().ok()?;
+            let image = view::build(store.replica.cells(), &self.declared, &Local(self.keys.clone()));
+            View::open(image, self.declared.clone(), Local(self.keys.clone()))
+        });
+        mended.as_ref().map_or(out, f)
+    }
+
     /// Up to `limit` records: a screen's first list
     pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId> {
-        self.view.list(table.name, limit)
+        self.read(|v| v.list(table.name, limit))
     }
 
     pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>> {
-        self.view.get(table.name, &id, field.spec().0)
+        self.read(|v| v.get(table.name, &id, field.spec().0))
     }
 
     pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String> {
@@ -530,28 +548,28 @@ impl Db {
     }
 
     pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String> {
-        let held = self.view.get(table.name, &id, set.0).unwrap_or_default();
+        let held = self.read(|v| v.get(table.name, &id, set.0)).unwrap_or_default();
         let mut r = Reader(&held);
         std::iter::from_fn(|| r.bytes().map(|m| String::from_utf8_lossy(m).into_owned())).collect()
     }
 
     pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64 {
-        self.view.get(table.name, &id, counter.0).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+        self.read(|v| v.get(table.name, &id, counter.0).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes))
     }
 
     /// The records whose field is exactly `value`
     pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId> {
-        self.view.find(table.name, field.spec().0, value.as_ref())
+        self.read(|v| v.find(table.name, field.spec().0, value.as_ref()))
     }
 
     /// The records whose field passes `keep`; reads that column of the table
     pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
-        self.view.scan(table.name, field.spec().0, keep)
+        self.read(|v| v.scan(table.name, field.spec().0, &keep))
     }
 
     /// The records holding every word of `text` in an indexed field
     pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId> {
-        self.view.search(table.name, text)
+        self.read(|v| v.search(table.name, text))
     }
 }
 

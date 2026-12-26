@@ -337,6 +337,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// The same where the list was told over again from an earlier change of
+    /// it, so that it may be no longer than the one here
+    pub fn replace_access(&mut self, access: Access) {
+        self.access = access;
+        self.candidate = None;
+        self.ack = None;
+        self.refold();
+    }
+
     pub fn cells(&self) -> &Cells {
         &self.fold.cells
     }
@@ -706,6 +715,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.range((self.log, applied)..=(self.log, u64::MAX)).next().is_some() && applied < self.access.upto(&self.log)
     }
 
+    /// Whether own batches held would stop counting, were this log let in with
+    /// all that is applied here to be seen first
+    pub fn behind_itself(&self) -> bool {
+        let others = || self.fold.applied.iter().filter(|(log, _)| **log != self.log).map(|(log, h)| (*log, h.count));
+        self.held.range((self.log, 0)..=(self.log, u64::MAX)).flat_map(|(_, v)| v).any(|h| !self.saw_all(&h.batch, others()))
+    }
+
     /// Writes own batches again on top of what is here now. Only for a log
     /// none of whose batches has left this device (a number sent twice with
     /// two contents is a fork). The journal changes at once or not at all.
@@ -937,9 +953,23 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// A checkpoint of everything applied, to be agreed by every writer
     pub fn make_checkpoint(&mut self) -> Option<Checkpoint> {
-        let cp = self.checkpoint_of(&self.fold)?;
+        let cp = self.next_checkpoint()?;
         self.take_candidate(cp.clone());
         Some(cp)
+    }
+
+    /// The same, not agreed to yet: it is once a box took it
+    /// ([`Replica::offered`]), for another writer's may be there first
+    pub fn next_checkpoint(&self) -> Option<Checkpoint> {
+        self.checkpoint_of(&self.fold)
+    }
+
+    /// Agrees to one of [`Replica::next_checkpoint`], unless what it stands on
+    /// changed meanwhile
+    pub fn offered(&mut self, cp: Checkpoint) {
+        if cp.access == self.access.version && cp.after == self.base.id {
+            self.take_candidate(cp);
+        }
     }
 
     fn take_candidate(&mut self, cp: Checkpoint) {

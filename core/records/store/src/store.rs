@@ -80,6 +80,8 @@ pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 // box's logs stay short and a device that opens has little to fold
 const CHECKPOINT_BATCHES: usize = 256;
 const CHECKPOINT_BYTES: usize = 1 << 20;
+/// How often what the boxes hold above the settled checkpoint is read back
+const CHECK_MS: u64 = 24 * 3600 * 1000;
 
 /// What the boxes held, fetched for a new log
 #[derive(Default)]
@@ -112,6 +114,9 @@ pub struct Store {
     pub one_by_one: bool,
     /// the sync under way reaches the box that can close a log
     closing: bool,
+    /// past every batch of each writer that a box was seen to hold, signed by
+    /// it, whether this app can read it or not
+    pub(crate) signed_to: BTreeMap<LogId, u64>,
     /// a sync is under way: what it fetched is not yet all stood on
     pub(crate) syncing: bool,
     /// held while the store is open: one program writes a journal
@@ -119,7 +124,7 @@ pub struct Store {
 }
 
 /// The chain as the links held in `dir` give it, and the links
-fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
+pub(crate) fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
         let held = commonty_storage::kept::read(&dir.join("access"))?.unwrap_or_default();
         let mut r = Reader(&held);
         let mut chain = Chain::default();
@@ -237,7 +242,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         store.finish_switch()?;
@@ -435,6 +440,11 @@ impl Syncing<'_> {
             if standing == Standing::Never {
                 break;
             }
+            // one after another than the last held here: the box has the list
+            // another way, which `heal_links` settles
+            if crate::chain::Link::decode(&plain).is_some_and(|l| l.prev != ahead.head) {
+                break;
+            }
             if !ahead.take(&plain) {
                 return Err(Error::Chain);
             }
@@ -464,7 +474,9 @@ impl Syncing<'_> {
                     }
                     Ok(false)
                 }
-                _ => Err(e.into()),
+                // it arrived, and only the answer was lost
+                Some(_) => self.take_link(plain).map(|()| true),
+                None => Err(e.into()),
             };
         }
         self.take_link(plain)?;
@@ -494,12 +506,29 @@ impl Syncing<'_> {
         Ok(())
     }
 
+    /// Its own batches again on top of what is here, none having left
+    fn rewrite_own(&mut self) -> Result<(), Error> {
+        // the read copy is told from its journal's length and ends
+        let _ = std::fs::remove_file(self.dir.join(crate::app::VIEW));
+        match self.replica.rewrite_own() {
+            // what it must see first has not come: at a later sync
+            Ok(()) | Err(Refused::Behind) => Ok(()),
+            Err(e) => Err(Error::Refused(e)),
+        }
+    }
+
     /// Admits this device's log, or a new one's: from what this device has
     pub(crate) fn admit(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         for _ in 0..64 {
             self.read_chain(b)?;
             if self.chain.signers.contains_key(&self.replica.log) {
                 return Ok(());
+            }
+            // what it wrote before it had read all that is said first here, no
+            // box holds yet: written again on top now, so that it stands from
+            // the moment the link does, wherever this sync stops
+            if self.replica.behind_itself() {
+                self.rewrite_own()?;
             }
             // what others wrote that it has; never its own, which waits on nothing
             let start = self.replica.applied().iter().filter(|(l, _)| **l != self.replica.log).map(|(l, h)| (*l, h.count)).collect();
@@ -563,7 +592,7 @@ impl Syncing<'_> {
         }
         let mut kept = Vec::new();
         for (i, b) in able.drain(..) {
-            match self.read_chain(b).and_then(|()| if self.listed() { self.heal_links(b) } else { Ok(()) }) {
+            match self.read_chain(b).and_then(|()| if self.listed() { self.heal_links(b, i == 0, kept.first().is_some_and(|(first, _)| *first == 0)) } else { Ok(()) }) {
                 Ok(()) => kept.push((i, b)),
                 Err(Error::Io(e)) => failed = failed.or(Some(Error::Io(e))),
                 Err(e) => return Err(e),
@@ -623,13 +652,7 @@ impl Syncing<'_> {
         if self.replica.stuck() {
             let dir = self.keys.log_dir(&self.replica.log);
             if self.away(|| able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty())))? {
-                // the read copy is told from its journal's length and ends
-                let _ = std::fs::remove_file(self.dir.join(crate::app::VIEW));
-                match self.replica.rewrite_own() {
-                    // what it must see first has not come: at a later sync
-                    Ok(()) | Err(Refused::Behind) => {}
-                    Err(e) => return Err(Error::Refused(e)),
-                }
+                self.rewrite_own()?;
             }
         }
         // before anything says how much of this log there is
@@ -641,10 +664,17 @@ impl Syncing<'_> {
             self.write(Vec::new(), 0)?;
         }
         // one that is full or fails now does not keep the rest from the others
+        let last = self.read_local("checked").try_into().map(u64::from_le_bytes).ok();
+        let check = last.is_some_and(|last| now.abs_diff(last) >= CHECK_MS);
+        let mut all = true;
         for b in &able {
-            if let Err(e) = self.push(*b) {
+            if let Err(e) = self.push(*b, check) {
+                all = false;
                 failed = failed.or(Some(e));
             }
+        }
+        if last.is_none() || check && all {
+            self.keep_local("checked", &now.to_le_bytes())?;
         }
         if let Some(first) = first {
             self.set_aside(first, now)?;
@@ -666,7 +696,6 @@ impl Syncing<'_> {
         Ok(())
     }
 
-    /// A box that lost links gets them back
     /// The rest of a sync for a device that may only read: everything is
     /// taken in and nothing put
     fn read_only(&mut self, able: &[&dyn PieceStore], mut failed: Option<Error>) -> Result<(), Error> {
@@ -680,15 +709,97 @@ impl Syncing<'_> {
         failed.map_or(Ok(()), Err)
     }
 
-    fn heal_links(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    /// A box that lost links gets them back. One that has another under a
+    /// number held here was put back from an older copy, and written on since:
+    /// the first box's list stands, and this device's changes are made again
+    /// after it; any other box is given the list as it is (`settled`: the first
+    /// box was read)
+    fn heal_links(&mut self, b: &dyn PieceStore, first: bool, settled: bool) -> Result<(), Error> {
         for (number, plain) in self.links.clone().iter().enumerate() {
             let name = self.keys.link_name(number as u64);
-            if self.away(|| get(b, &name))?.is_none() {
-                let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
-                self.away(|| b.put(&name, &sealed))?;
+            if let Some(there) = self.away(|| get(b, &name))? {
+                let opened = self.keys.open_as(&name, &there);
+                if opened.as_ref().is_some_and(|(held, _)| held == plain) {
+                    continue;
+                }
+                // whole, under a key not held here
+                if opened.is_none() && crate::envelope::read(&name, &there).is_some_and(|e| !self.keys.has(e.generation)) {
+                    return Ok(());
+                }
+                if opened.is_some_and(|(_, signer)| (self.accepts)(&signer) != Standing::Never) {
+                    if first {
+                        return self.follow_first(b, number);
+                    }
+                    if !settled {
+                        return Ok(());
+                    }
+                }
+                self.away(|| b.delete(&name))?;
             }
+            let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
+            self.put_once(b, &name, &sealed)?;
         }
         Ok(())
+    }
+
+    /// Puts what another device may put at the same moment
+    fn put_once(&mut self, b: &dyn PieceStore, name: &str, sealed: &[u8]) -> Result<bool, Error> {
+        match self.away(|| b.put(name, sealed)) {
+            Ok(()) => Ok(true),
+            Err(e) => match self.away(|| get(b, name))? {
+                Some(there) => Ok(there == sealed),
+                None => Err(e.into()),
+            },
+        }
+    }
+
+    /// Takes the first box's list from link `at` on, where it differs from the
+    /// one here, and makes again after it every change that only the one here
+    /// has: a writer let in stays one, and one removed stays removed. The list
+    /// here stands until all of that is on the box
+    fn follow_first(&mut self, b: &dyn PieceStore, at: usize) -> Result<(), Error> {
+        let mut links = self.links[..at].to_vec();
+        let mut ahead = Chain::default();
+        if !links.iter().all(|plain| ahead.take(plain)) {
+            return Err(Error::Chain);
+        }
+        let mut lost: std::collections::VecDeque<Change> = self.links[at..].iter().filter_map(|plain| crate::chain::Link::decode(plain)).map(|l| l.change).collect();
+        // each turn takes a link of the box or puts one there
+        for _ in 0..1 << 16 {
+            let name = self.keys.link_name(ahead.length);
+            if let Some(bytes) = self.away(|| get(b, &name))? {
+                let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { return Err(Error::Chain) };
+                if (self.accepts)(&signer) == Standing::Never || !ahead.take(&plain) {
+                    return Err(Error::Chain);
+                }
+                links.push(plain);
+                continue;
+            }
+            let Some(change) = lost.pop_front() else {
+                self.chain = ahead;
+                self.links = links;
+                self.save_links()?;
+                self.keys.expect(&self.chain, self.replica.log);
+                self.keep_writing();
+                let access = own(&self.chain, self.replica.log);
+                self.replica.replace_access(access);
+                return Ok(());
+            };
+            let done = match &change {
+                Change::Admit { log, .. } => ahead.signers.contains_key(log),
+                Change::Remove { log, .. } | Change::SetAside { log, .. } => ahead.access.cut(log).is_some(),
+            };
+            if done {
+                continue;
+            }
+            let plain = ahead.next(change.clone()).encode();
+            let sealed = self.keys.seal_as(&name, &plain).ok_or(Error::Keys)?;
+            // read back at the next turn, whoever's it is
+            if !self.put_once(b, &name, &sealed)? {
+                lost.push_front(change);
+            }
+        }
+        Err(Error::Chain)
     }
 
     /// Where this device's own log is two: a copy of its folder wrote on. The
@@ -704,7 +815,10 @@ impl Syncing<'_> {
                 let dir = self.keys.log_dir(&log);
                 self.away(|| names(*b, &dir))
             }? {
-                if let Some(n) = number(&name) {
+                let Some(n) = number(&name) else { continue };
+                // a stray file under a batch's number is no batch
+                let other = at.get(&n).is_some_and(|held| !held.contains(&name));
+                if !other || self.away(|| get(*b, &name))?.is_some_and(|bytes| self.keys.signed(&log, n, &name, &bytes)) {
                     at.entry(n).or_default().insert(name);
                 }
             }
@@ -770,6 +884,11 @@ impl Syncing<'_> {
                 let Some(n) = number(&name) else { continue };
                 if n >= from && !held.contains(&name) {
                     if let Some(bytes) = self.away(|| get(b, &name))? {
+                        if !self.keys.signed(&log, n, &name, &bytes) {
+                            continue;
+                        }
+                        let to = self.signed_to.entry(log).or_default();
+                        *to = (*to).max(n + 1);
                         match log == mine {
                             true => fetched.push((n, bytes)),
                             false => drop(self.replica.receive(log, n, &bytes)),
@@ -837,7 +956,7 @@ impl Syncing<'_> {
                 }? {
                     let Some(n) = number(&name) else { continue };
                     if !held.contains(&name) {
-                        if let Some(bytes) = self.away(|| get(b, &name))? {
+                        if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
                             there.batches.push((log, n, bytes));
                         }
                     }
@@ -847,7 +966,9 @@ impl Syncing<'_> {
         Ok(there)
     }
 
-    fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    /// `check`: each batch the box says it has is read back, and put again
+    /// where its bytes went bad: no other device can read past such a one
+    fn push(&mut self, b: &dyn PieceStore, check: bool) -> Result<(), Error> {
         // what this disk may not hold leaves for nowhere: opened again, the
         // device could write something else under the same number
         self.replica.keep().map_err(Error::Refused)?;
@@ -861,10 +982,19 @@ impl Syncing<'_> {
         // for a write may add to the log while the box is waited for
         let mut own = None;
         for log in logs {
-            let there: BTreeSet<String> = {
+            let mut there: BTreeSet<String> = {
                 let dir = self.keys.log_dir(&log);
                 self.away(|| names(b, &dir))
             }?.into_iter().collect();
+            if check {
+                let held: Vec<(String, Vec<u8>)> = self.replica.batches().filter(|x| x.0 == log).map(|(l, n, bytes)| (self.object(&l, n, bytes), bytes.to_vec())).collect();
+                for (name, bytes) in held {
+                    if there.contains(&name) && self.away(|| get(b, &name))?.is_none_or(|t| t != bytes) {
+                        self.away(|| b.delete(&name))?;
+                        there.remove(&name);
+                    }
+                }
+            }
             let missing: Vec<(String, Vec<u8>)> = self
                 .replica
                 .batches()
@@ -1088,13 +1218,18 @@ impl Syncing<'_> {
                 }
             }
         }
-        let manifest = self.replica.make_checkpoint().map(|c| c.manifest()).ok_or(Error::Refused(Refused::TooBig))?;
+        let checkpoint = self.replica.next_checkpoint().ok_or(Error::Refused(Refused::TooBig))?;
+        let manifest = checkpoint.manifest();
         let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
         let own = self.replica.applied().get(&self.replica.log).map_or(0, |h| h.count);
         self.note_tried(own)?;
         for b in able {
-            self.away(|| b.put(&name, &sealed))?;
+            // another device offered one meanwhile: that is the one to agree
+            if !self.put_once(*b, &name, &sealed)? {
+                return Ok(false);
+            }
         }
+        self.replica.offered(checkpoint);
         // made here, so already agreed to
         self.examined = Some((name, u64::MAX));
         Ok(true)

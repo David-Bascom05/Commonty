@@ -14,7 +14,8 @@ use crate::seal::Keys;
 use commonty_records::replica::{clean, Cleaned};
 use std::fs::File;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{rules, Kind, LogId, Op, Replica};
+use commonty_records::{rules, Kind, LogId, Op, Replica, Seal};
+use crate::chain::Chain;
 use commonty_storage::boxes::{atomic_write, PieceStore};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,8 @@ pub struct Recovered {
 fn mend(dir: &Path, keys: &Keys) -> Result<Vec<&'static str>, Error> {
     let mut missing = Vec::new();
     loop {
+        // one that does not open is set aside whole, and then it is missing
+        whole_or_aside(dir, keys)?;
         let what = match check(dir, keys) {
             Ok(Some(_)) => return Ok(missing),
             Ok(None) => return Err(Error::Missing("log")),
@@ -82,6 +85,51 @@ fn mend(dir: &Path, keys: &Keys) -> Result<Vec<&'static str>, Error> {
             _ => State::load(dir, keys)?.put(LINKED, &[])?,
         }
     }
+}
+
+/// Sets aside `state` and `access` where they are damaged, each under a name of
+/// its own. Nothing is touched for want of a key ([`Error::Keys`]) or where a
+/// newer app wrote what this one does not know ([`Error::Chain`])
+fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
+    for file in ["state", "access"] {
+        let Some(held) = commonty_storage::kept::read(&dir.join(file))? else { continue };
+        let mut again = Vec::new();
+        let whole = match file {
+            "state" => match keys.open_damaged(&held)? {
+                Some(plain) => {
+                    again = keys.seal_local(&plain);
+                    true
+                }
+                None => false,
+            },
+            _ => {
+                let (mut r, mut chain, mut w) = (Reader(&held), Chain::default(), Writer::default());
+                loop {
+                    if r.done() {
+                        again = w.0;
+                        break true;
+                    }
+                    let Some(sealed) = r.bytes() else { break false };
+                    let Some(plain) = keys.open_damaged(sealed)? else { break false };
+                    if !chain.take(&plain) {
+                        return Err(Error::Chain);
+                    }
+                    w.bytes(&keys.seal_local(&plain));
+                }
+            }
+        };
+        if whole && (file == "state" && keys.open_local(&held).is_some() || file == "access" && crate::store::read_links(dir, keys).is_ok()) {
+            continue;
+        }
+        let name = (1..).map(|i| format!("damaged-{i}-{file}")).find(|n| !dir.join(n).exists()).ok_or(Error::Keys)?;
+        atomic_write(dir, &name, &held, None)?;
+        match whole {
+            // only the number of the key was damaged
+            true => atomic_write(dir, file, &again, None)?,
+            false => std::fs::remove_file(dir.join(file))?,
+        };
+    }
+    Ok(())
 }
 
 /// The part of a counter that holds what `old` had counted from its batch
@@ -315,16 +363,18 @@ impl Syncing<'_> {
     /// Closes an own log at what is held of it, if that is all `b` has under
     /// it: a cut any lower would take confirmed writes from everyone
     fn close(&mut self, b: &dyn PieceStore, log: LogId) -> Result<bool, Error> {
+        let head = self.replica.applied().get(&log).copied().unwrap_or_default();
         let mut at: BTreeMap<u64, u32> = BTreeMap::new();
         for name in {
                 let dir = self.keys.log_dir(&log);
                 self.away(|| names(b, &dir))
             }? {
-            if let Some(n) = number(&name) {
+            // a stray file is no batch, and keeps no log open
+            let Some(n) = number(&name).filter(|n| *n >= head.count) else { continue };
+            if self.away(|| b.get(&name)).is_ok_and(|bytes| self.keys.signed(&log, n, &name, &bytes)) {
                 *at.entry(n).or_default() += 1;
             }
         }
-        let head = self.replica.applied().get(&log).copied().unwrap_or_default();
         // or else two batches stand at the next number: neither counts, and
         // what each copy wrote from there on is its own to make again
         if head.count < at.keys().next_back().map_or(0, |n| n + 1) && at.get(&head.count).is_none_or(|held| *held < 2) {
@@ -373,7 +423,10 @@ impl Syncing<'_> {
         let mut after = Heard::new();
         let mut silent = Vec::new();
         for log in self.chain.access.open().filter(|l| **l != self.replica.log) {
-            let count = self.replica.applied().get(log).map_or(0, |h| h.count);
+            // what this app cannot read was still written: by a newer app, or
+            // under keys that are yet to come
+            let signed = self.signed_to.get(log).copied().unwrap_or(0).max(before.get(log).map_or(0, |b| b.0));
+            let count = self.replica.applied().get(log).map_or(0, |h| h.count).max(signed);
             match before.get(log) {
                 Some(&(c, since)) if c == count => {
                     after.insert(*log, (c, since));

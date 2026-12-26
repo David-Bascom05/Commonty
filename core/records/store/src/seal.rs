@@ -70,6 +70,29 @@ impl Keys {
         format!("{}{}", self.page_dir(), self.hidden("page", page))
     }
 
+    /// Whether `name`, on a box, is batch `n` of `log` as its writer signed it:
+    /// told without the key it is sealed under
+    pub(crate) fn signed(&self, log: &LogId, n: u64, name: &str, bytes: &[u8]) -> bool {
+        let plain = self.batch_name(log, n);
+        let writer = self.signers.read().unwrap_or_else(|e| e.into_inner()).get(log).copied();
+        name == envelope::tagged(&plain, bytes) && envelope::read(&plain, bytes).is_some_and(|e| Some(e.signer) == writer)
+    }
+
+    /// What [`Seal::seal_local`] sealed, whichever generation it now says: a
+    /// bad byte there is told from a key not held. `Err`: the key is lacking
+    pub(crate) fn open_damaged(&self, sealed: &[u8]) -> Result<Option<Vec<u8>>, crate::store::Error> {
+        let Some((generation, body)) = sealed.split_at_checked(8) else { return Ok(None) };
+        if let Some(plain) = self.ring.gens.values().find_map(|keys| crypto::open(&keys.index, LOCAL, body).ok()) {
+            return Ok(Some(plain));
+        }
+        let g = u64::from_le_bytes(generation.try_into().unwrap_or_default());
+        // no account changes its keys so often: such a number is damage
+        match self.has(g) || g > self.ring.current().0.saturating_add(1 << 20) {
+            true => Ok(None),
+            false => Err(crate::store::Error::Keys),
+        }
+    }
+
     /// Whether the key of generation `g` is held
     pub(crate) fn has(&self, g: u64) -> bool {
         self.ring.gen(g).is_ok()

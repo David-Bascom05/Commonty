@@ -1250,8 +1250,9 @@ fn a_device_that_learns_of_new_keys_late() {
                 db.refresh().unwrap();
             }
         }
-        // after half a year its log was closed: it wrote all of it again
-        assert_eq!(n.store().unwrap().log() != log, months > 6);
+        // it was never silent: what it wrote was there, signed, and only its key
+        // was lacking
+        assert_eq!(n.store().unwrap().log(), log, "{months} months: closed as silent");
         let shown = (a.list(&T, 1000).len() as u64, n.list(&T, 1000).len() as u64);
         if shown != (2 * months, 2 * months) {
             said.push(format!("{months} months: {} notes written, shown at last {shown:?}", 2 * months));
