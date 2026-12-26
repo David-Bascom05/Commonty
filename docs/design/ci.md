@@ -1096,7 +1096,9 @@ What only a complete run tests, and the queue does not:
 - the Intel Mac: it shares the other Mac's code;
 - Windows and the Macs for a change with no code for one system: of a Rust file
   the top-level items it alters count, and the app's configuration, its start
-  test and its locked test always do (`platform_change`);
+  test and its locked test always do (`platform_change`). Their clippy runs on
+  Windows and for Android whenever compiled code changes (`compiled_change`):
+  what only one system uses is unused on the others;
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`). For a path not in it
@@ -1120,8 +1122,8 @@ job                    tests
 app  linux             every crate's tests and clippy but storage's
      walk              the window driven, by section, on up to three machines
      platforms         the app's crates on Windows and the Macs
-     platforms-lint    their clippy
-     android           the app and its key store, built for Android
+     platforms-lint    their clippy on Windows, for every change of their code
+     android           the app's crates, clippy for Android, likewise
 os   checks            the flake's checks but the VM tests, the workflows' own
                        tests, every box's evaluation
      engine            every job here planned by the pinned CI engine

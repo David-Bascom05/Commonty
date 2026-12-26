@@ -336,6 +336,13 @@ def platform_change(files, base, head):
     return False
 
 
+def compiled_change(files):
+    """Whether a change alters what the desktop units are compiled from: code used
+    on one system alone is unused on the others, whatever the change itself says"""
+    crates = [d for n in DESKTOP for d in units.reads(DIRS[n], DEPS)]
+    return any(f.endswith((".rs", "/Cargo.toml")) and needs([f], crates) for f in files)
+
+
 def desktop_units(plan):
     """What Windows and the Macs test: the desktop units a change touches, or
     all of them; units started only for their audits never stand in for those"""
@@ -376,9 +383,10 @@ def app(base, head, mode, event):
     if files is not None:
         # the two Macs share their code: the Intel one tests a complete run
         systems = systems[:2] if plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
+    lint = systems or compiled_change(plan["files"])
     jobs = [{"os": s, "units": " ".join(left(f"platforms ({s})", some))} for s in systems]
     out["platforms"] = json.dumps([j for j in jobs if j["units"]])
-    out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""
+    out["lint"] = " ".join(left("platforms-lint", some)) if lint else ""
     reads = JOBS["app"]["android"]
     # no page can change what clippy says
     out["android"] = (files is None or "android" in plan["jobs"] or needs([f for f in plan["files"] if not needs([f], NOTES + units.PAGES)], reads)) and not past.passed("android", reads)

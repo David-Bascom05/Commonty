@@ -155,6 +155,26 @@ class Shared(unittest.TestCase):
             self.assertEqual((out["walk"], out["linux"], out["app_build"], out["platforms"], out["lint"], out["android"]),
                              ({screen}, ["commonty-app-core"], False, [], "", False))
 
+    def test_a_change_of_compiled_code_is_linted_for_every_system(self):
+        # nothing in it names a system, so no Mac and no Windows tests: but what
+        # it leaves unused there shows in their clippy alone
+        for f, unit in (("app/photos/src/photos_zoom.rs", "commonty-app-photos"), ("app/files/Cargo.toml", "commonty-app-files"),
+                        ("core/accounts/core/src/lib.rs", "commonty-app")):
+            text = there(f)
+            line = next(l for l in text.splitlines() if l.startswith(("use ", "pub mod ", "[package]")))
+            out = self.app({f: (line, line + " ")})
+            self.assertIn(unit, out["lint"].split(), f)
+            self.assertTrue(out["android"], f)
+            self.assertEqual(out["platforms"] == [], f.endswith(".rs"), f)
+        for f in ("app/web/screens/files/files.js", "docs/design/ci.md", ".github/queue.py"):
+            self.assertEqual(self.app({}, [f])["lint"], "", f)
+
+    def test_android_lints_every_crate_of_the_app(self):
+        android = there(changes.APP_YML).partition("\n  android:\n")[2]
+        named = set(re.findall(r"-p (commonty-[\w-]+)", android.partition("cargo clippy")[2].partition("$DENY")[0]))
+        # the test agent and the loopback are for the desktops
+        self.assertEqual({n for n in changes.DESKTOP if n.startswith("commonty-app")} - named, set())
+
     def test_what_a_desktop_system_runs_starts_them(self):
         for f in ("app/tauri/tauri.conf.json", "app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/capabilities/main.json"):
             self.assertEqual(len(self.app({}, [f])["platforms"]), 2, f)
