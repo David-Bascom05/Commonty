@@ -10,7 +10,7 @@ use super::{picture, Answer, Ask, Catalogue, Found, Kind, Page, Song, Stream, Tr
 use commonty_music_core::text::{clean_to, plain};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -53,6 +53,8 @@ pub(crate) struct Shelf {
     // the newest search typed
     turn: AtomicU64,
     refreshing: AtomicBool,
+    // how many are filling Home now (`filling`)
+    filling: AtomicUsize,
     // the newest thing pressed to play
     pressed: AtomicU64,
     // the recent searches and what was played are read, changed and written by one at a time
@@ -98,7 +100,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -161,6 +163,16 @@ impl Shelf {
         }
         json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old })
     }
+
+    /// Home is being filled until what this gives is dropped: a row not there
+    /// yet may still come (`is_filling`).
+    pub fn filling(&self) -> impl Drop + '_ {
+        struct Over<'a>(&'a AtomicUsize);
+        impl Drop for Over<'_> { fn drop(&mut self) { self.0.fetch_sub(1, SeqCst); } }
+        self.filling.fetch_add(1, SeqCst);
+        Over(&self.filling)
+    }
+    pub fn is_filling(&self) -> bool { self.filling.load(SeqCst) > 0 }
 
     /// The rows that are old asked for again, a source after the other;
     /// `told` after each that came. One at a time; `still` says whether to go on.
@@ -255,11 +267,13 @@ impl Shelf {
         if all.len() < LEAST_ROW { all.clear(); }
         (all, old)
     }
-    pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync)) {
+    /// `told` once the row is as wide as most windows show: the others are put after it.
+    pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn()) {
+        let mut came = 0;
         for (at, s) in self.sources.iter().enumerate() {
             for f in self.popular(at, true).iter().take(SONGS) {
                 if !still() || self.resting(s.key(), self.now()) { break; }
-                if !matches!(self.page_of(s.key(), &f.id, true), Ok((Some(_), _))) { let _ = self.page_of(s.key(), &f.id, false); } // not there: Home has a song less
+                if !matches!(self.page_of(s.key(), &f.id, true), Ok((Some(_), _))) && self.page_of(s.key(), &f.id, false).is_ok() { came += 1; if came == 5 { told(); } } // not there: Home has a song less
             }
         }
     }
@@ -613,13 +627,17 @@ mod tests {
         assert_eq!(s.shelf.songs(), (vec![], false), "no row yet: nothing to ask for");
         s.shelf.row("a", "popular", false).unwrap();
         assert_eq!(s.shelf.songs(), (vec![], true));
-        s.shelf.refresh_songs(&|| false);
+        s.shelf.refresh_songs(&|| false, &|| {});
         assert!(s.shelf.songs().1, "locked meanwhile: nobody is asked");
-        s.shelf.refresh_songs(&|| true);
+        let filling = s.shelf.filling();
+        s.shelf.refresh_songs(&|| true, &|| {});
+        assert!(s.shelf.is_filling());
+        drop(filling);
+        assert!(!s.shelf.is_filling(), "nothing more comes: Home keeps no place for it");
         let (songs, old) = s.shelf.songs();
         assert_eq!((songs.len(), old, songs[1]["found"]["id"].as_str(), songs[1]["by"].as_str()), (4, false, Some("two"), Some("Anna")));
         let before = s.table.asked().len();
-        s.shelf.refresh_songs(&|| true);
+        s.shelf.refresh_songs(&|| true, &|| {});
         assert_eq!(s.table.asked().len(), before, "each once");
     }
 
