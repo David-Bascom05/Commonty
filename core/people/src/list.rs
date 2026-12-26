@@ -496,14 +496,14 @@ impl Record {
 
     /// The other's box refused what was sent, for good: that key writes there
     /// no longer, or the link was answered or is old. So a yes was for
-    /// something already over there, and is over here too. Not for a box that
+    /// something already over there, and is over here too; and so is a
+    /// friendship whose own key it was, whatever was said. Not for a box that
     /// did not answer: that is sent again
     pub fn refused(&self, sent: &Send) -> Option<Record> {
         let stood = self.state == State::Friend
-            && matches!(sent.item.say, Say::Yes(_))
             && match sent.with {
                 With::Pass(p) => self.theirs == Some(p.0),
-                With::Link => self.theirs.is_none() && self.id == sent.item.id,
+                With::Link => matches!(sent.item.say, Say::Yes(_)) && self.theirs.is_none() && self.id == sent.item.id,
                 _ => false,
             };
         stood.then(|| Record { state: State::Nothing, at: self.at.max(sent.item.at), mine: None, theirs: None, sent: None, ..self.clone() })

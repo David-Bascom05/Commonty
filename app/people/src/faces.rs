@@ -8,7 +8,7 @@ use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::Sitting;
 use commonty_people::face::{parse, text, Face};
 use commonty_people::item::{Item, Say};
-use commonty_people::list::{Door, State};
+use commonty_people::list::{Door, State, ASK_LIFE};
 use commonty_people::servers::AGAIN;
 use commonty_people::Key;
 use serde::{Deserialize, Serialize};
@@ -107,9 +107,15 @@ pub(crate) fn set(sitting: &Sitting, how: impl FnOnce(&mut Face)) -> Result<(), 
     })
 }
 
+// Said again each week, so what is older than a box keeps an item is from
+// somebody away, or who is no friend any more and said so while this was off
+fn old(d: &Dated<Face>) -> bool {
+    now() >= d.at.saturating_add(ASK_LIFE)
+}
+
 /// What a friend shows, from after the last end of a friendship with them
 pub(crate) fn of<'a>(faces: &'a Faces, who: &str, floor: u64) -> Option<&'a Face> {
-    faces.theirs.get(who).filter(|d| d.at > floor).map(|d| &d.what)
+    faces.theirs.get(who).filter(|d| d.at > floor && !old(d)).map(|d| &d.what)
 }
 
 /// What a friend said they show. Whether the window shows it
@@ -139,8 +145,10 @@ pub(crate) fn beside(sitting: &Sitting, hash: &[u8; 32]) -> Result<Option<Vec<u8
 }
 
 /// Each friend told what they are shown, when that changed or they were last
-/// told a week ago; and nothing kept of who is no friend any more
-pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
+/// told a week ago; and nothing kept of who is no friend any more. `away`: an
+/// end may have come and gone unread, so each friend is told, also that nothing
+/// is shown: to somebody who ended it, no box takes that (`Record::refused`)
+pub(crate) fn tell(sitting: &Sitting, me: &Key, away: bool) -> Result<(), String> {
     let (all, faces, t) = (reading(sitting)?.all, faces(sitting)?, now());
     if all.settings.is_none() {
         return Ok(());
@@ -152,7 +160,7 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
     for who in all.people.keys() {
         let told = faces.told.get(who);
         let want = if friend(who) { shown.as_str() } else { "" };
-        let again = !want.is_empty() && told.is_some_and(|o| t >= o.at.saturating_add(AGAIN));
+        let again = friend(who) && (away || !want.is_empty()) && told.is_none_or(|o| t >= o.at.saturating_add(AGAIN));
         if want != told.map_or("", |o| o.what.as_str()) || again {
             due.push((who.clone(), Dated { at: t.max(told.map_or(0, |o| o.at) + 1), what: want.into() }));
         }
@@ -168,8 +176,9 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
                 d.at = d.at.max(record.floor + 1);
                 // no pass to them yet: told when there is
                 let Some(send) = record.tell(r.pair(*me, them), Say::Face(hash), d.at) else { return false };
-                // what was not sent yet is old now
-                r.mine.out.retain(|o| o.send.item.to != them || !matches!(o.send.item.say, Say::Face(_)));
+                // what was not sent yet is old now; what no box knew the key of
+                // stays, for its time to run out
+                r.mine.out.retain(|o| o.unknown || o.send.item.to != them || !matches!(o.send.item.say, Say::Face(_)));
                 r.mine.out.push(Out { send, link: None, stamp: None, text: None, sealed: None, unknown: false });
                 true
             });
@@ -177,10 +186,10 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
         })?;
     }
     // after what is to be sent is kept: told twice is no harm, never told is
-    if !due.is_empty() || faces.theirs.keys().any(|w| !friend(w)) {
+    if !due.is_empty() || faces.theirs.iter().any(|(w, d)| !friend(w) || old(d)) {
         change(sitting, |mine, _| {
             mine.told.extend(due);
-            mine.theirs.retain(|w, _| friend(w));
+            mine.theirs.retain(|w, d| friend(w) && !old(d));
         })?;
     }
     Ok(())

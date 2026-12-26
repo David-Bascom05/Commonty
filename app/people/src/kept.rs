@@ -138,8 +138,9 @@ pub struct Read {
 }
 
 impl Read {
-    /// What no box ever knew the key of, and whose time is over: a yes among it
-    /// was for something over on the other side, and is over here too
+    /// What no box ever knew the key of, and whose time is over: a yes, or what
+    /// is said to a friend, was for something over on the other side, and is over
+    /// here too
     pub fn end_unknown(&mut self, now: u64) {
         let (over, left) = std::mem::take(&mut self.mine.out).into_iter().partition::<Vec<_>, _>(|o| o.unknown && o.over(now));
         self.mine.out = left;

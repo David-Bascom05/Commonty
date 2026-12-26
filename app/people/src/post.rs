@@ -15,8 +15,8 @@ use commonty_app_device::signin::Speak;
 use commonty_app_device::sitting::Sitting;
 use commonty_people::item::{Item, Pass, Refused, Say};
 use commonty_people::link::{Code, Link, LIFE};
-use commonty_people::list::{passes, Door, With};
-use commonty_people::{Facts, Key, SKEW};
+use commonty_people::list::{passes, Door, With, ASK_LIFE};
+use commonty_people::{Facts, Key, DAY, SKEW};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::people::{body, Door as By, Left, Named, INBOX, LINKS, PASSES};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -106,6 +106,14 @@ fn look_live(sitting: &Sitting) -> Result<bool, String> {
     Ok(true)
 }
 
+// When this device last read its inbox on the boxes, in its own folder. Off for
+// about as long as a box keeps an item, it may have missed the end of a friendship
+const LOOKED: &str = "friends-looked";
+
+fn looked(device: &Device) -> u64 {
+    std::fs::read_to_string(device.dir.join(LOOKED)).ok().and_then(|t| t.parse().ok()).unwrap_or(0)
+}
+
 /// How long an open screen shows what is here before the boxes are asked
 /// again: with a box followed, what comes is told (feed.md), and this is only
 /// for a signal that was lost
@@ -130,13 +138,19 @@ fn round(sitting: &Sitting) -> Result<(), String> {
     if r.all.settings.is_some() {
         give(sitting, &boxes)?;
     }
-    look(sitting, &boxes)?;
+    let (before, read) = (looked(sitting.device()), look(sitting, &boxes)?);
+    let away = now() >= before.saturating_add(ASK_LIFE - DAY);
     let me = sitting.device().account_key()?;
     crate::servers::settle(sitting, &me);
     crate::servers::tell(sitting, &me)?;
     // no reason to hold back what else waits
-    if let Err(e) = crate::faces::tell(sitting, &me) {
-        eprintln!("people: a name and picture are not told yet: {e}");
+    match crate::faces::tell(sitting, &me, away) {
+        // once a day is near enough
+        Ok(()) if read && now() >= before.saturating_add(DAY) => {
+            std::fs::write(sitting.device().dir.join(LOOKED), now().to_string()).map_err(|e| e.to_string())?;
+        }
+        Ok(()) => {}
+        Err(e) => eprintln!("people: a name and picture are not told yet: {e}"),
     }
     // what came may have made a pass for somebody: known before they are told
     if crate::reading(sitting)?.all.settings.is_some() {
@@ -193,8 +207,9 @@ fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
 // it is now, read once a round when there is something new, after the inboxes
 // were: whoever wrote it was on the log by then. A log from before would let a
 // device taken off since count, and throw away what a new one sent. While it
-// cannot be read, what came stays where it is and is no nearer to seen
-fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
+// cannot be read, what came stays where it is and is no nearer to seen. Whether
+// every inbox was read
+fn look(sitting: &Sitting, boxes: &Boxes) -> Result<bool, String> {
     let device = sitting.device();
     let me = device.account_key()?;
     let secrets: Vec<[u8; 32]> = device.with_client(|c| Ok(c.ring().gens.values().rev().map(|g| g.mail_secret()).collect()))?;
@@ -207,12 +222,13 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
             h.post.seen.clone()
         })
         .ok_or("locked")?;
-    let mut new = Vec::new();
+    let (mut new, mut all) = (Vec::new(), true);
     for (place, store) in boxes {
         let mut there = match store.list(&format!("{INBOX}/")) {
             Ok(n) => n,
             Err(e) => {
                 eprintln!("people: an inbox was not read: {e}");
+                all = false;
                 continue;
             }
         };
@@ -222,20 +238,23 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
         new.extend(unseen.filter_map(|name| Some((*place, store, Named::parse(&name)?, name))));
     }
     if new.is_empty() {
-        return Ok(());
+        return Ok(all);
     }
     let names = match device.users()?.state_now() {
         Ok(n) => n,
         Err(e) => {
             eprintln!("people: what came waits for the names log: {e}");
-            return Ok(());
+            return Ok(false);
         }
     };
     // by box and by second, so in no order that tells what was said first: what
     // is early for a yes further on is looked at again after all of it
     let mut line: VecDeque<_> = new.into_iter().map(|x| (x, false)).collect();
     while let Some(((place, store, n, name), again)) = line.pop_front() {
-        let Ok(sealed) = store.get(&name) else { continue };
+        let Ok(sealed) = store.get(&name) else {
+            all = false;
+            continue;
+        };
         let mut keep = n.door != By::Pass;
         match Item::open_with(&sealed, &secrets, &me, &Log(&names), now()) {
             Ok((item, _)) if n.door == By::Pass && early(sitting, &me, &item)? => {
@@ -278,7 +297,7 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
         }
         sitting.memory(|h: &mut Held| h.post.seen.insert((place, name)));
     }
-    Ok(())
+    Ok(all)
 }
 
 // what a friend says from somebody who is not known as one yet

@@ -57,7 +57,8 @@ week, and everything is taken away the same way (tests:
   that is so (`core/people/src/face.rs`).
 - Kept in the person's own storage, `.commonty/people-faces/`, one sealed file for
   each of their devices: what they set, what each friend was last told, and what
-  friends show. What a friend showed goes when the friendship ends.
+  friends show. What a friend showed goes when the friendship ends, and when
+  they have not said it for 30 days.
 
 ## How it works
 
@@ -78,6 +79,12 @@ inbox then; an open screen that shows friends also looks by itself (test:
 `what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen`).
 What a friend shows may be read before the yes it came with: it waits a day for that
 (`what_comes_before_the_yes_it_belongs_to_waits_for_it`).
+
+A box keeps the end of a friendship for 30 days. A device that did not read its
+inbox for about as long tells each friend again what it shows, nothing included. Where the
+friendship is over no box knows that key, and after another 30 days, as for a yes, it
+is over here too; the old name and picture are gone at once
+(`a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it`).
 
 What can still be inferred: a box sees where an item came from. On a shared network
 that is an address; over the internet it is the device that connected, so a box that

@@ -234,8 +234,8 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
                 let beside = text(&servers)?;
                 // no pass to them yet: told when there is
                 let Some(send) = record.tell(r.pair(*me, them), Say::Servers(*blake3::hash(&beside).as_bytes()), at) else { continue };
-                // what was not sent yet is old now
-                r.mine.out.retain(|o| o.send.item.to != them || !matches!(o.send.item.say, Say::Servers(_)));
+                // what was not sent yet is old now (as in faces.rs)
+                r.mine.out.retain(|o| o.unknown || o.send.item.to != them || !matches!(o.send.item.say, Say::Servers(_)));
                 let text = Some(String::from_utf8(beside).map_err(|e| e.to_string())?);
                 r.mine.out.push(Out { send, link: None, stamp: None, text, sealed: None, unknown: false });
             }

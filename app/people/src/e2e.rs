@@ -905,3 +905,76 @@ fn another_devices_name_is_told_and_a_damaged_file_stops_nothing_else() {
     ann.people(&Ask::Ask { person: id(cat) }).unwrap();
     w.until(&all, "an ask still goes", || names(cat, "asks") == ["ann"]);
 }
+
+// `days` go by for `d`: what it keeps of people is that much older, and so is
+// when it last read its inbox; it is off and on again
+fn days_later(d: &Device, days: u64) {
+    fn older(v: &mut Value, by: u64) {
+        match v {
+            Value::Object(o) => o.iter_mut().for_each(|(k, v)| match v.as_u64() {
+                Some(t) if ["at", "chosen", "floor", "made"].contains(&k.as_str()) => *v = json!(t.saturating_sub(by)),
+                _ => older(v, by),
+            }),
+            Value::Array(a) => a.iter_mut().for_each(|v| older(v, by)),
+            _ => {}
+        }
+    }
+    let by = days * commonty_people::DAY;
+    let kept: Vec<String> = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(".commonty/people")).collect())).unwrap();
+    for n in kept {
+        let mut v: Value = serde_json::from_slice(&d.get_file(&n).unwrap()).unwrap();
+        older(&mut v, by);
+        d.save_file(&n, &serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+    let looked = d.dir.join("friends-looked");
+    if let Some(t) = std::fs::read_to_string(&looked).ok().and_then(|t| t.parse::<u64>().ok()) {
+        std::fs::write(looked, t.saturating_sub(by).to_string()).unwrap();
+    }
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some("654321")).unwrap();
+}
+
+// The boxes keep an end for 30 days. A device off for longer never reads it,
+// and learns of it all the same: the old name and picture are gone at once, and
+// the friendship once no box knew its key for as long as a yes waits. A friend
+// who is one still stays, and their name comes back
+#[test]
+fn a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    befriend(&w, ann, ben, &all);
+    befriend(&w, cat, ben, &all);
+    ann.people(&Ask::SetName { name: "Ann Lee".into() }).unwrap();
+    ann.people(&Ask::SetPicture { pictures: vec![PICTURE.into()] }).unwrap();
+    cat.people(&Ask::SetName { name: "Cat".into() }).unwrap();
+    w.until(&all, "ben sees both names", || face(ben, ann)["picture"].is_string() && face(ben, cat) == json!({ "name": "Cat" }));
+    // ben's phone, off for good, still says friend
+    let phone = crate::kept::read(ben).unwrap().mine;
+    ben.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), &serde_json::to_vec(&phone).unwrap()).unwrap();
+    rounds(ben);
+    // ben is off from here: ann ends it, and 31 days on no box has that any more
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    w.until(&[ann], "the end is sent", || sent(ann));
+    let inbox = format!("{}{INBOX}/", owner_prefix(&ben.with_client(|c| Ok(c.owner())).unwrap()));
+    for b in &w.boxes {
+        for n in b.store.list(&inbox).unwrap() {
+            b.store.delete(&n).unwrap();
+        }
+    }
+    for d in all {
+        days_later(d, 31);
+        w.reach(d);
+    }
+    assert_eq!(face(ben, ann), json!({}), "an old name and picture show no more");
+    w.until(&all, "a friend's name is back", || face(ben, cat) == json!({ "name": "Cat" }));
+    rounds(ben);
+    assert_eq!(list(ben)["unsent"], 0, "nothing for ben to do or to see");
+    // a box may have yet to hear of a key: it takes as long as for a yes
+    days_later(ben, 31);
+    w.reach(ben);
+    w.until(&all, "ben hears of the end", || names(ben, "friends") == ["cat"]);
+    rounds(ben);
+    assert_eq!((names(ben, "friends"), face(ben, ann)), (vec!["cat".to_string()], Value::Null));
+    assert_eq!(names(cat, "friends"), ["ben"]);
+}
