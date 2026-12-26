@@ -26,10 +26,11 @@ from units import matches
 
 ROOT = units.ROOT
 # how far back a pass counts: the toolchains and the runners move on
-DAYS, RUNS = 7, 30
+DAYS, RUNS = 7, 100
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
-# what decides what runs: a pass from before a change here counts for nothing
+# what decides what runs: a pass from before a change here counts for nothing,
+# but a VM test's, which its machines' hash decides
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
          ".github/actions/cargo-unify"]
@@ -179,9 +180,12 @@ class Run:
     def __init__(self, r, workflow):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
-        # a run that counts is named for its workflow alone, or with the commit
-        # it is measured against; any other title is one by hand: it passes nothing
-        self.counts = re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
+        # the one VM test a run by hand is of (vm.yml)
+        by_hand = re.fullmatch(r"vm by hand ([a-z0-9-]+)", r["display_title"]) if workflow == "vm" else None
+        self.only = by_hand and by_hand[1]
+        # any other run that counts is named for its workflow alone, or with the
+        # commit it is measured against
+        self.counts = by_hand is not None or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -212,12 +216,14 @@ class History:
         mine = [Run(r, self.workflow) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
         return sorted((r for r in mine if not r.cache and r.counts and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
-    def last(self, job, reads, tested=lambda run: True):
+    def last(self, job, reads, tested=lambda run: True, decides=PLAN):
         """The newest run that says how this job ends on what it reads now, and what it said"""
         for run in self.runs:
+            if run.only and job != f"vm ({run.only})":
+                continue
             # git's answer first: it costs nothing, GitHub's a call a run
             differ = between(run.sha, self.head)
-            if differ is None or needs(differ, [*reads, *PLAN]):
+            if differ is None or needs(differ, [*reads, *decides]):
                 continue
             said = run.said(job)
             if said is not None and tested(run):
@@ -527,8 +533,11 @@ def vm(base, head):
     first = [IMAGE] + LONG + NEXT
     out = []
     for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
-        run, said = past.last(f"vm ({n})", VM_JOB)
-        if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
+        # the plan does not decide whether an earlier pass is this test's: that
+        # its machines have the same hash does, evaluated in its job
+        run, said = past.last(f"vm ({n})", VM_JOB, decides=[])
+        since = between(run.sha, head) if said else []
+        if said and not needs(since, PLAN) and not [f for f in since if not needs([f], NOTES + [".github"])]:
             continue
         # not run where the test's machines are the same (vm-plan.py): before
         # the change, and where it passed

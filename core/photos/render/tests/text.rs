@@ -67,7 +67,7 @@ fn the_editors_layer_is_the_exports_words() {
     RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]))
         .write_to(&mut std::io::Cursor::new(&mut white), image::ImageFormat::Png)
         .unwrap();
-    let Some(commonty_photos_core::recipe::Mark::Text { at, text, color, size }) = recipe.markup.first().cloned() else { panic!("a text mark") };
+    let Some(commonty_photos_core::recipe::Mark::Text { at, text, color, size, .. }) = recipe.markup.first().cloned() else { panic!("a text mark") };
     let col: Vec<f32> = (0..3).map(|i| u8::from_str_radix(&color[1 + 2 * i..3 + 2 * i], 16).unwrap() as f32).collect();
     let l = commonty_photos_render::layer(&text, at.x * w as f32, at.y * h as f32, size * w as f32).unwrap();
     assert!(l.width > 200 && l.height > 20, "{}x{}", l.width, l.height);
