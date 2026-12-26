@@ -167,8 +167,12 @@ Decided 2026-12-08 (David): most people will not want every app.
   the person takes the emoji out of the list.
 - A version from before this shows the name and keeps the mark when it saves the
   page; the record and the pictures are not its files, and it leaves them alone.
-- Not yet: a family's or an organisation's own; in the icon of a page, in
-  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+- In a text kept as Markdown (`shared/editor/text.js`) it is a picture with that
+  name, `![:party_cat:](its place)`. The copy goes where the text's pictures go,
+  so whoever reads the text sees it. An app that gives the editor a place for
+  pictures (`attach` and `image`) has them; any other offers letters alone.
+- Not yet: a family's or an organisation's own; in the icon of a page, and in
+  Mail (the picker is there for them: `pickEmoji` with `own`).
 
 ## The editor
 

@@ -12,6 +12,9 @@ import { depths } from "./nest.js";
 const LISTS = ["bullet", "number", "todo"];
 const NAMES = { strong: "bold", em: "italic", del: "strike" };
 const IMAGE = /^!\[([^\]\n]*)\]\(([^()\s]+)\)$/;
+// a person's own emoji is a picture whose words are its name between colons: seen
+// small in its line, and a picture to every other program
+const EMOJI = /^!\[(:[^:\s[\]]+:)\]\(([^()\s]+)\)$/;
 const blank = (l) => l === undefined || !l.trim();
 
 // ---- the words of a line ----
@@ -27,7 +30,7 @@ export function wordsOf(src, look = { marks: [] }) {
       if (m) { add(m[2].replace(/\n/g, " ").replace(/^ (.*) $/, "$1"), { ...look, marks: [...look.marks, "code"] }); i += m[0].length; continue; }
     }
     // a picture between words stays as it is written
-    if (c === "!" && src[i + 1] === "[") { const r = bracket(src, i + 1, pairs); if (r) { add(src.slice(i, r.end)); i = r.end; continue; } }
+    if (c === "!" && src[i + 1] === "[") { const r = bracket(src, i + 1, pairs); if (r) { const e = EMOJI.exec(src.slice(i, r.end)); if (e) add(e[1], { ...look, emoji: e[2] }); else add(src.slice(i, r.end)); i = r.end; continue; } }
     if (c === "[") {
       const r = bracket(src, i, pairs), whole = r && src.slice(i, r.end);
       if (r && address(r.url) === r.url && whole.endsWith(`](${r.url})`)) { out.push(...wordsOf(src.slice(i + 1, r.close), { ...look, link: r.url })); i = r.end; continue; }
@@ -44,12 +47,12 @@ export function wordsOf(src, look = { marks: [] }) {
   const runs = [];
   for (const r of out) {
     const last = runs.at(-1);
-    if (last && last.link === r.link && last.marks.join() === r.marks.join()) last.text += r.text; else runs.push({ ...r });
+    if (last && last.link === r.link && last.emoji === r.emoji && last.marks.join() === r.marks.join()) last.text += r.text; else runs.push({ ...r });
   }
   return runs;
 }
 
-const said = (runs) => JSON.stringify((tidy(runs) ?? [{ text: runs.map((r) => r.text).join(""), marks: [] }]).map((r) => [r.text, [...r.marks].sort(), r.link ?? ""]));
+const said = (runs) => JSON.stringify((tidy(runs) ?? [{ text: runs.map((r) => r.text).join(""), marks: [] }]).map((r) => [r.text, [...r.marks].sort(), r.link ?? "", r.emoji ?? ""]));
 const escaped = (t) => t.split(/(https?:\/\/[^\s<>]+)/i).map((x, i) => (i % 2 ? x : x.replace(/[\\`*_[\]~]/g, "\\$&"))).join("");
 function written(runs, safe, slant) {
   const SIGNS = [["bold", "**"], ["italic", slant], ["strike", "~~"]];
@@ -74,7 +77,10 @@ function written(runs, safe, slant) {
     if (r.marks.includes("code")) {
       const ticks = "`".repeat(1 + Math.max(0, ...(r.text.match(/`+/g) ?? []).map((x) => x.length))), edge = /^`|`$/.test(r.text) ? " " : "";
       out += ticks + edge + r.text.replace(/\n/g, " ") + edge + ticks;
-    } else out += safe ? escaped(r.text) : r.text;
+    } else {
+      // (two beside each other are one run)
+      for (const t of r.emoji ? r.text.split(/(:[^:\s[\]]+:)/) : [r.text]) out += r.emoji && /^:.+:$/.test(t) ? `![${t}](${r.emoji})` : safe ? escaped(t) : t;
+    }
   }
   shut(0);
   return out;
@@ -88,7 +94,7 @@ function edged(runs) {
 }
 // as few signs as say the same: a word's own sign is told apart only where it must be
 export function inline(b) {
-  const runs = edged(tidy(runsOf(b).map((r) => ({ text: r.text, marks: r.marks.filter((m) => m !== "underline"), ...(r.link ? { link: r.link } : {}) }))) ?? [{ text: b.text ?? "", marks: [] }]);
+  const runs = edged(tidy(runsOf(b).map((r) => ({ text: r.text, marks: r.marks.filter((m) => m !== "underline"), ...(r.link ? { link: r.link } : {}), ...(r.emoji ? { emoji: r.emoji } : {}) }))) ?? [{ text: b.text ?? "", marks: [] }]);
   const ways = [[false, "*"], [false, "_"], [true, "*"], [true, "_"]].map(([safe, slant]) => () => written(runs, safe, slant));
   for (const w of ways) { const out = w(); if (said(wordsOf(out)) === said(runs)) return out; }
   return ways[2]();
@@ -214,7 +220,7 @@ export function lines(source) {
     }
     for (i++; i < read.length && !blank(read[i]) && !begins(read[i]) && !SETEXT.test(read[i]); i++);
     if (i < read.length && SETEXT.test(read[i]) && !blank(read[i])) { push(asis(cut(from, ++i)), from, i); continue; }
-    const text = read.slice(from, i).join("\n"), image = IMAGE.exec(text.trim());
+    const text = read.slice(from, i).join("\n"), image = !EMOJI.test(text.trim()) && IMAGE.exec(text.trim());
     push(image ? { id: `md-${++made}`, type: "image", alt: image[1], url: image[2] } : line("text", text), from, i);
   }
   blocks.forEach((b, n) => { b.was.gap = source.slice(ends[n], blocks[n + 1]?.was.from ?? source.length); b.was.last = !blocks[n + 1]; });
