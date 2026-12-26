@@ -130,7 +130,7 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0, controlling = 0, told = 0;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0, controlling = 0, told = 0, pressing = false;
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
@@ -145,7 +145,7 @@ function bar(castTo = "") {
     const stopPolling = () => {}, setInterval = (f) => { second = f; return 1; }, followOn = () => {}, warmNext = () => {};
     ${cut("function startPolling(")}
     startPolling();
-    return { drawBar, control, press, poll: () => second(), set: (s) => { status = s; }, get: () => status };`);
+    return { drawBar, control, press, poll: () => second(), set: (s) => { status = s; }, get: () => status, hold: (on) => { pressing = on; } };`);
   const failed = [];
   const songs = () => new Map([["t1", { title: "One", artist: "A", lyrics: true }], ["t2", { title: "Two", artist: "B" }]]);
   const b = m(el, page, ask, (name) => el("span", { name }), songs, failed, castTo);
@@ -157,7 +157,8 @@ const playing = (more = {}) => ({ track: "t1", ms: 1000, length: 10000, playing:
 test("the songs that follow are asked for ahead, and again when others follow", () => {
   const asked = [];
   const warmNext = new Function("ask", `let nextAsked = ""; ${cut("function warmNext(")} return warmNext;`)((a) => { asked.push(a); return Promise.resolve(); });
-  const radio = (queue, at = 0) => ({ playing: true, podcast: { record: {} }, queue, order: queue.map((_, i) => i), at });
+  const radio = (queue, at = 0) => ({ playing: true, ms: 40, podcast: { record: {} }, queue, order: queue.map((_, i) => i), at });
+  warmNext({ ...radio(["a", "b"]), ms: 0 }); // its own start comes first
   warmNext(radio(["a"])); // a radio that has not found its next song yet
   assert.equal(asked.length, 0);
   warmNext(radio(["a", "b"])); warmNext(radio(["a", "b"]));
@@ -183,6 +184,19 @@ test("a second played moves the place and leaves every button the same one, so a
   assert.ok(buttons().every((x, i) => x === was[i]) && was.length > 5);
   b.set(playing({ track: "t2", at: 1 })); b.drawBar();
   assert.notEqual(b.page.querySelector(".mu-seek"), seek);
+});
+
+test("a button held down stays while a radio finds more songs or another song begins, so the press counts", () => {
+  const b = bar(), next = () => b.page.querySelectorAll(".round").find((x) => x.label === "Next") ?? b.page.querySelectorAll(".round")[2];
+  b.set(playing()); b.drawBar();
+  const was = next();
+  b.set(playing({ queue: ["t1", "t2", "t3"], order: [0, 1, 2] })); b.drawBar();
+  assert.equal(next(), was);
+  b.hold(true);
+  b.set(playing({ track: "t2", at: 1 })); b.drawBar();
+  assert.equal(next(), was);
+  b.hold(false); b.drawBar();
+  assert.notEqual(next(), was);
 });
 
 test("Pause shows at the press, before the player has answered; two quick presses end where the last one says", async () => {
