@@ -31,6 +31,7 @@
 .ai-code { position: relative; }
 .ai-code pre { margin: 0; padding-right: 48px; }
 .ai-code c-iconbutton { position: absolute; top: 6px; right: 6px; }
+.ai-answer { margin-left: -6px; padding-left: 6px; } /* its buttons' signs stand under its text */
 .ai-answer c-notice { margin-top: var(--s2); }
 .ai-wait { width: 10px; height: 10px; margin: 8px 0; border-radius: 5px; background: var(--green); animation: ai-wait 1.2s ease-in-out infinite; }
 @keyframes ai-wait { 50% { opacity: .25; } }
@@ -50,13 +51,13 @@
 .ai-down button { border-radius: 50%; box-shadow: var(--shadow-card); }
 .ai-down[hidden] { display: none; }
 .ai-refused:empty, .ai-attached:empty { display: none; }
-.ai-composer { background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); box-shadow: var(--shadow-card); padding: 14px 12px 10px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ai-composer { background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); box-shadow: var(--shadow-card); padding: 14px 12px 10px 4px; display: flex; flex-direction: column; gap: 10px; }
+.ai-composer > :not(.ai-bar) { margin-left: 12px; }
 .ai-composer:focus-within { border-color: var(--green); }
 .ai-composer textarea { border: 0; outline: 0; resize: none; font: var(--t-md)/1.5 var(--sans); background: none; color: var(--ink); max-height: 260px; }
 .ai-bar { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .ai-pick { min-width: 0; max-width: 300px; }
 .ai-pick select { border-color: transparent; }
-.ai-attach[hidden] + .ai-pick { margin-left: -12px; }
 .ai-reading { display: flex; align-items: center; gap: var(--s3); }
 .ai-reading[hidden] { display: none; }
 .ai-reading c-meter { flex: 1; }
