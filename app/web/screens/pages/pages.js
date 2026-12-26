@@ -1455,12 +1455,12 @@ function insetEl(b, mirror) {
       : [{ label: "Show as a line", icon: "minus", onpick: () => { insets.delete(key); setInline(now, on, false); } },
         { label: "Delete", icon: "trash", danger: true, onpick: () => { insets.delete(key); removeLine(now, on); } }])]) });
   const row = el("div", { className: "blk pinset", dataset: { id: b.id } }, el("div", { className: "pihead" }, title, more), holder);
-  insets.set(key, { row, draw, db: b.page, says: (x, m) => {
+  const ready = first().catch(fail);
+  insets.set(key, { row, draw, ready, db: b.page, says: (x, m) => {
     now = x; on = m; row.className = "blk pinset"; row.dataset.id = x.id;
     if (plain(title) !== nameOfIt(x)) title.textContent = nameOfIt(x);
     if (other && x.shown && x.shown !== box.view()) box.look(x.shown);
   } });
-  first().catch(fail);
   return row;
 }
 function setInline(b, mirror, on) {
@@ -1768,7 +1768,7 @@ const hostOf = (v, aside) => ({
 // a table that is somewhere else already, shown in this page too: its rows are the same
 async function showTable(b, mirror) {
   const { picker: list } = await import("../../kit/picker.js"), row = mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
-  list(row, { label: "Show an existing table", items: tree.filter((n) => n.kind === "database").map((n) => ({ value: n.id, label: n.title || "Untitled", icon: "all" })), none: "There is no table yet", onpick: (db) => {
+  list(row, { label: "Show an existing table", items: tree.filter((n) => n.kind === "database").map((n) => ({ value: n.id, label: n.title || "Untitled", icon: "all" })), none: "There is no table yet", onpick: async (db) => {
     const own = b.type === "text" && !b.text?.trim(), block = own ? b.id : `new-${crypto.randomUUID()}`, column = mirror.v.ed.columnOf(b, mirror), all = [];
     const add = (id, after) => {
       all.push({ do: "add_block", after, new: id, type: "text" });
@@ -1779,7 +1779,12 @@ async function showTable(b, mirror) {
     all.push({ do: "link", block, start: 0, end: 0, page: db }, { do: "set_prop", block, key: "shown", value: lookedAt(db) ?? "" });
     // a line to go on at
     if (mirror.blocks.at(-1).id === b.id) add(`new-${crypto.randomUUID()}`, block);
-    mirror.v.own.keep(mirror, all);
+    await mirror.v.own.keep(mirror, all);
+    await takeIn();
+    // the whole of it in sight, once its rows are there
+    const had = [...mirror.v.insets.values()].findLast((x) => x.db === db);
+    await had?.ready;
+    if (had?.row.isConnected) had.row.scrollIntoView({ block: "nearest" });
   } });
 }
 
