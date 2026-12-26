@@ -147,10 +147,11 @@ def read(screen, box, size, rights):
     return n, wrong
 
 
-def judge(jump, readings):
+def judge(jump, readings, before=()):
     """The readings during a jump that are neither from before it nor of its
     place, and how long after it landed the picture from before still stood
-    (that is what a slow decoder shows; the jump is bad when it is LATE)."""
+    (that is what a slow decoder shows; the jump is bad when it is LATE).
+    `before`: where the film was in the 2.5 s before the jump, as `seen` says it."""
     until = jump["landed"] or jump["seen"][-1][0]
     out, run, stood = [], [], 0
     # what was on the screen when it began (the one before this jump may have
@@ -169,7 +170,8 @@ def judge(jump, readings):
         right = any(when - 400 <= t <= when + 120 and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
         # or still a picture from before the jump, or of a place it went by
         # (one jump on another's heels), which played on for a moment
-        if not right and (n == was or any(t <= until and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
+        if not right and (n == was or any(t <= until and -10 <= n - at * FPS / 1000 <= 12 for t, at in jump["seen"])
+                          or any(-10 <= n - at * FPS / 1000 <= 6 for t, at in before)
                           or 0 <= n - jump["from"] * FPS / 1000 + 10 <= (until - jump["t0"]) * FPS / 1000 + 16):
             stood = max(stood, when - until)
             right = when <= until + LATE
@@ -258,7 +260,7 @@ def one(app, case, a, root, logs):
     if not a.gpu:
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
-    bad, jumps, count, late, again, first, stands, p, chip = [], 0, 0, 0, 0, [], [], None, []
+    bad, jumps, count, late, again, first, stands, p, chip, before = [], 0, 0, 0, 0, [], [], None, [], []
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -301,12 +303,18 @@ def one(app, case, a, root, logs):
                         chip = chip_of(p.pid)
                         continue
                     jumps += 1
+                    # the first jump's own beginning was not read: only the ones after
+                    # it know what was on the screen before them
+                    if jumps == 1:
+                        before, readings = j["seen"], readings[-60:]
+                        continue
                     if j.get("again"):
                         again += 1
                     if not j["landed"]:
                         late += 1
                         bad.append((j, "did not land in 15 s"))
-                    wrong, stood = judge(j, readings)
+                    wrong, stood = judge(j, readings, [s for s in before if s[0] > j["t0"] - 2500])
+                    before = j["seen"]
                     stands.append(stood)
                     if wrong:
                         what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])

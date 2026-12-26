@@ -255,7 +255,8 @@ function player(video, source, url) {
         // an update that ends after the video was let go (its buffers no
         // longer the window's: reading them throws) is nothing to act on
         sb.addEventListener("updateend", () => {
-          sb.removing = false;
+          // (of an update before it, told late, while a removal runs: still one)
+          if (!sb.updating) sb.removing = false;
           if (stopped) return;
           atFirstFrame();
           feed(sb);
@@ -305,7 +306,9 @@ function player(video, source, url) {
       // after a jump back, and waited there for good. While it removes, which
       // no abort may end, before the next piece (feed)
       if (sb.removing) sb.resets = true;
-      else if (source.readyState === "open") sb.abort();
+      // (the window throws where it removes all the same: the reading must
+      // begin whatever it says, or the film stands there for good)
+      else if (source.readyState === "open") { try { sb.abort(); } catch { sb.resets = true; } }
     }
     const { offset, time } = file.seek(video.currentTime, true);
     readTo = from = time ?? video.currentTime;
