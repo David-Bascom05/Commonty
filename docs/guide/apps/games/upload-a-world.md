@@ -3,7 +3,7 @@ title: Bring a world from another host
 description: Upload a zip of a Minecraft, Valheim or Terraria world to your server.
 ---
 
-You can move a world you have elsewhere to your server. This works on a computer, for the server's owner, for these games:
+This works on a computer, for the server's owner, for these games:
 
 - Minecraft Java Edition: plain, Paper, Fabric, Forge, NeoForge and modpacks
 - Valheim, with or without mods
@@ -11,10 +11,11 @@ You can move a world you have elsewhere to your server. This works on a computer
 
 ## Steps
 
-1. On the other host, zip the world's folder or files. The zip can be up to 2 GB.
+1. On the other host, zip the world's folder or files. Unpacked, the world can be up to 2 GB.
 2. [Start a server](start.md) of the same game.
 3. For Valheim and Terraria, set the world's name in the server's **Settings** to the name of the world's file, and save.
-4. Click **Worlds**, then **Upload a world**, and choose the zip.
+4. If the server is asleep, click **Start**.
+5. Click **Worlds**, then **Upload a world**, and choose the zip.
 
 The server restarts with your world. The world it had is kept as a backup.
 

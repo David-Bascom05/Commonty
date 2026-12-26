@@ -19,7 +19,7 @@ Lines that say **Not in your music** are left out. **Back** returns to the list 
 - Plain lines such as `Artist - Title`, one song a line.
 - M3U, PLS and XSPF playlist files.
 - A CSV file from Exportify or TuneMyMusic.
-- The JSON file Spotify gives you when you download your data.
+- The JSON file Spotify gives you when you download your data. Only the first playlist in it is read.
 
 ## If something goes wrong
 

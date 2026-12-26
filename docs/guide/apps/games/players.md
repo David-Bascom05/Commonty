@@ -5,7 +5,7 @@ description: Who is on a server now, a message to them, and removing a player.
 
 Open **Games** and click the server. **Players** shows who is on now. Anyone who can join the server sees this list.
 
-Only some games tell Commonty who is playing: Minecraft, Terraria, Factorio, Palworld, Counter-Strike 2, Counter-Strike: Source and Left 4 Dead. For any other game the page says **Nobody on now** even while people play.
+Only some games tell Commonty who is playing: Minecraft, Terraria, Factorio and Palworld. For any other game that runs, the page says **Who is on is not known**.
 
 The rest is for the owner and managers, and only for games that take it from outside. If a button is not there, the game does not.
 
@@ -27,7 +27,8 @@ To stop someone reaching the server at all, use **Remove** beside their name und
 
 ## If something goes wrong
 
-- **Nobody on now** while someone plays: the game may be one that does not say. Otherwise wait a few seconds.
+- **Who is on is not known**: the game does not say, or has not answered yet.
+- **Nobody on now** while someone plays: wait a few seconds.
 - A line over the tabs says who is on is not known: [the server's box does not answer](manage.md#if-its-box-does-not-answer).
 
 ## Related

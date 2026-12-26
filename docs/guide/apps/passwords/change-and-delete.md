@@ -20,7 +20,7 @@ When a site wants a new password, change it on the site too. Copy the old one fi
 
 If you go to another item without saving, Passwords asks first: **Save**, **Discard** or **Keep editing**. If you go to another app, what you typed waits for you.
 
-When Passwords closes by itself, it keeps what you typed on this device. Unlock it, and the form is open again, with **Not saved yet** under the name. If there were more, they are at the top of the list with the badge **Unfinished**: click one to go on with it. After 30 days they are gone.
+When Passwords closes by itself, it keeps what you typed on this device. Unlock it, and the form is open again, with **Not saved yet** under the name. If there were more, they are at the top of the list with the badge **Unfinished**: click one to go on with it. After 30 days they are gone. To be rid of one sooner, open it, click **Cancel**, then **Discard**.
 
 ## Delete an item
 
@@ -36,7 +36,7 @@ An item goes for good about 30 days after you moved it to Trash. It shows the da
 
 ## When an item says Conflict
 
-You changed it on two devices before they had each other's change. Both versions are kept. The one with the badge **Conflict** has the name of the other device and the date behind its name.
+You changed it on two devices before they had each other's change. Both versions are kept. The one with the badge **Conflict** has the name of the device that wrote it and the date behind its name.
 
 1. Open each of the two and compare them.
 2. If the marked one has the right password, copy it.

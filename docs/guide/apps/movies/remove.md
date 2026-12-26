@@ -23,7 +23,7 @@ Later:
 
 A show comes back with all its episodes. For a title from a shared library, pick that family or organisation at the top right first, then open **Movies**.
 
-Movies has no button to empty Trash.
+Movies has no button to empty Trash. What is in it still takes its space.
 
 ## Only free space on this device
 

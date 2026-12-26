@@ -29,7 +29,7 @@ A part shows only when there is something to put in it. For a free record, its l
 - Click the artist's name to open the artist.
 - Click the name after "Playing from" to open the list, the artist or the record the music was started from.
 
-On a computer the same names and cover in the bar do this too, without opening the player.
+On a computer the same names in the bar do this too, without opening the player.
 
 ## On the whole screen
 

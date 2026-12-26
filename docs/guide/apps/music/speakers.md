@@ -12,7 +12,7 @@ Music can play on Sonos speakers and on others that take music over UPnP.
 3. Click **Where it plays**, the speaker in the bar at the foot. On a phone, [open the player](open-player.md) first.
 4. Click the speaker.
 
-The song goes on there from where it was, and this device goes quiet. The bar shows the speaker's name, and its buttons for playing now work the speaker. Set the volume on the speaker itself.
+The song goes on there from where it was, and this device goes quiet. The bar shows the speaker's name, and its buttons for playing now work the speaker. Set the volume on the speaker itself. A song you pick from a list plays on this device instead.
 
 Keep Music open on the screen. The next song starts only while it is.
 

@@ -24,7 +24,6 @@ Click **Your music** above the results, or in the list under the empty search fi
 
 - Click the search field while it is empty. It shows **Recent searches** and **Genres**. A genre opens free records of that kind. Genres do not show when only your music is searched.
 - **Your library** on the left (**Library** on a phone) lists your playlists, albums, artists, podcasts and servers. Pick which at the top of the list.
-- [Music's Home](home.md) has rows to look through.
 
 ## Forget your searches
 

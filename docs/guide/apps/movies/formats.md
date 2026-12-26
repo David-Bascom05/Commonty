@@ -15,7 +15,7 @@ Without either, a film that needs converting does not play. For a film in a [sha
 ## What the player says
 
 - It cannot play this file: nothing you have can convert it now. Turn on your box, or [add one](../../your-boxes/add-a-box.md). Then close the player and play the film again.
-- "Can't convert safely on this device": `ffmpeg` is on this computer, but nothing here can keep it contained, so it was not started. Use a box instead.
+- "Can't convert safely on this device": `ffmpeg` is on this computer, but nothing here can keep it contained, so it was not started. For a film of your own, turn on your box.
 - The conversion stopped: the file may be damaged, or the box went away. Play it again.
 
 ## Another way

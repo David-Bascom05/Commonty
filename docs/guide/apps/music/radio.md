@@ -8,14 +8,14 @@ A radio starts with one song and goes on with others near to it. It uses your ow
 ## Start a radio
 
 - From a song: click the button with the dots at the end of its row, then **Start radio**.
-- From a record, an album, an artist or a playlist: open it and click **Radio** at the top.
+- From a record, an album, an artist or a playlist: open it and click **Radio** at the top. The list of all your songs has it too.
 - From Home: click a radio in the **Keep listening** row, or a song under **Popular songs**.
 
 From an album, an artist or a playlist of your own, it starts with any one of its songs.
 
 ## What follows
 
-- After your own song: your songs by the same artist, then songs of the same genre, yours and from free records.
+- After your own song: your songs by the same artist, mixed with songs of the same genre, yours and from free records. If nothing is like it, your other songs.
 - After a song of a free record: records by the same maker, and records of the same kind or popular ones.
 
 ## Your mix

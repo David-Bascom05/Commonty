@@ -13,7 +13,7 @@ description: Move a song to Trash, put it back, or delete it for good.
 
 The song leaves your music on all your devices. It does not show in your playlists while it is in Trash.
 
-This is for your own songs. To take out a free record you saved, open it and click **Saved**. A free record's song in a playlist only has **Remove from this playlist**.
+This is for your own songs. To take out a free record you saved, open it and click **Saved**. A free record's song in a playlist has no **Move to Trash**: click **Remove from this playlist**.
 
 ## Put it back
 
@@ -27,7 +27,7 @@ It is in its album again, and in the playlists it was in. **Trash** shows in **Y
 1. Open **Trash**.
 2. Click **Empty Trash**, and **Empty Trash** again to confirm.
 
-All the songs on that page are deleted on all your devices. They cannot be put back. The space they took is free after a week.
+All the songs on that page are deleted on all your devices. They cannot be put back. The space they took is free after 30 days.
 
 The files on the computer you added them from are not touched.
 

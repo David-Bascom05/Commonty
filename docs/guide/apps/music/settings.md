@@ -15,7 +15,7 @@ The button with the arrow at the top left goes back to Music.
 
 ## What you can set
 
-- **Make a small copy of each song**: a smaller copy for phones and mobile data, made when you [add songs](add-songs.md#the-small-copy). The original is always kept.
+- **Make a small copy of each song**: made when you [add songs](add-songs.md#the-small-copy) in a large format.
 - **Look up lyrics and covers**: asks online for what your files do not have. It is off until you turn it on. See [what is sent](covers-and-lyrics.md#what-is-sent).
 - **Subsonic apps**: lets [other music apps](subsonic-apps.md) on a Linux computer play your songs.
 

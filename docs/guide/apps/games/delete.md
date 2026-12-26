@@ -13,12 +13,14 @@ Only the owner can delete a server.
 
 The game is asked to save first. The server then stops, and nobody can reach it. What members chipped in goes back to them.
 
-## Before you leave the page
+## Bring it back, or erase it
 
-The page stays open and says deleted. Decide there: a deleted server is not listed on the Games page.
+A deleted server is in **Trash**, under **My servers** on the Games page. Click **Trash** to open it.
 
-- **Restore** brings it back, stopped. Click **Start** to run it.
-- **Delete forever**, clicked twice, frees its disk. This cannot be undone.
+- **Restore** brings the server back, stopped. Open it and click **Start** to run it.
+- **Delete forever**, clicked twice, erases its world on the server. This cannot be undone.
+
+The server's own page has both buttons too.
 
 ## The worlds stay
 
@@ -26,7 +28,7 @@ Worlds under **Kept** are in your storage and stay. To use one, start a new serv
 
 ## If something goes wrong
 
-- **The game has not confirmed that it saved.** Click **Keep it running** to stay as you were. If you delete anyway, the last kept world is what stays.
+- **The game has not confirmed that it saved.** Click **Keep it running** to stay as you were. **Delete anyway** goes on, and the last kept world is what stays.
 
 ## Related
 

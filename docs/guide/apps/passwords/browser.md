@@ -10,7 +10,7 @@ Bitwarden's own extension does the filling in. It gets your passwords from Commo
 1. Open **Passwords** from Home, and unlock it.
 2. Open the menu at the top right, then **Passwords settings**.
 3. Beside **Bitwarden apps**, click **Set up**. This also adds a certificate, made on this computer, to your browsers, so that they accept the address below. Then click **Open**.
-4. Under **Trusted by**, look for your browser. If it does not say **Trusted**, close the browser and click **Trust**.
+4. Under **Trusted by**, look for your browser: Chrome, Chromium, Edge, Brave or Firefox. If it does not say **Trusted**, close the browser and click **Trust**.
 5. Copy the address under **Server address for this device**.
 
 ## In the browser
@@ -22,7 +22,7 @@ Bitwarden's own extension does the filling in. It gets your passwords from Commo
 
 ## Back in Commonty
 
-Commonty comes to the front and names the extension. Type your PIN and click **Unlock**. The extension signs in, and fills in your logins from then on.
+Commonty comes to the front and names the extension. Type your PIN if it asks for one, and click **Unlock**. The extension signs in, and fills in your logins from then on.
 
 ## When it asks again
 
@@ -31,7 +31,9 @@ When Passwords closes, the extension is signed out. That is an hour after you un
 ## If something goes wrong
 
 - The browser warns about the certificate: close the browser, click **Trust** in Commonty, and open it again.
-- "The Commonty app is not answering": start Commonty and unlock it, then log in from the extension again.
+- "Commonty is locked": unlock Commonty, then log in from the extension again.
+- The page does not open, or says "The Commonty app is not answering": start Commonty and unlock it, then log in again.
+- **Trust** says the store has a password of its own: Firefox has a primary password. In Bitwarden apps, click **Save certificate**, and import the file in Firefox's own settings.
 - You missed the question for your PIN: in **Bitwarden apps**, under **Asking to sign in**, click **Allow with PIN**. It waits five minutes.
 
 ## Related

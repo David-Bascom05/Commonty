@@ -7,7 +7,7 @@ The owner and managers add mods, on servers whose game takes them:
 
 ![Mods found, each with Add](mods.png)
 
-- from Modrinth: Minecraft Fabric, Forge, NeoForge, Paper and the Modrinth modpack
+- from Modrinth: Minecraft Fabric, Forge, NeoForge and Paper
 - from Thunderstore: Valheim (BepInEx), Valheim Plus and V Rising (BepInEx)
 
 The plain Minecraft and Valheim servers take none, so pick one of these when you [start the server](start.md).
@@ -25,11 +25,12 @@ Under **On this server**, click **Turn off** to keep a mod but not load it, and 
 
 ## What players need
 
-Players open the server and click **Mods**. The list is under **Install these to play**. They install those in their own game.
+Players open the server and click **Mods**. The list is under **Install these to play**. They install those in their own game. A guest sees the list on the server's page.
 
 ## If something goes wrong
 
 - **This game takes no mods here.**: start another server with one of the versions above.
+- "this game's loader is not known": the Modrinth modpack server takes no single mods from here.
 - There is no search box: Factorio and Terraria: TShock have none, and neither has a player who is not a manager.
 - The list is empty: it shows only while the server runs. Click **Start**.
 - "a mod by that name is already in": remove the old one first, then add it again.

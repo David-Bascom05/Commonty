@@ -18,7 +18,7 @@ Choosing other amounts later replaces what you gave. What you give is not free f
 
 ## See what a server has
 
-Under **Chip in**, everyone on the server sees how much memory it needs. Once you gave some, you also see how much was given in all. The owner sees who gave what. An owner cannot chip in to their own server, and neither can a guest.
+Under **Chip in**, members see how much memory the game usually needs. If the owner made the server bigger, ask them for the real number. Once you gave some, you also see how much was given in all. The owner sees who gave what. An owner cannot chip in to their own server, and neither can a guest.
 
 ## Use it on your server
 

@@ -393,7 +393,9 @@ pub(crate) mod tests {
         let settled = || { let mut n = usize::MAX; loop { let now = asked.lock().unwrap().len(); if now == n { break; } n = now; std::thread::sleep(std::time::Duration::from_millis(150)); } std::mem::take(&mut *asked.lock().unwrap()) };
         assert!(h.press(&page, &songs, None) < 20_000);
         let first = settled();
-        assert_eq!(first[0], (0, 65_535), "{first:?}");
+        // the first 256 KB in one answer, played from its first 64 KB on (music_remote's own test holds the rest back)
+        assert_eq!(first[0], (0, 262_143), "{first:?}");
+        assert!(first[1..].iter().all(|g| g.0 >= 262_144), "nothing of it is asked for twice: {first:?}");
         for part in [70, 20, 90, 49] {
             assert!(h.jump(240_000 * part / 100) < 20_000);
             let got = settled();
@@ -433,17 +435,21 @@ pub(crate) mod tests {
     // pressed while it is still being asked for ahead: that answer serves both
     #[test]
     fn a_press_while_the_song_is_asked_ahead_waits_for_that_answer_and_asks_no_second_time() {
-        let file = four_minutes(0);
-        let size = file.len();
-        let (url, asked, _) = far_away(vec![file], 0, 300, 1 << 20);
-        let h = Heard::new();
-        let (page, songs) = record_at(&url, &[size], &h);
-        std::thread::scope(|s| {
-            s.spawn(|| warm(&page, &songs, None, &*h.kept).unwrap());
-            while asked.lock().unwrap().is_empty() { std::thread::sleep(std::time::Duration::from_millis(2)); }
-            assert!(h.press(&page, &songs, None) < 20_000);
-        });
-        assert_eq!(asked.lock().unwrap().iter().filter(|g| g.0 == 0).count(), 1);
+        // the second one's sound begins behind a picture larger than the first answer
+        for (picture, begins) in [(0, vec![0]), (300_000, vec![0, 262_144])] {
+            let file = four_minutes(picture);
+            let size = file.len();
+            let (url, asked, _) = far_away(vec![file], 0, 300, 1 << 20);
+            let h = Heard::new();
+            let (page, songs) = record_at(&url, &[size], &h);
+            std::thread::scope(|s| {
+                s.spawn(|| warm(&page, &songs, None, &*h.kept).unwrap());
+                while asked.lock().unwrap().len() < begins.len() { std::thread::sleep(std::time::Duration::from_millis(2)); }
+                assert!(h.press(&page, &songs, None) < 20_000);
+            });
+            let asked = asked.lock().unwrap();
+            for at in begins { assert_eq!(asked.iter().filter(|g| g.0 == at).count(), 1, "{asked:?}"); }
+        }
     }
 
     fn tell(h: &Heard, page: &Page, songs: &[(Song, Stream)]) {

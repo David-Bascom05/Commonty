@@ -32,9 +32,12 @@ Escape closes one thing at a time:
 2. It closes **Queue** or **Lyrics**.
 3. It closes the open player.
 
+In **Queue**, Up and Down arrow on a song's handle move the song.
+
 ## In a menu or a window over the page
 
-- Escape: close it.
+- Up and Down arrow, or the first letter: go through a menu.
+- Escape: close it. The menu of speakers closes with a click beside it.
 
 ## Related
 

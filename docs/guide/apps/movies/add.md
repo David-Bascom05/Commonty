@@ -15,9 +15,9 @@ You add films and shows from files on a computer.
 4. Untick what you do not want.
 5. Click the button at the bottom right. It says how many it will add.
 
-The new titles show under **Adding**, each with how far it has got. You can close **Add to Movies** and use the app meanwhile. Keep Commonty open and unlocked until they are in.
+The new titles show under **Adding**, each with how far it has got. You can use the app meanwhile. You can import more when these are in. Keep Commonty open and unlocked until they are in.
 
-**Choose a show folder** treats every video in the folder as an episode of that show.
+**Choose a show folder** takes every video in the folder as an episode, and so does dropping one folder. For a folder of films, choose the files instead. A file with another show's name in it stays with that show.
 
 ## Subtitles
 
@@ -27,8 +27,8 @@ Subtitle files beside a film are added with it. See [Turn on subtitles](subtitle
 
 - Nothing is listed after you choose: the files are not a kind Movies takes. [These are](name-files.md#kinds-of-file).
 - An episode is listed as a film, or under the wrong show: click **Cancel**, [rename the file](name-files.md) and choose it again.
-- A message names a file and why it was not added: put that right, then import the file again.
-- A wrong poster: the name or year was read wrong. [Remove it](remove.md) and add it again with the right ones.
+- A message names a file and why it was not added: put that right, then import the file again. If **Import** still lists what you added before, untick it: a second time adds it twice.
+- A wrong poster: the name or year was read wrong, or another film has the same name. [Remove it](remove.md) and add it again with the right ones.
 - No posters at all: open [Movies settings](settings.md) and check that **Look up posters and details** is on.
 
 ## Related

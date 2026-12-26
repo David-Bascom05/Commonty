@@ -1,0 +1,12 @@
+{
+  "colour": {
+    "app/web/shared/photo/viewer.css": 5
+  },
+  "made": {
+    "app/web/shared/photo/parts.js": 1,
+    "app/web/shared/photo/viewer.js": 1
+  },
+  "size": {
+    "app/web/shared/photo/viewer.css": 2
+  }
+}

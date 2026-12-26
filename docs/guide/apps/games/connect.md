@@ -26,6 +26,8 @@ Every program on the device can then reach your networks, not only games.
 
 ## On Windows and macOS
 
+This is for members. Guests cannot do it.
+
 There, only the app itself is on the network. It can pass one port on to a game that uses TCP, such as Minecraft Java Edition. Games that use UDP cannot connect this way.
 
 1. Open the menu at the top right and choose **Settings**, then **Network**.
@@ -36,7 +38,7 @@ There, only the app itself is on the network. It can pass one port on to a game 
 ## If something goes wrong
 
 - The game finds nothing: the server must say running, Commonty must be open, and the network must be on as above.
-- It says stopped, not asleep: joining does not wake it. Its owner or a manager must click **Start**.
+- It says stopped, not asleep: joining does not wake it. The page says who can start it.
 - The game asks for a password: ask the server's owner.
 
 ## Related

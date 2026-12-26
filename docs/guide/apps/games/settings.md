@@ -15,13 +15,13 @@ When a manager saves, a server that runs is not restarted. The change counts whe
 
 ## Sleep
 
-**Stop when nobody has played for** some minutes puts an empty server to sleep. Untick it to keep the server on.
+**Stop when nobody has played for** some minutes puts an empty server to sleep. You can set 1 minute to 24 hours. Untick it to keep the server on.
 
-This works only for games that tell Commonty who is playing: Minecraft, Terraria, Factorio, Palworld, Counter-Strike 2, Counter-Strike: Source and Left 4 Dead. A server for any other game, Valheim too, stays on until you click **Stop**.
+This works only for games that tell Commonty who is playing: Minecraft, Terraria, Factorio and Palworld. A server for any other game, Valheim too, stays on until you click **Stop**.
 
 ## Backups and updates
 
-- **Back the world up every** some minutes, from 5 up. See [Back up a world](worlds.md).
+- **Back the world up every** some minutes, from 5 to a day. See [Back up a world](worlds.md).
 - **Update the game on each start** gets the newest version of the game each time.
 
 ## Passwords

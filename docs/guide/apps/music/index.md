@@ -46,6 +46,6 @@ On a phone, **Home**, **Search** and **Library** are at the foot. **Add music** 
 - [Play from your own music server](servers.md)
 - [Use other music apps with your songs](subsonic-apps.md)
 
-## Set it up your way
+## Settings
 
 - [Music's settings](settings.md)
