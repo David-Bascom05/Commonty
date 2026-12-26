@@ -686,7 +686,43 @@ in
     assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;
     assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_READERS);
     assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
-    pkgs.writeText "sites-config" "ok";
+    # the program's own network: answers, and https outward (tests/lib/egress.sh
+    # tries these very rules)
+    assert unit.SocketBindDeny == "any" && unit.SocketBindAllow == "ipv4:tcp:7497";
+    assert box.users.users.commonty-sites.uid == box.commonty.sites.uid && box.commonty.sites.uid != box.commonty.ci.uid;
+    assert !(without.networking.nftables.tables ? commonty-sites);
+    assert !(pkgs.lib.hasInfix "daddr 127.0.0.1 " box.networking.nftables.tables.commonty-sites.content);
+    pkgs.writeText "sites-config" box.networking.nftables.tables.commonty-sites.content;
+
+  # what a CI job's connections may reach, for tests/lib/egress.sh to try
+  ci-egress-rules =
+    let
+      box = (self.lib.mkBox {
+        name = "box";
+        fleet = {
+          adminKeys = [ "ssh-ed25519 AAAA test" ];
+          unlockUrl = "https://unlock.invalid";
+          recoveryRecipient = "age1test";
+          storageUrl = "https://storage.invalid";
+          storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+          controlUrl = "https://control.invalid";
+          controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+          controlEpoch = 1;
+          usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        };
+        facts = {
+          system = "x86_64-linux";
+          memory = 16 * 1024 * 1024 * 1024;
+          hostId = "8425e349";
+          disks = { system = [ "/dev/disk/by-id/a" ]; data = [ ]; };
+          initrdModules = [ ];
+          cpus = 8;
+          storage = { region = "us-east"; home = "house"; };
+          ci = { cpus = 4; memoryGiB = 8; images = [ "nixos" ]; };
+        };
+      }).config;
+    in
+    pkgs.writeText "ci-egress-rules" box.networking.nftables.tables.commonty-ci.content;
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -1504,6 +1540,10 @@ in
   # an outbound job reaches the internet and nothing of the box or its LAN
   ci-egress = vm "ci" "ci-egress" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
   ci-egress-qemu = vm "ci" "ci-egress-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-egress"; };
+  # what a job finds in its VM, looked for from inside as root: its own disks,
+  # keys and way out, and nothing of the box, on each engine
+  ci-reach = vm "ci" "ci-reach" { env.look = "${./ci/look.py}"; helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-reach-qemu = vm "ci" "ci-reach-qemu" { env.look = "${./ci/look.py}"; helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-reach"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside

@@ -123,6 +123,18 @@ with subtest("the program strangers talk to may read the store and change nothin
         assert "permission" in m.succeed(f"{asked} Put {name}")
         assert "true" in m.succeed(f"{asked} Exists {name}")
 
+with subtest("the program strangers talk to reaches the users service, and nothing else of the box or its home"):
+    asked = "setpriv --reuid=commonty-sites --regid=commonty-sites --clear-groups curl -s -o /dev/null -m 3"
+    for m, other in ((a1, "a2"), (a2, "a1")):
+        m.succeed(f"{asked} http://127.0.0.1:8788/")
+        # and finds it by its name, asking no resolver itself (nscd does)
+        m.succeed(f"{asked} http://users.test:8788/")
+        # the front door, the storage service here and on the box beside, the
+        # users service by its address in the house
+        for at in ("127.0.0.1:7495", "127.0.0.1:7480", f"{about[other]['ip']}:7480", "10.1.0.100:8788"):
+            m.succeed(f"curl -s -o /dev/null -m 3 http://{at}/")
+            m.fail(f"{asked} http://{at}/")
+
 with subtest("one box is off: a visitor sees the site as before, and the box has it when it is back"):
     a1.succeed("systemctl stop commonty-sites commonty-storage")
     a1.fail("curl -s -m 5 http://127.0.0.1:7495/")

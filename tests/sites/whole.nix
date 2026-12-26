@@ -58,6 +58,12 @@ in
               print(s.makefile("rb").read().decode(errors="replace"))
             '')
           ];
+          # looks up one name, as a home's router does
+          services.dnsmasq = {
+            enable = true;
+            settings.address = "/users.test/127.0.0.1";
+          };
+          networking.nameservers = [ "127.0.0.1" ];
           # the users service is taken over https or from this machine only
           systemd.services.users-here = {
             wantedBy = [ "multi-user.target" ];
