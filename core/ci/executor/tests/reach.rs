@@ -171,8 +171,7 @@ fn a_job_is_handed_its_own_keys_and_nothing_of_the_box() {
 #[test]
 fn a_cache_is_the_owners_own_codes_and_never_anothers_repositorys() {
     let mut i = input("Linux", "Outbound");
-    let cache = || Some(serde_json::from_value(json!({"repo": "blog", "write": false})).unwrap());
-    i.cache = cache();
+    i.cache = Some(serde_json::from_value(json!({"repo": "blog", "write": false})).unwrap());
     assert!(i.validate().is_err(), "a public job, which may be a stranger's");
     (i.private, i.fork) = (true, true);
     assert!(i.validate().is_err(), "a fork's");
