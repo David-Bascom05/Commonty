@@ -2,10 +2,10 @@
 // turned, deleted, each step undone; its own Cancel and Save. Nothing is
 // written before Save, and Save leaves the person here.
 //
-//   arrangePages(host, { ask, sizes, picture, onSaved, onDone })  ->  { holds(), leave(), close() }
+//   arrangePages(host, { ask, sizes, start, picture, onSaved, onDone })  ->  { holds(), leave(), close() }
 //
 // - ask(action): the viewer's way to the `pdf` command
-// - sizes: the pages' sizes; picture(page, width, of): the address of the picture that wide of a page
+// - sizes: the pages' sizes; start: the page that was being read, shown first; picture(page, width, of): the address of the picture that wide of a page
 //   this size; of: the session of another PDF it is from
 // - onSaved(session, sizes): the PDF saved is another session, its pages of these sizes
 // - onDone: the person goes back to reading
@@ -23,7 +23,7 @@ const HOW = matchMedia("(pointer: coarse)").matches ? "Hold and drag to move, ta
 
 const count = (n, one = "page") => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
+export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, onDone }) {
   // every page there is to place: the PDF's own, then those of PDFs added, each { of, page, w, h, from }
   let sheets = sizes.map((s, page) => ({ ...s, page }));
   // the pages as they are to be, [{ page, turn }] with `page` a place in `sheets`, and each state before
@@ -42,7 +42,8 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   const undoes = button("Undo", undo);
   const leaves = button("Done", leave);
   const saves = button("Save", save, "primary");
-  const turns = button("Turn", turn);
+  const every = button("Pick all", pickAll);
+  const turns = [button("Turn left", () => turn(3)), button("Turn right", () => turn(1))];
   const deletes = button("Delete", remove);
   const adds = button("Add PDF", () => choosePdf(ask, added));
   const parts = button("Save as new PDF", extract);
@@ -53,7 +54,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   const root = el("section", { className: "pdfv-arrange", ariaLabel: "Pages" },
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Pages" }),
       el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
-    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, adds, turns, deletes, parts)),
+    el("div", { className: "pdfv-bar" }, said, el("span", { className: "pdfv-acts" }, every, ...turns, deletes, adds, parts)),
     wrong, scroll);
   host.append(root);
 
@@ -144,6 +145,10 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
       const number = String(i + 1);
       if (t.lastChild.textContent !== number) t.lastChild.textContent = number;
       t.dataset.turn = String(q);
+      // the short way round: from upright to the left is a quarter, not three
+      const from = Number(t.dataset.deg ?? 0), deg = from + ((q * 90 - from) % 360 + 540) % 360 - 180;
+      t.dataset.deg = String(deg);
+      t.style.setProperty("--deg", `${deg}deg`);
       t.ariaPressed = String(picked.has(page));
       t.ariaLabel = `Page ${number}${sheets[page].from ? `, page ${sheets[page].page + 1} of ${sheets[page].from}` : page === i ? "" : `, was ${page + 1}`}${q ? `, turned ${q * 90} degrees` : ""}`;
     });
@@ -153,7 +158,10 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     leaves.disabled = saving;
     const label = changed ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    turns.disabled = saving || !picked.size;
+    turns.forEach((b) => { b.disabled = saving || !picked.size; });
+    every.disabled = saving;
+    const picks = picked.size === now.length ? "Pick none" : "Pick all";
+    if (every.label !== picks) every.label = picks;
     // a PDF has at least one page
     deletes.disabled = saving || !picked.size || picked.size >= now.length;
     // all of them are the PDF itself
@@ -177,8 +185,14 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     show();
   }
 
-  function turn() {
-    change(now.map((p) => picked.has(p.page) ? { ...p, turn: (p.turn + 1) % 4 } : p));
+  // all of them, and with all picked none
+  function pickAll() {
+    picked = new Set(picked.size === now.length ? [] : now.map((p) => p.page));
+    show();
+  }
+
+  function turn(quarters) {
+    change(now.map((p) => picked.has(p.page) ? { ...p, turn: (p.turn + quarters) % 4 } : p));
   }
 
   async function remove() {
@@ -306,6 +320,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   });
   build();
   show();
+  tiles.get(start)?.scrollIntoView({ block: "center", behavior: "instant" });
 
   return { holds, leave, close() { closed = true; letGo(); document.removeEventListener("keydown", keys); near.disconnect(); root.remove(); } };
 }

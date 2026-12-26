@@ -531,10 +531,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function openPages() {
     begin(() => {
       let changed = false;
+      const at = spot(0);
       const under = [bar, pages.parentElement, pages];
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
-        ask, sizes,
+        ask, sizes, start: spot(40).i,
         picture: (page, width, { w, of }) => tileUrl(of ?? session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / w)),
         onSaved: (id, now) => {
           session = id;
@@ -546,6 +547,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           arranging = null;
           under.forEach((n) => { n.hidden = false; });
           if (changed) lay();
+          putBack(at);
         },
       });
     });

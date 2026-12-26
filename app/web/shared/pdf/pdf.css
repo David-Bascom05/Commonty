@@ -113,9 +113,7 @@
 .pdfv .pdfv-small.dragging .pdfv-paper img { box-shadow: var(--shadow-pop); }
 .pdfv .pdfv-paper { display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; max-width: 150px; min-height: 0; aspect-ratio: 1; transition: transform .16s ease-out; }
 .pdfv .pdfv-paper img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; background: var(--paper); box-shadow: var(--shadow-card); pointer-events: none; }
-.pdfv .pdfv-small[data-turn="1"] .pdfv-paper { transform: rotate(90deg); }
-.pdfv .pdfv-small[data-turn="2"] .pdfv-paper { transform: rotate(180deg); }
-.pdfv .pdfv-small[data-turn="3"] .pdfv-paper { transform: rotate(270deg); }
+.pdfv .pdfv-small .pdfv-paper { transform: rotate(var(--deg)); }
 .pdfv-refused:not(:empty) { margin-top: 12px; }
 .pdfv-pdfs { display: block; max-height: 50vh; margin-top: 12px; overflow: auto; }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
