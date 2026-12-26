@@ -145,7 +145,7 @@ Decided 2026-12-08 (David): most people will not want every app.
   between apps), said aloud to screen readers. The order is the account's,
   a second file beside the choices (`.commonty/home-order`), synced and
   sealed the same way, the later order winning; apps turned off keep their
-  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
 
 ## Getting it and updating
