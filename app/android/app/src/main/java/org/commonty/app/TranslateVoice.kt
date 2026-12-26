@@ -60,7 +60,7 @@ object TranslateVoice {
     @Volatile
     private var earGeneration = 0
 
-    private class Saying(val id: Long, val out: String, val generation: Int, val earGeneration: Int) {
+    private class Saying(val id: Long, val out: String, val generation: Int, val earGeneration: Int, val pauseMs: Int) {
         val asked = System.nanoTime()
 
         // set before the first sound
@@ -78,6 +78,11 @@ object TranslateVoice {
 
     // one player for each output, so the two can be heard at once
     private val players = HashMap<String, Handler>()
+
+    // the longest pause inside a piece, in ms: as the voice makes them at its own
+    // speed; while it catches up 300, and 100 at its fastest (voice.rs, FASTEST).
+    // A stop inside a word is shorter than that
+    private fun pause(speed: Int) = if (speed <= 100) 60_000 else maxOf(100, 300 - (speed - 100) * 20 / 3)
 
     private external fun playing(speaker: Boolean, on: Boolean)
 
@@ -167,7 +172,7 @@ object TranslateVoice {
             return
         }
         val key = id.toString()
-        saying[key] = Saying(id, out, generation, earGeneration)
+        saying[key] = Saying(id, out, generation, earGeneration, pause(speed))
         engine.voice = found
         engine.setSpeechRate(speed / 100f)
         if (engine.synthesizeToFile(text, null, File("/dev/null"), key) != TextToSpeech.SUCCESS) {
@@ -268,7 +273,7 @@ object TranslateVoice {
                 }
                 (at - from) / frame
             }
-            val ends = VoiceEnds(s.rate, s.channels) { sound, from, to -> frames += write(sound, from, to) }
+            val ends = VoiceEnds(s.rate, s.channels, s.pauseMs) { sound, from, to -> frames += write(sound, from, to) }
             var waited = 0L
             while (!off() && waited < STUCK_MS) {
                 val sound = s.sound.poll(100, TimeUnit.MILLISECONDS)
