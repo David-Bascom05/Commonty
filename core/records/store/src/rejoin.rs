@@ -474,7 +474,9 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
-        self.remake(old, from, counted)
+        self.remake(old, from, counted)?;
+        // what was only taken in, too: the new log is about to be named
+        self.replica.keep().map_err(Error::Refused)
     }
 }
 

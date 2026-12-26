@@ -167,6 +167,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.broken || self.failed.load(Ordering::Relaxed)
     }
 
+    /// All held here is on the disk when this returns; an error where any of
+    /// it may not be
+    pub fn keep(&mut self) -> Result<(), Refused> {
+        if self.broken() || self.pages.sync().is_err() || self.disk.sync().is_err() {
+            self.broken = true;
+            return Err(Refused::Disk);
+        }
+        Ok(())
+    }
+
     fn append(&mut self, entry: &[u8]) {
         if !self.broken && self.disk.append(entry).is_err() {
             self.broken = true;
