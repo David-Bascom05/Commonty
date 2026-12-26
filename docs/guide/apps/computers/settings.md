@@ -3,6 +3,8 @@ title: Computers settings
 description: Choose what a new computer starts with, and see your allowance, your key and one computer's details.
 ---
 
+![Computers settings: what a new computer starts with](settings.png)
+
 ## What a new computer starts with
 
 1. Open **Computers** from Home and click **Computers settings**.
