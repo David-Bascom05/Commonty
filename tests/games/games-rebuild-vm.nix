@@ -13,7 +13,7 @@ let
   base = import ../compute/compute-storage.nix { inherit inputs self; } { inherit lib pkgs; };
   # the games image of a tree, as core/compute/images/default.nix makes it
   image =
-    tree: name:
+    tree: name: more:
     import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
       inherit pkgs lib name;
       config =
@@ -23,7 +23,8 @@ let
             imports = [
               (tree + "/core/compute/images/games.nix")
               (tree + "/os/base/system/kernel.nix")
-            ];
+            ]
+            ++ more;
             commonty.gameGuest.runtimes = false;
             _module.args = { inherit inputs; };
           };
@@ -33,6 +34,11 @@ let
       diskSize = "auto";
       additionalSpace = "512M";
     };
+  # the server's /home, made at its first start
+  home.fileSystems."/home".options = lib.mkOverride 40 [
+    "x-systemd.makefs"
+    "x-systemd.device-timeout=30s"
+  ];
   catalogue = builtins.fromJSON (builtins.readFile ../../core/games/core/src/catalogue.json);
   minecraft = builtins.head (builtins.filter (g: g.id == "minecraft") catalogue.games);
   game = minecraft // {
@@ -90,10 +96,21 @@ base
       commonty.compute.images = lib.mkForce "/var/lib/offered";
       # off when the test cuts the power, until the test puts it back
       systemd.services.commonty-compute.serviceConfig.Restart = lib.mkForce "no";
+      # the guest's console, which QEMU keeps nowhere: read from its first line,
+      # and in the log when a wait fails
+      systemd.services.guest-console = {
+        wantedBy = [ "multi-user.target" ];
+        script = ''
+          while :; do
+            ${pkgs.socat}/bin/socat -u UNIX-CONNECT:/run/commonty-compute/0123456789abcdef/vm/console.sock STDOUT 2>/dev/null || true
+            ${pkgs.coreutils}/bin/sleep 0.1
+          done >> /var/log/guest-console
+        '';
+      };
       environment.etc = {
         "commonty-test/settings.json".source = settings;
-        "commonty-test/released.qcow2".source = "${image "${inputs.games-made-by}" "games-0.48"}/nixos.qcow2";
-        "commonty-test/new.qcow2".source = "${image ../.. "games-new"}/nixos.qcow2";
+        "commonty-test/released.qcow2".source = "${image "${inputs.games-made-by}" "games-0.48" [ home ]}/nixos.qcow2";
+        "commonty-test/new.qcow2".source = "${image ../.. "games-new" [ ]}/nixos.qcow2";
       };
     }
   ];

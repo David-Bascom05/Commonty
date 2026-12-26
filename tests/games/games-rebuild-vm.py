@@ -43,16 +43,33 @@ def until(what, f, limit=300):
         except Exception as e:  # not up yet
             print(f"{what}: {e}")
         time.sleep(1)
-    box.execute("journalctl --no-pager -u commonty-compute | tail -40 >&2")
+    guest_says()
     raise Exception(f"not in {limit} s: {what}")
 
 
+def guest_says():
+    # why a wait failed, into the log: the box's words, the guest's console
+    # since it was made, and what its agent says of it, if that answers
+    box.execute("journalctl --no-pager -u commonty-compute | tail -40 >&2")
+    box.execute("echo 'the guest, its console:' >&2; tail -n 300 /var/log/guest-console >&2")
+    look = "PATH=/run/current-system/sw/bin; systemctl list-jobs --no-pager; systemctl --failed --no-pager; systemctl status --no-pager -l commonty-game; journalctl -b --no-pager -u commonty-game | tail -n 40; findmnt /home; ls -la /home"
+    box.execute(f"echo 'the guest, from inside:' >&2; timeout 90 guest-exec 62500 {ID} - /run/current-system/sw/bin/sh -c {shlex.quote(look)} >&2", timeout=100)
+
+
 def status():
-    return game(req=dict(do="status"))["ok"]
+    a = game(req=dict(do="status"))
+    assert "ok" in a, f"the status asked, answered: {a}"
+    return a["ok"]
 
 
 def plays():
-    until("the game runs", lambda: (status().get("status") or {}).get("status") == "running")
+    def runs():
+        s = status()
+        up = (s.get("status") or {}).get("status") == "running"
+        if not up:
+            print(f"the game is not up: {s}")
+        return up
+    until("the game runs", runs)
 
 
 def record():
