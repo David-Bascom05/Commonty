@@ -16,7 +16,9 @@ use commonty_photos_import::plan::Found;
 pub use commonty_shared_take::watched::EVERY;
 use commonty_shared_take::watched::{Disk, New, Progress, Take, Watched};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_os = "android"))]
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 const KINDS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
