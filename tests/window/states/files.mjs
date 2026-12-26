@@ -11,6 +11,8 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     files: (a) => ({ list: { things: some([{ name: deep + "/report.pdf", size: 1.2e6, time: now - 9e5 }, { name: "Work/notes.txt", size: 300, time: now - 90 },
       { name: "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever-and-ever.tar.gz", size: 5e9, time: now }]), folders: some(["Empty/"]), apps: [] },
+      uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: 0,
+        items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]) },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
@@ -42,11 +44,14 @@ await look({
       const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
         const row = document.querySelector(".fs-row"), words = row.querySelector(".nm").getBoundingClientRect(), button = row.querySelector(".fs-small").getBoundingClientRect();
         return words.right > button.left; })`);
+      // however long the reason, what is done about it can be reached
+      const off = await p.run(`import("./app.js").then((m) => { m.go("files", { folder: "Work" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
+        const ask = document.querySelector(".fs-ask"); return !ask || ask.lastElementChild.getBoundingClientRect().right > innerWidth; })`);
       // on a phone the box is behind a button: that is what he points at
       const points = await p.run(`Promise.all([import("./app.js"), import("./kit/monty.js")]).then(([a, m]) => { a.go("files");
         const e = m.findControl(document, "files.search"), r = e?.getBoundingClientRect();
         return Boolean(e) && r.width > 20 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })`);
-      return [...(over ? ["Put back lies over the name in Trash"] : []), ...(points ? [] : ["Monty has no search to point at"])];
+      return [...(over ? ["Put back lies over the name in Trash"] : []), ...(off ? ["a failed upload's buttons are off the page"] : []), ...(points ? [] : ["Monty has no search to point at"])];
     }
     if (mode !== "refused") return [];
     const wrong = [], wait = "new Promise((r) => setTimeout(r, 300))", read = "document.querySelector('#view').innerText";
