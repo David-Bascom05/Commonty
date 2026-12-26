@@ -1168,7 +1168,8 @@ stable, and changes are noted here.
   `NetTrust`, `router::Either`) and follows the keeper
   (`follow_records`, now on every platform). Each network the device is on
   is joined in the app by default (`userspace::Stack`, forwards from
-  127.0.0.1 to `.internal` names, kept in `network.json`); through the
+  127.0.0.1 to `.internal` names, kept in `network.json`; Forwards, below);
+  through the
   system once the person allows it in Settings, Network: on Linux the app
   runs itself as `network-helper create` under pkexec (polkit asks), which
   makes `cmty<id>` for the asking user (PKEXEC_UID) with only the network's
@@ -1178,6 +1179,33 @@ stable, and changes are noted here.
   Windows and macOS join in the app only.
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
+
+### Forwards
+
+A forward is one port on 127.0.0.1 for both TCP and UDP. Each half has its
+own state: where another program holds the port for one, the other still
+works, and the taken half is tried again.
+
+- Each program that sends datagrams (told by its own port) gets a port of its
+  own on the network, so answers never mix. It is forgotten after five
+  minutes of silence both ways.
+- A datagram goes whole or not at all: one over 1232 bytes (IPv6; 1252 on
+  IPv4) is dropped, as the network's packets are 1280 bytes. A game that
+  sends larger ones and does not adapt cannot be played through a forward.
+- A forward ends with the stack it goes through, and starts again on the next.
+
+What could go wrong, each with its test (`core/network/tests/stack.rs`):
+
+- One program reads another's answers: `each_programs_datagrams_come_back_whole_to_it_alone`.
+- Something else on the network, or another port of the same computer,
+  answers as the server: `only_the_address_forwarded_to_answers`.
+- A datagram cut short passes for a whole one: `a_datagram_too_large_is_dropped_whole_and_the_next_goes`.
+- A program that sends from ever new ports fills the memory:
+  `one_program_too_many_takes_the_place_of_the_longest_silent` (64 a forward,
+  256 in all).
+
+Any program on this computer can use a forward, as with TCP before; nothing
+outside the computer can, as it listens on 127.0.0.1 alone.
 
 ### Gaps, in the order they are built
 
@@ -1191,21 +1219,21 @@ Asked for by David, 2026-12-26. None of this is built.
    network.
 2. On Windows and macOS only the app itself is on the network
    (`system_offered`). Other programs reach it through forwards from
-   127.0.0.1, which carry TCP alone, so a game that uses UDP cannot be joined
-   there. First the forwards take UDP; then every program is on the network,
-   Windows before macOS.
+   127.0.0.1. Every program should be on it, Windows before macOS.
 3. Devices of the home that cannot run Commonty (a printer, a NAS, a camera,
    a TV) are not on the network. The owner of a box should be able to scan
    the home network it stands in, by pressing a button, and allow single
    devices, for the owner's own devices only. Everything else a box carries
-   stays unable to reach the home network (Isolation and abuse). A NAS is one
-   such device, with nothing installed on it.
+   stays unable to reach the home network (Isolation and abuse).
 4. Internet through home, a box one owns as the way out for a device's
    traffic, has no design yet.
 5. The guide has no page on the network.
-
-Later: a package or container that puts a NAS on the network itself, with
-no box in between.
+6. A NAS cannot be used with Commonty. Two ways are wanted, the first built
+   first, and one NAS uses one of them for storage:
+   - a small app on the NAS itself, for someone with no box: it opens the
+     folders its owner chose and stores for the network as a box does;
+   - through a box in the same house, with nothing installed on the NAS: its
+     files opened, and one folder used by the box as one more disk.
 
 Open in VS Code (not built): VS Code's Remote-SSH needs an ssh-agent socket
 that outlives a command. Either the ProxyCommand also serves one for its

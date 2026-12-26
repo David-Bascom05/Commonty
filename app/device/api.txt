@@ -623,6 +623,7 @@ crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
 crate::privnet: #[derive(Default)] pub struct Privnet
+crate::privnet: impl Bound
 crate::privnet: impl Drop for Running
 crate::privnet: impl Ports
 crate::privnet: impl Privnet
