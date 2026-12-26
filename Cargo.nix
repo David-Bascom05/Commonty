@@ -6833,6 +6833,10 @@ rec {
             packageId = "commonty-ci-workflow";
           }
           {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
