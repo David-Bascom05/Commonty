@@ -1018,8 +1018,25 @@ fn a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it() {
     w.until(&all, "a friend's name is back", || face(ben, cat) == json!({ "name": "Cat" }));
     rounds(ben);
     assert_eq!(list(ben)["unsent"], 0, "nothing for ben to do or to see");
+    // what is on its way gets no older with the days: cat has read it before they pass
+    let to_cat = format!("{}{INBOX}/", owner_prefix(&cat.with_client(|c| Ok(c.owner())).unwrap()));
+    w.until(&all, "cat reads what ben said", || {
+        let told = crate::faces::faces(&ben.this_sitting().unwrap()).unwrap().told[&id(cat)].at;
+        now() < told + commonty_people::DAY && sent(ben) && w.boxes.iter().all(|b| b.store.list(&to_cat).unwrap().is_empty())
+    });
+    // ten days on ben sets a name. What tells ann waits behind what no box took, and is nothing for
+    // him to hear of; cat is told all the same
+    for d in all {
+        days_later(d, 10);
+        w.reach(d);
+    }
+    ben.people(&Ask::SetName { name: "Ben".into() }).unwrap();
+    w.until(&all, "cat is told", || face(cat, ben) == json!({ "name": "Ben" }));
+    rounds(ben);
+    let to_ann = crate::kept::read(ben).unwrap().mine.out.iter().filter(|o| hex::encode(o.send.item.to) == id(ann)).count();
+    assert_eq!((to_ann, &list(ben)["unsent"]), (2, &json!(0)));
     // a box may have yet to hear of a key: it takes as long as for a yes
-    days_later(ben, 31);
+    days_later(ben, 21);
     w.reach(ben);
     w.until(&all, "ben hears of the end", || names(ben, "friends") == ["cat"]);
     rounds(ben);
@@ -1206,4 +1223,19 @@ fn a_round_of_a_sitting_that_is_over_saves_nothing() {
     });
     assert_eq!(late, Err("locked".into()));
     assert_eq!(list(ann)["who"], "link");
+}
+
+// The page says that something waits for a box only while there is none
+#[test]
+fn what_waits_is_said_to_wait_for_a_box_only_without_one() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    rounds(ann);
+    assert_eq!((&list(ann)["unsent"], &list(ann)["away"]), (&json!(1), &json!(true)));
+    w.reach(ann);
+    assert_eq!(list(ann)["away"], false);
+    w.until(&[ann, ben], "it goes", || names(ben, "asks") == ["ann"] && sent(ann));
 }
