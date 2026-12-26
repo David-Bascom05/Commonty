@@ -495,3 +495,67 @@ fn a_second_delete_while_the_first_still_waits_removes_both() {
     let c = synced(&w, "laptop");
     assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-33554432"), "every box confirmed");
 }
+
+// A rename stopped at any of its writes, then asked for again, there or on the
+// other device: one repository, whole under its new name
+#[test]
+fn a_rename_that_stopped_is_finished_by_the_next() {
+    use commonty_git::{repo, secrets};
+    let w = World::new();
+    private_garden(&w);
+    let mut c = synced(&w, "laptop");
+    secrets::set(&mut c, "garden", "TOKEN", "abc", &[], &[], 5).unwrap();
+    let head = |c: &mut Client, name: &str| {
+        let (owner, signers) = (Client::owner(c), Client::signers(c));
+        let l = repo::Loaded::load(repo::area(c, name, false).as_mut(), &owner, name, &signers);
+        assert!(l.conflicts("refs/heads/main").len() < 2, "{name} has main twice");
+        l.target("refs/heads/main")
+    };
+    let was = head(&mut c, "garden");
+    assert!(was.is_some());
+    drop(c);
+    let (mut from, mut to) = ("garden", "beans");
+    let mut both = 0;
+    for left in 0.. {
+        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false };
+        let fresh = repo::Fresh::sync(&mut s, 0);
+        let first = repo::rename(&mut s, from, to, &fresh);
+        s.c.sync().unwrap();
+        both += usize::from(first.is_err() && repo::list(&mut s.c).len() == 2);
+        drop(s);
+        let mut c = synced(&w, ["laptop", "desktop"][left % 2]);
+        if first.is_err() {
+            let fresh = repo::Fresh::sync(&mut c, 0);
+            repo::rename(&mut c, from, to, &fresh).unwrap_or_else(|e| panic!("stopped at {left}: {e}"));
+        }
+        assert_eq!(repo::list(&mut c).into_iter().map(|m| m.repo).collect::<Vec<_>>(), [to], "stopped at {left}");
+        assert_eq!(head(&mut c, to), was);
+        assert_eq!(secrets::held(&mut c, to).unwrap().len(), 1);
+        c.sync().unwrap();
+        if first.is_ok() {
+            break;
+        }
+        std::mem::swap(&mut from, &mut to);
+    }
+    assert!(both > 0, "never stopped between the two");
+}
+
+// Two repositories that only look alike stay two
+#[test]
+fn a_rename_to_another_repository_like_it_is_refused() {
+    use commonty_git::repo;
+    let w = World::new();
+    private_garden(&w);
+    // the same commit pushed to another, and two with nothing in them
+    w.git("laptop", "a", &["push", "-q", "commonty://ann/beans", "main"]);
+    let mut c = synced(&w, "laptop");
+    let fresh = repo::Fresh::sync(&mut c, 0);
+    for name in ["one", "two"] {
+        repo::create(&mut c, name, "ann", "", false, &fresh).unwrap();
+    }
+    for (from, to) in [("garden", "beans"), ("one", "two"), ("one", "garden")] {
+        let fresh = repo::Fresh::sync(&mut c, 0);
+        assert!(repo::rename(&mut c, from, to, &fresh).unwrap_err().contains("there already"), "{from} {to}");
+    }
+    assert_eq!(repo::list(&mut c).len(), 4);
+}

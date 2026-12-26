@@ -91,7 +91,8 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
         assert!(repo::rename(&mut storage, "secret", "taken", &fresh).is_err());
     }
     // renamed, it is the same item, whole under its new name. Where that
-    // stops before the old name goes, both are whole, and one of them deleted
+    // stops before the old name goes, both are whole: renamed again it is
+    // finished, unless one of them was changed since, and one of them deleted
     // leaves the other
     for (from, to, stops, gone) in [("secret", "vault", false, "secret"), ("vault", "secret", true, "vault"), ("secret", "vault", true, "vault")] {
         {
@@ -113,8 +114,13 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
             assert_eq!((look(from), look(to)), (whole(from), whole(to)));
             let mut content = Content::open(&users, &transport, owner, &owner_way, &mut owner_ring, namespace.clone(), &boxes).unwrap();
             let mut storage = SharedStorage::new(&mut content, owner_device.clone(), cache.path().to_owned()).unwrap();
-            assert!(repo::rename(&mut storage, from, to, &fresh).unwrap_err().contains("there already"));
-            repo::delete(&mut storage, gone).unwrap();
+            if gone == from {
+                assert_eq!(repo::rename(&mut storage, from, to, &fresh).unwrap().repo, to);
+            } else {
+                repo::describe(&mut storage, to, Some("Changed".into()), None, None, &fresh).unwrap();
+                assert!(repo::rename(&mut storage, from, to, &fresh).unwrap_err().contains("there already"));
+                repo::delete(&mut storage, gone).unwrap();
+            }
         }
         assert_eq!(users.content_namespaces(&record, Service::Git, &owner, &owner_way).unwrap(), std::slice::from_ref(&namespace));
         assert_eq!((look(gone), look(if gone == from { to } else { from })), (None, whole(if gone == from { to } else { from })));

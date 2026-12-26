@@ -1983,6 +1983,34 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     })
 }
 
+// Whether `there` is the repository `repo` under the new name a rename of it
+// gave before it stopped: the same id, settings, branches and tags, each as it
+// was pushed then, and nothing changed under both names since
+fn stopped_between(c: &mut dyn Storage, repo: &str, there: &Meta) -> Result<bool, String> {
+    let (Some((_, m)), public) = locate(c, repo) else { return Ok(false) };
+    let settings = |m: &Meta| (m.username.clone(), m.public, m.description.clone(), m.topics.clone(), m.default_branch.clone(), m.rid, m.fork_of.clone());
+    if m.rid.is_none() || settings(&m) != settings(there) {
+        return Ok(false);
+    }
+    let (owner, signers, to) = (c.owner(), c.signers(), there.repo.as_str());
+    let tips = |c: &mut dyn Storage, name: &str| -> BTreeSet<(String, u64, u64, Option<String>)> {
+        let l = Loaded::load(area(c, name, public).as_mut(), &owner, name, &signers);
+        l.refs.into_values().flatten().map(|(_, t)| (t.refname, t.seq, t.time, t.target)).collect()
+    };
+    if tips(c, repo) != tips(c, to) {
+        return Ok(false);
+    }
+    let differ = crate::signed::differ::<crate::releases::Release>(c, repo, to, public)
+        || crate::signed::differ::<crate::caches::Cache>(c, repo, to, public)
+        || crate::signed::differ::<crate::actions::ActionLock>(c, repo, to, public)
+        || crate::signed::differ::<crate::packages::Package>(c, repo, to, public);
+    if differ || crate::secrets::differ(&crate::secrets::held(c, repo)?, &crate::secrets::held(c, to)?) {
+        return Ok(false);
+    }
+    let (a, b) = (crate::secrets::on_failure(c, repo), crate::secrets::on_failure(c, to));
+    Ok(a.is_none() || b.is_none() || a == b)
+}
+
 // A repository under a new name: its records are signed again for that
 // name, in order, each following the new ids of the ones it followed, its
 // packs copied, and the old name's files deleted.
@@ -2010,10 +2038,19 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         a.done()?;
         return Ok(m);
     }
-    if let (Some((_, m)), _) = locate(c, to) {
-        return Err(format!("{} is there already", m.repo));
+    // there already: another repository, or this one, whose rename stopped
+    // before its old name went and is finished now
+    let there = locate(c, to).0.map(|(_, m)| m);
+    if let Some(m) = &there {
+        if !stopped_between(c, repo, m)? {
+            return Err(format!("{} is there already", m.repo));
+        }
+    } else {
+        fresh.none_unseen(c, to)?;
     }
-    fresh.none_unseen(c, to)?;
+    let to = there.as_ref().map_or(to, |m| m.repo.as_str());
+    // known by its id under both names, should this stop between them
+    crate::talk::ensure_rid(c, repo, fresh)?;
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);
@@ -2067,13 +2104,23 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         moved.insert(old, id);
         out.push((format!("tips/{}", hex(&id)), b));
     }
-    m.repo = to.to_string();
-    m.seq = made_again(c, to)?.max(m.seq + 1);
-    m.time = now();
-    // the new name's record ordered before anything is written under it
-    let m = fresh.record(c, m)?;
-    let mb = m.encode();
-    out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
+    let m = if let Some(m) = &there {
+        // its branches, tags and record are there: written again they would
+        // stand beside themselves. Packs too, but for what is missing
+        out.clear();
+        let held = area(c, to, public).packs();
+        packs.retain(|(id, _)| !held.contains(id));
+        m.clone()
+    } else {
+        m.repo = to.to_string();
+        m.seq = made_again(c, to)?.max(m.seq + 1);
+        m.time = now();
+        // the new name's record ordered before anything is written under it
+        let m = fresh.record(c, m)?;
+        let mb = m.encode();
+        out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
+        m
+    };
     let resign = |files: Vec<(String, Vec<u8>)>| -> Vec<(String, Vec<u8>)> {
         files
             .into_iter()
