@@ -58,6 +58,9 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// this computer has no terminal program
+pub(crate) static NO_TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// the controller not answering the list while set, as a slow start or a
 /// sync holding the device's client would leave it
 pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -130,8 +133,8 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             Ok(v)
         }
         "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
-            Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
-        "terminal" => Ok(json!({ "opened": true })),
+            Err("No terminal opened. xterm: it stopped".into()),
+        "terminal" => Ok(json!({ "opened": !NO_TERMINAL.load(std::sync::atomic::Ordering::SeqCst) })),
         // the app's own terminal, a shell of this computer in the made-up
         // one's place: what is typed, printed and drawn is real
         #[cfg(any(target_os = "linux", target_os = "macos"))]

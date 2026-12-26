@@ -12,9 +12,9 @@ reads is hostile.
   reads for 8 ms at a time, then the page has its turn; `write()` is done
   when its bytes are read, so who waits for it holds no more than one piece.
 
-- Computers: with Settings, Developer settings, "Open terminal in" on Commonty
-  (the person's own terminal is the default), Open terminal shows it in the
-  app. `app/computers/src/terminal.rs` runs the same `commonty computer ssh`
+- Computers: with Computers settings, "Open terminal in" on The app (a window
+  on the desktop is the default), or on a system with no known terminal
+  program, Open terminal shows it in the app. `app/computers/src/terminal.rs` runs the same `commonty computer ssh`
   there, in a pseudo-terminal of the app's: the same way, questions and key,
   and nothing new on the box. The page takes what is printed at its own pace,
   at most 256 KB held, and the program waits. Up to 8 at once; each goes on
