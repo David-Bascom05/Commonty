@@ -237,12 +237,12 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       if (beside) wrong.append(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
       await read().catch((e) => {
         lost = true;
-        wrong.append(el("c-notice", { tone: "warn", text: `Your answers are saved, but the form could not be read again. To go on, choose Done and then Fill in. ${String(e)}` }));
+        wrong.append(el("c-notice", { failure: `Your answers are saved, but the form could not be read again. To go on, choose Done and then Fill in. ${String(e)}` }));
       });
       if (closed) return;
     } catch (e) {
       if (closed) return;
-      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+      wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     }
     saving = false;
     show();
