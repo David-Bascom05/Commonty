@@ -63,6 +63,43 @@ let
     "default"
   ]
   ++ lib.optional (pkgs.commontyHomeLossProtection or false) "home-loss-protection";
+
+  # what Cargo reads to know a workspace, and of `whole` what it compiles: the
+  # other members' files are there by name alone, so a change in one leaves
+  # what is built from this as it was
+  tree =
+    {
+      root,
+      lock,
+      of,
+      whole ? [ ],
+    }:
+    let
+      named = m: lib.concatMap (d: lib.optionals (builtins.pathExists d) (lib.filesystem.listFilesRecursive d)) [
+        (../. + "/${m}/src")
+        (../. + "/${m}/benches")
+      ];
+      names = map (f: lib.removePrefix "${toString ../.}/" (toString f)) (
+        lib.filter (lib.hasSuffix ".rs") (lib.concatMap named (lib.subtractLists whole of))
+      );
+      files = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions (
+          map (m: ../. + "/${m}/Cargo.toml") of
+          ++ map (m: ../. + "/${m}/src") whole
+          ++ map (m: lib.fileset.maybeMissing (../. + "/${m}/benches")) whole
+        );
+      };
+    in
+    pkgs.runCommand "source" { names = lib.concatLines names; passAsFile = [ "names" ]; } ''
+      cp -r ${files} $out
+      chmod -R u+w $out
+      cd $out
+      cp ${root} Cargo.toml
+      cp ${lock} Cargo.lock
+      while read -r f; do [ -z "$f" ] || install -Dm644 /dev/null "$f"; done < "$namesPath"
+    '';
+
 in
 {
   inherit testOnly shipped;
@@ -197,4 +234,88 @@ in
         ++ extra
       );
     };
+
+  # one member as Cargo builds a Worker's wasm from it: a workspace of the
+  # members it stands on, with their part of the lock. A change to another
+  # member, or to the lock for one, leaves it as it is
+  alone =
+    member:
+    let
+      toml = p: builtins.fromTOML (builtins.readFile p);
+      manifest = m: toml (../. + "/${m}/Cargo.toml");
+      nameOf = lib.genAttrs members (m: (manifest m).package.name);
+      packages = (toml ../Cargo.lock).package;
+      byName = lib.groupBy (p: p.name) packages;
+      # the lock gives a dependency's version and source where its name is not enough
+      locked =
+        dependency:
+        let
+          said = lib.splitString " " dependency;
+          is = i: v: lib.length said <= i || lib.elemAt said i == v;
+        in
+        lib.filter (p: is 1 p.version && is 2 "(${p.source or ""})") byName.${lib.head said};
+      item = p: {
+        key = "${p.name} ${p.version} ${p.source or ""}";
+        inherit p;
+      };
+      reached = lib.genAttrs (map (i: i.key) (
+        builtins.genericClosure {
+          startSet = map item byName.${member};
+          operator = i: map item (lib.concatMap locked (i.p.dependencies or [ ]));
+        }
+      )) (_: true);
+      kept = lib.filter (p: reached ? ${(item p).key}) packages;
+      # its tests' members too: Cargo reads their manifests, and compiles none
+      ours = lib.filter (m: lib.any (p: !(p ? source) && p.name == nameOf.${m}) kept) members;
+      folder = lib.listToAttrs (map (m: lib.nameValuePair nameOf.${m} m) members);
+      onPath =
+        t:
+        lib.concatMap (kind: lib.mapAttrsToList (n: d: d.package or n) (lib.filterAttrs (_: d: d ? path) (t.${kind} or { }))) [
+          "dependencies"
+          "build-dependencies"
+        ];
+      compiled = builtins.genericClosure {
+        startSet = [ { key = folder.${member}; } ];
+        operator =
+          i:
+          let
+            t = manifest i.key;
+          in
+          map (n: { key = folder.${n}; }) (lib.concatMap onPath ([ t ] ++ lib.attrValues (t.target or { })));
+      };
+      json = builtins.toJSON;
+      entry =
+        p:
+        "\n[[package]]\n"
+        + lib.concatMapStrings (k: lib.optionalString (p ? ${k}) "${k} = ${json p.${k}}\n") [
+          "name"
+          "version"
+          "source"
+          "checksum"
+          "dependencies"
+        ];
+      # more than Cargo would write (it drops what no member asks for), so a
+      # build from it cannot say --locked; importCargoLock pins every checksum
+      lock = "version = 4\n" + lib.concatMapStrings entry kept;
+      root = builtins.split "\nmembers = \\[[^]]*]" (builtins.readFile ../Cargo.toml);
+    in
+    assert lib.length root == 3;
+    # a member taken from there has no path in the manifest, and `compiled` would miss it
+    assert !((toml ../Cargo.toml).workspace ? dependencies);
+    {
+      inherit lock;
+      src = tree {
+        root = builtins.toFile "Cargo.toml" "${lib.head root}\nmembers = ${json ours}${lib.last root}";
+        lock = builtins.toFile "Cargo.lock" lock;
+        of = ours;
+        whole = map (i: i.key) compiled;
+      };
+    };
+
+  # the workspace as Cargo knows it, with nothing to compile (tests/default.nix, cargo-nix)
+  manifests = tree {
+    root = ../Cargo.toml;
+    lock = ../Cargo.lock;
+    of = members;
+  };
 }

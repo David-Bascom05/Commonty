@@ -19,7 +19,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
+  sitting++; warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -45,13 +45,22 @@ const pictures = (() => {
 const came = new Set();
 const held = new Map();
 const HELD = 40, AT_ONCE = 6;
-let warming = null;
+let warming = null, sitting = 0;
 const source = (g) => g.cover ? `${pictures}games/gc/${g.cover}` : `screens/games/art/${g.id}.svg`;
 
 // every cover asked for ahead of the page that shows it, a few at a time: the
 // app keeps them on the device
 export function warm() {
   warming ??= loadLibrary().then(async (l) => {
+    // the person's servers too, their covers first: they stand above the
+    // library, and one that came later would push it down
+    const mine = sitting;
+    await ask({ do: "servers" }).then((s) => {
+      if (mine !== sitting) return null;
+      servers ??= s;
+      return Promise.all([...s.mine, ...s.invited].map((x) => byId.get(x.game)).filter(Boolean)
+        .map((g) => el("img", { alt: "", src: source(g) }).decode().then(() => came.add(g.id))));
+    }).catch(() => {}); // the page asks again
     // in the grid's order, so the first screenful is there first
     const all = l;
     let n = 0;
@@ -692,6 +701,9 @@ function consoleSection(s) {
   return box;
 }
 
+// a server that was stopped is not woken by joining: who can start it, in place of Join
+const stopped = (owner, up) => el("p", { className: "spec stopped", text: up ? `Stopped. ${owner} or a manager can start it.` : `Stopped. Only ${owner} can start it.` });
+
 // the panel at the top: the server, how to join it, Start and Stop
 function head(s, again) {
   const g = byId.get(s.game);
@@ -699,7 +711,7 @@ function head(s, again) {
   const st = s.state.state;
   const up = st === "running" || st === "starting";
   const owner = s.can.delete;
-  const join = s.can.join && !["running", "trash", "purging"].includes(st)
+  const join = s.can.join && ["asleep", "unknown"].includes(st)
     ? doing("Join", { do: "join", id: s.id }, () => { toast("Waking it: the game connects once it is up"); again(); }, !owner) : null;
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
@@ -716,6 +728,7 @@ function head(s, again) {
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
+      s.owner && st === "stopped" && !s.can.startStop ? stopped(s.owner, s.can.up) : null,
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
 
@@ -811,7 +824,8 @@ export const guestServer = {
             el("h2", { text: s.name }),
             el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
             copyable(s.address, "Address"),
-            el("div", { className: "row" }, join,
+            s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
+            el("div", { className: "row" }, ["stopped", "failed"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),

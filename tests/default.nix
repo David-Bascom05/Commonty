@@ -838,6 +838,7 @@ in
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/web/screens/docs
         cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -1016,6 +1017,18 @@ in
         cat log
         mv log $out
       '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window =
@@ -1025,6 +1038,38 @@ in
       }
       ''
         HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window =
+    pkgs.runCommand "previews-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # without a system font a file's text is there, but not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        mkdir -p window web/preview
+        cp ${./window/corner.mjs} window/corner.mjs
+        cp ${./window/previews.mjs} window/previews.mjs
+        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
+        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
+        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window =
+    pkgs.runCommand "docs-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/docs.mjs ${../app/web} ${../docs/guide} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
@@ -1087,6 +1132,23 @@ in
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
+      '';
+  # the apps' pages in a real Chromium, filled, empty, refused and not answered
+  # yet: nothing blank, cut off or over anything else (tests/window/states)
+  app-states =
+    pkgs.runCommand "app-states"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # with no system font at all Chromium loads no font a style names, and
+        # what is in the app's monospaced one (an address) is not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        for app in ${./window}/states/*.mjs; do
+          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
+        done
+        cat log
+        mv log $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
@@ -1218,7 +1280,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home
