@@ -1551,7 +1551,7 @@ fn desktop() -> Vec<Step> {
         // Down, Up and Enter from the box
         s("DocsSearchKeys", "{ const i = document.querySelector('.doc-side input'); i.focus(); const key = (k) => i.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); __w.type('.doc-side input', 'recovery key'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); window.__second = document.querySelectorAll('.doc-found')[1].dataset.page; key('Enter'); }", "=document.querySelector('.doc-found.at')?.dataset.page === window.__second && document.querySelector('.doc-found.on')?.dataset.page === window.__second && document.activeElement === document.querySelector('.doc-side input')"),
         s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-list .leaf .name', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Sign in on another device' && document.querySelector('.doc-list .leaf.on')?.dataset.path === 'start-here/add-a-device'"),
-        s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100); setTimeout(() => __w.click('.doc-side c-button button'), 200); setTimeout(() => __w.click('.doc-side c-button button'), 300); setTimeout(() => __w.click('.doc-side c-button button'), 400)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
+        s("DocsBack", "{ const back = setInterval(() => { const b = document.querySelector('.doc-side c-button button'); if (b) b.click(); else clearInterval(back); }, 100); }", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         // opened again, the folders are as they were left
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
@@ -3502,7 +3502,7 @@ fn phone() -> Vec<Step> {
         s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .leaf').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneTranslate", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.apps .app[data-key=translate]'), 300); }, 300)", "=!!document.querySelector('.tr-screen c-button button')"),
         s("PhoneTranslateReady", "__w.click('.tr-screen c-button button', 'Choose folder')", ".tr-screen .tr-langs"),
-        s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right <= 390 && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
+        s("PhoneTranslateTalk", "__w.world({}).then(() => { const t = document.querySelector('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); if (t.ariaChecked === 'true') t.click(); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400); })", "=document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?') && document.querySelector('.tr-pane.theirs')?.textContent.includes('有，直走，到银行左转。') && document.querySelector('.tr-pane.yours').getBoundingClientRect().right <= innerWidth && ['#header', '#banner', '#offline'].every((i) => getComputedStyle(document.querySelector(i)).display === 'none')"),
         s("PhoneTranslateStop", "__w.click('.tr-bar c-button button', 'Stop'); setTimeout(() => __w.click('.tr-bar c-button button', 'Close'), 400)", ".tr-screen .tr-langs"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
@@ -3536,8 +3536,14 @@ fn android() -> Vec<Step> {
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's,
+    // but for the guides' columns side by side and their arrow keys: a phone
+    // shows the list or the guide, each over the whole width, and folders are tapped
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail").filter_map(|st| match st.name {
+        "DocsWidth" | "DocsSearchKeys" => None,
+        "DocsFolders" => Some(s("PhoneDocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); setTimeout(() => { document.querySelector('.leaf[data-path=\"Apps/Files\"] .name').click(); __w.click('.doc-list .leaf .name', 'Start here'); }, 200)", "=(() => { const side = document.querySelector('.doc-side').getBoundingClientRect(); return side.left === 0 && Math.abs(side.right - innerWidth) < 2 && !document.querySelector('.doc-main').checkVisibility(); })() && document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'")),
+        _ => Some(st),
+    }));
     steps.extend(phone());
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
