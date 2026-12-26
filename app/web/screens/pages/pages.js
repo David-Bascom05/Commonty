@@ -1621,7 +1621,7 @@ async function pickFile(b, mirror) {
   const list = el("div", { className: "fpick" });
   const draw = () => {
     const q = find.value.trim().toLowerCase();
-    const hits = things.filter((t) => !t.name.startsWith(".commonty/") && t.name.toLowerCase().includes(q)).slice(0, 100);
+    const hits = things.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 100);
     list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
       b.name = t.name;
       b.namespace = t.namespace ?? null;
