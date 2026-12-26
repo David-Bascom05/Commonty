@@ -43,6 +43,17 @@ To answer it, choose **Answer** there, write, and choose **Change** and then **S
 2. Type in the fields. **Next** goes to the next one that is empty.
 3. Choose **Save**, then **Done**.
 
+A total adds itself up while you type. Some forms work a box out in a way Commonty does not know. They say so when you open them, and you fill that box in yourself.
+
+## Make a form
+
+1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **List** or **Total**.
+2. Drag where it is to be, and say what it asks. For a **Total**, tick what it adds up.
+3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
+4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
+
+**Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.

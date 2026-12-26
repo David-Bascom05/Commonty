@@ -153,10 +153,17 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   letters can be typed. A state of a tick box that has its own look uses it.
 - An old value is words taken off: the file is then written anew without it, unless it is signed. A copy of the form
   in XML (XFA) would still say the old values, so it goes too.
-- No script of a form is run. One that works out its own totals (`/CO`) says so on the screen.
+- No script of a form is run. The one line form programs write for a sum, `AFSimple_Calculate`, is read as what it says
+  (sum, product, average, least, most), as is the one for how a number is written (`totals.rs`). The shell works those out while
+  the person types and again at the save, in the form's own order; no one types over them. A form that works something out
+  in any other way says so on the screen.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
-- Making new fields, and fixing a form's answers into the page, are not built.
+- **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, a list, and a total
+  of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
+  as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
+  A signed PDF is refused.
+- One of several to tick, other fonts and colours for a field, and fixing a form's answers into the page, are not built.
 
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 

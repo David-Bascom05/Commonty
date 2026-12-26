@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{crop, fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{crop, fields, fill, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -461,12 +461,23 @@ impl Viewer {
     /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`), or lines of its
     /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`), or pages
-    /// cropped (`"crop"`: `[[page, box]]`, or null for all of the page)
+    /// cropped (`"crop"`: `[[page, box]]`, or null for all of the page), or fields of a
+    /// form put on (`"make"`, see `making`) and taken off (`"off"`, their numbers)
     pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
             let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| fill(&self.doc, &values, cancel));
             return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
+        if !action["make"].is_null() {
+            let off: Vec<u32> = serde_json::from_value(action["off"].clone()).map_err(|_| Refused::OtherFile)?;
+            let on = action["make"].as_array().and_then(|a| a.iter().map(making).collect::<Option<Vec<Made>>>()).ok_or(Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| make(&self.doc, &on, &off, cancel));
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its form would break the signature."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
         }
         if !action["lines"].is_null() {
             return self.retyped(&action["lines"], cancel);
@@ -531,6 +542,13 @@ impl Viewer {
             json!({ "pages": pages, "sums": has_sums(&self.doc) })
         });
         std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)
+    }
+
+    /// What the form's totals come to with `"fields"` filled in, where they say something else: `[[of, value]]`
+    pub fn totals(&self, action: &Value) -> Result<Value, Failure> {
+        let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
+        let read = std::panic::AssertUnwindSafe(|| totals(&self.doc, &values, &Cancel::new()));
+        Ok(json!(std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??))
     }
 
     /// The marks page `n` has, as the window draws them; `at` names one to take off
@@ -774,7 +792,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -841,6 +859,10 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.fields().map_err(|e| e.to_string())
             }
+            Some("totals") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.totals(action).map_err(|e| e.to_string())
+            }
             Some("typed") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let n = action["page"].as_u64().ok_or("no page")? as usize;
@@ -874,13 +896,33 @@ impl Sessions {
 }
 
 fn shown(f: &Field) -> Value {
-    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "align": f.align, "drawn": f.drawn });
+    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "align": f.align, "drawn": f.drawn, "total": f.total.is_some() });
     match &f.kind {
         Kind::Text { lines, most, .. } => (out["kind"], out["lines"], out["most"]) = (json!("text"), json!(lines), json!(most)),
         Kind::Tick { state, one } => (out["kind"], out["state"], out["one"]) = (json!("tick"), json!(state), json!(one)),
         Kind::Choice { options, typed, .. } => (out["kind"], out["options"], out["typed"]) = (json!("choice"), json!(options), json!(typed)),
     }
     out
+}
+
+/// A field to put on a page: `{ "page", "box", "name", "required", "kind" }`, a choice with its `"options"`,
+/// a total with what it adds up in `"sum"`: `{ "there": of }` or `{ "new": its place among these }`
+fn making(m: &Value) -> Option<Made> {
+    let of = |o: &Value| match (o["there"].as_u64(), o["new"].as_u64()) {
+        (Some(n), None) => u32::try_from(n).ok().map(Of::There),
+        (None, Some(n)) => usize::try_from(n).ok().map(Of::New),
+        _ => None,
+    };
+    let kind = match m["kind"].as_str()? {
+        "text" => Making::Text { lines: false },
+        "lines" => Making::Text { lines: true },
+        "tick" => Making::Tick,
+        "choice" => Making::Choice(serde_json::from_value(m["options"].clone()).ok()?),
+        "total" => Making::Total(m["sum"].as_array()?.iter().map(of).collect::<Option<_>>()?),
+        _ => return None,
+    };
+    let bounds = serde_json::from_value(m["box"].clone()).ok()?;
+    Some(Made { page: usize::try_from(m["page"].as_u64()?).ok()?, bounds, name: m["name"].as_str()?.into(), required: m["required"] == true, kind })
 }
 
 /// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`; a

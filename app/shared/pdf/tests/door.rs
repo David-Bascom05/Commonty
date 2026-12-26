@@ -395,6 +395,31 @@ fn a_cropped_page_says_that_there_is_more_of_it() {
 }
 
 #[test]
+fn a_form_is_made_and_adds_up() {
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let save = |v: &Viewer, action: Value| v.changed(&action, &Default::default(), &Cancel::new());
+    let one = |name: &str, top: i64, more: Value| {
+        let mut f = json!({ "page": 0, "box": [20, top, 120, top + 20], "name": name, "required": false, "kind": "text" });
+        f.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        f
+    };
+    let make = json!([one("A", 20, json!({})), one("B", 50, json!({})), one("C", 80, json!({ "kind": "total", "sum": [{ "new": 0 }, { "new": 1 }] })), one("D", 110, json!({ "kind": "choice", "options": ["x"] }))]);
+    let new = save(&v, json!({ "make": make, "off": [] })).unwrap();
+    let read = new.fields().unwrap();
+    let list = read["pages"][0].as_array().unwrap();
+    assert_eq!((list.len(), &read["sums"], &list[2]["total"], &list[0]["total"]), (4, &json!(false), &json!(true), &json!(false)));
+    let of = |i: usize| list[i]["of"].clone();
+    assert_eq!(new.totals(&json!({ "fields": [[of(0), "2"], [of(1), "3.5"]] })).unwrap(), json!([[of(2), "5.5"]]));
+    let less = save(&new, json!({ "make": [], "off": [of(0), of(2)] })).unwrap();
+    assert_eq!(less.fields().unwrap()["pages"][0].as_array().unwrap().len(), 2);
+    for bad in [json!({ "make": 1, "off": [] }), json!({ "make": [], "off": [] }), json!({ "make": [] }), json!({ "make": [one("A", 20, json!({ "kind": "script" }))], "off": [] }),
+        json!({ "make": [one("A", 20, json!({ "kind": "total", "sum": [{}] }))], "off": [] }), json!({ "make": [one("A", 20, json!({ "box": [1] }))], "off": [] }), json!({ "make": [], "off": [999] })] {
+        assert!(save(&new, bad.clone()).is_err(), "{bad}");
+    }
+    assert!(new.totals(&json!({})).is_err());
+}
+
+#[test]
 fn pages_that_are_not_the_files_are_refused() {
     let v = commonty_shared_pdf::Viewer::open(file(), &Cancel::new()).unwrap();
     for pages in [json!([]), json!([{ "page": 1, "turn": 0 }]), json!([{ "page": 0, "turn": 4 }]), json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1 }])] {

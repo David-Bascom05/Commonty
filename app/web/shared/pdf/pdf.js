@@ -18,7 +18,7 @@
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has the groups Mark up and Fill and
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
-//   (arrange.js), Edit text (retype.js), Crop (crop.js) and Redact (redact.js)
+//   (arrange.js), Edit text (retype.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
 // - saves: false where the app has a Save of its own over the viewer; it calls save()
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
@@ -37,6 +37,7 @@ import { pdfForm } from "./fill.js";
 import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
+import { pdfMake } from "./make.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
@@ -88,7 +89,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const fills = { key: "fill", label: "Fill in", icon: "fill", open: openForm, none: true };
   const groups = !arrange ? [] : [
     { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "shape", "stamp", "picture"]) },
-    { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"])] },
+    { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"]), { key: "make", label: "Add fields", icon: "form", open: openMake }] },
     { label: "Arrange", icon: "grid", things: [
       { label: "Pages", icon: "grid", open: openPages },
       { key: "retype", label: "Edit text", icon: "retype", open: openRetype },
@@ -479,6 +480,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
     crop.load(box, i, sizes[i]);
+    make.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(i, across);
@@ -561,6 +563,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     form.unload(i);
     redact.unload(i);
     crop.unload(i);
+    make.unload(i);
     retype.unload(i);
     waits.delete(i);
     const st = state.get(i);
@@ -758,6 +761,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     onSaved: (id, now) => { const at = spot(0); session = id; sizes = now; lay(); putBack(at); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
+  const make = pdfMake(root, pages, {
+    ask,
+    onSaved: (id, form) => { session = id; fills.none = !form; fit(); again(); },
+    onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
   // the pages as they are with text changed and not saved yet
   let draft = null;
   const again = () => state.forEach((st, i) => { st.scale = 0; load(pages.children[i], i); });
@@ -785,6 +793,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   function openCrop() {
     begin(() => { reading("crop", crop); crop.open(); state.forEach((_, i) => crop.load(pages.children[i], i, sizes[i])); });
+  }
+  function openMake() {
+    begin(async () => {
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its form would break the signature." })); return; }
+      await make.open();
+      reading("make", make);
+      state.forEach((_, i) => make.load(pages.children[i], i, sizes[i]));
+    });
   }
   function openForm() {
     begin(async () => {
@@ -906,10 +922,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     form.close();
     redact.close();
     crop.close();
+    make.close();
     retype.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || retype.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds()) };
 }
