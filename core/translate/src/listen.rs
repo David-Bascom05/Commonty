@@ -44,12 +44,14 @@ pub struct Follower {
     quiet: usize,
     wordless: usize,
     text: String,
+    /// how much of `text` was in a phrase already
+    given: usize,
     line: u64,
 }
 
 impl Follower {
     pub fn new(asr: Box<dyn Recogniser>) -> Self {
-        Follower { asr, noise: audio::Noise::default(), quiet: 0, wordless: 0, text: String::new(), line: 0 }
+        Follower { asr, noise: audio::Noise::default(), quiet: 0, wordless: 0, text: String::new(), given: 0, line: 0 }
     }
 
     pub fn into_recogniser(self) -> Box<dyn Recogniser> {
@@ -90,6 +92,9 @@ impl Follower {
         if let Some(rest) = rest {
             self.text = rest;
             self.line += 1;
+            self.given = 0;
+        } else {
+            self.given = self.text.len();
         }
         Ok(Some(phrase))
     }
@@ -105,12 +110,13 @@ impl Follower {
         if units.len() < LONG {
             return None;
         }
-        // the last mark that leaves a line worth having before it
+        // the last mark that leaves a line worth having before it, and no word
+        // after it that was given as this line's: it would be said twice
         let mut at = self.text.len() - self.text.trim_start().len();
         let mut mark = None;
         for (i, unit) in units.iter().enumerate() {
             at += unit.len();
-            if i + 1 >= LONG / 2 && text::ends_clause(unit) {
+            if i + 1 >= LONG / 2 && at >= self.given && text::ends_clause(unit) {
                 mark = Some(at);
             }
         }
@@ -140,10 +146,15 @@ mod tests {
     fn lines(script: &str, mut sound: Vec<i16>) -> Vec<String> {
         let mut f = Follower::new(Box::new(Writer(text::units(script), 0, 0)));
         let mut out = Vec::new();
+        let mut given = String::new();
         for chunk in sound.chunks_mut(RATE / 4) {
             if let Some(p) = f.hear(chunk, false).unwrap() {
                 assert_eq!(p.line, out.len() as u64);
+                // the words a line was given stay in it: they may be translated already
+                assert!(p.text.starts_with(&given), "{given:?} became {:?}", p.text);
+                given = p.text.clone();
                 if p.last {
+                    given.clear();
                     out.push(p.text);
                 }
             }
@@ -163,6 +174,15 @@ mod tests {
         let script = "我们明天早上九点见面好吗，如果你来不了就先给我打一个电话，然后我们再说别的事情。那就这样吧";
         let got = lines(script, voice(9_000, 3000));
         assert!(got.len() >= 2 && got[0].ends_with('，'), "{got:?}");
+        assert_eq!(got.concat(), script);
+    }
+
+    #[test]
+    fn a_mark_found_too_late_waits_for_the_next() {
+        // the first comma is given before the line is long, the second is new
+        let script = "我们明天早上九点见面好吗，如果你来不了就先给我打一个电话然后我们再说，别的事情以后再谈也可以的";
+        let got = lines(script, voice(11_000, 3000));
+        assert!(got[0].ends_with("再说，"), "{got:?}");
         assert_eq!(got.concat(), script);
     }
 
