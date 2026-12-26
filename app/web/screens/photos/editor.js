@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
-import { ready, screenUrl, decoded, deepUrl, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
@@ -329,8 +329,9 @@ export const photoEdit = {
       // nothing left of the edits: the photo has none, on every device
       const instead = []; // another device's, which one's own were chosen over
       const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), seen: met, instead, ...more } });
+      let answer;
       try {
-        let answer = await send();
+        answer = await send();
         // another device saved this photo's edits while they were open here:
         // `there` is stored now, `unseen` is every one not shown yet
         while (answer.changed) {
@@ -369,6 +370,7 @@ export const photoEdit = {
         }
       } catch (e) { sending = null; if (!over) buttons(); fail(e); return false; }
       saved = sent;
+      noted([{ id: p.id, edit: answer.edit }]);
       sending = null;
       spare = false;
       if (over) { forgetMonths(); return true; } // left, or locked: nothing here is newer
@@ -376,8 +378,8 @@ export const photoEdit = {
       buttons();
       if (unsaved()) draft(); // done since: kept already, or now
       forgetMonths();
-      // until edits are drawn wherever a photo is: hidden here is not hidden there
-      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. The blur is in this editor and in edited exports. The viewer, Download and shared albums still show the whole photo.", "long");
+      // hidden here is not hidden there
+      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. Download and shared albums still give the whole photo, without the blur.", "long");
       else toast("Saved");
       return true;
     }

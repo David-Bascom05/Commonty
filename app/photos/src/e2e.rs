@@ -122,7 +122,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // over edits that are not there any more: not saved, and said
     let asked = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": null })).unwrap();
     assert!(asked["changed"] == true && asked["there"]["markup"][0]["opacity"] == 0.5 && asked["unseen"][0] == asked["there"], "{asked}");
-    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap(), serde_json::json!({ "ok": true }));
+    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap()["ok"], true);
     let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
     assert!(kept["edits"]["turns"] == 1 && kept["apart"][0]["markup"][0]["opacity"] == 0.5, "{kept}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half, "over": { "turns": 1 } })).unwrap();
@@ -147,6 +147,33 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": newer, "over": { "turns": 1 } })).unwrap();
     assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": newer })).unwrap();
+    // with edits it is shown as they leave it: fitted, zoomed into, in the grid
+    // and on a sheet; the editor's own picture and pixels stay as taken
+    let entry = |id: &str| {
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
+        o["first"]["entries"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap().clone()
+    };
+    assert!(entry(&id)["edit"].is_null() && entry(&id)["w"] == 320);
+    let plain = |kind: &str| pic(kind, &id).unwrap().0;
+    let taken = [plain("g"), plain("v/160x100"), plain("s"), plain("gs"), plain("d/0/0-0")];
+    let square = serde_json::json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.375, "h": 0.5 }, "filter": { "name": "Mono", "strength": 1.0 } });
+    let n = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": square })).unwrap()["edit"].as_i64().unwrap();
+    assert!(entry(&id)["edit"] == n && entry(&id)["w"] == 120 && entry(&id)["h"] == 120);
+    let named = format!("{id}.{n}");
+    assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id, "edit": n })).unwrap(), serde_json::json!({ "width": 120, "height": 120 }));
+    for (kind, name) in [("g", &named), ("g2", &named), ("g", &id), ("v/160x100", &named), ("v/160x100", &id), ("d/0/0-0", &named)] {
+        let i = image::load_from_memory(&pic(kind, name).unwrap().0).unwrap().into_rgb8();
+        assert_eq!(i.width(), i.height(), "{kind} of {name} is not cropped");
+        assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} of {name} has its colours");
+    }
+    assert_ne!(plain("gs"), taken[3], "a sheet shows it as taken");
+    assert!(plain("s") == taken[2] && pic("d/0/0-0", &id).is_err(), "the last asked for is the one held");
+    assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap()["width"], 320, "the editor's");
+    assert_eq!(plain("d/0/0-0"), taken[4]);
+    for bad in [format!("{id}."), format!("{id}.x"), format!("{id}.1.2")] { assert!(pic("g", &bad).is_err(), "{bad}"); }
+    // taken off again, all is as taken
+    assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
+    assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

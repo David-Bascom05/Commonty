@@ -125,6 +125,79 @@ window.__hands = (() => {
       await key("0"); await until(() => !zoomed());
       return wrong;
     },
+    // The number between - and +: the photo's own pixels to the screen's,
+    // whichever way it was zoomed, with + and - there and the page as it was
+    async percent() {
+      await place();
+      const wrong = [];
+      if (!viewer()) await opened();
+      await key("0"); await until(() => !zoomed());
+      const own = 8640; // walk.rs, walk_deep
+      const right = async (what) => {
+        if (!await until(() => $(".ph-deep img") && !$(".ph-waits").textContent)) { wrong.push(`${what}: its own pixels did not come`); return; }
+        await wait(250);
+        const is = Math.round((100 * size() * devicePixelRatio) / own), says = $(".ph-much").textContent;
+        if (says !== `${is} %`) wrong.push(`${what}: says ${says}, is ${is} %`);
+        if (!buttons()) wrong.push(`${what}: + and - went`);
+        if (visualViewport.scale !== 1 || $("c-header").getBoundingClientRect().height !== head) wrong.push(`${what}: the app was zoomed`);
+      };
+      const head = $("c-header").getBoundingClientRect().height;
+      await to(...middle($(".ph-stage")));
+      for (const [what, k, n] of [["the + key", "plus", 2], ["the - key", "minus", 1]]) { for (let i = 0; i < n; i++) await key(k); await right(what); }
+      await click($('.ph-zoom [aria-label="Zoom in"]')); await right("+ pressed");
+      await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 2, "--delay", 40, 4); await right("the wheel");
+      await hand("keydown", "ctrl", "click", "--repeat", 2, "--delay", 40, 4, "keyup", "ctrl"); await right("Ctrl and the wheel");
+      await key("0"); await until(() => !zoomed()); await wait(400);
+      if ($(".ph-much").textContent !== "Fit") wrong.push(`fitted, says ${$(".ph-much").textContent}`);
+      await hand("click", "--repeat", 2, "--delay", 80, 1); await until(zoomed); await right("a double click");
+      if ($(".ph-much").textContent !== "100 %") wrong.push(`a double click: ${$(".ph-much").textContent}, not 100 %`);
+      await key("0"); await until(() => !zoomed());
+      return wrong;
+    },
+    // A square cut by hand and a filter without colour, saved: the photo, its
+    // own pixels and its place in the grid are what was saved
+    async edited() {
+      await place();
+      const wrong = [];
+      if (!viewer()) await opened();
+      const id = () => $(".ph-stage .ph-pic img").src.split("/").pop().split(".")[0];
+      const which = id(), was = picture(), shape = was.naturalWidth / was.naturalHeight;
+      // how far from grey the picture's middle is
+      const colour = async (of) => {
+        if (of.tagName === "IMG") return window.__TAURI__.core.invoke("photos", { action: { do: "walkColour", path: new URL(of.src).pathname } });
+        const d = of.getContext("2d").getImageData(0, 0, of.width, of.height).data; let most = 0;
+        for (let i = 0; i < d.length; i += 4) most = Math.max(most, Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]));
+        return most;
+      };
+      if (await colour(was) < 20) wrong.push("the photo has no colour to begin with");
+      const edit = $('.ph-viewer [aria-label="Edit"]');
+      await click(edit);
+      if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor");
+      await wait(400);
+      const press = async (words, scope = ".ph-edit") => { const b = [...document.querySelectorAll(`${scope} button, ${scope} [role=tab]`)].find((x) => [x.textContent.trim(), x.ariaLabel, x.title].some((t) => t === words || t?.startsWith(`${words} (`))); if (!b) throw new Error(`no ${words}`); await click(b); await wait(300); };
+      await press("Square"); await press("Filters"); await press("Mono"); await press("Save");
+      if (!await until(() => viewer() && picture() && picture() !== was)) throw new Error("not back at the photo");
+      await wait(500);
+      const now = picture(), sides = now.naturalWidth / now.naturalHeight;
+      if (id() !== which) wrong.push("another photo is shown");
+      if (Math.abs(sides - 1) > 0.02) wrong.push(`the photo shows ${sides.toFixed(2)} wide for 1 high, was ${shape.toFixed(2)}: not cropped`);
+      if (await colour(now) > 8) wrong.push(`the photo shows its colours: ${await colour(now)}`);
+      const r = $(".ph-pic").getBoundingClientRect(), st = $(".ph-stage").getBoundingClientRect();
+      if (Math.max(r.width / st.width, r.height / st.height) < 0.97) wrong.push(`the photo does not fill its place: ${Math.round(r.width)} of ${Math.round(st.width)}`);
+      await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 2, "--delay", 80, 1);
+      if (!await until(() => zoomed() && $(".ph-deep img") && !$(".ph-waits").textContent)) wrong.push("its own pixels did not come");
+      await wait(400);
+      const is = Math.round((100 * size() * devicePixelRatio) / 5760);
+      if ($(".ph-much").textContent !== `${is} %` || is !== 100) wrong.push(`zoomed in, says ${$(".ph-much").textContent}, is ${is} %`);
+      const bright = (await Promise.all([...document.querySelectorAll(".ph-deep img")].map(colour))).filter((c) => c > 8);
+      if (bright.length) wrong.push(`zoomed in, it shows its colours: ${bright}`);
+      await key("Escape");
+      if (!await until(() => !viewer() && $(`.ph-tile[data-id="${which}"] :is(canvas:not(.glance):not(.rough), img)`))) throw new Error("not in the grid");
+      await wait(300);
+      const tile = $(`.ph-tile[data-id="${which}"] :is(canvas, img)`);
+      if (await colour(tile) > 8) wrong.push(`the grid shows its colours: ${await colour(tile)}`);
+      return wrong;
+    },
     // Escape leaves the photo for the grid it was opened from
     async escape(part) {
       await place();

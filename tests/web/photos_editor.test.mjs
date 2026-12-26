@@ -58,7 +58,7 @@ globalThis.page = {
   },
   // as app.js: a screen with something not saved is asked first
   go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); },
-  fail(e) { failed.push(e); }, toast(text) { told.push(text); }, ready: async () => {}, screenUrl: (id) => id, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
+  fail(e) { failed.push(e); }, toast(text) { told.push(text); }, ready: async () => {}, screenUrl: (id) => id, noted() {}, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
   deepUrl() {}, forgetMonths() {}, nowIn() {}, leftHidden() {}, tell() {}, hold() {},
   iconButton: (label, icon, onclick) => el("button", { label, onclick }),
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
