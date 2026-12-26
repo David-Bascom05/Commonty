@@ -24,6 +24,8 @@ struct Server {
     asleep: bool,
     // its runner is of box release 0.48
     old: bool,
+    // its game gave up; a runner up to 0.49 starts one only after a stop
+    failed: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
@@ -51,6 +53,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         vm: true,
         asleep: false,
         old: false,
+        failed: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
         players: players.iter().map(|p| p.to_string()).collect(),
@@ -161,6 +164,10 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesManager"].as_bool() { MANAGER.store(on, Ordering::SeqCst); }
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
+    }
+    // Midgard's game gives up (`gamesFailed`)
+    if value["gamesFailed"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.failed = true; }
     }
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
@@ -300,7 +307,11 @@ impl Source for Stand {
         let req = &ask["req"];
         Ok(match req["do"].as_str().unwrap_or_default() {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
-            "stop" => json!({ "status": { "status": "stopped" } }),
+            "stop" => {
+                s.failed = false;
+                json!({ "status": { "status": "stopped" } })
+            }
+            "status" if s.failed => json!({ "vm": true, "spec": true, "status": { "status": "failed", "why": "the game exited (exit status: 1), 3 times" }, "want_running": true, "asleep": false, "game": s.game }),
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
