@@ -3,7 +3,8 @@
 // scrolls; the others move aside as it passes, and what they are in scrolls
 // when it is held near the edge. From the keyboard, a tile
 // focused and Alt with an arrow key moves it one place; the arrows alone
-// move between tiles. `done(keys)` gets the new order, once it changed.
+// move between tiles. `done(keys, key)` gets the new order, once it changed,
+// and which tile was moved.
 "use strict";
 
 const HOLD = 350;
@@ -131,7 +132,7 @@ export function arrange(row, done) {
     row.classList.remove("arranging");
     if (!still() && from && from !== "none") tile.animate([{ transform: from }, { transform: "none" }], { duration: 160, easing: "ease-out" });
     const now = keys();
-    if (keep && now.join() !== before.map((t) => t.dataset.key).join()) done(now);
+    if (keep && now.join() !== before.map((t) => t.dataset.key).join()) done(now, tile.dataset.key);
   };
 
   row.addEventListener("pointerdown", (e) => {
@@ -195,6 +196,6 @@ export function arrange(row, done) {
     flip(() => row.insertBefore(all[to], step < 0 ? tile.nextSibling : tile), null);
     tile.focus();
     said.textContent = `${tile.dataset.name}, ${to + 1} of ${all.length}`;
-    done(keys());
+    done(keys(), tile.dataset.key);
   });
 }

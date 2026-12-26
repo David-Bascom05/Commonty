@@ -17,7 +17,7 @@ import { confirmPopup } from "../../kit/popup.js";
 const WIDE = 150;      // a small page's picture, in the window's pixels
 
 // a finger holds first, so that the pages still scroll under it
-const HOW = matchMedia("(pointer: coarse)").matches ? "Hold and drag to move, tap to pick." : "Drag to move, click to pick.";
+const HOW = matchMedia("(pointer: coarse)").matches ? "Hold and drag to move, tap to pick." : "Drag to move, click to pick, Shift for a row of them.";
 
 const count = (n, one = "page") => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -26,6 +26,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   let now = sizes.map((_, page) => ({ page, turn: 0 }));
   let before = [];
   let picked = new Set();
+  let last = null;           // the page picked last: Shift picks from it on
   let saving = false;
   let closed = false;
   let signed = null;         // whether the PDF is, once asked
@@ -66,10 +67,26 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
 
   function tile(page) {
     const t = el("button", { type: "button", className: "pdfv-small", dataset: { key: String(page), name: `Page ${page + 1}` }, // a page to pick and drag: the kit has no such part
-      onclick: () => { if (!picked.delete(page)) picked.add(page); show(); } },
+      onclick: (e) => pick(page, e.shiftKey) },
     el("span", { className: "pdfv-paper" }), el("span", { className: "pdfv-number" }));
     near.observe(t);
     return t;
+  }
+
+  // one more or one less; with Shift, all from the one picked last
+  function pick(page, through) {
+    const [a, b] = [last, page].map((k) => now.findIndex((p) => p.page === k));
+    if (through && a >= 0) now.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((p) => picked.add(p.page));
+    else if (!picked.delete(page)) picked.add(page);
+    last = page;
+    show();
+  }
+
+  // the pages picked, together and in their order, with `at` of the others before them
+  function together(at) {
+    const others = now.filter((p) => !picked.has(p.page));
+    others.splice(at, 0, ...now.filter((p) => picked.has(p.page)));
+    return others;
   }
 
   function build() {
@@ -83,8 +100,11 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     const there = [...grid.children].filter((c) => c.dataset.key);
     const keys = now.map((p) => String(p.page));
     if (there.length !== keys.length || there.some((t, i) => t.dataset.key !== keys[i])) {
+      const on = document.activeElement;
       there.forEach((t) => t.remove());
       grid.append(...now.map((p) => tiles.get(p.page)));
+      // a tile taken out of the page loses the focus
+      if (on !== document.activeElement && grid.contains(on)) on.focus();
     }
     now.forEach(({ page, turn: q }, i) => {
       const t = tiles.get(page);
@@ -180,8 +200,36 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
+  // before the kit's own: it moves one tile
   root.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+    const step = e.altKey && { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    const t = step && e.target.closest?.("[data-key]");
+    if (!t || saving || picked.size < 2 || !picked.has(Number(t.dataset.key))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const first = now.findIndex((p) => picked.has(p.page));
+    const next = together(Math.min(Math.max(first + step, 0), now.length - picked.size));
+    if (next.every((p, i) => p === now[i])) return;
+    change(next);
+    const from = next.findIndex((p) => picked.has(p.page)) + 1;
+    said.textContent = `Now pages ${from} to ${from + picked.size - 1}`;
+  }, true);
+
+  // also where nothing has the focus, as after a drag
+  const keys = (e) => {
+    const k = e.key.toLowerCase();
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (k !== "a" && k !== "z") || document.querySelector(".c-popup")) return;
+    if (e.target !== document.body && !root.contains(e.target)) return;
+    e.preventDefault();
+    if (saving) return;
+    if (k === "z") { undo(); return; }
+    picked = new Set(now.map((p) => p.page));
+    show();
+  };
+  document.addEventListener("keydown", keys);
+
+  root.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && picked.size && !grid.classList.contains("arranging")) { e.preventDefault(); picked.clear(); show(); return; }
     const t = e.target.closest?.("[data-key]");
     if (!t || (e.key !== "Delete" && e.key !== "Backspace")) return;
     e.preventDefault();
@@ -189,12 +237,18 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     remove();
   });
 
-  arrange(grid, (keys) => {
+  arrange(grid, (order, key) => {
+    // one of several picked takes the others along
+    if (picked.size > 1 && picked.has(Number(key))) {
+      const next = together(order.slice(0, order.indexOf(key)).filter((k) => !picked.has(Number(k))).length);
+      if (next.every((p, i) => p === now[i])) show(); else change(next);
+      return;
+    }
     const by = new Map(now.map((p) => [String(p.page), p]));
-    change(keys.map((k) => by.get(k)));
+    change(order.map((k) => by.get(k)));
   });
   build();
   show();
 
-  return { holds, leave, close() { closed = true; near.disconnect(); root.remove(); } };
+  return { holds, leave, close() { closed = true; document.removeEventListener("keydown", keys); near.disconnect(); root.remove(); } };
 }
