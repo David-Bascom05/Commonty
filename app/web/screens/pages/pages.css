@@ -96,8 +96,8 @@
 .pages-screen .dbnext { margin-top: 4px; }
 .pages-screen .dbform,
 .pages-pop .dbform { display: flex; flex-direction: column; gap: 10px; }
-.pages-screen .dbform input,
-.pages-pop .dbform input,
+.pages-screen .dbform > input,
+.pages-pop .dbform > input,
 .pages-screen .dbform select,
 .pages-pop .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
 .pages-screen .dbfilterbtn.on button { color: var(--navy); background: var(--picked); }
