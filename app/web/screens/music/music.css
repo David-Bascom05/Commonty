@@ -188,19 +188,21 @@
 .mu-lead { position: relative; z-index: 2; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .mu-lead:hover { color: var(--mu-ink); text-decoration: underline; }
 .mu-lead.of { display: none; }
+.mu-now .mu-from-line { display: flex; gap: .3em; }
+.mu-from-line .mu-lead { min-width: 0; }
 .mu-tocover { position: relative; z-index: 2; flex: none; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 /* the open player: over the page and above the bar, which stays; the page keeps its place under it */
 .mu-hub { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 24px 24px; }
 .mu-hub[hidden] { display: none; }
 .mu-page.opened .mu-body { position: absolute; inset: 0 0 76px; visibility: hidden; }
 .mu-hubtop { display: flex; align-items: center; gap: 12px; min-height: 48px; color: var(--mu-muted); font-size: var(--t-sm); }
-.mu-hubtop c-iconbutton button { width: 44px; height: 44px; }
+.mu-hubtop c-iconbutton.small button { width: 44px; height: 44px; }
 .mu-hubfrom { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-hubfrom .mu-lead { color: var(--mu-ink); font-weight: 600; }
 .mu-hubin { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 640px); justify-content: center; align-items: start; gap: 24px 56px; }
 .mu-hubin.alone { grid-template-columns: minmax(0, 420px); }
 .mu-hubwhat { position: sticky; top: 0; display: grid; gap: 16px; justify-items: start; }
-.mu-hubcover { display: block; width: min(100%, max(200px, 100vh - 400px)); padding: 0; border: 0; border-radius: 10px; background: none; }
+.mu-hubcover { display: block; width: min(100%, max(200px, 100vh - 400px)); padding: 0; border: 0; border-radius: 10px; background: none; text-align: left; }
 button.mu-hubcover { cursor: pointer; }
 .mu-hubcover .mu-art { display: grid; width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; }
 .mu-hubcover .mu-art b { font-size: var(--t-xl); padding: 20px; }
