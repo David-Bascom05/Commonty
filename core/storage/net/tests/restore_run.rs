@@ -164,6 +164,10 @@ struct World {
     disks: Vec<Arc<DirStore>>,
     users: Users,
     storage: Storage,
+    // each box's leg to the relay
+    legs: Vec<tokio::task::JoinHandle<()>>,
+    // box 0's catalogs as they were before the last save
+    older: BTreeMap<PathBuf, Vec<u8>>,
     client: Client,
     _rt: tokio::runtime::Runtime,
 }
@@ -196,11 +200,12 @@ impl World {
         }
         listed.replace(commonty_storage_net::arbiter::fleet_boxes(&storage.url, &public(WORKER)).unwrap());
         assert_eq!(listed.boxes().len(), 3);
+        let mut legs = vec![];
         for (server, me, own) in servers {
             listed.take_own(own);
             // a box takes nothing signed in the second it started
             server.restarted_at(now() - 1);
-            rt.spawn(relay(server, me, storage.url.clone()));
+            legs.push(rt.spawn(relay(server, me, storage.url.clone())));
         }
         let mut c = Client::create(&dir.path().join("laptop"), "laptop", Keys::from_master(*keys.master())).unwrap();
         for (i, d) in disks.iter().enumerate() {
@@ -210,10 +215,13 @@ impl World {
         c.put(FILES[1], &(0..3_000_000u32).flat_map(|i| (i.wrapping_mul(2_654_435_761)).to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         c.put(FILES[2], b"").unwrap();
         c.flush().unwrap();
+        c.sync().unwrap();
+        let mut older = BTreeMap::new();
+        files(&disks[0].root().join(owner_prefix(&keys.owner())).join("index"), &mut older);
         c.put(FILES[0], b"second").unwrap();
         c.flush().unwrap();
         c.sync().unwrap();
-        World { dir, owner, keys, disks, users, storage, client: c, _rt: rt }
+        World { dir, owner, keys, disks, users, storage, legs, older, client: c, _rt: rt }
     }
 
     fn place(i: usize) -> u64 {
@@ -222,6 +230,20 @@ impl World {
 
     fn space(&self, i: usize) -> PathBuf {
         self.disks[i].root().join(owner_prefix(&self.keys.owner()))
+    }
+
+    // the pieces box `i` holds
+    fn pieces(&self, i: usize) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = BTreeMap::new();
+        files(&self.space(i).join("pieces"), &mut all);
+        all
+    }
+
+    // the run fails, and names this one fault
+    fn found(&self, fault: &str, result: &str) {
+        let (good, said) = self.run(&self.keys.recovery_key());
+        assert!(!good && said.contains(result) && said.contains(fault), "{fault}, {result}:\n{said}");
+        assert_eq!(said.matches("FAULT").count(), 1, "{said}");
     }
 
     // every box connected, as it is some seconds after it starts
@@ -336,4 +358,58 @@ fn a_file_still_being_sent_is_said_beside_the_good_result() {
     let (good, said) = w.run(&w.keys.recovery_key());
     assert!(good && said.contains("GOOD: 2 of 3 files"), "{said}");
     assert!(said.contains("not proved: 1 files or older versions not whole on the boxes"), "{said}");
+}
+
+// Each fault put in, found and named by the command the workflow runs, and
+// gone from the next run once it is put right
+#[test]
+fn the_scheduled_run_fails_for_each_fault_and_names_it() {
+    let w = World::new();
+    w.connected();
+    // the boxes in the order the run numbers them
+    let mut order: Vec<usize> = (0..3).collect();
+    order.sort_by_key(|i| World::place(*i));
+    let number = |i: usize| format!("disk {} of 3", order.iter().position(|o| *o == i).unwrap() + 1);
+
+    // a missing piece, and an altered one
+    let (path, held) = w.pieces(1).into_iter().next().expect("box 1 holds a piece");
+    std::fs::remove_file(&path).unwrap();
+    w.found(&format!("FAULT {}: 1 pieces missing", number(1)), "WEAKENED: 3 of 3 files");
+    let mut altered = held.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &altered).unwrap();
+    w.found(&format!("FAULT {}: 1 pieces altered", number(1)), "WEAKENED: 3 of 3 files");
+    std::fs::write(&path, &held).unwrap();
+
+    // an old catalog, with its own mark
+    let mut newest = BTreeMap::new();
+    files(&w.space(0).join("index"), &mut newest);
+    assert_ne!(newest, w.older);
+    let put = |out: &BTreeMap<PathBuf, Vec<u8>>, back: &BTreeMap<PathBuf, Vec<u8>>| {
+        out.keys().for_each(|p| std::fs::remove_file(p).unwrap());
+        back.iter().for_each(|(p, b)| std::fs::write(p, b).unwrap());
+    };
+    put(&newest, &w.older);
+    w.found(&format!("FAULT {}: an old catalog of device 1", number(0)), "WEAKENED: 3 of 3 files");
+    put(&w.older, &newest);
+
+    // a wrong key
+    let (good, said) = w.run(&Keys::generate().unwrap().recovery_key());
+    assert!(!good && said.contains("NOT TESTED: wrong key"), "{said}");
+
+    // all put right: good again
+    let (good, said) = w.run(&w.keys.recovery_key());
+    assert!(good && !said.contains("FAULT"), "{said}");
+
+    // a box that does not answer
+    w.legs[2].abort();
+    std::thread::sleep(Duration::from_millis(300));
+    w.found(&format!("FAULT {} does not answer", number(2)), "WEAKENED: 3 of 3 files");
+
+    // more gone than the spares make good: the files are lost, and it says so
+    for (path, _) in w.pieces(0) {
+        std::fs::remove_file(path).unwrap();
+    }
+    let (good, said) = w.run(&w.keys.recovery_key());
+    assert!(!good && said.contains("FAILED: 1 of 3 files") && said.contains("did not come back as recorded: 3"), "{said}");
 }

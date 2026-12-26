@@ -175,7 +175,8 @@ is needed beside the key.
 Tests: `core/storage/store/tests/restore.rs` puts in each fault;
 `core/storage/net/tests/net.rs` runs it over real box servers and compares
 their disks before and after; `core/storage/net/tests/restore_run.rs` runs the
-scheduled command whole, against the stand-in Workers.
+scheduled command whole, against the stand-in Workers, and with a missing piece,
+an altered one, an old catalog, a wrong key and a silent box.
 
 ## How it is built
 
