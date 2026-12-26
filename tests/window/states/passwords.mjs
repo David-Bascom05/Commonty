@@ -31,7 +31,7 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
-    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
+    status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
     save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -137,6 +137,32 @@ await step("the keys go through the results of a search", async (p) => {
   await search("nothing like it", 0);
   await key("ArrowDown"); await key("c"); await key("u");
   assert.equal(await p.run("window.__copied.length"), 1);
+});
+
+// turned off: what is not saved is said, and lost only by a second answer
+await step("Turn off loses no unfinished entry unasked", async (p) => {
+  await p.run(`(() => { const old = window.__TAURI__.core.invoke; window.__turned = [];
+    window.__TAURI__.core.invoke = (name, args) => { if (name !== "passwords" || args.action.do !== "turn") return old(name, args); window.__turned.push(args.action); return Promise.resolve((args.action.lose ?? 0) < 2 ? { on: true, open: true, unsaved: 2 } : { on: false }); }; })()`);
+  const off = async () => {
+    await p.run(`import("./app.js").then((m) => m.go("passwordsSettings"))`);
+    const row = `[...document.querySelectorAll("c-row")].find((x) => x.checkVisibility() && x.textContent.includes("Turn off on this device"))`;
+    await p.until(row, "the row");
+    await p.run(`${row}.querySelector("button").click()`);
+    await p.until(`${row}?.querySelector("button.danger, .danger button")`, "asked in the row");
+    await p.run(`${row}.querySelector("button.danger, .danger button").click()`);
+    await p.until(`document.querySelector(".c-popup")?.textContent.includes("2 entries")`, "how many are not saved");
+  };
+  await off();
+  assert.deepEqual(await p.run("window.__turned"), [{ do: "turn", on: false }]);
+  // Enter takes the answer that loses nothing
+  assert.equal(await p.run(`document.activeElement.closest("c-button")?.textContent.trim()`), "Open Passwords");
+  await p.run(`window.__press("Open Passwords", document.querySelector(".c-popup"))`);
+  await p.until("document.querySelector('.pw .pw-list')", "Passwords");
+  assert.equal(await p.run("window.__turned.length"), 1);
+  await off();
+  await p.run(`window.__press("Turn off and lose 2 entries", document.querySelector(".c-popup"))`);
+  await p.until("window.__turned.length === 3", "turned off");
+  assert.deepEqual(await p.run("window.__turned[2]"), { do: "turn", on: false, lose: 2 });
 });
 
 const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;

@@ -61,6 +61,7 @@ crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
 crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
 crate::api: impl Api :: pub fn open_now(&self) -> bool
 crate::api: impl Api :: pub fn refuse(&self, id: &str)
+crate::api: impl Api :: pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String>
 crate::api: impl Api :: pub fn screen(&self, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn set_minutes(&self, m: u32)
 crate::api: impl Api :: pub fn sign_out(&self, id: &str)
@@ -159,6 +160,7 @@ crate::crypto: pub struct RsaKey(rsa::PrivateKey)
 crate::crypto: pub struct Sealing<R>
 crate::draft: pub fn drop_all(dir: &Path)
 crate::draft: pub fn drop_one(dir: &Path, user: &SymKey, name: &str)
+crate::draft: pub fn held(dir: &Path) -> Result<usize, String>
 crate::draft: pub fn keep(dir: &Path, user: &SymKey, name: &str, item: &Value) -> Result<(), String>
 crate::draft: pub fn read_all(dir: &Path, user: &SymKey) -> Vec<Value>
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time

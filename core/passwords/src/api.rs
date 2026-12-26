@@ -327,6 +327,35 @@ impl Api {
         }
     }
 
+    /// Every unfinished entry saved as if Save were pressed on it, before
+    /// Passwords is turned off on this device; how many are left that could not
+    /// be: all of them while closed, one changed on another device since, one
+    /// in a folder that is gone, or none written at all. Those stay as they are
+    pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
+        let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
+        for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
+            let mut item = d["item"].clone();
+            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| !o.vault.items.contains_key(id)));
+            if let Some(m) = item.as_object_mut() {
+                // what the screen adds to an entry is not of it
+                m.retain(|k, _| !k.starts_with('_'));
+                // one deleted elsewhere is a new entry, as the screen has it
+                if gone {
+                    m.remove("id");
+                    m.remove("revisionDate");
+                }
+                if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
+                    m.insert("name".into(), "New item".into());
+                }
+            }
+            let known = item["revisionDate"].clone();
+            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+                self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
+            }
+        }
+        crate::draft::held(dir)
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault

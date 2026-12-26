@@ -366,6 +366,19 @@ impl PasswordsExt for Device {
             Some("status") => view(p, self.settings().passwords),
             Some("turn") => {
                 let on = action["on"].as_bool().ok_or("on or off")?;
+                // unfinished entries are saved first. With some that cannot be, it stays on and says how
+                // many, until the person agrees to lose that many (`lose`)
+                if !on {
+                    let left = match p.api() {
+                        Some(a) => a.save_unfinished(&self.dir)?,
+                        None => commonty_passwords::draft::held(&self.dir)?,
+                    };
+                    if left as u64 > action["lose"].as_u64().unwrap_or(0) {
+                        let mut v = view(p, self.settings().passwords)?;
+                        v["unsaved"] = left.into();
+                        return Ok(v);
+                    }
+                }
                 self.change_settings(|s| s.passwords = on)?;
                 if on {
                     p.start_if_set_up();
@@ -844,6 +857,7 @@ mod tests {
         super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
         super::unlocked(&d.dir); // what the device's hook does
         let s = super::DeviceStore(shell);
+        turning_off_loses_nothing_unasked(&d, &s);
         let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
         let id = "00000001-0000-4000-8000-000000000000";
         s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": "old", "revisionDate": ago(100), "deletedDate": ago(100) }).to_string().as_bytes()).unwrap();
@@ -880,6 +894,52 @@ mod tests {
         d.passwords_unlock(Some(PIN)).unwrap();
         wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
         assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
+    }
+
+    // turned off with unfinished entries: saved first; what cannot be is
+    // counted, and stays, until the person agrees to lose it. Part of the test
+    // above: the process has one Passwords, on one device
+    #[cfg(unix)]
+    fn turning_off_loses_nothing_unasked(d: &commonty_app_device::device::Device, s: &dyn Store) {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::PIN;
+        let ask = |a: Value| d.passwords(&a).unwrap();
+        ask(json!({ "do": "start", "pin": PIN }));
+        let bank = ask(json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "made-up-1" } } }));
+        let mut typed = bank.clone();
+        typed["login"]["password"] = "made-up-2".into();
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        ask(json!({ "do": "draftKeep", "name": "new-1", "item": { "type": 2, "name": "", "notes": "typed, never named" } }));
+        // closed: they cannot be saved now, nor are they lost
+        ask(json!({ "do": "close" }));
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (Some(2), Some(true), true));
+        // fewer agreed to than there are: the same
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["unsaved"], 2);
+        // open: saved, then off
+        d.passwords_unlock(Some(PIN)).unwrap();
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (None, Some(false), false));
+        let kept = Vault::load(s).unwrap().items;
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["login"]["password"], "made-up-2");
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["passwordHistory"][0]["password"], "made-up-1");
+        assert!(kept.values().any(|r| r["name"] == "New item" && r["notes"] == "typed, never named"));
+        // one that cannot be saved, for the entry was changed since: said, and
+        // gone only once the person agrees
+        ask(json!({ "do": "start", "pin": PIN }));
+        assert!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().is_empty());
+        typed["revisionDate"] = "2020-01-01T00:00:00.000Z".into();
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        assert_eq!(ask(json!({ "do": "turn", "on": false }))["unsaved"], 1);
+        assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
+        assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
+        d.passwords_unlock(Some(PIN)).unwrap();
+        for id in kept.keys() {
+            ask(json!({ "do": "purge", "id": id }));
+        }
+        ask(json!({ "do": "close" }));
     }
 
     const DAY: i64 = 86_400_000;
