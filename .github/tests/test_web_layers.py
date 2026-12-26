@@ -82,7 +82,10 @@ class WebLayers(unittest.TestCase):
                 for sel in re.split(r",(?![^()]*\))", rule):
                     sel = sel.strip()
                     own = {"pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
-                    self.assertTrue(sel.startswith(own), f"{f.name}: {sel!r} is not under the viewer's own class")
+                    # :is(a, b) at the start: each of them
+                    first = re.match(r":is\(([^()]*)\)", sel)
+                    for one in (first[1].split(",") if first else [sel]):
+                        self.assertTrue(one.strip().startswith(own), f"{f.name}: {sel!r} is not under the viewer's own class")
 
 
 if __name__ == "__main__":

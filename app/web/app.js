@@ -155,6 +155,8 @@ export function go(name, params = {}, sure = false) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  // a screen with something not saved asks first; a lock waits for nothing
+  if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
     confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
       onyes: async () => go(name, params, true) });
@@ -447,12 +449,12 @@ function renderBanner() {
 const unsaved = () => Boolean(current?.screen.unsaved?.());
 hold("screen", unsaved);
 
-// locking, closing or quitting while something typed is not saved. An entry or a Send
-// in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took, or a change in Files not made yet, goes only on the person's yes (the
-// app asks the same way, leaving.rs)
+// locking, closing or quitting while something is not saved. An entry or a Send in
+// Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
+// what Pages holds no page took, or a change in Files not made yet, goes only on the
+// person's yes (the app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
-  if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
+  if ((passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) || !(await screens.photoEdit.settle())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
@@ -507,7 +509,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
