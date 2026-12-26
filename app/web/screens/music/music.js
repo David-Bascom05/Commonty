@@ -211,7 +211,7 @@ export const music = {
     const t0 = performance.now();
     readMenu().catch(fail);
     view = params.view ?? view;
-    page = el("div", { className: "mu-page" },
+    page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
       el("footer", { className: "mu-bar" }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
