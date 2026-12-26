@@ -10,8 +10,8 @@ def order(o):
     env = box.succeed(f"echo {shlex.quote(json.dumps(o))} | sign-order {seq[0]}").strip()
     return json.loads(box.succeed(f"echo {shlex.quote(env)} | commonty-compute-box order {CONF}"))
 
-def settings(cid, name, node):
-    return dict(id=cid, name=name, os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+def settings(cid, name, node, cpu=1000):
+    return dict(id=cid, name=name, os="nixos", cpuMillis=cpu, memory=GIB, rootBytes=8 * GIB,
                 homeBytes=GIB, where="any", nested=False, networks=[dict(network=net, node=node)])
 
 def inside(uid, cid, cmd, stdin="-"):
@@ -71,7 +71,25 @@ def now(node, user="root"):
     run = f"echo {ask} | commonty-compute-box now {CONF}"
     if user != "root":
         run = f"echo {ask} | systemd-run --pipe --quiet -p User={user} -p SupplementaryGroups=commonty-compute-now commonty-compute-box now {CONF}"
-    return json.loads(box.succeed(run))
+    try:
+        return json.loads(box.succeed(run))
+    except BaseException:
+        # who should have answered, and where: now.sock is made only on a box
+        # whose config names its group (now_gid)
+        box.execute("systemctl status --no-pager commonty-compute.service >&2; "
+                    f"jq '{{run, now_gid}}' {CONF} >&2; ls -la \"$(jq -r .run {CONF})\" >&2; "
+                    "journalctl --no-pager -u commonty-compute | tail -30 >&2")
+        raise
+
+def cpu_settles(low, high, what):
+    # measured over the last seconds: asked until those are of this load alone
+    seen = []
+    for _ in range(40):
+        time.sleep(3)
+        seen.append(now("craft.alice")["ok"]["cpu"])
+        if seen[-1] is not None and low <= seen[-1] <= high:
+            return seen[-1]
+    raise AssertionError(f"{what}: the CPU was never from {low} to {high}: {seen}")
 
 with subtest("what a computer is doing now, for the network service only"):
     box.wait_until_succeeds("journalctl -u commonty-storage -o cat | grep -q 'computers: what they do now through /run/commonty-compute/now.sock'", timeout=60)
@@ -103,6 +121,37 @@ with subtest("purged from Trash, its disks and user are freed"):
     # its user is free for the next computer
     out = order(dict(do="create", settings=settings(B, "b", "replica.blog.alice"), user="dana", ssh_keys=[key]))
     assert out["uid"] == 62501, out
+
+with subtest("its numbers are its own: idle, one core of two busy, both, and its memory"):
+    # both of the box's cores are free: the other computer is not started
+    order(dict(do="stop", id=A))
+    order(dict(do="resize", settings=settings(A, "a", "craft.alice", cpu=2000)))
+    order(dict(do="start", id=A))
+    box.wait_until_succeeds(inside(62500, A, "true"), timeout=600)
+    busy = "systemd-run --unit busy%d sh -c 'while :; do :; done'"
+    print(f"idle: {cpu_settles(0.000001, 0.1, 'idle')}")
+    box.succeed(inside(62500, A, busy % 1))
+    print(f"one core of two: {cpu_settles(0.4, 0.65, 'one core busy')}")
+    box.succeed(inside(62500, A, busy % 2))
+    print(f"both cores: {cpu_settles(0.85, 1.0, 'both cores busy')}")
+    box.succeed(inside(62500, A, "systemctl stop busy1 busy2"))
+    cpu_settles(0.000001, 0.1, "idle again")
+    # its memory as the computer says, never with the files it has read
+    box.succeed(inside(62500, A, "sh -c 'dd if=/dev/zero of=/home/big bs=1M count=300 && cat /home/big >/dev/null'"))
+    time.sleep(3)
+    said = now("craft.alice")["ok"]
+    free = dict(l.split(":") for l in box.succeed(inside(62500, A, "cat /proc/meminfo")).splitlines())
+    used = sum(s * int(free[k].split()[0]) << 10 for k, s in (("MemTotal", 1), ("MemAvailable", -1)))
+    assert said["memory"]["total"] == GIB and abs(said["memory"]["used"] - used) < 64 << 20, (said, used)
+    # and all of it soon: the answer the page waits for
+    t = time.time()
+    said = now("craft.alice")["ok"]
+    print(f"answered in {time.time() - t:.2f} s: {said}")
+    assert None not in (said["cpu"], said["memory"]["used"], said["root"], said["home"]), said
+    # its disks as the computer itself says
+    for mount, part in (("/", "root"), ("/home", "home")):
+        size = int(box.succeed(inside(62500, A, f"df -B1 --output=size {mount} | tail -1")))
+        assert abs(said[part]["total"] - size) < size // 10, (part, said, size)
 
 with subtest("a computer left running starts again once the network's socket comes up"):
     # a boot: the computer gone, the compute service up before the storage

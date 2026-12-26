@@ -217,6 +217,12 @@ const NOW_AT_ONCE: usize = 8;
 
 fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
     let now = Arc::new(now::Now::default());
+    // read all along, so that a first ask has something to measure from
+    let (looking, h) = (now.clone(), host.clone());
+    std::thread::spawn(move || loop {
+        looking.look(&h);
+        std::thread::sleep(now::LOOK_EVERY);
+    });
     let at_once = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
