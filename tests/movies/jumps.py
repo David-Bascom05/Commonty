@@ -270,7 +270,7 @@ def one(app, case, a, root, logs):
             p = subprocess.Popen(["xvfb-run", "-a", "-s", f"-screen 0 1400x900x24 -fbdir {d / 'fb'}", "dbus-run-session", "--", str(app), "--walk"],
                                  env=env, stdout=out, stderr=out, start_new_session=True)
             running.add(p.pid)
-            screen, box, readings, rest, shots = None, None, [], b"", 0
+            screen, box, readings, rest, shots, rights = None, None, [], b"", 0, []
             started = time.monotonic()
             while p.poll() is None and time.monotonic() - started < a.limit:
                 if box is None:
@@ -283,8 +283,7 @@ def one(app, case, a, root, logs):
                     if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
                         shots += 1
                         screen.save(logs / f"{case}-{shots}.png")
-                        subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{readings[-1][1] / FPS:.3f}", "-i", str(film),
-                                        "-frames:v", "1", str(logs / f"{case}-{shots}-right.png")], check=False)
+                        rights.append((shots, readings[-1][1]))
                     time.sleep(max(0.0, 0.016 - (time.time() - now / 1000)))
                 rest += said.read()
                 *lines, rest = rest.split(b"\n")
@@ -346,6 +345,10 @@ def one(app, case, a, root, logs):
         lines.append("      in the page, the middle one: " + ", ".join(f"{k} {sorted(v)[len(v) // 2]} ms" for k, v in steps.items()))
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
+    # (made now: while the film jumps, nothing would be read meanwhile)
+    for n, picture in rights:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{picture / FPS:.3f}", "-i", str(film),
+                        "-frames:v", "1", str(logs / f"{case}-{n}-right.png")], check=False)
     lines.append("      decoded with {}; out came {}".format(*player(logs, case)))
     if right and shots:
         lines.append(f"      its wrong pictures: {logs}/{case}-1.png to -{shots}.png, the right ones beside them (-right.png)")

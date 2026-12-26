@@ -27,7 +27,7 @@ function world(t, { edits, timescale = 24, samples = [] } = {}) {
     updating = false; cut = [];
     get buffered() { return { length: 1, start: () => 0, end: () => 100 }; }
     appendBuffer(piece) { assert.ok(!this.updating); this.updating = true; this.piece = piece; log.push(`append ${piece}`); }
-    remove() { assert.ok(!this.updating); this.updating = true; this.piece = null; log.push("remove"); }
+    remove(from, to) { assert.ok(!this.updating); this.updating = true; this.piece = null; log.push(to === Infinity ? "remove all" : "remove"); }
     abort() {
       log.push("abort");
       if (!this.updating) return;
@@ -82,9 +82,17 @@ test("a jump while the window takes a piece of the old place ends that one, and 
   w.video.currentTime = 150;
   w.video.dispatchEvent(new Event("seeking"));
   assert.deepEqual(w.sb.cut, ["1 s"]);
+  // its end is told while what was held is being removed: that goes on, and
+  // another jump meanwhile ends nothing
   w.sb.tell();
   w.piece("150 s");
-  assert.equal(w.log.at(-1), "append 150 s");
+  assert.equal(w.log.at(-1), "remove all");
+  w.video.currentTime = 160;
+  w.video.dispatchEvent(new Event("seeking"));
+  w.piece("160 s");
+  assert.equal(w.log.at(-1), "remove all");
+  w.sb.done();
+  assert.equal(w.log.at(-1), "append 160 s");
   assert.deepEqual(w.sb.cut, ["1 s"]);
 });
 
@@ -107,4 +115,23 @@ test("a film cut at its start, or with no edit list, is played as it is", () => 
   assert.equal(lagOf([{ media_time: -1 }, { media_time: 1024 }], s), 0);
   assert.equal(lagOf(undefined, s), 0);
   assert.equal(lagOf([{ media_time: 2 }], [{ cts: 2, duration: 1 }]), 0);
+});
+
+// Back 10 s and on again: the place was still held, its pieces were given
+// again over the ones already played from, and the picture broke into grey
+// blocks until the next key picture (2026-12-26, one such jump in 120)
+test("a jump out of the stretch being read lets go of what is held before anything new is given", async (t) => {
+  const w = world(t);
+  w.piece("1 s");
+  w.sb.done();
+  // inside what is read on from: nothing is let go
+  w.video.currentTime = 5;
+  w.video.dispatchEvent(new Event("seeking"));
+  assert.equal(w.log.at(-1), "append 1 s");
+  w.video.currentTime = 150;
+  w.video.dispatchEvent(new Event("seeking"));
+  w.piece("150 s");
+  assert.deepEqual(w.log.slice(-2), ["abort", "remove all"]);
+  w.sb.done();
+  assert.equal(w.log.at(-1), "append 150 s");
 });

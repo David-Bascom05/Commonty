@@ -265,7 +265,8 @@ function player(video, source, url) {
         // an update that ends after the video was let go (its buffers no
         // longer the window's: reading them throws) is nothing to act on
         sb.addEventListener("updateend", () => {
-          sb.removing = false;
+          // (the piece a jump cut off tells its end while the removal after it goes on)
+          if (!sb.updating) sb.removing = false;
           if (stopped) return;
           atFirstFrame();
           feed(sb);
@@ -331,7 +332,15 @@ function player(video, source, url) {
       // after a jump back, and waited there for good. While it removes, which
       // no abort may end, before the next piece (feed)
       if (sb.removing) sb.resets = true;
-      else if (source.readyState === "open") sb.abort();
+      else if (source.readyState === "open") {
+        sb.abort();
+        // The place is read anew, and what the window still held of it goes
+        // first: given over pictures it plays from, the new ones left its
+        // decoder without their key picture, grey blocks until the next (one
+        // jump back and on again in 120). Here and not before the jump: with
+        // nothing held, a jump to where it already was set its clock wrong
+        if (sb.buffered.length) { sb.remove(0, Infinity); sb.removing = true; }
+      }
     }
     const { offset, time } = placeOf(video.currentTime);
     readTo = from = time ?? video.currentTime;

@@ -51,7 +51,8 @@
     else if (kind === 5) drag(3 + (i * 7) % 20);
     // to a key picture (the films have one at every even second)
     else if (kind === 6) drag(2 * Math.floor((len / 2 - 10) * ((i * 0.29) % 0.9)) + 2);
-    else { key("ArrowLeft"); look(); await pause(60); key("ArrowRight"); }
+    // (and once the first has landed: the place gone on to is still held then)
+    else { key("ArrowLeft"); look(); await pause([60, 250, 150, 300][(i >> 3) % 4]); key("ArrowRight"); }
     look();
     let landed = 0, again;
     while (Date.now() - t0 < 15000 && !(landed && Date.now() - landed > 700 && Date.now() - t0 > (HAND ? 1500 : 0))) {
