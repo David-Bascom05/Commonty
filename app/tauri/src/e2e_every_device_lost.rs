@@ -513,6 +513,8 @@ fn of_files(d: &Arc<Device>) -> Map<String, Value> {
 
 fn of_photos(d: &Arc<Device>) -> Map<String, Value> {
     let mut out = Map::new();
+    // while it is read the page says so, and how far it is
+    until("the library is not read", || photos(d, json!({ "do": "open" }))["reading"].is_null());
     d.photos_open_hidden(&pin()).unwrap();
     for view in ["timeline", "favourites", "hidden", "trash"] {
         let months = photos(d, json!({ "do": "summary", "view": view }));

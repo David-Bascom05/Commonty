@@ -161,3 +161,54 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     assert_eq!(now.get(&ids[0], false).unwrap().caption.as_deref(), Some("from another device"), "nothing new was taken in");
     assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().map(String::len), Some(asked as usize), "a change was taken back");
 }
+
+// what the library shows, and how far it says it is, each time its box is
+// asked for an entry; one entry never reads
+struct Watched<'a> { mem: &'a Mem, lib: &'a Shared, never: String, seen: Mutex<Vec<(usize, Option<(usize, usize)>)>> }
+impl Blobs for Watched<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        self.seen.lock().unwrap().push((self.lib.read().library().items.len(), self.lib.reading()));
+        if n == self.never { return Err("this box is away".into()); }
+        self.mem.get(n)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn a_library_new_to_a_device_is_shown_as_it_comes_and_says_how_far_it_is() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, ids) = library(dir.path(), &mem);
+    let one = p.get(&ids[0], false).unwrap().clone();
+    for n in 0..598u16 {
+        let mut id = [0u8; 32];
+        id[..2].copy_from_slice(&n.to_be_bytes());
+        let mut item = one.clone();
+        item.id = id;
+        mem.put(&format!("photos/e/{}", hex::encode(id)), &serde_json::to_vec(&item).unwrap()).unwrap();
+    }
+    let there = tempfile::tempdir().unwrap();
+    let lib = Shared::new(Photos::open(there.path(), [1; 32], [2; 32]).unwrap());
+    assert!(!lib.known(), "nothing was read here yet");
+    let b = Watched { mem: &mem, lib: &lib, never: format!("photos/e/{}", hex::encode([0u8; 32])), seen: Mutex::default() };
+    let (ended, end) = channel();
+    std::thread::scope(|s| {
+        s.spawn(|| { lib.refresh(&b).unwrap(); let _ = ended.send(()); });
+        if end.recv_timeout(HANGS).is_err() { eprintln!("the refresh never ended"); std::process::abort(); }
+    });
+    let seen = b.seen.lock().unwrap();
+    assert!(seen.contains(&(0, None)) && seen.contains(&(255, Some((256, 600)))) && seen.contains(&(511, Some((512, 600)))), "{:?}", seen.iter().collect::<std::collections::BTreeSet<_>>());
+    assert_eq!((lib.reading(), lib.read().library().items.len()), (None, 599));
+    // one that did not read is asked for again by the next refresh, alone
+    lib.refresh(&mem).unwrap();
+    assert_eq!(lib.read().library().items.len(), 600);
+    drop(lib);
+    assert_eq!(Photos::open(there.path(), [1; 32], [2; 32]).unwrap().library().items.len(), 600, "not written down");
+    // an account without photos is known to have none
+    let none = tempfile::tempdir().unwrap();
+    let lib = Shared::new(Photos::open(none.path(), [1; 32], [2; 32]).unwrap());
+    lib.refresh(&Mem::default()).unwrap();
+    assert!(lib.known());
+}

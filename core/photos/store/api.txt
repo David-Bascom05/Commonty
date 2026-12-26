@@ -95,6 +95,9 @@ crate::library: impl Locals :: pub fn get(&self, name: &str) -> Result<Option<Ve
 crate::library: impl Locals :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::library: impl Locals :: pub fn turn(&self) -> std::sync::MutexGuard<'_, ()>
 crate::library: impl Look
+crate::library: impl Look :: pub fn at_most(mut self, most: usize, failed: BTreeSet<String>) -> Look
+crate::library: impl Look :: pub fn failed(&self) -> BTreeSet<String>
+crate::library: impl Look :: pub fn left(&self) -> usize
 crate::library: impl Look :: pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String>
 crate::library: impl Made<'_>
 crate::library: impl Made<'_> :: pub fn hash(&self) -> [u8; 32]
@@ -166,6 +169,7 @@ crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
 crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
+crate::library: impl Photos :: pub fn was_read(&self) -> bool
 crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
 crate::library: impl Ready
 crate::library: impl Ready :: pub fn may_match(&self, m: &Made) -> bool
@@ -262,11 +266,15 @@ crate::shared: impl Blobs for Read<'_>
 crate::shared: impl Deref for Change<'_>
 crate::shared: impl DerefMut for Change<'_>
 crate::shared: impl Drop for Change<'_>
+crate::shared: impl Drop for Said<'_>
 crate::shared: impl Read<'_>
+crate::shared: impl Said<'_>
 crate::shared: impl Shared
 crate::shared: impl Shared :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
+crate::shared: impl Shared :: pub fn known(&self) -> bool
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
+crate::shared: impl Shared :: pub fn reading(&self) -> Option<(usize, usize)>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>

@@ -58,8 +58,9 @@ impl Service for Photos {
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
-        // what arrived while the library was not being watched
-        if photos::used_here(device) {
+        // what arrived while the library was not being watched, and a library
+        // on a device new to it, before Photos is opened there
+        if photos::used_here(device) || photos::any_stored(device) {
             photos::read_again(device);
         }
     }

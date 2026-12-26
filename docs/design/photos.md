@@ -173,6 +173,11 @@ at the size it is shown. It is met by making loading and drawing fast:
   and answered, so going back to an older version finds what it left.
 - The timeline's index loads first, from the device's disk: the first screen
   is instant, offline too.
+- A device new to the library reads it at its first unlock, before Photos is
+  opened: 256 entries at a time, eight asked for at once, each round shown as
+  it is read (`Shared::refresh`). Until all is there the page says how far it
+  is, and never that there are no photos. A stop halfway goes on from what was
+  written down.
 - Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi
   screens, made at upload and packed per month into a few encrypted pack
   files, never one object a picture. Packs are per space: each space's
