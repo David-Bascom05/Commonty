@@ -51,8 +51,8 @@ serve(Object.keys(READ), async ({ kind, old: was_, now: is_ }) => {
   send({ is: "pair", old: handedOver(was, lightOf(old), () => lightOf(old, true)), now: handedOver(is, lightOf(now), () => lightOf(now, true)) });
   let over = null, said = null;
   try {
-    const o = apart(old, now, middle, edges), { names, colours } = besides(old, now);
-    said = { same, names, colours: colours.size > 0, changed: o.changed, near: o.agrees && closed(old) && closed(now) ? o.near : null, some: !o.agrees };
+    const o = apart(old, now, middle, edges), { names, count, colours } = besides(old, now);
+    said = { same, names, count, colours: colours.size > 0, changed: o.changed, near: o.agrees && closed(old) && closed(now) ? o.near : null, some: !o.agrees };
     if (!o.changed && colours.size) {
       // the parts of another colour in it, the rest as what stayed; made
       // anew, as what was sent is gone from here

@@ -142,7 +142,7 @@ export function open(root, of) {
     const coming = viewers().then(({ make }) => { if (!over) viewer = make(frame); });
     coming.catch(() => { /* said below */ });
     let old, now;
-    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { console.error("preview:", e); plainly(of.made ? `${e.message ?? e}` : `This file can't be fetched: ${e.message ?? e}`); return; }
+    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { if (!of.made) console.error("preview:", e); plainly(of.made ? `${e.message ?? e}` : `This file can't be fetched: ${e.message ?? e}`); return; }
     if (over) return;
     try {
       worker = reads();

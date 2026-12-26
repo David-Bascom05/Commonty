@@ -73,6 +73,7 @@ const made = {
 };
 // (app.js asks the app for its status, and there is none behind this page)
 const SCRIPT = `window.wrong = [];
+console.error = (...a) => wrong.push(a.join(" "));
 addEventListener("error", (e) => wrong.push(e.message));
 addEventListener("unhandledrejection", (e) => { if (!e.reason?.stack?.includes("/app.js")) wrong.push(String(e.reason)); });
 window.show = async (name, other) => {
@@ -290,7 +291,9 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `nor are its words wider than the window ${at}`);
   const cut = await p.run("(() => { const w = p.getBoundingClientRect(); return [...p.querySelectorAll('.pv-head *')].filter((e) => e.checkVisibility()).filter((e) => { const r = e.getBoundingClientRect(); return r.right > w.right + 1 || r.left < w.left - 1; }).map((e) => e.localName).join(); })()");
   hold(cut === "", `its words and tools are all in sight ${at}: ${cut}`);
+  await p.run("wrong.length = 0");
   await p.show("none.step");
+  hold(await p.run("wrong.join()") === "", `a file with no shapes is no fault of the page ${at}: ${await p.run("wrong.join()")}`);
   hold(await p.run("p.innerText") === "This model needs more memory than a preview may use.\nthe text of none.step", `one with no shapes says why, and its text is there ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   // lost, and back
   await p.show("large.stl");
@@ -414,7 +417,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // a window made narrow and wide again under each: nothing goes wrong in the
   // page, a notice that a size was changed while sizes were told among it
   const p = await open({ width: 1100, height: 800 });
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
     await p.show(...names);
     for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) { await p.resize(w, h); await p.rest(); await p.rest(); }
     const wrong = await p.run("wrong.splice(0).join('; ')");

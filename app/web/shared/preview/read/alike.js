@@ -48,14 +48,15 @@ function recoloured(old, i, now, j) {
   return [...new Set([...x.out.keys(), ...y.out.keys()])].some((c) => Math.abs((x.out.get(c) ?? 0) / (x.all || 1) - (y.out.get(c) ?? 0) / (y.all || 1)) > 0.001);
 }
 
-// { names, colours }: whether names changed, and the numbers of `now`'s parts
+// { names, count, colours }: whether names changed, or how many parts there
+// are (one more is no other name), and the numbers of `now`'s parts
 // whose colours did. Parts are paired by name, and what is left by its order
 export function besides(old, now) {
   const left = new Map(), pairs = [], renamed = [], colours = new Set(), seen = new Set();
   old.all.forEach((_, k) => { const n = nameOf(old, k), list = left.get(n); if (list) list.push(k); else left.set(n, [k]); });
   for (const list of left.values()) list.reverse();
   now.all.forEach((_, k) => { const had = left.get(nameOf(now, k))?.pop(); if (had === undefined) renamed.push(k); else pairs.push([had, k]); });
-  const gone = [...left.values()].flat().sort((a, b) => a - b), names = renamed.length > 0 || gone.length > 0;
+  const gone = [...left.values()].flat().sort((a, b) => a - b), names = renamed.length > 0 && gone.length > 0, count = renamed.length !== gone.length;
   if (gone.length === renamed.length) renamed.forEach((k, i) => pairs.push([gone[i], k]));
   for (const [k, l] of pairs) {
     const i = old.all[k].part, j = now.all[l].part, both = `${i} ${j}`;
@@ -63,5 +64,5 @@ export function besides(old, now) {
     seen.add(both);
     if (recoloured(old, i, now, j)) colours.add(j);
   }
-  return { names, colours };
+  return { names, count, colours };
 }

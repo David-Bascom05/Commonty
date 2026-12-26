@@ -8,6 +8,7 @@ import { besides } from "../../app/web/shared/preview/read/alike.js";
 import { gathered, ready } from "../../app/web/shared/preview/read/mesh.js";
 import { assembly, shapes } from "../../app/web/shared/preview/read/shapes.js";
 import { block } from "./preview/shapes.mjs";
+import { told } from "../../app/web/shared/preview/words.js";
 import { HERE, written } from "./preview/cshp.mjs";
 
 const soup = block([0, 0, 0], [10, 6, 20]).flat(2);
@@ -68,7 +69,7 @@ test("spoiled bytes are drawn or refused, never worse", () => {
 
 test("colours and names that changed are found where the shape did not", () => {
   const g = (change) => { const s = stand(); change?.(s); const f = read(s); return { ...f, ...gathered(f) }; };
-  const seen = (change) => { const { names, colours } = besides(g(), g(change)); return [names, [...colours]]; };
+  const seen = (change) => { const { names, count, colours } = besides(g(), g(change)); return [names, [...colours], ...(count ? ["count"] : [])]; };
   assert.deepEqual(seen(), [false, []]);
   assert.deepEqual(seen((s) => { s.parts[0].colour = [51, 102, 205]; }), [false, [0]]);
   // one face alone, and as much of the colour on another face
@@ -76,6 +77,12 @@ test("colours and names that changed are found where the shape did not", () => {
   assert.deepEqual(seen((s) => { s.parts[0].each = [0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]; }), [false, [0]]);
   assert.deepEqual(seen((s) => { s.placed[1].path = ["Stand", "Left leg", "Post"]; }), [true, []]);
   assert.deepEqual(seen((s) => { s.placed[1].path[1] = "Left leg"; s.parts[1].colour = red; }), [true, [1]]);
+  // one more, or one less, is no other name
+  const more = (s) => { s.placed.push({ part: 1, m: [...HERE.slice(0, 9), 30, 5, 4], path: ["Stand", "Third post", "Post"] }); };
+  assert.deepEqual(seen(more), [false, [], "count"]);
+  assert.deepEqual(seen((s) => { s.placed.pop(); }), [false, [], "count"]);
+  assert.equal(told({ changed: true, names: false, count: true }), "");
+  assert.equal(told({ changed: false, names: false, count: true, near: 0.01 }), "Number of parts changed, no difference above 0.01 mm");
   // the same parts written in another order are no change
   assert.deepEqual(seen((s) => { s.placed.reverse(); }), [false, []]);
 });
