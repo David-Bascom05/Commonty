@@ -8,7 +8,7 @@
 import "../../kit/choice.js";
 import "../../kit/chips.js";
 import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
 
@@ -153,9 +153,7 @@ function settingsPart(v, tab) {
     }
     return section(title, body);
   };
-  return el("div", { className: "org-pair" },
-    part("Storage", storage, "storage", "box"),
-    part("A leaver's things", leaving, "leaving", "folder"));
+  return [part("Storage", storage, "storage", "box"), part("A leaver's things", leaving, "leaving", "folder")];
 }
 
 function leaveRow(v) {
@@ -230,7 +228,7 @@ function orgPage(v) {
     teams.length || v.can.teams
       ? section("Teams", teams.length ? rows(...teams) : rows(empty("No teams yet")), v.can.teams ? button("New team", () => go("orgTeam", { org: v.id })) : null)
       : null,
-    settingsPart(v, tab),
+    ...settingsPart(v, tab),
     v.role !== "owner" && v.can.leave ? leaveRow(v) : null];
 }
 
@@ -310,7 +308,7 @@ function personPage(v, key) {
 
 // one organisation's page: from what was last read, then read again
 function orgTab(id, p) {
-  const box = el("div", { className: "tab org-tab" });
+  const box = el("c-sections", { className: "tab org-tab" });
   let shown = views.get(id);
   const draw = (v) => box.replaceChildren(...(p.person ? personPage(v, p.person) : orgPage(v)).filter(Boolean));
   if (shown) draw(shown);
@@ -329,13 +327,13 @@ function orgTab(id, p) {
 // it `p.person`
 export function orgsTab(p) {
   if (p.org) return orgTab(p.org, p);
-  const box = el("div", { className: "tab org-list" });
+  const box = el("c-sections", { className: "tab org-list" });
   const group = (title, l, kind) => section(title, rows(...l.map((o) => {
     const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
       badge: o.role ? roleLabel[o.role] : "Grants", badgeTone: roleTone[o.role] ?? "grey", action2: "Open" });
     row.onaction2 = () => go("settings", tabOf(o.id));
     // a record other than the one first seen: said, never opened
-    if (o.error) row.update({ meta: o.error, badge: undefined, action2: undefined });
+    if (o.error) row.update({ meta: String(failure(o.error)), badge: undefined, action2: undefined });
     return row;
   })), button("New", () => go("orgFound", { kind })));
   watch(box, () => {

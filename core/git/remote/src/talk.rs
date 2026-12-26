@@ -262,6 +262,11 @@ pub enum Place {
     Theirs { owner: Key },
 }
 
+// where a member keeps their batches for `owner`'s repository, in their space
+pub fn theirs(owner: &Key, repo: &str) -> String {
+    format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo))
+}
+
 pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String> {
     let id = store_in(c, repo, place, bytes)?;
     crate::changes::tell();
@@ -281,7 +286,7 @@ fn store_in(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, byte
         }
         Place::Theirs { owner } => {
             let stores = crate::area::Public::of(c, repo).stores;
-            let mut a = crate::area::Public::at(stores, &format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo)));
+            let mut a = crate::area::Public::at(stores, &theirs(owner, repo));
             let id = put(&mut a, bytes)?;
             if a.missed == a.stores.len() {
                 return Err("no box took it".into());
@@ -348,7 +353,7 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
     let get = |path: &str| -> Result<Vec<u8>, String> {
         let url = format!("{site}/api/v1/repos/{username}/{repo}/{path}");
         crate::may_reach(&url)?;
-        let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = ureq::get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
     };
     let list: serde_json::Value = serde_json::from_slice(&get("talk")?).map_err(|e| e.to_string())?;
