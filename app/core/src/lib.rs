@@ -10,6 +10,7 @@ pub mod files;
 pub mod git;
 pub mod lock;
 pub mod message;
+pub mod names;
 pub mod org;
 pub mod phrases;
 pub mod release;
