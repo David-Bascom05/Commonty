@@ -175,6 +175,22 @@ await look({
       if (await p.run(`window.__mail.filter((a) => a.do === "look").map((a) => a.from).join()`) !== "0,30") found.push("a file is not read in its pieces");
       await p.run(look);
       if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View,View"`)) found.push("the picture does not close");
+      // a PDF covers the mail: no key acts on what is behind it, Esc closes it
+      if (width >= 1000) {
+        const over = `Boolean(document.querySelector(".pdf-over"))`;
+        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" ? { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
+        await p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
+        await see(over, "a PDF does not open over the mail");
+        const press = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+        const acts = `window.__mail.filter((a) => a.do !== "list" && a.do !== "takeIn").length`;
+        const had = await p.run(acts);
+        for (const k of ["e", "j", "u", "!", "r", "x"]) { await press(k); await pause(); }
+        if (!await p.run(`${over} && ${shows("A subject that", "2")}`) || await p.run(acts) !== had) found.push("a key acts on the mail behind a PDF");
+        if (await p.run(over)) {
+          await press("Escape");
+          await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
+        }
+      }
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
@@ -230,8 +246,33 @@ await look({
       await see(`!${there("1")} && !${there("2")} && !document.querySelector(".pick-bar").checkVisibility()`, "the picked messages are not archived");
       await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.join() === "41,40,1,2")`, "several are not archived as one");
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("2 archived"))`, "it does not say how many it archived");
+      // back before it is saved
+      await p.run(`window.__held = "markAll"`);
       await undo();
+      await see(`${there("1")} && ${there("2")}`, "Undo waits for the save");
+      await p.run("window.__held = null; window.__answer()");
+      await pause();
       await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
+      // a mark and a label show at once, and one that is not saved is put back
+      if (width >= 1000) {
+        await row("2");
+        await see(shows("A subject that", "2"), "message 2 does not open");
+        const unread = `document.querySelector('.msg[data-id="2"]')?.classList.contains("unread")`, tagged = `[...document.querySelectorAll(".tags .chip")].some((c) => c.textContent.includes("bills"))`;
+        await p.run(`window.__held = "markAll"`);
+        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+        await press("Mark unread");
+        await see(unread, "Mark unread waits for the save");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`!${unread}`, "a mark that is not saved stands");
+        await p.run(`window.__held = "label"`);
+        await press("Label");
+        await p.run(`(() => { const f = document.querySelector(".label-field"); f.value = "bills"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        await see(tagged, "a label waits for the save");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`!${tagged}`, "a label that is not saved stands");
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
+        await mail();
+      }
       // by the keyboard: along the list, archived and back, a reply, and no key
       // of a reply's own text taken for one
       if (width >= 720) {
@@ -417,6 +458,13 @@ await look({
       // an outside address is refused here, and the mail service not asked
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // the narrowest phones name what is written, also while it is sent
+      if (width < 720) {
+        await p.resize(360, 740);
+        const cut = await p.run(`(() => { const h = document.querySelector(".compose-bar h1"), b = document.querySelector(".compose-bar .send"), was = b.label; b.label = "Sending"; const cut = h.scrollWidth > h.clientWidth; b.label = was; return cut; })()`);
+        if (cut) found.push("the heading of a new mail is cut short on a narrow phone");
+        await p.resize(width, 844);
+      }
       await p.run(`document.querySelector("#compose-to").value = ""`);
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "a long letter"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "a long letter")`, "a draft is not saved");
@@ -425,7 +473,8 @@ await look({
       await see(`[...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "a draft discarded has no Undo");
       await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
-      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove")`)) found.push("a draft discarded is removed before its Undo has passed");
+      // (of this letter: one discarded before it may be going just now, its ten seconds over)
+      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove" && window.__mail.some((b) => b.do === "draftSave" && b.id === a.draft.id && b.text.body === "a long letter"))`)) found.push("a draft discarded is removed before its Undo has passed");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
       await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own

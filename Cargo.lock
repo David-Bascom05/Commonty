@@ -1474,6 +1474,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-runtime",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "p256 0.14.0",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "commonty-ai-device"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-engine"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-app"
 version = "0.14.0"
 dependencies = [
@@ -1486,6 +1539,8 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai",
+ "commonty-app-ai",
  "commonty-app-authn",
  "commonty-app-computers",
  "commonty-app-core",
@@ -1564,6 +1619,28 @@ dependencies = [
  "webkit2gtk",
  "windows",
  "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-ai"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "blake3",
+ "commonty-ai",
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "futures-util",
+ "hex",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "ureq",
  "zeroize",
 ]
 
@@ -1800,6 +1877,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1845,6 +1923,9 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-loopback",
@@ -1907,6 +1988,7 @@ dependencies = [
 name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
@@ -1984,6 +2066,7 @@ dependencies = [
 name = "commonty-app-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
@@ -2794,6 +2877,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "p256 0.14.0",
  "quick-xml",
  "rsa",
  "rustls",
