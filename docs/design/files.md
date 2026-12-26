@@ -186,3 +186,17 @@ system's dialog, several or a folder into the folder chosen.
 | half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
 | a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
 | a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |
+
+## Copies and versions
+
+- A copy points at the same content: nothing is read or sent again
+  (`copy_all` in storage's `drive.rs`). It is a file of its own from then on.
+- Ctrl+C and Ctrl+V copy in Files, between folders, until a lock.
+- Details list a file's versions, also those from before it was renamed. One
+  put back becomes the newest; the others stay.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
+| some of the files are copied and not the rest | one commit or none | the same |
+| another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
