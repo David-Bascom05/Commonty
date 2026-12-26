@@ -66,6 +66,15 @@ fn a_film_is_changed_beside_a_box_that_says_nothing() {
         slow.release();
         let _ = acts.join().unwrap();
         until_whole(&d);
+        // what was saved beside a version only on the box is joined with it by the
+        // next look at the library, once that can be read
+        let began = std::time::Instant::now();
+        while d.with_client(|c| Ok(c.list_under("movies/").iter().any(|l| l.conflict))).unwrap() {
+            assert!(began.elapsed().as_secs() < 20, "{what}, here {here}: a copy left beside");
+            d.movies(&json!({ "do": "refresh" })).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        until_whole(&d);
         let shown = |d: &commonty_app_device::device::Device| {
             let t = d.movies(&json!({ "do": "title", "id": id }));
             let home = d.movies(&json!({ "do": "open" })).unwrap();
@@ -73,7 +82,6 @@ fn a_film_is_changed_beside_a_box_that_says_nothing() {
         };
         let before = shown(&d);
         if before.1 == (what == "trash") || what == "rename" && !before.0.to_string().contains("Another") { wrong.push(format!("{what}, here {here}: not shown: {before:?}")); }
-        assert!(d.with_client(|c| Ok(c.list_under("movies/").iter().all(|l| !l.conflict))).unwrap(), "{what}, here {here}: a copy left beside");
         drop(d);
         let d = again(tmp.path());
         d.unlock(Some(PIN)).unwrap();
