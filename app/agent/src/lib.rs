@@ -5,6 +5,7 @@
 //! (`peer`), approvals and asking limits (`gate`), the app's side
 //! (`server`), the commands' side (`client`), and putting the commands on
 //! PATH (`install`)
+pub mod browser;
 pub mod client;
 pub mod frame;
 pub mod gate;
