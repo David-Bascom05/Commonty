@@ -171,6 +171,18 @@ const TESTS = {
     await page({ repo: { ...garden, owner: "bob" } }, to.repo("bob", "garden"));
     must(!button("zip"), "another member's is offered here");
   },
+  async "Git's home leads to every public repository, languages said by their names"() {
+    const shed = { owner: "bo", name: "shed", public: true, language: "rust", updated: 1 };
+    await page({ mine: [{ owner: "ann", name: "garden", public: false, language: "cpp" }], recent: { hits: [shed] } }, to.home());
+    const said = () => [...box.querySelectorAll(".lang")].map((l) => `${l.textContent} ${l.dataset.lang}`).join();
+    must(said() === "C++ C++,Rust Rust", said());
+    const all = [...box.querySelectorAll(".side-col a")].find((a) => a.textContent === "All");
+    must(all?.getAttribute("href") === to.search(""), "no way to all of them");
+    const p = await page({ searchRepos: { total: 1, hits: [shed], facets: { owners: { bo: 1 }, languages: { rust: 1 } } } }, all.getAttribute("href"));
+    must(box.querySelector(".results-col .rname")?.textContent === "bo/shed" && box.querySelector("h1").textContent === "1 public repository", box.querySelector(".git-search").textContent);
+    // one's own private ones are not asked for
+    must(p.asked("searchRepos").every(([, , , everyones]) => everyones === true), JSON.stringify(p.asked("searchRepos")));
+  },
 };
 
 const lines = [];

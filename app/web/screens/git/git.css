@@ -79,6 +79,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
 .side-col h2 { height: 36px; display: flex; align-items: center; font-size: 17px; font-weight: 700; }
+.side-col h2 .all { margin-left: auto; font-size: 14px; font-weight: 600; }
 .member-row { display: flex; gap: 12px; padding: 14px 18px; color: var(--ink); }
 .member-row + .member-row { border-top: 1px solid var(--line-soft); }
 .member-row:hover { background: var(--bar); color: var(--ink); }

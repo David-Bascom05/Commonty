@@ -207,7 +207,8 @@ function avatar(name, size = 24) {
 
 function lang(name) {
   if (!name) return null;
-  return el("span", { className: "lang", dataset: { lang: name } }, el("span", { className: "dot" }), name);
+  const said = LANGUAGE_NAMES[name] ?? name;
+  return el("span", { className: "lang", dataset: { lang: said } }, el("span", { className: "dot" }), said);
 }
 
 function vis(pub) {
@@ -365,7 +366,7 @@ function home(p, host, root) {
   };
   const members = el("div", { className: "card members" }, loading());
   root.append(el("main", { className: "git-page git-home" }, section,
-    el("aside", { className: "side-col" }, el("h2", { text: "From members" }), members)));
+    el("aside", { className: "side-col" }, el("h2", {}, el("span", { text: "From members" }), link(to.search(""), { className: "all", text: "All" })), members)));
   host.data.mine().then((l) => { list = [...l].sort(byUpdated); redraw(); }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, wrong(e))); });
   host.data.recent().then((hits) => {
     const theirs = (hits.hits ?? []).filter((r) => r.owner !== host.me()).slice(0, 8);
@@ -389,7 +390,7 @@ function search(p, host, root) {
     icon(iconName, 16), el("span", { className: "label", text: label }), counts[key]);
   const owners = el("div", { className: "facet" });
   const langs = el("div", { className: "facet" });
-  const heading = el("h1", { text: q ? `Searching for “${q}”…` : host.web && type === "repos" ? "Public repositories" : "Search" });
+  const heading = el("h1", { text: q ? `Searching for “${q}”…` : type === "repos" ? "Public repositories" : "Search" });
   const results = el("div", { className: "results-col" }, loading());
   const more = el("div");
   root.append(el("main", { className: "git-page git-search" },
@@ -397,8 +398,8 @@ function search(p, host, root) {
       el("nav", { className: "kinds", ariaLabel: "Result type" }, tab("repos", "Repositories", "repo"), tab("code", "Code", "code")),
       owners, langs),
     el("section", { className: "main-col" }, heading, results, more)));
-  // the site's search with no words is its whole list
-  if (!q && !(host.web && type === "repos")) {
+  // the search with no words is the whole list of public repositories
+  if (!q && type !== "repos") {
     results.replaceChildren(el("div", { className: "card" }, nothing(host.web ? "Search public repositories and their code" : "Search repositories and code")));
     return;
   }
@@ -415,7 +416,7 @@ function search(p, host, root) {
     if (filters[group] && !entries.some(([k]) => k === filters[group])) entries.unshift([filters[group], 0]);
     box.replaceChildren(...(entries.length ? [el("h2", { text: heading }), ...entries.map(([k, n]) => check(group, k, n))] : []));
   };
-  const plain = host.data.searchRepos(q, 1);
+  const plain = host.data.searchRepos(q, 1, !q);
   const plainCode = q ? host.data.searchCode(q, 1) : Promise.reject(new Error("no words"));
   plain.then((r) => { counts.repos.textContent = String(r.total ?? 0); }).catch(() => {});
   plainCode.then((r) => { counts.code.textContent = String(r.total ?? 0); }).catch(() => {});
@@ -438,9 +439,9 @@ function search(p, host, root) {
     more.replaceChildren(shown.length < total && (r.hits ?? []).length
       ? btn("More results", "", () => { page++; get().then(draw).catch(host.fail); }, "more") : "");
   };
-  const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page));
+  const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page, !q));
   (full === q ? (type === "code" ? plainCode : plain) : get()).then(draw).catch((e) => {
-    heading.textContent = `Search for “${q}”`;
+    if (q) heading.textContent = `Search for “${q}”`;
     results.replaceChildren(el("div", { className: "card" }, wrong(e)));
   });
 }
@@ -842,7 +843,8 @@ function tagCount(p, host) {
 const LANGUAGE_NAMES = { rust: "Rust", python: "Python", javascript: "JavaScript", typescript: "TypeScript", c: "C", cpp: "C++", go: "Go", java: "Java",
   kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", php: "PHP", csharp: "C#", shell: "Shell", nix: "Nix", lean: "Lean", html: "HTML", css: "CSS", scss: "SCSS",
   sql: "SQL", haskell: "Haskell", ocaml: "OCaml", lua: "Lua", zig: "Zig", elixir: "Elixir", erlang: "Erlang", scala: "Scala", dart: "Dart", vue: "Vue",
-  svelte: "Svelte", tex: "TeX", r: "R", julia: "Julia", perl: "Perl", kicad: "KiCad", make: "Makefile", dockerfile: "Dockerfile" };
+  svelte: "Svelte", tex: "TeX", r: "R", julia: "Julia", perl: "Perl", kicad: "KiCad", make: "Makefile", dockerfile: "Dockerfile",
+  markdown: "Markdown", yaml: "YAML", toml: "TOML", json: "JSON", xml: "XML", text: "Text" };
 
 // `ask()` until its answer is no longer `counting`, each shown by `show`,
 // while `at` is on the page and for two minutes at most
@@ -2463,7 +2465,8 @@ export function appData(call, me, onChange) {
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
-    searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
+    // `all`: the list of everyone's public ones, with none of one's private ones
+    searchRepos: (q, page, all) => all ? pub.searchRepos(q, page) : Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
     searchCode: (q, page) => Promise.all([call({ do: "searchCode", q, page: page ?? 1 }), pub.searchCode(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
     // shown at once as saving; the boxes' answers come behind it, and a
     // refusal takes it away again (the page says why)
