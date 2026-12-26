@@ -4,12 +4,10 @@
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_store::Photos;
 use serde::{Deserialize, Serialize};
-use std::sync::{Mutex, PoisonError};
 
 const NAME: &str = "drafts";
 /// How many photos may have one: the oldest goes first.
 const MOST: usize = 50;
-static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
@@ -32,14 +30,14 @@ fn all(lib: &Photos) -> Result<Vec<Draft>, String> {
 }
 
 pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String> {
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = lib.local_turn();
     let id = hex::encode(id);
     Ok(all(lib)?.into_iter().find(|d| d.id == id))
 }
 
 /// The photo's draft from now on, or none. Those of photos deleted for good go.
 pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String> {
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = lib.local_turn();
     let was = all(lib)?;
     let name = hex::encode(id);
     let mut now: Vec<Draft> = was.iter().filter(|d| d.id != name && lib.library().items.contains_key(&d.id)).cloned().collect();
@@ -59,6 +57,7 @@ pub fn tidy(lib: &Photos) -> Result<(), String> { keep(lib, &[0; 32], None) }
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
 
     fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).flat_map(|p| if p.is_dir() { files(&p) } else { vec![(p.clone(), std::fs::read(&p).unwrap())] }).collect();

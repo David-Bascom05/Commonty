@@ -133,6 +133,8 @@ pub struct Photos {
     // videos' opening seconds near the screen
     heads: Memory,
     fp_key: [u8; 32],
+    // one change of a small record that is read first at a time (local_turn)
+    turn: Mutex<()>,
     lib: Library,
     packs: Packs,
     stamps: BTreeMap<String, String>,
@@ -450,7 +452,7 @@ impl Photos {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
+        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, turn: Mutex::new(()), lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -502,6 +504,9 @@ impl Photos {
     /// sent), sealed on its disk with the rest, never in storage.
     pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
     pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
+    /// Held while one of them is read and written back, so that no other
+    /// change of it comes between.
+    pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {

@@ -104,11 +104,11 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
         // drawn from at once; whether the boxes have a newer one is asked
         // behind it, and the next part asked for opens that one
         Some((_, r)) => {
-            let (dir, file, version, boxes, sitting) = (dir.clone(), file.to_string(), r.version, boxes.clone(), device.this_sitting());
-            std::thread::spawn(move || {
-                let Ok((s, n)) = public::newest(&file, &admins, &boxes) else { return };
-                if n.version > version && keep(&dir, &file, &s).is_ok() {
-                    if let Some(s) = sitting { s.memory(|o: &mut Opened| { o.tiles = None; o.glyphs = None; o.older.push(file); }); }
+            let (dir, file, version, boxes) = (dir.clone(), file.to_string(), r.version, boxes.clone());
+            device.behind(Opened::APP, move |s| {
+                let Ok((signed, n)) = public::newest(&file, &admins, &boxes) else { return };
+                if n.version > version && keep(&dir, &file, &signed).is_ok() {
+                    s.memory(|o: &mut Opened| { o.tiles = None; o.glyphs = None; o.older.push(file); });
                 }
             });
             r
