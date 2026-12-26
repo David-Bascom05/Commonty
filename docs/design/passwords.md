@@ -636,6 +636,9 @@ Two ways in, both writing ordinary records:
   KeePassXC CSV, KeePass `.kdbx` (KDBX 3.1 and 4: AES-KDF and Argon2d/id,
   AES-256 and ChaCha20, the inner stream, attachments, and passkeys in
   KeePassXC's `KPEX_PASSKEY_*` fields), generic CSV with column mapping.
+  A `.1pux` item of a kind we have none for (a server, a passport, a licence)
+  becomes a note with every field of it; its files, tags and older passwords
+  come along, and what cannot is said in the preview.
   The `.kdbx` crypto uses the crates already in the tree (argon2, aes,
   chacha20, hmac, sha2, flate2); its XML is read with quick-xml (approved
   for Pages; no entity beyond the five built in is ever resolved, and a
