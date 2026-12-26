@@ -536,7 +536,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     lists.hidden = !info.contents;
     lay();
     // so that the arrows, Page Down and End scroll it at once
-    if (document.activeElement === document.body) rest();
+    if (document.activeElement?.contains(host)) rest(); // nothing in it has the keys
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
 
   function close() {
