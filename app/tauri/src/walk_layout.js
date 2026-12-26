@@ -261,6 +261,9 @@ window.__layoutCheck = (scope = document.body) => {
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    // a table's rows, scrolled sideways in its own box: the box is what must be inside
+    const table = e.closest(".pv-table")?.getBoundingClientRect();
+    if (table && table.left >= -1 && table.right <= vw + 1) continue;
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
   }

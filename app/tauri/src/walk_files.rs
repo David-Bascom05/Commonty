@@ -22,7 +22,9 @@ fn block(at: [f32; 3], size: [f32; 3]) -> Vec<[f32; 3]> {
     let corner = |i: u8| [0, 1, 2].map(|k| at[k] + if i >> k & 1 == 1 { size[k] } else { 0.0 });
     FACES.iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).map(corner).collect()
 }
-fn bracket() -> [(&'static str, [u8; 3], Vec<[f32; 3]>); 2] {
+// a part's name, its colour and its triangles' corners
+type Part = (&'static str, [u8; 3], Vec<[f32; 3]>);
+fn bracket() -> [Part; 2] {
     [("Plate", [92, 126, 168], block([0.0, 0.0, 0.0], [80.0, 50.0, 6.0])), ("Post", [201, 138, 58], block([0.0, 0.0, 6.0], [6.0, 50.0, 40.0]))]
 }
 
