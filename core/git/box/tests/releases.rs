@@ -542,7 +542,7 @@ fn sites_in_storage() {
     for _ in 0..2 {
         sites::tell(&mut c, "journal", &on).unwrap();
     }
-    let shown = Shown::new(store, "sites.example", vec![]);
+    let shown = Shown::new(store, "sites.example", vec![], None);
     shown.look(&[("ann".into(), owner)]);
     let a = shown.sites.serve(&commonty_buckets::public::Request { method: "GET", host: HOST, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() });
     assert_eq!(a.status, 200);
