@@ -196,16 +196,18 @@ const converted = (t) => {
   const at = page.indexOf("function convertedStream("), body = page.slice(at, page.indexOf("\n}\n", at) + 2);
   const w = { asks: [], ends: 0, held: [], pieces: [] };
   const sb = Object.assign(new EventTarget(), { updating: false, timestampOffset: 0, abort() {}, remove() { w.held = []; },
-    get buffered() { return { length: w.held.length, start: (i) => w.held[i][0], end: (i) => w.held[i][1] }; },
     appendBuffer() { if (w.refuses) throw new DOMException("The object is in an invalid state.", "InvalidStateError"); const from = w.from; w.held = [[from, (w.held[0]?.[1] ?? from) + 2]]; } });
+  // (Object.assign would read it once, now, with nothing held)
+  Object.defineProperty(sb, "buffered", { get: () => ({ length: w.held.length, start: (i) => w.held[i][0], end: (i) => w.held[i][1] }) });
   const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb, endOfStream() { w.ends++; this.readyState = "ended"; } });
   w.video = Object.assign(new EventTarget(), { currentTime: 0, readyState: 4, seeking: false });
-  const ask = (a) => (a.do === "convert" ? new Promise((ok) => w.asks.push({ from: a.from, answer: (session) => { w.from = a.from; ok({ session, mime: "video/mp4", offset: a.from }); } })) : Promise.resolve());
+  const ask = (a) => (a.do === "convert" ? new Promise((ok, no) => w.asks.push({ from: a.from, fail: no, answer: (session) => { w.from = a.from; ok({ session, mime: "video/mp4", offset: a.from }); } })) : Promise.resolve());
   const get = (url) => new Promise((ok) => w.pieces.push({ url, give: (status, text = "") => ok({ ok: status === 200, status, text: async () => text, arrayBuffer: async () => new ArrayBuffer(8) }) }));
-  const names = ["ask", "trace", "window", "copying", "MediaSource", "ranges", "NEAR", "endsBy", "fetch", "base", "tracksOf", "hasLeading", "timesOf", "edgeAt", "ready", "joined"];
+  const names = ["ask", "trace", "window", "copying", "MediaSource", "ranges", "NEAR", "endsBy", "fetch", "base", "tracksOf", "hasLeading", "timesOf", "edgeAt", "ready", "joined", "performance"];
   const stop = new Function(...names, `${body}; return convertedStream;`)(ask, () => {}, { __movies: {} }, () => null, { isTypeSupported: () => true }, () => "", 0.1, () => false, get, "",
-    () => ({}), () => false, () => ({ offset: 0 }), () => false, (p) => p, (a) => a)(w.video, source, { id: "v" }, 0, (...why) => { w.said = why; });
+    () => ({}), () => false, () => ({ offset: 0 }), () => false, (p) => p, (a) => a, { now: () => performance.now() + 60000 })(w.video, source, { id: "v" }, 0, (...why) => { w.said = why; });
   t.after(stop);
+  w.stop = stop;
   w.seek = (to) => { w.video.currentTime = to; w.video.dispatchEvent(new Event("seeking")); };
   w.next = async (status, text) => { for (let k = 0; k < 5 && !w.pieces.length; k++) await soon(); w.pieces.shift().give(status, text); await soon(); await soon(); };
   return w;
@@ -253,4 +255,29 @@ test("a piece refused because the decoder stopped is told as the decoder's, not 
   w.video.error = { message: "Media failed to decode" };
   await w.next(200);
   assert.deepEqual(w.said, ["the window could not play this video", true]);
+});
+
+// The jump asks for its conversion as it begins. Taken for one asked for ahead,
+// its failure was asked again without a word (2026-12-26)
+test("a conversion the jump asked for itself that fails is said; one asked for ahead of it is asked again", async (t) => {
+  for (const early of [true, false]) {
+    const w = converted(t);
+    await playing(w);
+    w.stop.ahead(100);
+    // before the jump takes it, or after
+    if (early) { w.asks.shift().fail("no room to convert"); await soon(); w.seek(100); } else { w.seek(100); w.asks.shift().fail("no room to convert"); }
+    await soon();
+    await soon();
+    assert.equal(w.said?.[0], "no room to convert", early ? "failed before the jump" : "failed after it");
+    assert.equal(w.asks.length, 0);
+  }
+  const w = converted(t);
+  await playing(w);
+  w.stop.prepare(100);
+  w.seek(99.5);
+  w.asks.shift().fail("no room to convert");
+  await soon();
+  await soon();
+  assert.equal(w.said, undefined);
+  assert.deepEqual(w.asks.map((a) => a.from), [99.5]);
 });

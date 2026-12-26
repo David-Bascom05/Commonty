@@ -141,16 +141,12 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // read, changed and written with the client held, so nothing arrives between
-    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_core::apps::declared("movies", name)?;
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut(|c| {
-            let now = merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("movies").update(name, join, change) }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("movies").update_here(name, join, change) }
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        self.0.by("movies").change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now))
     }
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { self.0.by("movies").put_stamped(name, bytes).map(Some) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // its own names only: any other file there is the person's, never read,
         // joined or freed as the app's
@@ -223,6 +219,10 @@ impl Blobs for Own<'_> {
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_core::apps::declared("movies", name)?;
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
+    }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
+        merged::update_here(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
@@ -502,7 +502,7 @@ impl MoviesExt for Device {
                 let id = id_of(action, "id")?.to_string();
                 self.with_movies(&space, true, |b, _| {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_title(b, &id, |t| { t.name = name; t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
+                    m.change_title(b, &id, |t| { t.name.clone_from(&name); t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
                     // asked again with the new name
                     m.set_details(b, &id, Details { looked: 0, found: None })
                 })?;
@@ -516,7 +516,7 @@ impl MoviesExt for Device {
                 self.with_movies(&space, true, |b, _| {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                     let name = m.put_art(b, &format!("still {id}"), &jpeg)?;
-                    m.change_title(b, &id, |t| t.still = Some(name))
+                    m.change_title(b, &id, |t| t.still = Some(name.clone()))
                 })?;
                 Ok(json!({ "ok": true }))
             }
@@ -728,7 +728,7 @@ impl MoviesExt for Device {
                         let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                         if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
                             let name = m.put_art(b, &format!("still {title}"), &jpeg)?;
-                            m.change_title(b, &title, |t| t.still = Some(name))?;
+                            m.change_title(b, &title, |t| t.still = Some(name.clone()))?;
                         }
                     }
                 }
@@ -1026,15 +1026,15 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     send_unsent(o, mine)
 }
 
-// A place kept here whose save to the person's own storage failed is sent with
-// the next save or sync, with the library free
+// A place, rating or list mark kept here whose save to the person's own storage
+// failed is sent with the next save or sync, with the library free
 fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
     for title in titles {
         let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
-        match Movies::store_record_as(mine, &name, record) {
-            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?,
-            Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+        match Movies::store_record_as(mine, &name, record.clone()) {
+            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title, &record)?,
+            Err(e) => eprintln!("movies: the record of {title} not sent yet: {e}"),
         }
     }
     Ok(())
