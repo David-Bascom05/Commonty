@@ -111,6 +111,45 @@ await look({
         await cmd("Move to inbox");
         await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
       } else await undo();
+      // by the keyboard: along the list, archived and back, a reply, and no key
+      // of a reply's own text taken for one
+      if (width >= 720) {
+        const key = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        await p.run("document.activeElement?.blur()");
+        await key("j");
+        await see(shows("About the boiler", "1"), "J does not open the first message");
+        await key("j");
+        await see(shows("A subject that", "2"), "J does not open the next message");
+        await key("k");
+        await see(shows("About the boiler", "1"), "K does not go back");
+        await p.run(`window.__held = "markAll"`);
+        await key("e");
+        if (await p.run(`${there("1")} || Boolean(document.querySelector(".reader h2"))`)) found.push("an archived message waits for its save to leave the list");
+        await p.run("window.__held = null; window.__answer()");
+        await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("Archived"))`, "E does not say that it archived");
+        await key("j");
+        await see(shows("A subject that", "2"), "J after E does not open the message that took its place");
+        await key("z");
+        await see(there("1"), "Z does not take it back");
+        await key("k");
+        await see(shows("About the boiler", "1"), "K does not go back");
+        await key("r");
+        await see(`document.activeElement?.matches(".reply textarea")`, "R does not reply");
+        await key("e");
+        await pause();
+        if (!await p.run(shows("About the boiler", "1"))) found.push("a letter typed in a reply archives the message");
+        await p.run("document.activeElement.blur()");
+        await key("/");
+        if (!await p.run(`document.activeElement?.matches("c-header input")`)) found.push("/ does not go to the search");
+        await p.run("document.activeElement.blur()");
+        await key("Escape");
+        await see(`!document.querySelector(".reader h2")`, "Esc does not close the message");
+        await key("?");
+        await see(`document.querySelector(".mail-keys dd")`, "? does not list the keys");
+        await key("Escape");
+      }
       // the header's search stays in Mail, looks everywhere, and is cleared
       await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
       await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "boiler" && !a.filter.archived && !a.filter.sent && !a.filter.spam) && document.querySelector(".list-head h1")?.textContent === "“boiler”" && document.querySelector(".list-head h1").checkVisibility()`, "a search from Mail does not show in Mail");
