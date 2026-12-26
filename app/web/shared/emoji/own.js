@@ -21,12 +21,12 @@ const ask = (action) => window.__TAURI__.core.invoke("emoji", { action });
 // [{ id, name, by }], read once and again when another device changed it
 let list = null;
 export function ownEmoji() {
-  list ??= ask({ do: "list" }).then((r) => r.emoji).catch((e) => { list = null; throw e; });
+  list ??= ask({ do: "list" }).then((r) => Object.assign(r.emoji, { toCome: r.toCome })).catch((e) => { list = null; throw e; });
   return list;
 }
 
 // id -> its picture as an address, or null where it cannot be read now. Those
-// asked for in one go are read in one go
+// asked for in one go are read in one go; those only on the boxes after the rest
 const pictures = new Map();
 let asked = null;
 export function picture(id) {
@@ -37,11 +37,16 @@ function gather() {
   const ids = [];
   const all = Promise.resolve().then(async () => {
     asked = null;
-    const out = {};
-    for (let i = 0; i < ids.length; i += 200) Object.assign(out, (await ask({ do: "pictures", ids: ids.slice(i, i + 200) })).pictures);
-    return out;
+    const out = {}, later = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      const r = await ask({ do: "pictures", ids: ids.slice(i, i + 200) }), toCome = r.toCome ?? [];
+      Object.assign(out, r.pictures);
+      const rest = toCome.length ? ask({ do: "pictures", ids: toCome, wait: true }) : null;
+      for (const id of toCome) later[id] = rest.then((x) => x.pictures[id]);
+    }
+    return (id) => out[id] ?? later[id];
   });
-  return { add: (id) => { ids.push(id); return all.then((p) => (p[id] ? `data:image/png;base64,${p[id]}` : null)).then((src) => { if (!src) pictures.delete(id); return src; }, (e) => { pictures.delete(id); throw e; }); } };
+  return { add: (id) => { ids.push(id); return all.then((p) => p(id)).then((b) => (b ? `data:image/png;base64,${b}` : null)).then((src) => { if (!src) pictures.delete(id); return src; }, (e) => { pictures.delete(id); throw e; }); } };
 }
 
 function forget() { list = null; pictures.clear(); }
@@ -114,11 +119,13 @@ export async function manage() {
   const draw = async () => {
     list = null;
     const all = await ownEmoji();
-    rows.replaceChildren(...(all.length ? all.map(row) : [el("p", { className: "sub-note", text: "None yet. Any picture can be an emoji, in every app and on all your devices." })]));
+    rows.replaceChildren(...(all.length ? all.map(row) : [el("p", { className: "sub-note", text: all.toCome ? "Your emoji are still being fetched" : "None yet. Any picture can be an emoji, in every app and on all your devices." })]));
   };
   await draw();
+  const changed = (e) => { if ((e.detail?.services ?? []).includes("emoji") && !rows.contains(document.activeElement)) draw().catch(() => {}); };
+  window.addEventListener("commonty-changed", changed);
   return new Promise((done) => {
-    popup({ title: "Your emoji", onclose: done, body: el("div", {},
+    popup({ title: "Your emoji", onclose: () => { window.removeEventListener("commonty-changed", changed); done(); }, body: el("div", {},
       el("div", { className: "emonew" }, seen, el("c-button", { variant: "secondary", icon: "photos", label: "Choose a picture", onclick: () => file.click() }), file, name, add), rows) });
   });
 }
