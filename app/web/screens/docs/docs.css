@@ -52,7 +52,7 @@
 @media (min-width: 2200px) { .doc-page .md { font-size: var(--t-lg); } }
 @media (min-width: 2800px) {
   .doc-main { grid-template-columns: minmax(0, 1920px) minmax(200px, 1fr); }
-  .doc-page .md { font-size: 24px; }
+  .doc-page .md { font-size: var(--t-xl); }
   .doc-heads { font-size: var(--t-md); }
 }
 /* a picture keeps its size, and the text goes on beside it */
