@@ -241,3 +241,11 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 /* a PDF attachment shown over the mail screen */
 .mail { position: relative; }
 .mail .pdf-over { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
+
+/* the narrowest phones: the bar of a mail being written keeps its heading whole */
+@media (max-width: 400px) {
+  .compose-bar { padding: 0 12px; gap: 8px; }
+  .compose-bar .buttons { gap: 4px; }
+  .compose-bar c-button:not(.send) button { padding: 0; width: 44px; }
+  .compose-bar .send button { padding: 0 12px; }
+}
