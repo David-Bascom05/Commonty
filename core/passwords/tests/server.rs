@@ -1858,7 +1858,7 @@ fn a_browser_keeps_only_a_password_that_was_made_for_it() {
     let e = used("Xq7-made-up-one").unwrap_err();
     assert!(!e.contains("Xq7"), "{e}");
     assert_eq!(used(&second), Ok(Value::Null));
-    assert_eq!(kept(), [second.clone()]);
+    assert_eq!(kept(), std::slice::from_ref(&second));
     api.close();
     api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
     assert!(used(&first).is_err(), "made in the opening before");
