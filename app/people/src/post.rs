@@ -454,7 +454,9 @@ impl TakenOff {
 // it that this account writes to that one, so it is kept, and asked for only
 // where there is none, theirs may have changed, or a message was not delivered.
 // Each device taken off owes a newer key: which one a newer key was for, nothing
-// says, so none is final before as many came
+// says, so none is final before as many came. Without an answer the kept one is
+// good for one MOVES more, and never in the first after a device was taken off
+// or once a message was not delivered: until then what is said waits
 fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let device = sitting.device();
     let names = device.fresh_state()?;
@@ -462,10 +464,18 @@ fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let (who, t) = (hex::encode(to), now());
     let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
     let same = had.as_ref().filter(|h| h.ways == off.ways);
-    if let Some(h) = same.filter(|h| !h.doubt && (h.owed == 0 || (t.abs_diff(h.since) >= MOVES && t.abs_diff(h.at) < MOVES))) {
+    let good = |for_: u64| same.filter(|h| !h.doubt && (h.owed == 0 || (t.abs_diff(h.since) >= MOVES && t.abs_diff(h.at) < for_)));
+    if let Some(h) = good(MOVES) {
         return commonty_accounts::users::hex32(&h.key);
     }
-    let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
+    let (gen, key) = match (device.users()?.verified_mail_key(&names, to), good(2 * MOVES)) {
+        (Ok(read), _) => read,
+        (Err(e), Some(h)) => {
+            eprintln!("people: a friend's key, not read again: {e}");
+            return commonty_accounts::users::hex32(&h.key);
+        }
+        (Err(e), None) => return Err(e),
+    };
     // of a first one, which of them the key now there is from is not known
     let owed = same.map_or_else(|| off.more(had.as_ref()).saturating_add(had.as_ref().map_or(0, |h| h.owed)), |h| h.owed);
     let owed = owed.saturating_sub(had.as_ref().map_or(0, |h| gen.saturating_sub(h.gen)));

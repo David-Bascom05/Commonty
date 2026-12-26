@@ -1289,6 +1289,41 @@ fn a_friends_new_key_is_used_however_late_it_comes() {
     }
 }
 
+// The users service gives no answer: a week after a device was taken off what is
+// said still goes, with the key read last, for one week more. Before that, and
+// after it, it waits, and goes with the newest key once there is an answer
+#[test]
+fn a_key_that_cannot_be_read_again_is_used_for_one_week_more_and_never_at_first() {
+    asked_off(1, |w, ann, ben, moved, says| {
+        assert_eq!(says(), 0);
+        let later = || {
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+        };
+        let waits = |name: &str| {
+            ann.people(&Ask::SetName { name: name.into() }).unwrap();
+            for _ in 0..3 {
+                rounds(ann);
+                rounds(ben);
+            }
+            assert_ne!(face(ben, ann)["name"], name);
+            w.cut("ann", false);
+            w.until(&[ann, ben], "it goes with an answer", || face(ben, ann)["name"] == name);
+        };
+        w.cut("ann", true);
+        waits("in the first week");
+        later();
+        w.cut("ann", true);
+        assert_eq!(says(), 0, "goes without an answer");
+        moved(1);
+        later();
+        waits("a week more is over");
+        assert_eq!(says(), 1);
+    });
+}
+
 // A removal asked for and called off is in no list any more, yet it moved the key:
 // the next newer key may be that one's, not the one of the device then taken off.
 // Asked by another device, or by the recovery key

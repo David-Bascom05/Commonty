@@ -118,7 +118,9 @@ count begins again, that number is never reached and the users service goes on b
 then see that this friendship goes on (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
 `a_friends_new_key_is_used_while_the_removal_is_only_asked_for`, `a_friends_new_key_is_used_however_late_it_comes`).
 For every other friend it does not see that a
-friendship goes on or, by itself, that it ended. That it reads the names log anew before a message names nobody.
+friendship goes on or, by itself, that it ended. When it gives no answer, what is said waits in that first
+week, and after it goes with the key read last for one week more
+(`a_key_that_cannot_be_read_again_is_used_for_one_week_more_and_never_at_first`). That it reads the names log anew before a message names nobody.
 
 When stamps are drawn and used is a hint too. A device draws them when an ask finds
 it without any, so often just before that ask, and the box that takes it hands the
