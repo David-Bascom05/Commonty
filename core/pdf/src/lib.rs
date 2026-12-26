@@ -38,6 +38,7 @@ pub mod image;
 mod glyphnames;
 mod jbig2;
 mod jpx;
+pub mod layers;
 pub mod lexer;
 pub mod links;
 pub mod limits;

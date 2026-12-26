@@ -6,6 +6,7 @@ use crate::content::{operations, Op};
 use crate::document::Document;
 use crate::error::Result;
 use crate::font::Font;
+use crate::layers::{self, Layers, Marked};
 use crate::object::{Dict, Name, ObjId, Object};
 use crate::page::Page;
 use std::collections::HashMap;
@@ -137,14 +138,17 @@ struct Run<'a> {
     fonts: HashMap<ObjId, Arc<Font>>,
     out: Vec<TextGlyph>,
     ops_left: u64,
+    layers: Layers,
+    // within a layer that is not shown
+    off: bool,
 }
 
 const MAX_GLYPHS: usize = 2_000_000;
 
 impl Document {
-    /// The text of a page
+    /// The text of a page, but for the layers that are not shown
     pub fn page_text(&self, page: &Page, cancel: &Cancel) -> Result<PageText> {
-        let mut run = Run { doc: self, cancel, fonts: HashMap::new(), out: vec![], ops_left: self.limits().operators };
+        let mut run = Run { doc: self, cancel, fonts: HashMap::new(), out: vec![], ops_left: self.limits().operators, layers: Layers::of(self), off: false };
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").map(|r| r.as_dict().cloned().unwrap_or_default()).unwrap_or_default();
         run.go(&data, &res, Mat::ID, 0)?;
@@ -201,6 +205,7 @@ impl Run<'_> {
         let mut ctm = base;
         let mut stack: Vec<Saved> = vec![];
         let mut t = TextState { font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, tm: Mat::ID, tlm: Mat::ID };
+        let (was, mut marked) = (self.off, Marked::default());
         for op in &ops {
             if self.out.len() > MAX_GLYPHS {
                 return Err(crate::Error::Limit("characters on a page"));
@@ -251,6 +256,17 @@ impl Run<'_> {
                         }
                     }
                 }
+                b"BMC" => marked.begin(false),
+                b"BDC" => {
+                    let layer = layers::named(self.doc, res, &op.operands);
+                    marked.begin(self.layers.hides(self.doc, layer.as_ref()));
+                    self.off = was || marked.hides();
+                }
+                b"EMC" => {
+                    marked.end();
+                    self.off = was || marked.hides();
+                }
+                b"Do" if self.off => {}
                 b"Do" if depth < self.doc.limits().form_depth => {
                     if let Some(n) = op.operands.first().and_then(Object::as_name) {
                         self.form(res, n, ctm, depth)?;
@@ -259,6 +275,7 @@ impl Run<'_> {
                 _ => {}
             }
         }
+        self.off = was;
         Ok(())
     }
 
@@ -267,6 +284,9 @@ impl Run<'_> {
         let Some(entry) = xo.as_dict().and_then(|d| d.get(name)) else { return Ok(()) };
         let obj = self.doc.resolve(entry);
         let Object::Stream(s) = &*obj else { return Ok(()) };
+        if self.layers.hides(self.doc, s.dict.get(&Name::new("OC"))) {
+            return Ok(());
+        }
         if self.doc.dict_get(&s.dict, "Subtype").and_then(|o| o.as_name().map(|n| n == "Form")) != Some(true) {
             return Ok(());
         }
@@ -290,7 +310,7 @@ impl Run<'_> {
             let (x0, y) = m.apply(0.0, 0.0);
             let (x1, _) = m.apply(w, 0.0);
             let size = Mat([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).then(t.tm).then(ctm).scale() * t.size;
-            if !g.text.is_empty() && self.out.len() <= MAX_GLYPHS {
+            if !self.off && !g.text.is_empty() && self.out.len() <= MAX_GLYPHS {
                 self.out.push(TextGlyph { text: g.text.clone(), x0, x1, y, size });
             }
             let tx = adv + (t.tc + if g.space { t.tw } else { 0.0 }) * t.th;

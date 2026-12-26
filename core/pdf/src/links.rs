@@ -6,6 +6,7 @@
 use crate::cancel::Cancel;
 use crate::document::Document;
 use crate::error::Result;
+use crate::layers::Layers;
 use crate::object::{Dict, Name, ObjId, Object};
 use crate::page::{text_string, Page};
 use std::collections::{HashMap, HashSet};
@@ -106,12 +107,13 @@ impl Document {
     pub fn links(&self, page: &Page, pages: &[Page], places: &Places) -> Vec<Link> {
         let Some(annots) = self.dict_get(&page.dict, "Annots") else { return vec![] };
         let (w, h) = page.size();
+        let layers = Layers::of(self);
         annots.as_array().unwrap_or_default().iter().take(LINKS).filter_map(|a| {
             let a = self.resolve(a);
             let d = a.as_dict()?;
             // hidden, or not to be seen on a screen
             let flags = self.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0);
-            if self.dict_get(d, "Subtype")?.as_name()?.as_str() != Some("Link") || flags & 0b10_0010 != 0 {
+            if self.dict_get(d, "Subtype")?.as_name()?.as_str() != Some("Link") || flags & 0b10_0010 != 0 || layers.hides(self, get(d, "OC")) {
                 return None;
             }
             let r = self.dict_get(d, "Rect")?;

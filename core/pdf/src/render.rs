@@ -10,6 +10,7 @@ use crate::font::Font;
 use crate::function::Function;
 use crate::image::{space, Space};
 use crate::glyph::{outline, Cmd};
+use crate::layers::{self, Layers, Marked};
 use crate::object::{Dict, Name, ObjId, Object};
 use crate::page::Page;
 use std::collections::HashMap;
@@ -248,6 +249,7 @@ struct R<'a> {
     t3_depth: usize,
     sm_depth: usize,
     text_clip: Vec<Poly>,
+    layers: Arc<Layers>,
 }
 
 impl Document {
@@ -266,7 +268,7 @@ impl Document {
         // the matrix from user space to the bitmap: where the origin and the two unit steps go
         let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
         let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);
-        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![] };
+        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![], layers: Arc::new(Layers::of(self)) };
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, fill_cs: Cs::Gray, stroke_cs: Cs::Gray, blend: Blend::Normal, smask_from: None };
@@ -287,6 +289,8 @@ impl R<'_> {
         let mut cur = (0.0, 0.0);
         let (mut tm, mut tlm) = (Mat::ID, Mat::ID);
         let mut n = 0u64;
+        // what a layer that is not shown holds is read, for where the pen and the text go on, and paints nothing
+        let (was, mut marked) = (self.bm.off, Marked::default());
         for op in &ops {
             n += 1;
             if n % 16 == 0 {
@@ -481,6 +485,7 @@ impl R<'_> {
                     }
                     path.clear();
                 }
+                b"sh" if self.bm.off => {}
                 b"sh" => {
                     if let Some(n) = op.operands.first().and_then(Object::as_name) {
                         if let Some(sh) = self.doc.dict_get(res, "Shading").and_then(|d| d.as_dict().and_then(|d| d.get(n).map(|o| self.doc.resolve(o)))).and_then(|o| load_shading(self.doc, &o)) {
@@ -488,6 +493,17 @@ impl R<'_> {
                         }
                     }
                 }
+                b"BMC" => marked.begin(false),
+                b"BDC" => {
+                    let layer = layers::named(self.doc, res, &op.operands);
+                    marked.begin(self.layers.hides(self.doc, layer.as_ref()));
+                    self.bm.off = was || marked.hides();
+                }
+                b"EMC" => {
+                    marked.end();
+                    self.bm.off = was || marked.hides();
+                }
+                b"BI" | b"Do" if self.bm.off => {}
                 b"BI" => {
                     if let (Some(Object::Dict(d)), Some(bytes)) = (op.operands.first(), op.inline.as_ref()) {
                         let st = Object::Stream(crate::object::Stream { dict: d.clone(), data: crate::object::StreamData::Owned(bytes.clone()) });
@@ -502,6 +518,7 @@ impl R<'_> {
                 _ => {}
             }
         }
+        self.bm.off = was;
         let _ = coverage;
         Ok(())
     }
@@ -612,6 +629,9 @@ impl R<'_> {
             if flags & (2 | 32) != 0 || self.doc.dict_get(ad, "Subtype").and_then(|o| o.as_name().map(|n| n == "Popup")) == Some(true) {
                 continue;
             }
+            if self.layers.hides(self.doc, ad.get(&Name::new("OC"))) {
+                continue;
+            }
             let nums = |o: Option<Arc<Object>>| -> Option<Vec<f64>> {
                 let v: Vec<f64> = o?.as_array()?.iter().take(6).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
                 Some(v)
@@ -643,7 +663,9 @@ impl R<'_> {
             let mut g = gs.clone();
             g.ctm = fit.then(self.base);
             let res = self.doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+            // one that fails ends within what it was drawing
             let _ = self.form_obj(&res, &form, &g, 0);
+            self.bm.off = false;
         }
         Ok(())
     }
@@ -914,6 +936,9 @@ impl R<'_> {
 
     fn form_obj(&mut self, res: &Dict, obj: &Object, gs: &Gs, depth: usize) -> Result<()> {
         let Object::Stream(s) = obj else { return Ok(()) };
+        if self.layers.hides(self.doc, s.dict.get(&Name::new("OC"))) {
+            return Ok(());
+        }
         if self.doc.dict_get(&s.dict, "Subtype").and_then(|o| o.as_name().map(|n| n == "Image")) == Some(true) {
             self.picture(obj, gs);
             return Ok(());
@@ -960,7 +985,7 @@ impl R<'_> {
             for px in bm.data.chunks_mut(4) {
                 px[..3].fill(backdrop);
             }
-            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![] };
+            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![], layers: me.layers.clone() };
             let mut g = gs.clone();
             g.clip = None;
             g.smask_from = None;

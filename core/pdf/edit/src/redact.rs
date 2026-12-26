@@ -14,6 +14,7 @@ use commonty_pdf::cmap::CMap;
 use commonty_pdf::content::{operations, Op};
 use commonty_pdf::font::{Font, Glyph};
 use commonty_pdf::glyph::{outline, Cmd};
+use commonty_pdf::layers::{self, Layers, Marked};
 use commonty_pdf::{Cancel, Dict, Document, Mat, Name, Object, Page, PdfString, Stream, StreamData};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -165,7 +166,7 @@ struct Redact<'a> {
     // forms and patterns that are the same wherever they are drawn
     plain: HashMap<u32, (Object, bool)>,
     states: HashMap<u32, Object>,
-    off: HashSet<u32>,
+    layers: Layers,
     scans: Vec<Quad>,
     // what was said under each box, and where a letter went
     words: Vec<Said>,
@@ -248,29 +249,11 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
     Ok(Redacted { doc: new, left })
 }
 
-/// The layers that are not shown when the file is opened (8.11.4)
-fn layers_off(doc: &Document) -> HashSet<u32> {
-    let read = || {
-        let cat = doc.catalog().ok()?;
-        let all = doc.dict_get(cat.as_dict()?, "OCProperties")?;
-        let list = |d: &Dict, k: &str| -> Vec<u32> { doc.dict_get(d, k).and_then(|a| Some(a.as_array()?.iter().filter_map(Object::as_ref).map(|r| r.num).collect())).unwrap_or_default() };
-        let d = doc.dict_get(all.as_dict()?, "D")?;
-        let d = d.as_dict()?;
-        let mut off: HashSet<u32> = list(d, "OFF").into_iter().collect();
-        if doc.dict_get(d, "BaseState").is_some_and(|b| b.as_name().is_some_and(|n| *n == *"OFF")) {
-            off.extend(list(all.as_dict()?, "OCGs"));
-            list(d, "ON").iter().for_each(|n| { off.remove(n); });
-        }
-        Some(off)
-    };
-    read().unwrap_or_default()
-}
-
 impl<'a> Redact<'a> {
     fn of(doc: &'a Document, cancel: &'a Cancel) -> Redact<'a> {
         Redact {
             new: Anew::new(doc, cancel), on: Where::default(), ops_left: 0, fonts: HashMap::new(), faces: 0, plain: HashMap::new(), states: HashMap::new(),
-            off: layers_off(doc), scans: vec![], words: vec![], holes: vec![], layers_went: false,
+            layers: Layers::of(doc), scans: vec![], words: vec![], holes: vec![], layers_went: false,
         }
     }
 
@@ -428,21 +411,9 @@ impl<'a> Redact<'a> {
         Some(around(&[(a, b), (c, e)]))
     }
 
-    // whether a layer, or all of several, is not shown
+    // whether a layer, or what several say together, is not shown
     fn is_off(&self, o: Option<&Object>) -> bool {
-        let Some(o) = o else { return false };
-        if let Some(r) = o.as_ref() {
-            if self.off.contains(&r.num) {
-                return true;
-            }
-        }
-        let list = self.doc().resolve(o);
-        let Some(of) = list.as_dict().and_then(|d| d.get(&key("OCGs"))) else { return false };
-        if let Some(r) = of.as_ref().filter(|r| self.off.contains(&r.num)) {
-            return self.off.contains(&r.num);
-        }
-        let of = self.doc().resolve(of);
-        of.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|g| g.as_ref().is_some_and(|r| self.off.contains(&r.num))))
+        self.layers.hides(self.doc(), o)
     }
 
     fn entry(&self, res: &Dict, kind: &str, n: &Name) -> Option<Object> {
@@ -607,7 +578,7 @@ impl<'a> Redact<'a> {
             }
         }
         let gs = Gs { ctm, said: txt.clone(), said_anew: txt.clone(), txt, rich: [false; 2] };
-        let mut c = Content { r: self, res, used, gs, stack: vec![], out: vec![], anew: vec![], began: 0, in_text: false, text_from: 0, tm: Mat::ID, tlm: Mat::ID, lost: false, kept_clip: false, subs: vec![], raw: vec![], clip: None, marked: vec![], off, depth, touched: false, rich: false, unseen: false };
+        let mut c = Content { r: self, res, used, gs, stack: vec![], out: vec![], anew: vec![], began: 0, in_text: false, text_from: 0, tm: Mat::ID, tlm: Mat::ID, lost: false, kept_clip: false, subs: vec![], raw: vec![], clip: None, marked: Marked::default(), off, depth, touched: false, rich: false, unseen: false };
         for (i, o) in ops.iter().enumerate() {
             if i % 1024 == 0 {
                 c.r.new.cancel.check()?;
@@ -647,7 +618,7 @@ struct Content<'r, 'a> {
     raw: Vec<u8>,
     clip: Option<&'static str>,
     // marked content: whether each is a layer that is off
-    marked: Vec<bool>,
+    marked: Marked,
     off: bool,
     depth: usize,
     touched: bool,
@@ -662,7 +633,7 @@ enum Item<'o> {
 
 impl Content<'_, '_> {
     fn hidden(&self) -> bool {
-        self.off || self.marked.contains(&true)
+        self.off || self.marked.hides()
     }
 
     fn put(&mut self, b: &[u8]) {
@@ -830,18 +801,14 @@ impl Content<'_, '_> {
             b"BI" => self.inline(o)?,
             b"Do" => if let Some(n) = first { self.draw(n)? },
 
-            b"BMC" => self.marked.push(false),
+            b"BMC" => self.marked.begin(false),
             b"BDC" => {
-                let layer = first.is_some_and(|t| *t == *"OC").then(|| o.operands.get(1)).flatten();
-                let layer = match layer {
-                    Some(Object::Name(n)) => self.r.entry(self.res, "Properties", n),
-                    l => l.cloned(),
-                };
+                let layer = layers::named(self.r.doc(), self.res, &o.operands);
                 let off = self.r.is_off(layer.as_ref());
                 self.r.layers_went |= off;
-                self.marked.push(off);
+                self.marked.begin(off);
             }
-            b"EMC" => { self.marked.pop(); }
+            b"EMC" => self.marked.end(),
             // the rest draws nothing. What is written there (MP, DP) could say what a box covers
             _ => {}
         }

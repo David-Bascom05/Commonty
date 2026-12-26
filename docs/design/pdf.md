@@ -26,6 +26,10 @@ scheme, only for the pages in view. Fonts never go to the web view: outlines are
 pixels on WebKitGTK, WebView2, WKWebView and Android, and tests that compare pictures in plain Rust. Text
 for selecting, copying and searching comes from the parser, with positions.
 
+A layer the PDF has off as it opens (`layers.rs`, 8.11) is left out everywhere alike: the picture, the text and its
+search, links, marks and form fields, and what a redaction takes over. What is written in it still moves the pen, so that
+what follows stays in its place. There is no list of layers to turn on yet.
+
 ## First version, later
 
 First: cross-reference tables and streams, object streams, repair by scanning, Flate (with predictors), LZW,
@@ -155,7 +159,8 @@ stays `Encrypted` and the app shows its file card.
 
 ### Where it opens
 
-- Files: the `file` screen asks `open_pdf` for a name ending in `.pdf` (a file of the person's own, not a shared
-  space's) and mounts the viewer; any failure shows the file card as before.
+- Files: `kinds.js` gives a name ending in `.pdf` to `pdf.js`, which asks `open_pdf` (a file of the person's own, not a
+  shared space's) and mounts the viewer. A failure is said there, with its words to copy. Every key in it is the
+  viewer's: Delete takes a page or a mark, never the file. To the file beside it, changes not saved are asked about.
 - Pages: a file block opens the same `file` screen, so a PDF in a page shows in the viewer with no code of Pages'.
 - Mail: a PDF attachment has a View button beside Save (`open_mail_pdf`); the viewer fills the mail screen.

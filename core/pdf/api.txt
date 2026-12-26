@@ -12,6 +12,7 @@ crate: pub mod fonts
 crate: pub mod function
 crate: pub mod glyph
 crate: pub mod image
+crate: pub mod layers
 crate: pub mod lexer
 crate: pub mod limits
 crate: pub mod links
@@ -253,6 +254,16 @@ crate::jpx: impl Steps
 crate::jpx: impl Tree
 crate::jpx: impl<'a> Boxes<'a>
 crate::jpx: pub fn decode(file: &[u8], most: Option<(f64, f64)>, pixels: u64, cancel: &Cancel) -> Result<Jpx>
+crate::layers: #[derive(Debug, Default)] pub struct Layers
+crate::layers: #[derive(Debug, Default)] pub struct Marked
+crate::layers: impl Layers
+crate::layers: impl Layers :: pub fn hides(&self, doc: &Document, o: Option<&Object>) -> bool
+crate::layers: impl Layers :: pub fn of(doc: &Document) -> Layers
+crate::layers: impl Marked
+crate::layers: impl Marked :: pub fn begin(&mut self, hides: bool)
+crate::layers: impl Marked :: pub fn end(&mut self)
+crate::layers: impl Marked :: pub fn hides(&self) -> bool
+crate::layers: pub fn named(doc: &Document, res: &Dict, operands: &[Object]) -> Option<Object>
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayClose
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayOpen
@@ -430,6 +441,7 @@ crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub blend: Blend
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub data: Vec<u8>
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub height: usize
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub off: bool
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub width: usize
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask
 crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask :: pub data: Vec<u8>

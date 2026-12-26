@@ -6,6 +6,7 @@ use crate::arrange::{dict_of, whole_tree, Placed};
 use crate::lines::{code, lines, width, PAD, PITCH, RISE};
 use crate::rewrite::{may_delete, rewrite};
 use crate::Refused;
+use commonty_pdf::layers::Layers;
 use commonty_pdf::{text_string, Cancel, Dict, Document, Name, ObjId, Object, Page, PageText, PdfString, Stream, StreamData};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -146,7 +147,8 @@ pub(crate) fn annotations(doc: &Document, page: &Page) -> Vec<Object> {
 pub fn marks(doc: &Document, page: &Page) -> Vec<Found> {
     let list: Vec<(Object, Dict)> = annotations(doc, page).into_iter().take(MOST).map(|a| { let d = doc.resolve(&a).as_dict().cloned().unwrap_or_default(); (a, d) }).collect();
     let answers = answers(doc, &list);
-    list.iter().enumerate().filter(|(at, _)| !answers.contains_key(at)).filter_map(|(at, (_, d))| {
+    let layers = Layers::of(doc);
+    list.iter().enumerate().filter(|(at, (_, d))| !answers.contains_key(at) && !layers.hides(doc, d.get(&key("OC")))).filter_map(|(at, (_, d))| {
         let of = answers.iter().filter(|(_, to)| **to == at).map(|(i, _)| (text(doc, &list[*i].1, "T"), text(doc, &list[*i].1, "Contents")));
         Some(Found { at, mark: read(doc, page, d)?, by: text(doc, d, "T"), answers: of.collect() })
     }).collect()

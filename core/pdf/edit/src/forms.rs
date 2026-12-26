@@ -6,6 +6,7 @@ use crate::arrange::whole_tree;
 use crate::lines::{code, lines, width, PITCH, RISE};
 use crate::marks::{annotations, dressed, finish, form, helvetica, key, numbers, reals, said, text, to_view, Bounds, Out, MOST, MOST_TEXT, UPRIGHT};
 use crate::Refused;
+use commonty_pdf::layers::Layers;
 use commonty_pdf::{Cancel, Dict, Document, Name, Object, Page, Stream};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -86,12 +87,12 @@ fn acro(doc: &Document) -> Option<Dict> {
     doc.dict_get(doc.get(doc.root()?).ok()?.as_dict()?, "AcroForm")?.as_dict().cloned()
 }
 
-fn read(doc: &Document, form: &Dict, page: &Page, widget: &Object) -> Option<(Chain, Field)> {
+fn read(doc: &Document, layers: &Layers, form: &Dict, page: &Page, widget: &Object) -> Option<(Chain, Field)> {
     let chain = Chain::of(doc, widget)?;
     let own = &chain.0[0].1;
     let is = |d: &Dict, k: &str, v: &str| doc.dict_get(d, k).is_some_and(|s| s.as_name().is_some_and(|s| s == v));
     // hidden, or not for the screen
-    if !is(own, "Subtype", "Widget") || doc.dict_get(own, "F").and_then(|f| f.as_i64()).unwrap_or(0) & (2 | 32) != 0 {
+    if !is(own, "Subtype", "Widget") || doc.dict_get(own, "F").and_then(|f| f.as_i64()).unwrap_or(0) & (2 | 32) != 0 || layers.hides(doc, own.get(&key("OC"))) {
         return None;
     }
     let (of, node) = chain.0.iter().find(|(_, d)| d.contains_key(&key("T")))?;
@@ -167,7 +168,8 @@ fn called(n: &Name) -> String {
 /// The places on a page where a form is filled in
 pub fn fields(doc: &Document, page: &Page) -> Vec<Field> {
     let Some(form) = acro(doc) else { return vec![] };
-    annotations(doc, page).iter().take(MOST).filter_map(|w| read(doc, &form, page, w)).map(|(_, f)| f).collect()
+    let layers = Layers::of(doc);
+    annotations(doc, page).iter().take(MOST).filter_map(|w| read(doc, &layers, &form, page, w)).map(|(_, f)| f).collect()
 }
 
 /// Whether there is a form at all, asked before its fields are read
@@ -192,12 +194,13 @@ pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result
         return Err(Refused::TooMuch);
     }
     let form = acro(doc).ok_or(Refused::OtherFile)?;
+    let layers = Layers::of(doc);
     let to: BTreeMap<u32, &str> = values.iter().map(|(of, v)| (*of, v.as_str())).collect();
     let mut places: BTreeMap<u32, Vec<(Chain, Field)>> = BTreeMap::new();
     for page in &pages {
         cancel.check()?;
         for w in annotations(doc, page).iter().take(MOST) {
-            if let Some((chain, f)) = read(doc, &form, page, w).filter(|(_, f)| to.contains_key(&f.of)) {
+            if let Some((chain, f)) = read(doc, &layers, &form, page, w).filter(|(_, f)| to.contains_key(&f.of)) {
                 places.entry(f.of).or_default().push((chain, f));
             }
         }

@@ -131,6 +131,8 @@ pub struct Bitmap {
     pub data: Vec<u8>,
     /// the mode new paint is mixed in
     pub blend: Blend,
+    /// new paint leaves no trace: it belongs to a layer that is not shown
+    pub off: bool,
 }
 
 impl Bitmap {
@@ -138,7 +140,7 @@ impl Bitmap {
         if width == 0 || height == 0 || (width as u64).saturating_mul(height as u64) > max_pixels {
             return Err(Error::Limit("the bitmap of a page"));
         }
-        Ok(Bitmap { width, height, data: vec![255; width * height * 4], blend: Blend::Normal })
+        Ok(Bitmap { width, height, data: vec![255; width * height * 4], blend: Blend::Normal, off: false })
     }
     /// The bitmap as a PNG
     pub fn to_png(&self) -> Result<Vec<u8>> {
@@ -154,6 +156,9 @@ impl Bitmap {
     }
     /// Mixes `rgb` (0..=255 each) into pixel byte offset `o` with coverage-and-alpha `k`, in the current mode
     pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64) {
+        if self.off {
+            return;
+        }
         let b = [self.data[o] as f64 / 255.0, self.data[o + 1] as f64 / 255.0, self.data[o + 2] as f64 / 255.0];
         let mixed = self.blend.blend_rgb(b, [rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0]);
         for i in 0..3 {
@@ -298,6 +303,9 @@ fn line(acc: &mut [f32], stride: usize, w: usize, h: usize, p0: Point, p1: Point
 impl Bitmap {
     /// Paints `rgb` with `alpha` (0 to 1) where `polys` cover, through `clip`. Only the box the shapes lie in is worked on
     pub fn fill(&mut self, polys: &[Poly], rule: Rule, rgb: [u8; 3], alpha: f64, clip: Option<&Mask>) {
+        if self.off {
+            return;
+        }
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for p in polys {
             for &(x, y) in p {
@@ -344,6 +352,9 @@ impl Bitmap {
 
     /// Paints through a coverage grid of the bitmap's size
     pub fn paint(&mut self, cov: &[u8], rgb: [u8; 3], alpha: f64, clip: Option<&Mask>) {
+        if self.off {
+            return;
+        }
         let a = alpha.clamp(0.0, 1.0);
         for (i, c) in cov.iter().enumerate() {
             if *c == 0 {
