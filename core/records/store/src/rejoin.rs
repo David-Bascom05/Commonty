@@ -14,7 +14,7 @@ use crate::seal::Keys;
 use commonty_records::replica::{clean, Cleaned};
 use std::fs::File;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Kind, LogId, Op, Replica};
+use commonty_records::{rules, Kind, LogId, Op, Replica};
 use commonty_storage::boxes::{atomic_write, PieceStore};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -160,17 +160,16 @@ impl Store {
     /// this sync; else what never reached a box is made again too
     pub(crate) fn move_on(&mut self, counted: bool, closing: bool, there: There) -> Result<(), Error> {
         let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
+        let ends = [cut, self.fork()].into_iter().flatten().min();
         // what may have reached a box goes on under the old log and is sent
-        // from there; if that is closed below it, it is made again then. Where
-        // one before it is lacking, nothing after can count as it stands, and
-        // whether a box has it cannot be told
-        let gone = self.sent().max(self.tried());
-        let whole = self.replica.own_whole_to();
-        let sent = (!closing).then(|| self.sent().max(whole.min(gone)));
-        let from = [cut, self.fork(), sent].into_iter().flatten().min().unwrap_or(0);
-        self.note_fork(from)?;
-        self.close_later(&self.replica.log, from)?;
-        self.switch(counted && (closing || whole >= gone), there)
+        // from there; if that is closed below it, it is made again then
+        let left = match closing {
+            true => rules::Left { from: ends.unwrap_or(0), sure: true },
+            false => rules::leave(rules::Leaving { ends: ends.unwrap_or(u64::MAX), sent: self.sent(), tried: self.tried(), whole: self.replica.own_whole_to() }),
+        };
+        self.note_fork(left.from)?;
+        self.close_later(&self.replica.log, left.from)?;
+        self.switch(counted && left.sure, there)
     }
 
     /// Notes an own log to close; its first `sent` batches were taken to

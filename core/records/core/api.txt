@@ -21,6 +21,7 @@ crate: pub type RecordId = [u8; 16]
 crate: pub use access::Access
 crate: pub use batch::
 crate: pub use checkpoint::
+crate: pub use commonty_records_rules as rules
 crate: pub use commonty_storage::lists::Keys as ListKeys
 crate: pub use disk::Disk
 crate: pub use replica::

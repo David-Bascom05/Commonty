@@ -22,6 +22,47 @@ fn least(a: u64, b: u64) -> u64 {
     }
 }
 
+fn most(a: u64, b: u64) -> u64 {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
+/// What a device knows of its own log as it goes on with a new one
+#[derive(Clone, Copy)]
+pub struct Leaving {
+    /// where the log is known to end: at a cut or a fork; none: `u64::MAX`
+    pub ends: u64,
+    /// batches a box is known to have
+    pub sent: u64,
+    /// batches that were tried and may have reached a box
+    pub tried: u64,
+    /// batches held with none lacking before them
+    pub whole: u64,
+}
+
+/// Where the old log ends for now
+#[derive(Clone, Copy)]
+pub struct Left {
+    /// batches before this stay in the old log, and those from here on are
+    /// made again in the new one
+    pub from: u64,
+    /// whether none that is made again may have reached a box: if not, what
+    /// was counted is put to the person
+    pub sure: bool,
+}
+
+/// Where a log ends that cannot be closed now. All before it is on a box, or
+/// here to be sent; none that may have reached one is made again beside it,
+/// unless one before it is lacking: then none after can count as it stands
+pub fn leave(l: Leaving) -> Left {
+    let gone = most(l.sent, l.tried);
+    let from = least(l.ends, most(l.sent, least(l.whole, gone)));
+    Left { from, sure: l.whole >= gone }
+}
+
 /// Whether a writer had seen all it had to: never more than counts
 pub fn saw_all(needs: &[Need]) -> bool {
     let mut i = 0;
