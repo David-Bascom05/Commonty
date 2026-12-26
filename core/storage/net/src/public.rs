@@ -115,7 +115,7 @@ pub fn keep_suspended(admins: &[String], every: std::time::Duration, boxes: impl
         if asked.is_none_or(|a| a.elapsed() >= wait) && !others.is_empty() {
             let mut failed = Vec::new();
             for i in 0..others.len() {
-                match take_suspended(admins, &vec![all[0].clone(), others[(turn + i) % others.len()].clone()]) {
+                match take_suspended(admins, &[all[0].clone(), others[(turn + i) % others.len()].clone()]) {
                     Ok(()) => { failed.clear(); break; }
                     Err(e) => failed.push(e),
                 }
