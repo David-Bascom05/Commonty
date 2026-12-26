@@ -146,6 +146,32 @@ struct Desc {
     flags: u16,
 }
 
+// The bitmaps are the filesystem's word only once its journal is empty, and it
+// was put away in order. A frozen one is: freezing empties the journal
+pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>> {
+    const VALID: u16 = 1;
+    const ERRORS: u16 = 2;
+    const RECOVER: u32 = 0x4;
+    const JOURNAL_DEVICE: u32 = 0x8;
+    // file types, the journal's recovery, meta_bg, extents, 64 bits, multiple
+    // mount protection, flex_bg, large attributes, checksum seed, large folders,
+    // data in inodes, encryption, folded case: none moves a bitmap
+    const KNOWN: u32 = 0x2 | RECOVER | INCOMPAT_META_BG | INCOMPAT_EXTENTS | INCOMPAT_64BIT | 0x100 | INCOMPAT_FLEX_BG | 0x400 | 0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000;
+    let sb = dev.read_vec(1024, 1024)?;
+    let (state, incompat) = (le16(&sb, 58), le32(&sb, 96));
+    Ok(if incompat & JOURNAL_DEVICE != 0 {
+        Some("it is another filesystem's journal".into())
+    } else if incompat & !KNOWN != 0 {
+        Some("it has features this version does not know".into())
+    } else if state & ERRORS != 0 {
+        Some("it says that it has errors".into())
+    } else if state & VALID == 0 || incompat & RECOVER != 0 {
+        Some("it was not shut down cleanly".into())
+    } else {
+        None
+    })
+}
+
 pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
     let s = read_super(dev)?;
     let sbraw = dev.read_vec(1024, 1024)?;
@@ -226,5 +252,8 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
         used,
         label: cstr(&sbraw[120..136]),
         uuid: sbraw[104..120].to_vec(),
+        end: s.blocks * s.block,
+        zeros: RangeSet::new(),
+        note: String::new(),
     })
 }

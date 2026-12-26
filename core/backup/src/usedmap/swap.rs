@@ -1,6 +1,6 @@
 // Linux swap: only its header page is kept; the rest comes back empty.
 
-use super::{cstr, FsKind, UsedMap};
+use super::{be32, cstr, le32, FsKind, UsedMap};
 use crate::bytes::{RangeSet, ReadAt};
 use crate::{corrupt, Result};
 
@@ -20,6 +20,9 @@ pub fn page_size(dev: &dyn ReadAt) -> Result<Option<u64>> {
 pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
     let Some(p) = page_size(dev)? else { return corrupt("swap header") };
     let h = dev.read_vec(1024, 52)?;
+    // its last page, in the byte order of the machine that made it
+    let (le, be) = (le32(&h, 4) as u64, be32(&h, 4) as u64);
+    let last = if le.max(1) < be.max(1) { le } else { be };
     Ok(UsedMap {
         fs: FsKind::Swap,
         block: p as u32,
@@ -27,6 +30,9 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
         used: RangeSet::from_ranges([(0, p)]),
         label: cstr(&h[28..44]),
         uuid: h[12..28].to_vec(),
+        end: if last == 0 { dev.size() } else { (last + 1) * p },
+        zeros: RangeSet::new(),
+        note: String::new(),
     })
 }
 

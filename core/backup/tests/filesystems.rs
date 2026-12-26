@@ -93,12 +93,13 @@ fn image_and_restore(img: &Path, files: &[FileMap]) -> (PathBuf, usedmap::UsedMa
     let dev = FileDev::open(img).unwrap();
     let map = usedmap::used_map(&dev).unwrap();
     let mut store = MemStore::new([7; 32]);
-    let st = write_streams(&mut store, "s", &dev, &map.used, files, &[]).unwrap();
+    let st = write_streams(&mut store, "s", &dev, &map, files, &[]).unwrap();
     let mut vol = VolumeImage::empty(map.fs, dev.size());
     vol.used = map.used.total();
     vol.streams = st.streams;
     vol.extents = st.extents;
     vol.index = st.index;
+    vol.dropped = st.dropped;
     let mut snap = Snapshot::new("pc", "t", BackupKind::Computer);
     snap.volumes.push(vol.clone());
     completeness(&store, &snap, &Expect { volumes: vec![map.used.clone()], ..Default::default() }).unwrap();
@@ -106,7 +107,9 @@ fn image_and_restore(img: &Path, files: &[FileMap]) -> (PathBuf, usedmap::UsedMa
     empty_file(&out, dev.size());
     let mut w = FileDev::open_rw(&out).unwrap();
     let written = restore_volume(&store, &vol, &mut w).unwrap();
-    assert_eq!(written, map.used);
+    let mut all = map.used.clone();
+    all.union(&map.zeros);
+    assert_eq!(written, all);
     let r = FileDev::open(&out).unwrap();
     assert!(read_back(&store, &vol, &r).unwrap().is_empty());
     for (a, b) in map.used.iter() {
@@ -527,4 +530,107 @@ fn luks_header_raw_and_content_through_the_mapping() {
         let closed = usedmap::map_volume(&dev, &mut usedmap::NoOpener).unwrap();
         assert!(closed.inner.is_none() && !closed.note.is_empty());
     }
+}
+
+// each filesystem with its own mark of an end that was not orderly: all of it
+// is copied then, and that is said
+#[test]
+fn a_filesystem_not_shut_down_cleanly_is_copied_whole() {
+    if !need(&["mkfs.ext4", "debugfs", "mkfs.xfs", "mkntfs", "mkfs.vfat"]) {
+        return;
+    }
+    let dir = tmp();
+    let img = dir.path().join("fs.img");
+    let path = img.to_str().unwrap().to_string();
+    // a block nothing holds, by the map of the filesystem as it was made
+    let told = |spoil: &dyn Fn(&mut Vec<u8>)| {
+        let clean = std::fs::read(&img).unwrap();
+        let map = usedmap::used_map(&clean).unwrap();
+        assert!(map.note.is_empty(), "{:?} as it was made: {}", map.fs, map.note);
+        let free = (0..clean.len() as u64 / 4096).rev().map(|b| b * 4096).find(|b| !map.used.overlaps(*b, b + 4096)).unwrap();
+        let mut d = clean.clone();
+        d[free as usize] = 9;
+        assert!(!usedmap::used_map(&d).unwrap().used.contains_range(free, free + 1));
+        spoil(&mut d);
+        let m = usedmap::used_map(&d).unwrap();
+        assert!(m.used.contains_range(free, free + 1), "{:?}: a block was left out", m.fs);
+        assert_eq!(m.fs, map.fs);
+        m.note
+    };
+    let le32 = |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let be = |d: &[u8], o: usize, n: usize| d[o..o + n].iter().fold(0u64, |a, b| a << 8 | *b as u64);
+
+    empty_file(&img, 32 << 20);
+    run("mkfs.ext4", &["-q", "-F", &path]);
+    for (what, at, bits) in [("cleanly", 1024 + 96, 4u8), ("errors", 1024 + 58, 2)] {
+        assert!(told(&|d| d[at] |= bits).contains(what));
+    }
+    assert!(told(&|d| d[1024 + 58] &= !1).contains("cleanly"));
+
+    for bits in ["16", "32"] {
+        empty_file(&img, 64 << 20);
+        run("mkfs.vfat", &["-F", bits, "-s", if bits == "16" { "4" } else { "1" }, &path]);
+        let note = told(&|d| {
+            let reserved = u16::from_le_bytes([d[14], d[15]]) as usize * 512;
+            let len = if bits == "16" { u16::from_le_bytes([d[22], d[23]]) as usize } else { le32(d, 36) as usize } * 512;
+            for t in [reserved, reserved + len] {
+                if bits == "16" { d[t + 3] &= 0x7f } else { d[t + 7] &= 0xf7 }
+            }
+        });
+        assert!(note.contains("cleanly"), "FAT{bits}: {note}");
+    }
+
+    empty_file(&img, 400 << 20);
+    run("mkfs.xfs", &["-q", "-f", &path]);
+    let note = told(&|d| {
+        // the last record of the log, no unmount's any more
+        let (block, log2) = (be(d, 4, 4), d[124] as u64);
+        let (start, ag) = (be(d, 48, 8), be(d, 84, 4));
+        let at = (((start >> log2) * ag + (start & ((1 << log2) - 1))) * block) as usize;
+        assert_eq!(be(d, at, 4), 0xfeed_babe);
+        d[at + 512 + 9] &= !0x20;
+    });
+    assert!(note.contains("cleanly"), "{note}");
+
+    empty_file(&img, 16 << 20);
+    run("mkntfs", &["-q", "-F", &path]);
+    let b = usedmap::ntfs::boot(&std::fs::read(&img).unwrap()).unwrap();
+    let mft = (b.mft_lcn * b.cluster) as usize;
+    // $LogFile's first run, from its record's run list
+    let at = {
+        let d = std::fs::read(&img).unwrap();
+        let r = usedmap::ntfs::record(&d, &b, 2).unwrap();
+        let mut o = u16::from_le_bytes([r[20], r[21]]) as usize;
+        while le32(&r, o) != 0x80 {
+            o += le32(&r, o + 4) as usize;
+        }
+        let runs = usedmap::ntfs::runs(&r[o..o + le32(&r, o + 4) as usize]).unwrap();
+        (runs[0].0.unwrap() * b.cluster) as usize
+    };
+    let journal = |d: &mut Vec<u8>, lsns: [u64; 2], open: [bool; 2]| {
+        for (i, (lsn, open)) in lsns.into_iter().zip(open).enumerate() {
+            let p = at + i * 4096;
+            d[p..p + 4096].fill(0);
+            d[p..p + 4].copy_from_slice(b"RSTR");
+            d[p + 16..p + 20].copy_from_slice(&4096u32.to_le_bytes());
+            d[p + 24..p + 26].copy_from_slice(&0x30u16.to_le_bytes());
+            d[p + 0x30..p + 0x38].copy_from_slice(&lsn.to_le_bytes());
+            d[p + 0x3c..p + 0x3e].copy_from_slice(&if open { 0u16 } else { 0xffff }.to_le_bytes());
+        }
+    };
+    assert!(told(&|d| journal(d, [5, 9], [false, true])).contains("fully"));
+    let mut d = std::fs::read(&img).unwrap();
+    journal(&mut d, [9, 5], [false, true]);
+    assert!(usedmap::used_map(&d).unwrap().note.is_empty(), "the later page says it was put away");
+    // the mark that has Windows check the volume: in $Volume, record 3
+    assert!(told(&|d| {
+        let r = mft + 3 * b.record as usize;
+        let mut o = r + u16::from_le_bytes([d[r + 20], d[r + 21]]) as usize;
+        while le32(d, o) != 0x70 {
+            o += le32(d, o + 4) as usize;
+        }
+        let v = o + u16::from_le_bytes([d[o + 20], d[o + 21]]) as usize;
+        d[v + 10] |= 1;
+    })
+    .contains("checked"));
 }

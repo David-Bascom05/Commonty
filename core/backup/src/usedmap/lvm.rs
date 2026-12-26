@@ -1,9 +1,11 @@
 // LVM2 physical volumes: the label and metadata area are kept raw; each
 // logical volume's used blocks are found by reading it through its segments
 // and mapped back onto the physical volume, so the image needs no
-// device-mapper to write back. Linear segments on one physical volume only;
-// anything else (thin pools, RAID, a volume group over several disks) keeps
-// the logical volume's extents whole.
+// device-mapper to write back. That holds for a volume a person sees (VISIBLE)
+// whose segments are all linear and all on this disk. With any other one here
+// (striped, a thin pool or its hidden parts, RAID, a cache, a volume group over
+// several disks) everything on the disk outside those is copied: which extents
+// are in use, and what a hidden part holds, is not for this code to say.
 
 use super::{le32, le64, FsKind, UsedMap, VolumeMap};
 use crate::bytes::{RangeSet, ReadAt};
@@ -137,6 +139,11 @@ pub fn parse(text: &str) -> Result<Value> {
     section(&toks, &mut 0, true)
 }
 
+// what LVM names the hidden parts of its volumes; it gives no volume of a
+// person's such a name (lvreserved names, lib/metadata in LVM2)
+const PARTS: [&str; 16] =
+    ["_tdata", "_tmeta", "_pmspare", "_cdata", "_cmeta", "_corig", "_cvol", "_wcorig", "_rimage", "_rmeta", "_mimage", "_mlog", "_vdata", "_vorigin", "_imeta", "_iorig"];
+
 pub struct Pv {
     pub uuid: String,
     // the label sector and metadata areas, kept raw
@@ -240,47 +247,79 @@ pub fn map(dev: &dyn ReadAt) -> Result<VolumeMap> {
     let pe_start = pvs.iter().find(|(n, _)| *n == this).and_then(|(_, p)| p.num("pe_start")).map(|s| s as u64 * 512).unwrap_or(pv.pe_start);
     let mut lvs = Vec::new();
     let mut notes = Vec::new();
+    // what is accounted for by a volume's own filesystem
+    let mut mapped = pv.raw.clone();
+    let mut zeros = RangeSet::new();
+    let mut others = Vec::new();
     for (name, lv) in vg.get("logical_volumes").map(|l| l.sections()).unwrap_or_default() {
-        let mut segments = Vec::new();
-        let mut linear = true;
+        let visible = matches!(lv.get("status"), Some(Value::List(s)) if s.contains(&Value::Str("VISIBLE".into())));
+        let mut segments: Vec<(u64, u64, u64)> = Vec::new();
+        let mut linear = visible && !PARTS.iter().any(|p| name.contains(p));
         for (_, seg) in lv.sections() {
-            let start = seg.num("start_extent").unwrap_or(0) as u64 * extent;
-            let count = seg.num("extent_count").unwrap_or(0) as u64 * extent;
-            let striped = seg.str("type") == Some("striped") && seg.num("stripe_count") == Some(1);
-            match (striped, seg.get("stripes")) {
+            let (Some(start), Some(count)) = (seg.num("start_extent"), seg.num("extent_count")) else {
+                linear = false;
+                continue;
+            };
+            match (seg.str("type") == Some("striped") && seg.num("stripe_count") == Some(1), seg.get("stripes")) {
                 (true, Some(Value::List(s))) if s.len() == 2 && s[0] == Value::Str(this.clone()) => {
                     let Value::Num(pe) = s[1] else { return corrupt("LVM stripe") };
-                    segments.push((start, pe_start + pe as u64 * extent, count));
+                    if start < 0 || count <= 0 || pe < 0 {
+                        return corrupt("LVM segment");
+                    }
+                    segments.push((start as u64 * extent, pe_start + pe as u64 * extent, count as u64 * extent));
                 }
                 _ => linear = false,
             }
         }
         segments.sort();
-        let size: u64 = segments.iter().map(|s| s.2).sum();
+        // one after the other from the volume's start, none missing, inside the disk
+        let mut size = 0;
+        for &(lo, po, len) in &segments {
+            linear &= lo == size && po + len <= dev.size() && !mapped.overlaps(po, po + len);
+            size += len;
+        }
         let mut fs = FsKind::Unknown;
-        if linear && !segments.is_empty() {
-            let lvd = LvDev { dev, segments: segments.clone(), size };
-            let inner = super::used_map(&lvd)?;
+        if linear && size > 0 {
+            let inner = super::used_map(&LvDev { dev, segments: segments.clone(), size })?;
             fs = inner.fs;
-            for (a, b) in inner.used.iter() {
-                // through the segments onto the physical volume
-                for &(lo, po, len) in &segments {
-                    let (x, y) = (a.max(lo), b.min(lo + len));
-                    if x < y {
-                        used.insert(po + (x - lo), po + (y - lo));
+            // through the segments onto the physical volume
+            let through = |r: &RangeSet, into: &mut RangeSet| {
+                for (a, b) in r.iter() {
+                    for &(lo, po, len) in &segments {
+                        let (x, y) = (a.max(lo), b.min(lo + len));
+                        if x < y {
+                            into.insert(po + (x - lo), po + (y - lo));
+                        }
                     }
                 }
+            };
+            through(&inner.used, &mut used);
+            through(&inner.zeros, &mut zeros);
+            for &(_, po, len) in &segments {
+                mapped.insert(po, po + len);
+            }
+            if !inner.note.is_empty() {
+                notes.push(format!("{name}: {}", inner.note));
             }
         } else {
-            for &(_, po, len) in &segments {
-                used.insert(po, po + len);
-            }
-            notes.push(format!("{name}: kept whole (not a linear volume on this disk)"));
+            others.push(name.to_string());
         }
         lvs.push(LogicalVolume { name: format!("{vgname}/{name}"), size, segments, fs });
     }
-    let map = UsedMap { fs: FsKind::Lvm2, block: 512, size: dev.size(), used, label: vgname.to_string(), uuid: pv.uuid.into_bytes() };
-    Ok(VolumeMap { map, inner: None, lvs, note: notes.join("; ") })
+    if !others.is_empty() {
+        let mut rest = RangeSet::from_ranges([(0, dev.size())]);
+        rest.subtract(&mapped);
+        let (held, empty) = super::by_content(dev, &rest, 4096)?;
+        used.union(&held);
+        zeros.union(&empty);
+        notes.push(format!("all of the rest of the disk was copied: {} not a plain volume on this disk", match &others[..] {
+            [one] => format!("{one} is"),
+            all => format!("{} are", all.join(", ")),
+        }));
+    }
+    let note = notes.join("; ");
+    let map = UsedMap { fs: FsKind::Lvm2, block: 512, size: dev.size(), used, zeros, label: vgname.to_string(), uuid: pv.uuid.into_bytes(), end: dev.size(), note: note.clone() };
+    Ok(VolumeMap { map, inner: None, lvs, note })
 }
 
 #[cfg(test)]
@@ -292,6 +331,19 @@ pub(crate) mod tests {
     type Segs<'a> = &'a [(u64, u64, u64)];
 
     pub fn make_pv(size: usize, lvs: &[(&str, Segs)]) -> Vec<u8> {
+        let mut text = String::new();
+        for (name, segs) in lvs {
+            text += &format!("{name} {{\nid = \"y\"\nstatus = [\"READ\", \"WRITE\", \"VISIBLE\"]\nsegment_count = {}\n", segs.len());
+            for (i, (start, count, pe)) in segs.iter().enumerate() {
+                text += &format!("segment{} {{\nstart_extent = {start}\nextent_count = {count}\ntype = \"striped\"\nstripe_count = 1\nstripes = [\n\"pv0\", {pe}\n]\n}}\n", i + 1);
+            }
+            text += "}\n";
+        }
+        make_pv_with(size, &text)
+    }
+
+    // the same with the volumes in LVM's own words
+    pub fn make_pv_with(size: usize, volumes: &str) -> Vec<u8> {
         let mut d = vec![0u8; size];
         let uuid = "abcdefABCDEF0123456789ghijklmnop";
         d[512..520].copy_from_slice(b"LABELONE");
@@ -305,13 +357,7 @@ pub(crate) mod tests {
         d[p + 72..p + 80].copy_from_slice(&4096u64.to_le_bytes());
         d[p + 80..p + 88].copy_from_slice(&((1u64 << 20) - 4096).to_le_bytes());
         let mut text = String::from("# Generated by LVM2\nvg0 {\nid = \"x\"\nseqno = 3\nextent_size = 2048\nphysical_volumes {\npv0 {\nid = \"abcdef-ABCD-EF01-2345-6789-ghij-klmnop\"\ndevice = \"/dev/sda2\"\nstatus = [\"ALLOCATABLE\"]\npe_start = 2048\npe_count = 7\n}\n}\nlogical_volumes {\n");
-        for (name, segs) in lvs {
-            text += &format!("{name} {{\nid = \"y\"\nstatus = [\"READ\", \"WRITE\", \"VISIBLE\"]\nsegment_count = {}\n", segs.len());
-            for (i, (start, count, pe)) in segs.iter().enumerate() {
-                text += &format!("segment{} {{\nstart_extent = {start}\nextent_count = {count}\ntype = \"striped\"\nstripe_count = 1\nstripes = [\n\"pv0\", {pe}\n]\n}}\n", i + 1);
-            }
-            text += "}\n";
-        }
+        text += volumes;
         text += "}\n}\n";
         let m = 4096;
         d[m + 4..m + 20].copy_from_slice(b" LVM2 x[5A%r0N*>");
@@ -341,5 +387,84 @@ pub(crate) mod tests {
         assert_eq!(m.map.used, want);
         let v = parse("a { b = [ \"x\", 1 ] c = -2 # note\n }").unwrap();
         assert_eq!(v.get("a").unwrap().num("c"), Some(-2));
+    }
+
+    const MIB: usize = 1 << 20;
+
+    // a byte in every extent, and where each is
+    fn filled(mut d: Vec<u8>) -> (Vec<u8>, Vec<u64>) {
+        let at: Vec<u64> = (0..7).map(|e| ((1 + e) * MIB + 600_000) as u64).collect();
+        for &a in &at {
+            d[a as usize] = 1;
+        }
+        (d, at)
+    }
+
+    fn volume(name: &str, visible: bool, segment: &str) -> String {
+        let v = if visible { ", \"VISIBLE\"" } else { "" };
+        format!("{name} {{\nid = \"y\"\nstatus = [\"READ\", \"WRITE\"{v}]\nsegment_count = 1\nsegment1 {{\nstart_extent = 0\n{segment}\n}}\n}}\n")
+    }
+
+    // Every kind of volume that is no plain one on this disk: all of the disk is
+    // in the image but what a plain volume beside it calls free, and it is said
+    #[test]
+    fn a_volume_that_is_not_plain_loses_nothing() {
+        let plain = |pe: u32, n: u32| format!("extent_count = {n}\ntype = \"striped\"\nstripe_count = 1\nstripes = [ \"pv0\", {pe} ]");
+        for (what, volumes) in [
+            ("striped over two disks", volume("data", true, "extent_count = 4\ntype = \"striped\"\nstripe_count = 2\nstripe_size = 128\nstripes = [ \"pv0\", 2, \"pv1\", 0 ]")),
+            ("on another disk in part", volume("data", true, "extent_count = 4\ntype = \"striped\"\nstripe_count = 1\nstripes = [ \"pv1\", 0 ]")),
+            (
+                "a thin pool",
+                volume("thin", true, "extent_count = 9\ntype = \"thin\"\nthin_pool = \"pool\"")
+                    + &volume("pool", true, "extent_count = 4\ntype = \"thin-pool\"\nmetadata = \"pool_tmeta\"\npool = \"pool_tdata\"")
+                    + &volume("pool_tmeta", false, &plain(2, 1))
+                    + &volume("pool_tdata", false, &plain(3, 4)),
+            ),
+            (
+                "RAID",
+                volume("data", true, "extent_count = 4\ntype = \"raid5\"\ndevice_count = 2\nraids = [ \"data_rmeta_0\", \"data_rimage_0\" ]")
+                    + &volume("data_rmeta_0", false, &plain(2, 1))
+                    + &volume("data_rimage_0", false, &plain(3, 4)),
+            ),
+        ] {
+            // a hidden part begins with what looks like a filesystem: that of
+            // the first thin volume, or of the first stripe
+            let mut d = make_pv_with(8 * MIB, &(volume("root", true, &plain(0, 1)) + &volumes));
+            for e in [0, 2, 3] {
+                d[(1 + e) * MIB..(2 + e) * MIB].copy_from_slice(&crate::usedmap::fat::tests::small(MIB));
+            }
+            let (d, at) = filled(d);
+            let m = map(&d).unwrap();
+            assert!(!m.map.used.contains_range(at[0], at[0] + 1), "{what}: root is plain, and calls this free");
+            for (e, a) in at.iter().enumerate().skip(1) {
+                assert!(m.map.used.contains_range(*a, a + 1), "{what}: extent {e} left out");
+            }
+            assert!(m.note.contains("copied") && m.note.contains("not a plain volume"), "{what}: {:?}", m.note);
+        }
+    }
+
+    // the one volume at PV extent 5, its data a MiB further than its start
+    fn one(name: &str) -> (Vec<u8>, u64) {
+        let mut d = make_pv(16 << 20, &[(name, &[(0, 3, 5)])]);
+        let at = (6u64 << 20) + (2 << 20);
+        d[at as usize..at as usize + 4096].fill(9);
+        (d, at)
+    }
+
+    #[test]
+    fn a_striped_volume_is_kept_whole_as_its_note_says() {
+        let (mut d, at) = one("data");
+        let t = d.windows(16).position(|w| w == b"stripe_count = 1").unwrap();
+        d[t + 15] = b'2';
+        let m = map(&d).unwrap();
+        assert!(m.map.used.contains_range(at, at + 4096), "{}", m.note);
+    }
+
+    #[test]
+    fn a_thin_pools_data_is_not_read_as_its_first_volumes_filesystem() {
+        let (mut d, at) = one("pool_tdata");
+        d[(6 << 20) + 4086..(6 << 20) + 4096].copy_from_slice(b"SWAPSPACE2");
+        let m = map(&d).unwrap();
+        assert!(m.map.used.contains_range(at, at + 4096), "taken for {:?}", m.lvs[0].fs);
     }
 }

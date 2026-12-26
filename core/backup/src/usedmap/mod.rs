@@ -12,10 +12,10 @@ pub mod ntfs;
 pub mod swap;
 pub mod xfs;
 
-use crate::bytes::{RangeSet, ReadAt, Slice};
+use crate::bytes::{RangeSet, ReadAt};
 use crate::enc::{Reader, Writer};
 use crate::image::LogicalVolume;
-use crate::{corrupt, Result};
+use crate::{corrupt, Error, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FsKind {
@@ -85,8 +85,22 @@ pub struct UsedMap {
     pub block: u32,
     pub size: u64,
     pub used: RangeSet,
+    // blocks that hold zeros and are not known to be free: nothing is copied of
+    // them, and a restore writes them as zeros, over what the target had there
+    pub zeros: RangeSet,
     pub label: String,
     pub uuid: Vec<u8>,
+    // where the filesystem ends; what lies behind it is not its to call free
+    pub end: u64,
+    // why more was copied than the filesystem says is used; empty: it was believed
+    pub note: String,
+}
+
+impl UsedMap {
+    // a map that is only its blocks in use
+    pub fn plain(fs: FsKind, size: u64, used: RangeSet) -> UsedMap {
+        UsedMap { fs, block: 4096, size, used, zeros: RangeSet::new(), label: String::new(), uuid: vec![], end: size, note: String::new() }
+    }
 }
 
 // a volume's map, with the layers below it
@@ -113,116 +127,243 @@ impl Opener for NoOpener {
     }
 }
 
-pub fn detect(dev: &dyn ReadAt) -> Result<FsKind> {
+// What a volume says it is. More than one: a filesystem made over another left
+// its mark, and which of them is alive cannot be told from here
+fn signatures(dev: &dyn ReadAt) -> Result<Vec<(&'static str, Option<FsKind>)>> {
     let size = dev.size();
-    let head = dev.read_vec(0, 4096.min(size) as usize)?;
-    if head.len() >= 8 && &head[0..6] == b"LUKS\xba\xbe" {
-        return Ok(FsKind::Luks(u16::from_be_bytes([head[6], head[7]]) as u8));
+    let mut head = dev.read_vec(0, 8192.min(size) as usize)?;
+    head.resize(8192, 0);
+    let mut out: Vec<(&'static str, Option<FsKind>)> = Vec::new();
+    if &head[0..6] == b"LUKS\xba\xbe" {
+        out.push(("LUKS", Some(FsKind::Luks(u16::from_be_bytes([head[6], head[7]]) as u8))));
     }
-    if head.len() >= 2048 && (0..4).any(|s| &head[s * 512..s * 512 + 8] == b"LABELONE") {
-        return Ok(FsKind::Lvm2);
+    if (0..4).any(|s| &head[s * 512..s * 512 + 8] == b"LABELONE") {
+        out.push(("LVM", Some(FsKind::Lvm2)));
     }
-    if head.len() >= 4 && &head[0..4] == b"XFSB" {
-        return Ok(FsKind::Xfs);
+    if &head[0..4] == b"XFSB" {
+        out.push(("XFS", Some(FsKind::Xfs)));
     }
     if size >= 0x10048 && &dev.read_vec(0x10040, 8)? == b"_BHRfS_M" {
-        return Ok(FsKind::Btrfs);
+        out.push(("btrfs", Some(FsKind::Btrfs)));
     }
-    if head.len() >= 1082 && head[1080] == 0x53 && head[1081] == 0xef {
-        return Ok(ext::version(&dev.read_vec(1024, 1024)?));
+    if size >= 2048 && head[1080] == 0x53 && head[1081] == 0xef {
+        out.push(("ext", Some(ext::version(&head[1024..2048]))));
     }
-    if head.len() >= 11 && &head[3..11] == b"NTFS    " {
-        return Ok(FsKind::Ntfs);
+    if &head[3..11] == b"NTFS    " {
+        out.push(("NTFS", Some(FsKind::Ntfs)));
     }
     if swap::page_size(dev)?.is_some() {
-        return Ok(FsKind::Swap);
+        out.push(("swap", Some(FsKind::Swap)));
     }
     if let Some(n) = fat::fat_bits(&head) {
-        return Ok(FsKind::Fat(n));
+        out.push(("FAT", Some(FsKind::Fat(n))));
     }
-    if size >= 256 * 1024 && zfs_label(dev)? {
-        return Ok(FsKind::Zfs);
+    if zfs_label(dev)? {
+        out.push(("ZFS", Some(FsKind::Zfs)));
     }
-    Ok(FsKind::Unknown)
+    // layers below a filesystem, whose blocks are not where it says, or which
+    // it does not know of
+    if raid_member(dev, &head)? {
+        out.push(("a RAID member", None));
+    }
+    if head[4096 + 24..4096 + 40] == [0xc6, 0x85, 0x73, 0xf6, 0x4e, 0x1a, 0x45, 0xca, 0x82, 0x65, 0xf7, 0x1f, 0x48, 0xba, 0x6d, 0x81] {
+        out.push(("bcache", None));
+    }
+    // BitLocker's identifier, in its own boot sector or a removable disk's FAT one
+    const FVE: [u8; 16] = [0x3b, 0xd6, 0x67, 0x49, 0x29, 0x2e, 0xd8, 0x4a, 0x83, 0x99, 0xf6, 0xa3, 0x39, 0xe3, 0xd0, 0x01];
+    if &head[3..11] == b"-FVE-FS-" || head[..512].windows(16).any(|w| w == FVE) {
+        out.push(("BitLocker", None));
+    }
+    Ok(out)
 }
 
-// ZFS keeps an uberblock array in the second half of each 256 KiB label
-fn zfs_label(dev: &dyn ReadAt) -> Result<bool> {
-    let ub = dev.read_vec(128 * 1024, 8)?;
-    let m = u64::from_le_bytes(ub.try_into().unwrap());
-    Ok(m == 0x00bab10c || m.swap_bytes() == 0x00bab10c)
-}
-
-pub fn used_map(dev: &dyn ReadAt) -> Result<UsedMap> {
-    match detect(dev)? {
-        FsKind::Fat(_) => fat::used(dev),
-        FsKind::Ntfs => ntfs::used(dev),
-        FsKind::Ext(_) => ext::used(dev),
-        FsKind::Xfs => xfs::used(dev),
-        FsKind::Btrfs => btrfs::used(dev),
-        FsKind::Swap => swap::used(dev),
-        fs => {
-            let mut m = nonzero(dev, 4096)?;
-            m.fs = fs;
-            Ok(m)
+// Linux' software RAID keeps its superblock at the start, after 4 KiB, or near
+// the end (docs/driver-api/md in the kernel, and mdadm's super0.c, super1.c)
+fn raid_member(dev: &dyn ReadAt, head: &[u8]) -> Result<bool> {
+    const MD: u32 = 0xa92b_4efc;
+    if le32(head, 0) == MD || le32(head, 4096) == MD {
+        return Ok(true);
+    }
+    let size = dev.size();
+    let sectors = size / 512;
+    let mut ends = Vec::new();
+    if sectors > 32 {
+        ends.push(((sectors - 16) & !7) * 512);
+    }
+    if size >= 128 << 10 {
+        ends.push((size & !0xffff) - 0x10000);
+    }
+    for at in ends {
+        let m = dev.read_vec(at, 4)?;
+        if le32(&m, 0) == MD || be32(&m, 0) == MD {
+            return Ok(true);
         }
     }
+    Ok(false)
+}
+
+// ZFS keeps a ring of uberblocks in the second half of each 256 KiB label; a
+// young pool has written few of them, and not the first
+fn zfs_label(dev: &dyn ReadAt) -> Result<bool> {
+    for label in [0u64, 256 << 10] {
+        if dev.size() < label + (256 << 10) {
+            break;
+        }
+        let ring = dev.read_vec(label + (128 << 10), 128 << 10)?;
+        if ring.chunks(1024).any(|u| le64(u, 0) == 0x00ba_b10c || be64(u, 0) == 0x00ba_b10c) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// the one thing a volume is, or why that cannot be said
+fn only(dev: &dyn ReadAt) -> Result<std::result::Result<FsKind, String>> {
+    let found = signatures(dev)?;
+    Ok(match &found[..] {
+        [] => Err("nothing known here".into()),
+        [(_, Some(k))] => Ok(*k),
+        [(name, None)] => Err(format!("this is {name}")),
+        all => Err(format!("it carries the marks of {}", all.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and "))),
+    })
+}
+
+pub fn detect(dev: &dyn ReadAt) -> Result<FsKind> {
+    Ok(only(dev)?.unwrap_or(FsKind::Unknown))
+}
+
+// What a filesystem says is used, and only where it can be believed: it is the
+// only one here, was shut down cleanly and its records read well. In every
+// other case all of it is copied, and `note` says why. What lies behind the
+// filesystem's end is copied too: it cannot say that this is free.
+pub fn used_map(dev: &dyn ReadAt) -> Result<UsedMap> {
+    let kind = match only(dev)? {
+        Ok(k) => k,
+        Err(why) => return everything(dev, FsKind::Unknown, &why),
+    };
+    let read = (|| -> Result<std::result::Result<UsedMap, String>> {
+        let unsure = match kind {
+            FsKind::Fat(_) => fat::unsure(dev)?,
+            FsKind::Ntfs => ntfs::unsure(dev)?,
+            FsKind::Ext(_) => ext::unsure(dev)?,
+            FsKind::Xfs => xfs::unsure(dev)?,
+            // btrfs never writes over what its last superblock names
+            _ => None,
+        };
+        if let Some(why) = unsure {
+            return Ok(Err(why));
+        }
+        Ok(Ok(match kind {
+            FsKind::Fat(_) => fat::used(dev)?,
+            FsKind::Ntfs => ntfs::used(dev)?,
+            FsKind::Ext(_) => ext::used(dev)?,
+            FsKind::Xfs => xfs::used(dev)?,
+            FsKind::Btrfs => btrfs::used(dev)?,
+            FsKind::Swap => swap::used(dev)?,
+            other => return Ok(Err(format!("{} is not read by itself", other.name()))),
+        }))
+    })();
+    let mut map = match read {
+        Ok(Ok(m)) => m,
+        Ok(Err(why)) => return everything(dev, kind, &why),
+        Err(Error::Corrupt(why)) => return everything(dev, kind, &format!("its own records do not read well ({why})")),
+        // a record that points past the end; a disk that cannot be read is no such thing
+        Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::InvalidInput) => {
+            return everything(dev, kind, "its own records point past its end")
+        }
+        Err(e) => return Err(e),
+    };
+    let end = map.end.min(dev.size());
+    if end < dev.size() {
+        let (used, zeros) = by_content(dev, &RangeSet::from_ranges([(end, dev.size())]), 4096)?;
+        // a block the filesystem has a part of is its own already
+        map.zeros = zeros;
+        map.zeros.subtract(&map.used);
+        map.used.union(&used);
+    }
+    Ok(map)
 }
 
 // a volume and the layers inside it: a LUKS container's header raw and its
 // content through the opened mapping; LVM's metadata raw and each logical
 // volume's used blocks through its segments
 pub fn map_volume(dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap> {
-    match detect(dev)? {
-        FsKind::Luks(v) => {
-            let h = luks::header(dev)?;
-            let mut map = UsedMap { fs: FsKind::Luks(v), block: 4096, size: dev.size(), used: RangeSet::new(), label: h.label.clone(), uuid: h.uuid.as_bytes().to_vec() };
-            map.used.insert(0, h.data_offset.min(dev.size()));
-            match opener.open_luks(&h.uuid) {
-                Some(inner) => {
-                    let inner_map = map_volume(&*inner, &mut NoOpener)?;
-                    Ok(VolumeMap { map, inner: Some((h.data_offset, Box::new(inner_map))), lvs: vec![], note: String::new() })
-                }
-                None => {
-                    // without the passphrase: the ciphertext, which neither compresses nor dedups
-                    let rest = nonzero(&Slice { dev, start: h.data_offset, len: dev.size().saturating_sub(h.data_offset) }, 4096)?;
-                    for (a, b) in rest.used.iter() {
-                        map.used.insert(a + h.data_offset, b + h.data_offset);
-                    }
-                    Ok(VolumeMap { map, inner: None, lvs: vec![], note: "kept as ciphertext: not opened".into() })
-                }
+    let plain = |map: UsedMap| VolumeMap { note: map.note.clone(), map, inner: None, lvs: vec![] };
+    match only(dev)? {
+        Ok(FsKind::Luks(v)) => {
+            let h = match luks::header(dev) {
+                Ok(h) => h,
+                Err(Error::Corrupt(why)) => return Ok(plain(everything(dev, FsKind::Luks(v), &why)?)),
+                Err(e) => return Err(e),
+            };
+            let start = h.data_offset.min(dev.size());
+            let mut map = UsedMap {
+                fs: FsKind::Luks(v),
+                block: 4096,
+                size: dev.size(),
+                used: RangeSet::from_ranges([(0, start)]),
+                zeros: RangeSet::new(),
+                label: h.label.clone(),
+                uuid: h.uuid.as_bytes().to_vec(),
+                end: dev.size(),
+                note: String::new(),
+            };
+            if let Some(inner) = opener.open_luks(&h.uuid) {
+                let inner_map = map_volume(&*inner, &mut NoOpener)?;
+                return Ok(VolumeMap { map, inner: Some((h.data_offset, Box::new(inner_map))), lvs: vec![], note: String::new() });
             }
+            // without the passphrase: the ciphertext, which neither compresses nor dedups
+            let (used, zeros) = by_content(dev, &RangeSet::from_ranges([(start, dev.size())]), 4096)?;
+            map.used.union(&used);
+            map.zeros = zeros;
+            map.note = "kept as ciphertext: not opened".into();
+            Ok(plain(map))
         }
-        FsKind::Lvm2 => lvm::map(dev),
-        FsKind::Zfs => {
-            let mut map = nonzero(dev, 4096)?;
-            map.fs = FsKind::Zfs;
-            Ok(VolumeMap { map, inner: None, lvs: vec![], note: "kept as non-zero blocks".into() })
-        }
-        FsKind::Unknown => Ok(VolumeMap { map: nonzero(dev, 4096)?, inner: None, lvs: vec![], note: "kept as non-zero blocks".into() }),
-        _ => Ok(VolumeMap { map: used_map(dev)?, inner: None, lvs: vec![], note: String::new() }),
+        Ok(FsKind::Lvm2) => match lvm::map(dev) {
+            Err(Error::Corrupt(why)) => Ok(plain(everything(dev, FsKind::Lvm2, &why)?)),
+            other => other,
+        },
+        _ => Ok(plain(used_map(dev)?)),
     }
 }
 
-// anything we do not read: its blocks that are not all zeros
+// all of a volume, but that zeros are noted and not copied
+pub fn everything(dev: &dyn ReadAt, fs: FsKind, why: &str) -> Result<UsedMap> {
+    let mut m = nonzero(dev, 4096)?;
+    m.fs = fs;
+    m.note = format!("all of it was copied: {why}");
+    Ok(m)
+}
+
+// anything we do not read: its blocks that are not all zeros, and those that are
 pub fn nonzero(dev: &dyn ReadAt, block: u64) -> Result<UsedMap> {
     let size = dev.size();
-    let mut used = RangeSet::new();
-    let step = 1u64 << 20;
-    let mut buf = vec![0u8; step as usize];
-    let mut at = 0;
-    while at < size {
-        let n = (size - at).min(step) as usize;
-        dev.read_at(at, &mut buf[..n])?;
-        for (i, b) in buf[..n].chunks(block as usize).enumerate() {
-            if b.iter().any(|&x| x != 0) {
-                let s = at + i as u64 * block;
-                used.insert(s, s + b.len() as u64);
+    let (used, zeros) = by_content(dev, &RangeSet::from_ranges([(0, size)]), block)?;
+    Ok(UsedMap { fs: FsKind::Unknown, block: block as u32, size, used, zeros, label: String::new(), uuid: vec![], end: size, note: String::new() })
+}
+
+// of these ranges, the blocks with anything in them and those with none
+pub(crate) fn by_content(dev: &dyn ReadAt, ranges: &RangeSet, block: u64) -> Result<(RangeSet, RangeSet)> {
+    let (mut used, mut zeros) = (RangeSet::new(), RangeSet::new());
+    let mut buf = vec![0u8; 1 << 20];
+    for (start, end) in ranges.iter() {
+        let mut at = start;
+        while at < end {
+            // up to the next MiB, so blocks lie where the volume's do
+            let n = (end - at).min((1 << 20) - at % (1 << 20)) as usize;
+            dev.read_at(at, &mut buf[..n])?;
+            let mut o = 0;
+            while o < n {
+                let here = at + o as u64;
+                let l = ((block - here % block) as usize).min(n - o);
+                let into = if buf[o..o + l].iter().any(|&x| x != 0) { &mut used } else { &mut zeros };
+                into.insert(here, here + l as u64);
+                o += l;
             }
+            at += n as u64;
         }
-        at += n as u64;
     }
-    Ok(UsedMap { fs: FsKind::Unknown, block: block as u32, size, used, label: String::new(), uuid: vec![] })
+    Ok((used, zeros))
 }
 
 pub(crate) fn le16(b: &[u8], o: usize) -> u16 {
@@ -281,6 +422,68 @@ mod tests {
         d[(2 << 20) + 4095] = 9;
         let m = nonzero(&d, 4096).unwrap();
         assert_eq!(m.used, RangeSet::from_ranges([(4096, 8192), ((2 << 20), (2 << 20) + 4096)]));
+    }
+
+    // Marks of two filesystems, or of a layer below one: whichever the map of
+    // one would leave out may be all that the other has
+    #[test]
+    fn a_volume_that_may_be_something_else_is_copied_whole() {
+        let size = 1usize << 20;
+        let fat = fat::tests::small(size);
+        let far = size - 5000;
+        let mark = |at: usize, m: &[u8]| {
+            let mut d = fat.clone();
+            d[far] = 9;
+            d[at..at + m.len()].copy_from_slice(m);
+            d
+        };
+        let left_out = used_map(&mark(far, &[9])).unwrap();
+        assert!(left_out.note.is_empty() && !left_out.used.contains_range(far as u64, far as u64 + 1));
+        let ub = 0x00ba_b10cu64;
+        for (what, d) in [
+            ("an old ext", mark(1080, &[0x53, 0xef])),
+            ("an old btrfs", mark(0x10040, b"_BHRfS_M")),
+            ("a young ZFS pool, its first uberblocks not written yet", mark((128 << 10) + 9 * 4096, &ub.to_le_bytes())),
+            ("ZFS from the other byte order", mark((128 << 10) + 1024, &ub.to_be_bytes())),
+            ("a RAID member, superblock 1.2", mark(4096, &0xa92b_4efcu32.to_le_bytes())),
+            ("superblock 1.0, at the end", mark(((size / 512 - 16) & !7) * 512, &0xa92b_4efcu32.to_le_bytes())),
+            ("superblock 0.90", mark(size - 0x10000, &0xa92b_4efcu32.to_le_bytes())),
+            ("a removable BitLocker disk", mark(0x1a8, &[0x3b, 0xd6, 0x67, 0x49, 0x29, 0x2e, 0xd8, 0x4a, 0x83, 0x99, 0xf6, 0xa3, 0x39, 0xe3, 0xd0, 0x01])),
+        ] {
+            let m = used_map(&d).unwrap();
+            assert!(m.used.contains_range(far as u64, far as u64 + 1), "{what}: left out");
+            assert_eq!(m.fs, FsKind::Unknown, "{what}");
+            assert!(m.note.contains("all of it was copied"), "{what}: {}", m.note);
+            assert_eq!(map_volume(&d, &mut NoOpener).unwrap().note, m.note, "{what}: not told");
+        }
+    }
+
+    #[test]
+    fn a_filesystem_whose_records_do_not_read_is_copied_whole() {
+        let mut d = vec![0u8; 1 << 20];
+        d[..4].copy_from_slice(b"XFSB");
+        d[500_000] = 3;
+        let m = used_map(&d).unwrap();
+        assert!(m.used.contains_range(500_000, 500_001) && m.note.contains("do not read"), "{}", m.note);
+    }
+
+    // a block of zeros may be a file's: onto a disk that held something else, it
+    // has to come back as zeros
+    #[test]
+    fn zeros_of_a_volume_copied_whole_come_back_as_zeros() {
+        let mut d = vec![0u8; 3 << 20];
+        for i in (0..d.len()).step_by(12_288) {
+            d[i] = 1 + (i % 200) as u8;
+        }
+        let m = used_map(&d).unwrap();
+        let mut store = crate::store::MemStore::new([1; 32]);
+        let st = crate::image::write_streams(&mut store, "s", &d, &m, &[], &[]).unwrap();
+        let mut v = crate::image::VolumeImage::empty(m.fs, m.size);
+        (v.streams, v.extents, v.dropped) = (st.streams, st.extents, st.dropped);
+        let mut target = vec![0xeeu8; d.len()];
+        crate::image::restore_volume(&store, &v, &mut target).unwrap();
+        assert!(target == d, "bytes of the disk's earlier life are left");
+        assert!(crate::image::read_back(&store, &v, &target).unwrap().is_empty());
     }
 
     #[test]

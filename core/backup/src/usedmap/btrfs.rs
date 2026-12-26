@@ -216,5 +216,8 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
         used,
         label: cstr(&sb[299..299 + 256]),
         uuid: sb[32..48].to_vec(),
+        end: total,
+        zeros: RangeSet::new(),
+        note: String::new(),
     })
 }

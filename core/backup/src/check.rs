@@ -238,6 +238,8 @@ pub fn plan_monthly(store: &dyn BackupStore, backups: &[Snapshot], rng: &mut Rng
 pub struct ReadBack {
     pub checked: u64,
     pub bad: Vec<ChunkId>,
+    // could not be asked for now: neither good nor bad
+    pub unknown: Vec<ChunkId>,
 }
 
 pub fn read_back(store: &dyn BackupStore, ids: &[ChunkId]) -> Result<ReadBack> {
@@ -245,8 +247,18 @@ pub fn read_back(store: &dyn BackupStore, ids: &[ChunkId]) -> Result<ReadBack> {
     if res.len() != ids.len() {
         return Err(Error::Store("read-back returned a different number of results".into()));
     }
-    let bad = ids.iter().zip(&res).filter(|(_, r)| **r != ChunkCheck::Good).map(|(id, _)| *id).collect();
-    Ok(ReadBack { checked: ids.len() as u64, bad })
+    let mut out = ReadBack::default();
+    for (id, r) in ids.iter().zip(&res) {
+        match r {
+            ChunkCheck::Unknown => out.unknown.push(*id),
+            ChunkCheck::Good => out.checked += 1,
+            ChunkCheck::Bad | ChunkCheck::Missing => {
+                out.checked += 1;
+                out.bad.push(*id);
+            }
+        }
+    }
+    Ok(out)
 }
 
 // files restored to memory: every chunk checked against its keyed hash
@@ -261,19 +273,20 @@ pub fn restore_files_to_memory(store: &dyn BackupStore, files: &[(usize, Vec<Vec
     failed
 }
 
-// records the check; a backup with chunks no repair could make whole is
-// marked damaged, and those chunks are forgotten so the next backup uploads
-// their content again
-pub fn record_check(store: &mut dyn BackupStore, s: &mut Snapshot, kind: CheckKind, rb: &ReadBack, now: u64) -> Result<()> {
-    s.checks.push(CheckRecord { kind, when: now, ok: rb.bad.is_empty(), bad: rb.bad.clone() });
+// Records the check, beside the backup's record and not in it. A backup with
+// chunks no repair could make whole is damaged, and those chunks are forgotten
+// so the next backup uploads their content again. A check that could not ask
+// for some, and found none bad, is no check: nothing is recorded, and false
+pub fn record_check(store: &mut dyn BackupStore, s: &mut Snapshot, kind: CheckKind, rb: &ReadBack, now: u64) -> Result<bool> {
+    if rb.bad.is_empty() && !rb.unknown.is_empty() {
+        return Ok(false);
+    }
+    store.put_check(&s.device, &s.time, &CheckRecord { kind, when: now, ok: rb.bad.is_empty(), bad: rb.bad.clone() })?;
     for id in &rb.bad {
-        if !s.damaged.contains(id) {
-            s.damaged.push(*id);
-        }
         store.forget(id)?;
     }
-    s.damaged.sort();
-    store.put_record(&s.device, &s.time, &s.encode())
+    *s = crate::snapshot::load(&*store, &s.device, &s.time)?;
+    Ok(true)
 }
 
 // a backup kept on a local disk (the USB stick, another disk), read for its
@@ -434,7 +447,7 @@ mod tests {
         let mut store = MemStore::new([2; 32]);
         let dev: Vec<u8> = (0..1 << 20).map(|i| (i % 251) as u8).collect();
         let used = RangeSet::from_ranges([(0, 4096), (65536, 200_000)]);
-        let st = write_streams(&mut store, "x", &dev, &used, &[], &[]).unwrap();
+        let st = write_streams(&mut store, "x", &dev, &crate::usedmap::UsedMap::plain(crate::usedmap::FsKind::Unknown, dev.len() as u64, used.clone()), &[], &[]).unwrap();
         let mut v = VolumeImage::empty(crate::usedmap::FsKind::Unknown, dev.len() as u64);
         v.streams = st.streams;
         v.extents = st.extents;
@@ -451,6 +464,42 @@ mod tests {
         e.vol_off += 1;
         bad.volumes[0].extents.push(e);
         assert!(completeness(&store, &bad, &ok).is_err());
+    }
+
+    // A box that does not answer says nothing of a backup: it is not damaged,
+    // and not checked either
+    #[test]
+    fn a_box_that_is_away_damages_no_backup() {
+        let mut store = MemStore::new([3; 32]);
+        let mut s = folder_backup(&mut store, "t1", &[("a", &[1u8; 3000]), ("b", b"x")]);
+        let ids = chunks_to_read(&store, &s, ReadBackPlan::Full, None).unwrap();
+        store.away.insert(ids[0]);
+        let rb = read_back(&store, &ids).unwrap();
+        assert_eq!((rb.bad.len(), rb.unknown.len()), (0, 1));
+        assert!(!record_check(&mut store, &mut s, CheckKind::Full, &rb, 2).unwrap());
+        let now = crate::snapshot::load(&store, "pc", "t1").unwrap();
+        assert!(!now.is_damaged() && !now.fully_checked());
+        store.away.clear();
+        let rb = read_back(&store, &ids).unwrap();
+        assert!(record_check(&mut store, &mut s, CheckKind::Full, &rb, 3).unwrap() && s.fully_checked());
+    }
+
+    // A check is written beside the record: what another device wrote of the
+    // backup meanwhile, a pin or a check of its own, stays
+    #[test]
+    fn a_check_takes_nothing_from_what_was_written_meanwhile() {
+        let mut store = MemStore::new([3; 32]);
+        let mut mine = folder_backup(&mut store, "t1", &[("a", &[1u8; 3000])]);
+        let mut theirs = mine.clone();
+        theirs.pinned = true;
+        store.put_record("pc", "t1", &theirs.encode()).unwrap();
+        let ids = chunks_to_read(&store, &mine, ReadBackPlan::Full, None).unwrap();
+        let rb = read_back(&store, &ids).unwrap();
+        record_check(&mut store, &mut theirs, CheckKind::Monthly, &rb, 2).unwrap();
+        record_check(&mut store, &mut mine, CheckKind::Full, &rb, 3).unwrap();
+        let now = crate::snapshot::load(&store, "pc", "t1").unwrap();
+        assert!(now.pinned && now.fully_checked());
+        assert_eq!(now.checks.iter().map(|c| c.when).collect::<Vec<_>>(), [1, 2, 3]);
     }
 
     #[test]

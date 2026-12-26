@@ -146,6 +146,54 @@ pub fn read_runs(dev: &dyn ReadAt, cluster: u64, runs: &[(Option<u64>, u64)], le
     Ok(out)
 }
 
+// The bitmap is NTFS' word only when Windows put the volume away: no dirty
+// mark, and nothing left to do in its journal ($LogFile). After "Shut down"
+// with Fast Startup, or a hibernation, there is.
+pub fn unsure(dev: &dyn ReadAt) -> Result<Option<String>> {
+    const DIRTY: u16 = 1;
+    const CLEAN: u16 = 2;
+    const NO_CLIENT: u16 = 0xffff;
+    let b = boot(dev)?;
+    let volume = record(dev, &b, 3)?;
+    let info = attribute(&volume, 0x70)?.and_then(|a| a.get(le16(a, 20) as usize..)?.get(..12));
+    let Some(info) = info else { return corrupt("$Volume has no information") };
+    if le16(info, 10) & DIRTY != 0 {
+        return Ok(Some("Windows marked it to be checked".into()));
+    }
+    let log = record(dev, &b, 2)?;
+    let Some(data) = attribute(&log, 0x80)? else { return corrupt("$LogFile has no data") };
+    let runs = runs(data)?;
+    let len = le64(data, 48);
+    let head = read_runs(dev, b.cluster, &runs, 4096.min(len))?;
+    if head.len() < 4096 {
+        return corrupt("$LogFile is too short");
+    }
+    // never used since it was made
+    if head[..4] == [0xff; 4] {
+        return Ok(None);
+    }
+    let page = if &head[..4] == b"RSTR" { le32(&head, 16) as u64 } else { 4096 };
+    if !(512..=65536).contains(&page) || !page.is_power_of_two() {
+        return corrupt("$LogFile page size");
+    }
+    let both = read_runs(dev, b.cluster, &runs, (2 * page).min(len))?;
+    // of its two restart pages, the later one: (its number, put away in order)
+    let mut last: Option<(u64, bool)> = None;
+    for p in both.chunks(page as usize).filter(|p| p.starts_with(b"RSTR")) {
+        let at = le16(p, 24) as usize;
+        let Some(area) = p.get(at..at + 16).filter(|_| at + 16 <= 510) else { return corrupt("$LogFile restart area") };
+        let (lsn, in_use, flags) = (le64(area, 0), le16(area, 12), le16(area, 14));
+        if last.is_none_or(|l| lsn > l.0) {
+            last = Some((lsn, in_use == NO_CLIENT || flags & CLEAN != 0));
+        }
+    }
+    Ok(match last {
+        Some((_, true)) => None,
+        Some((_, false)) => Some("Windows did not shut it down fully (Fast Startup, a hibernation or a crash)".into()),
+        None => Some("its journal does not say how it was shut down".into()),
+    })
+}
+
 pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
     let b = boot(dev)?;
     let clusters = b.total_sectors * b.bps / b.cluster;
@@ -174,7 +222,7 @@ pub fn used(dev: &dyn ReadAt) -> Result<UsedMap> {
             Some(String::from_utf16_lossy(&s))
         })
         .unwrap_or_default();
-    Ok(UsedMap { fs: FsKind::Ntfs, block: b.cluster as u32, size: dev.size(), used, label, uuid: b.serial.to_vec() })
+    Ok(UsedMap { fs: FsKind::Ntfs, block: b.cluster as u32, size: dev.size(), used, label, uuid: b.serial.to_vec(), end: clusters * b.cluster, zeros: RangeSet::new(), note: String::new() })
 }
 
 pub fn free_clusters(dev: &dyn ReadAt) -> Result<u64> {

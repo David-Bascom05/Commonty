@@ -335,12 +335,29 @@ pub fn commit(store: &mut dyn BackupStore, session: &str, snap: &mut Snapshot, e
     Ok(())
 }
 
+// a committed backup, with the checks made of it since
 pub fn load(store: &dyn BackupStore, device: &str, time: &str) -> Result<Snapshot> {
-    let s = Snapshot::decode(&store.get_record(device, time)?)?;
+    let mut s = Snapshot::decode(&store.get_record(device, time)?)?;
     if s.device != device || s.time != time {
         return corrupt("backup record names another backup");
     }
+    s.checks.extend(store.checks(device, time)?);
+    s.checks.sort_by_key(|c| c.when);
+    s.damaged = damaged(&s.checks);
     Ok(s)
+}
+
+// the chunks a check found bad and none has found good since: only a check of
+// every chunk says that of one
+fn damaged(checks: &[CheckRecord]) -> Vec<ChunkId> {
+    let mut bad = std::collections::BTreeSet::new();
+    for c in checks {
+        if c.ok && matches!(c.kind, CheckKind::Full | CheckKind::RestoreTest) {
+            bad.clear();
+        }
+        bad.extend(c.bad.iter().copied());
+    }
+    bad.into_iter().collect()
 }
 
 #[cfg(test)]
