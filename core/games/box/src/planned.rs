@@ -93,7 +93,15 @@ pub fn shown(p: &Planned, restarts_at: Option<u64>, now: u64) -> Value {
 
 /// When this box restarts, if it has said so
 pub fn box_restarts(now: u64) -> Option<u64> {
-    fs::read_to_string(BOX_RESTARTS).ok()?.trim().parse().ok().filter(|t| *t > now)
+    let said = match fs::read_to_string(BOX_RESTARTS) {
+        Ok(said) => said,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("games: when this box restarts cannot be read: {e}");
+            return None;
+        }
+    };
+    said.trim().parse().ok().filter(|t| *t > now)
 }
 
 /// Whether a player's packet may start it: not while it is off for downtime
