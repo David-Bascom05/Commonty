@@ -545,9 +545,11 @@ model. A message, the panel's close and a lock end it.
 The scripts are the manifests' (Routines). The window plays them itself
 (`app/web/monty/tours.js`): it has no pause and resume, and offers only those
 all of whose steps it can play: pages that open, controls a screen marks, no
-question, action or condition. That is 11 today, of Files, Photos, Movies,
-Settings and Devices; the others show controls no screen marks yet. In a window
-narrower than 900 none is offered, since the panel would hide the page.
+question, action or condition. That is 12 today, of Files, Photos, Movies,
+Settings and Home; the others show controls no screen marks yet. The
+window walk opens each and finds every control. In a window narrower than 900
+none is offered, since the panel would hide the page. An answer still being
+written ends when a tour starts, so that it cannot open another page.
 
 ## Latency budgets
 

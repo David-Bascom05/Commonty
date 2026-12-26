@@ -416,7 +416,7 @@ mod t {
     #[test]
     fn the_window_gets_the_tours_of_the_apps_that_are_on() {
         let ids = |off: &[&str]| -> Vec<String> { super::tours(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|t| t["id"].as_str().unwrap().to_string()).collect() };
-        for id in ["files.tour", "photos.tour", "movies.tour", "settings.connect-box", "devices.add-device"] {
+        for id in ["files.tour", "photos.tour", "movies.tour", "settings.connect-box", "settings.add-device"] {
             assert!(ids(&[]).iter().any(|i| i == id), "{id}");
         }
         assert!(!ids(&["movies"]).iter().any(|i| i.starts_with("movies.")));

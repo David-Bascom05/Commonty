@@ -147,7 +147,9 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   }
   function play(t) {
     playing = stops(t);
-    st = { ...st, tours: [], guides: [] };
+    // an answer still coming would open its own page in the middle of it
+    if (st.working) { turn++; halt(); }
+    st = { ...st, working: false, saying: "", noModel: false, tours: [], guides: [] };
     stopAt(0);
   }
   async function stopAt(n) {

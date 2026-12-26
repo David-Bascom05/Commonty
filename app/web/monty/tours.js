@@ -9,7 +9,7 @@ import { helps } from "./help.js";
 
 // the controls the screens mark (`data-monty`). A tour that shows any other
 // is not offered; a test holds each line to the screens
-export const CONTROLS = ["devices.add-button", "files.search", "files.table", "movies.import", "movies.tabs", "photos.backup-panel", "photos.import-tab", "photos.nav", "settings.add-box-button", "settings.apps-list"];
+export const CONTROLS = ["settings.add-device-button", "files.search", "files.table", "movies.import", "movies.tabs", "photos.backup-panel", "photos.import-tab", "photos.nav", "settings.add-box-button", "settings.apps-list"];
 
 const shown = (id) => CONTROLS.includes(id);
 const plays = (s, can) => ({
