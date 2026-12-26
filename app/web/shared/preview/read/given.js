@@ -13,15 +13,21 @@ function bytesOf(from) {
   return out;
 }
 
-// `read({ kind, old, now })`: one of `kinds`, `old` and `now` the bytes,
-// undefined where there are none; `asked(data)` for what the page asks later
+// `read({ kind, name, old, now })`: one of `kinds`, the file's name and the one it had, `old` and `now` the bytes,
+// undefined where there are none; `need` asks for files beside it; `asked(data)` for what the page asks later
 export function serve(kinds, read, asked) {
-  let pieces = {};
+  let pieces = {}, waits = null;
+  const say = (what) => postMessage(what);
+  // files beside this one, `paths` the places to look in: the bytes, or null.
+  // One at a time, and of the change's two sides which
+  const need = (of) => (paths) => new Promise((got) => { waits = got; say({ is: "wants", of, paths }); });
   self.onmessage = async ({ data }) => {
     if (data.piece !== undefined) { (pieces[data.of] ??= []).push(data.piece); return; }
     try {
+      if (data.got !== undefined) { const got = waits; waits = null; got?.(data.got && bytesOf(data.got)); return; }
       if (data.ask !== undefined) { await asked(data); return; }
-      const all = { ...data, ...pieces }, file = { kind: data.kind };
+      const all = { ...data, ...pieces }, file = { kind: data.kind, name: String(data.name ?? "").slice(-1000) };
+      file.from = String(data.from ?? file.name).slice(-1000);
       pieces = {};
       if (!kinds.includes(file.kind)) throw new Bad("This file can't be read.");
       for (const k of ["old", "now"]) {
@@ -29,10 +35,10 @@ export function serve(kinds, read, asked) {
         file[k] = bytesOf(all[k]);
         if (file[k].length > MOST_BYTES) throw new Bad("This file is too large to be shown here.");
       }
-      await read(file);
+      await read(file, need);
     } catch (e) {
       if (!(e instanceof Bad)) console.error("preview:", e);
-      postMessage({ is: "bad", why: e instanceof Bad ? e.message : e instanceof RangeError ? "This file is too large to be shown here." : "This file can't be read." });
+      say({ is: "bad", why: e instanceof Bad ? e.message : e instanceof RangeError ? "This file is too large to be shown here." : "This file can't be read." });
     }
   };
 }

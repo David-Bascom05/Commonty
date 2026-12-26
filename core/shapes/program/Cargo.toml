@@ -1,0 +1,33 @@
+# commonty-shapes, a program of its own beside the app (Linux): not a member
+# of the workspace, as only its builds need ForgeCAD (../fetch.sh)
+[package]
+name = "commonty-shapes"
+description = "The shapes of a STEP or .fg file as triangles, read by a program that can do nothing else"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+# its files are those it is handed, in memory (../forgecad.patch)
+forge-dirs = { path = "../forgecad/kernel/forge-dirs", features = ["memory"] }
+forge-lang = { path = "../forgecad/interface/forge-lang" }
+forge-material = { path = "../forgecad/kernel/forge-material" }
+forge-math = { path = "../forgecad/kernel/forge-math" }
+forge-step = { path = "../forgecad/kernel/forge-step" }
+forge-topo = { path = "../forgecad/kernel/forge-topo" }
+libc = "0.2"
+
+[dev-dependencies]
+libc = "0.2"
+
+[features]
+# tries, from inside, all it must not be able to do (tests/contained.rs)
+probe = []
+
+[profile.release]
+debug = 0
+strip = true
+panic = "abort"

@@ -5,6 +5,7 @@
 // part that was walked (of a moving picture, its first).
 "use strict";
 
+import { avif } from "./avif.js";
 import { Bad } from "./bytes.js";
 
 export const MOST_PIXELS = 64 << 20; // of all the pictures of one file, or change
@@ -137,6 +138,7 @@ const KINDS = [
   ["image/gif", (b) => word(b, 0, "GIF87a") || word(b, 0, "GIF89a"), gif],
   ["image/webp", (b) => word(b, 0, "RIFF") && word(b, 8, "WEBP"), webp],
   ["image/bmp", (b) => word(b, 0, "BM"), bmp],
+  ["image/avif", (b) => word(b, 4, "ftypavif"), avif],
   ["image/x-icon", (b) => b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0, ico],
 ];
 

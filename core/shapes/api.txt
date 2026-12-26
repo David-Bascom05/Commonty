@@ -1,0 +1,13 @@
+# commonty-shapes: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Of
+crate: impl Of :: pub fn file(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Of, String>
+crate: pub const LONGEST: Duration
+crate: pub const MOST: usize
+crate: pub const NOWHERE: &str
+crate: pub enum Of
+crate: pub enum Of :: Fg(Vec<(String, Vec<u8>)>)
+crate: pub enum Of :: Step(Vec<u8>)
+crate: pub fn by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) -> Result<Vec<u8>, String>
+crate: pub fn program() -> Option<PathBuf>
+crate: pub fn shapes(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Vec<u8>, String>
+crate: pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>

@@ -73,6 +73,18 @@ function lightened(w, most) {
 
 const size = (at) => { let r = 0; for (let i = 0; i < at.length; i++) r = Math.max(r, Math.abs(at[i])); return r; };
 
+// How many triangles each part may keep: as much as it is seen of, by its size,
+// and none more than it has. By their number alone, a few finely made screws
+// would leave a box of the plate they hold
+function shares(welded, each, large) {
+  const has = welded.map((w) => (w ? w.tri.length / 3 : 0)), of = (k) => has.map((n, i) => Math.min(n, Math.floor(k * large[i] * large[i])));
+  const sum = (list) => list.reduce((n, v, i) => n + v * each[i], 0);
+  let lo = 0, hi = 1;
+  while (hi < 1e30 && sum(of(hi)) < LIGHT.triangles && sum(of(hi)) < sum(has)) hi *= 4;
+  for (let i = 0; i < 40; i++) { const k = (lo + hi) / 2; if (sum(of(k)) > LIGHT.triangles) hi = k; else lo = k; }
+  return of(lo);
+}
+
 // The light one of parts with shared corners `welded` ({ at, tri, from }) and
 // where they are, `placed` [{ part }]: { parts: [{ pos, nor, paint, edges }],
 // placed: the numbers of those placed parts that are drawn }. null: it is
@@ -82,10 +94,10 @@ export function light(welded, placed, paintOf = () => null, must = false) {
   let all = 0;
   for (const { part } of placed) if (welded[part]) { each[part]++; all += welded[part].tri.length / 3; }
   if (!must && all <= LIGHT.triangles) return null;
-  const share = Math.min(1, LIGHT.triangles / all);
+  const large = welded.map((w) => (w ? size(w.at) : 0)), most = shares(welded, each, large);
   const parts = welded.map((w, i) => {
     if (!w || !each[i]) return null;
-    const g = lightened(w, Math.max(12, Math.floor((w.tri.length / 3) * share)));
+    const g = lightened(w, Math.max(12, most[i]));
     if (!g.tri.length) return null;
     const { pos, nor } = shaded(g);
     let paint = null;
@@ -98,7 +110,6 @@ export function light(welded, placed, paintOf = () => null, must = false) {
     return { pos, nor, paint, edges: new Float32Array(0) };
   });
   // still too many: the largest of them
-  const large = welded.map((w) => (w ? size(w.at) : 0));
   const order = placed.map((_, k) => k).filter((k) => parts[placed[k].part]).sort((a, b) => large[placed[b].part] - large[placed[a].part] || a - b);
   const drawn = [];
   let sum = 0;

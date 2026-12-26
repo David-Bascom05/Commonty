@@ -2,9 +2,21 @@
 "use strict";
 
 import { serve } from "./read/given.js";
-import { MOST_ROWS, Sheet, compared, shape } from "./read/csv.js";
+import { MOST_ROWS, Sheet, compared, same, shape } from "./read/csv.js";
 
 const AROUND = 2; // rows shown round a change
+// the notes before a table, [said, line]
+function notesOf() {
+  if (!old) return now.notes.map((l) => ["", l]);
+  const out = [];
+  let i = 0, j = 0;
+  for (const [x, y] of [...same(old.notes, now.notes), [old.notes.length, now.notes.length]]) {
+    while (i < x) out.push(["gone", old.notes[i++]]);
+    while (j < y) out.push(["new", now.notes[j++]]);
+    if (x < old.notes.length) { out.push(["", now.notes[y]]); i++; j++; }
+  }
+  return out;
+}
 let old = null, now = null, rows = null, columns = null, said = null, changes = null, differs = null;
 
 serve(["csv", "tsv"], async (file) => {
@@ -32,12 +44,12 @@ serve(["csv", "tsv"], async (file) => {
       if (looked++ > 2000) break;
       columns.forEach(([a, b], c) => { if (differs(r, c)) wide[c] = Math.max(wide[c], Math.min(64, (old.cell(r[0], a).length || 5) + (now.cell(r[1], b).length || 5) + 2)); });
     }
-    postMessage({ is: "done", rows: rows.length - 1, shown: Math.min(MOST_ROWS, rows.length - 1), changes: Math.min(MOST_ROWS, changes.length), count, wide, number,
+    postMessage({ is: "done", rows: rows.length - 1, shown: Math.min(MOST_ROWS, rows.length - 1), changes: Math.min(MOST_ROWS, changes.length), count, wide, number, notes: notesOf(),
       columns: columns.map(([a, b]) => ({ name: b < 0 ? old.cell(0, a) : now.cell(0, b), said: a < 0 ? "new" : b < 0 ? "gone" : "" })) });
     return;
   }
   const { wide, number } = shape([{ sheet: now }], now.columns);
-  postMessage({ is: "done", rows: now.rows - 1, shown: Math.min(MOST_ROWS, now.rows - 1), wide, number, columns: Array.from({ length: now.columns }, (_, c) => ({ name: now.cell(0, c), said: "" })) });
+  postMessage({ is: "done", rows: now.rows - 1, shown: Math.min(MOST_ROWS, now.rows - 1), wide, number, notes: notesOf(), columns: Array.from({ length: now.columns }, (_, c) => ({ name: now.cell(0, c), said: "" })) });
 }, ({ way, from, to, left, right }) => {
   // rows `from` to `to`, columns `left` to `right`: [number, said, cells], a
   // cell its text, or [before, after]

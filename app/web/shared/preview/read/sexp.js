@@ -43,6 +43,8 @@ export function sexp(bytes, head, each) {
       if (!m || !open.length) throw new Bad(BROKEN);
       at = from.lastIndex;
       const to = open.at(-1);
+      // KiCad 9 leaves out this one bracket, in every pad with teardrops
+      if (m[0] === "filter_ratio" && to[0] === "teardrops" && typeof to.at(-1) !== "string") { open.push([m[0]]); continue; }
       // the file's own name comes first; an item's too, and bare
       if (!to.length && (c === 34 || (open.length === 1 && !head.includes(m[0])))) throw new Bad("This is not the KiCad file its name says.");
       to.push(c === 34 ? (m[1].includes("\\") ? m[1].replace(/\\([^])/g, (_, e) => ESCAPED[e] ?? e) : m[1]) : m[0]);
