@@ -534,6 +534,12 @@ pub fn client_key(ip: &str) -> String {
     }
 }
 
+// who asks, for the limits here and in public.rs: held in memory while it is
+// counted, never kept (tests/no-addresses.sh)
+pub(crate) fn client_of(headers: &HeaderMap) -> String {
+    client_key(&plain(headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default())
+}
+
 // sends going on, by repository and by client
 static SENDS: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
 
@@ -666,7 +672,7 @@ async fn lfs_object(
     };
     // a few at once, a few per repository and per client; a client that
     // stops reading, or reads too slowly, is let go
-    let client = client_key(&plain(&headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default());
+    let client = client_of(&headers);
     let Some(counted) = Sending::take(vec![
         (format!("repo {}/{}", e.card.owner, e.card.name), MOST_SENDING_REPO),
         (format!("client {client}"), MOST_SENDING_CLIENT),
