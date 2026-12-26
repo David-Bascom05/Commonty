@@ -24,11 +24,12 @@
       "modules": [
         { "name": "worker.js", "path": "workers/mail/worker.js" },
         { "name": "arc.js", "path": "workers/mail/arc.js" },
-        { "name": "push.js", "path": "workers/mail/push.js" }
+        { "name": "push.js", "path": "workers/mail/push.js" },
+        { "name": "outside.js", "path": "workers/mail/outside.js" }
       ],
       "main_module": "worker.js",
       "compatibility_date": "2026-12-01",
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Directory", "Hold"] }],
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Directory", "Hold"] }, { "tag": "v2", "new_sqlite_classes": ["Outside"] }],
       "bindings": [
         { "type": "plain_text", "name": "CF_ACCOUNT", "text": "dc8a3af40ebd4827dc8f7f77afe1d23e" },
         { "type": "durable_object_namespace", "name": "DIRECTORY", "class_name": "Directory" },
@@ -38,10 +39,16 @@
         { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
         { "type": "send_email", "name": "NOTICE" },
         { "type": "plain_text", "name": "NOTICE_FROM", "text": "notices@commonty.org" },
+        { "type": "durable_object_namespace", "name": "OUTSIDE", "class_name": "Outside" },
+        { "type": "plain_text", "name": "OUTSIDE_HOST", "text": "mail.smtp2go.com:465" },
         { "type": "plain_text", "name": "USERS_KEY", "text": "9d94c8d79b7db8b9f223f3983dd860e1c62594fdb7034fdfdf903020128d5405" },
         { "type": "plain_text", "name": "WORKER_KEY", "fleet": "mailWorkerKey" }
       ],
       "secrets": ["CF_API_TOKEN", "PUSH_VAPID", "WORKER_SEED"],
+      "optional_secrets": {
+        "OUTSIDE_LOGIN": "mail to people outside is off until it is set (docs/internal/mail.md)",
+        "OUTSIDE_HOOK": "the relay's reports are refused until it is set (docs/internal/mail.md)"
+      },
       "domains": ["mail.commonty.org"],
       "health": [{ "url": "https://mail.commonty.org/", "status": 405 }]
     },
