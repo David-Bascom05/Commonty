@@ -587,3 +587,142 @@ fn a_device_taken_off_counts_no_more_and_none_does_while_that_is_not_known() {
     rounds(ann);
     assert_eq!((w.there(&end), names(ann, "friends")), (true, vec!["ben".to_string()]), "it waits");
 }
+
+// `d` knows of ann's server as the controller placed it
+fn placed(w: &World, d: &Device, ann: &Device, name: &str) {
+    use commonty_network::{book, kept};
+    let controller = SigningKey::from_bytes(&[88; 32]);
+    let signers = kept::Signers { owner: OWNER, admins: vec![w.admin.clone()], names: w.names_key, controller: controller.verifying_key().to_bytes() };
+    let keeper = d.privnet.keeper(&d.dir, Some(signers)).unwrap();
+    let owner = ann.account_key().unwrap();
+    let p = book::Placement {
+        owner: hex::encode(owner), name: name.into(), kind: "game-server".into(), carrier: hex::encode([31; 32]),
+        thing: commonty_accounts_guests::game_thing(&owner, name), until: now() + 3600, seq: 1, gone: false,
+    };
+    keeper.take(&[kept::Rec::Placement(book::sign(&controller, &p)).encode()], now());
+    assert!(d.privnet.has_server(&owner, name));
+}
+fn on_list(ann: &Device, who: &Device) -> bool {
+    let list = ann.privnet.server_list(&ann.account_key().unwrap(), "midgard");
+    list.is_some_and(|l| l.invited.contains(&who.account_key().unwrap()))
+}
+fn seen(d: &Device) -> Vec<String> {
+    let v = d.people(&Ask::Servers).unwrap();
+    let of = |s: &Value| format!("{} {} {} {}", s["owner"].as_str().unwrap(), s["name"].as_str().unwrap(), s["game"].as_str().unwrap(), s["asked"]);
+    v["theirs"].as_array().unwrap().iter().map(of).collect()
+}
+fn show(ann: &Device, on: bool) {
+    ann.people(&Ask::ShowServer { server: "midgard".into(), game: "valheim".into(), on }).unwrap();
+}
+fn join(d: &Device) {
+    let v = d.people(&Ask::Servers).unwrap();
+    d.people(&Ask::JoinServer { id: v["theirs"][0]["id"].as_str().unwrap().into() }).unwrap();
+}
+fn befriend(w: &World, a: &Device, b: &Device, all: &[&Device]) {
+    a.people(&Ask::Ask { person: id(b) }).unwrap();
+    let is = |d: &Device, which: &str, other: &Device| list(d)[which].as_array().unwrap().iter().any(|p| p["id"] == id(other).as_str());
+    w.until(all, "the ask comes", || is(b, "asks", a));
+    b.people(&Ask::Accept { person: id(a) }).unwrap();
+    w.until(all, "the yes comes", || is(a, "friends", b));
+}
+
+#[test]
+fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
+    let (w, p) = World::new(&["ann", "ben", "cat", "dan"]);
+    let (ann, ben, cat, dan) = (&p[0], &p[1], &p[2], &p[3]);
+    let all = [ann, ben, cat, dan];
+    placed(&w, ann, ann, "midgard");
+    placed(&w, ann, ann, "secret");
+    befriend(&w, ben, ann, &all);
+    befriend(&w, cat, ann, &all);
+    rounds(ann);
+    rounds(ben);
+    assert!(seen(ben).is_empty(), "a friend is told nothing by itself");
+    show(ann, true);
+    assert_eq!(ann.people(&Ask::Servers).unwrap()["mine"], json!(["midgard"]));
+    w.until(&all, "both friends see it", || [ben, cat].iter().all(|d| seen(d) == ["ann midgard valheim false"]));
+    assert!(seen(dan).is_empty(), "no friend");
+    assert!(ann.privnet.server_list(&ann.account_key().unwrap(), "midgard").is_none(), "seeing it puts nobody on its list");
+    join(ben);
+    assert_eq!(seen(ben), ["ann midgard valheim true"]);
+    w.until(&all, "ben is let in", || on_list(ann, ben));
+    assert!(!on_list(ann, cat), "cat did not ask, and ben hears nothing of cat");
+    // once ben's device has the list, the server is among his own
+    placed(&w, ben, ann, "midgard");
+    let invited = ann.privnet.server_list(&ann.account_key().unwrap(), "midgard").unwrap().invited;
+    ben.privnet.sign_invites(&ann.account_key().unwrap(), "midgard", &invited, &[], ben.with_client(|c| Ok(c.device_key())).unwrap().as_ref()).unwrap();
+    assert!(seen(ben).is_empty());
+    // cat joins too; then ann ends it with ben alone, and ben is off at once
+    join(cat);
+    w.until(&all, "cat is let in", || on_list(ann, cat));
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    assert!(!on_list(ann, ben) && on_list(ann, cat));
+    // taken off by hand: not let in by it again, and told no more
+    ann.server_kept_from("midgard", &id(cat)).unwrap();
+    let signer = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    ann.privnet.sign_invites(&ann.account_key().unwrap(), "midgard", &[], &[], signer.as_ref()).unwrap();
+    w.until(&all, "cat sees it no more", || seen(cat).is_empty());
+    rounds(ann);
+    assert!(!on_list(ann, cat));
+}
+
+#[test]
+fn turned_off_or_deleted_or_ended_from_the_other_side_everyone_let_in_is_off() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    placed(&w, ann, ann, "midgard");
+    befriend(&w, ben, ann, &all);
+    // cat was invited by name, which has nothing to do with it
+    let signer = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    ann.privnet.sign_invites(&ann.account_key().unwrap(), "midgard", &[cat.account_key().unwrap()], &[], signer.as_ref()).unwrap();
+    let in_again = || {
+        show(ann, true);
+        w.until(&all, "it shows", || seen(ben) == ["ann midgard valheim false"]);
+        join(ben);
+        w.until(&all, "let in", || on_list(ann, ben));
+    };
+    in_again();
+    show(ann, false);
+    assert!(!on_list(ann, ben) && on_list(ann, cat));
+    w.until(&all, "it is gone", || seen(ben).is_empty());
+    in_again();
+    ann.server_deleted("midgard").unwrap();
+    assert!(!on_list(ann, ben));
+    assert_eq!(ann.people(&Ask::Servers).unwrap()["mine"], json!([]));
+    w.until(&all, "it is gone too", || seen(ben).is_empty());
+    in_again();
+    ben.people(&Ask::Remove { person: id(ann) }).unwrap();
+    assert!(seen(ben).is_empty());
+    w.until(&all, "the end comes", || !on_list(ann, ben));
+    assert!(on_list(ann, cat));
+}
+
+#[test]
+fn letting_a_friend_in_does_not_bring_back_whom_the_owner_takes_off_at_that_moment() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    let me = ann.account_key().unwrap();
+    placed(&w, ann, ann, "midgard");
+    befriend(&w, ben, ann, &all);
+    let signer = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    let sign = |who: &[[u8; 32]]| ann.privnet.sign_invites(&me, "midgard", who, &[], signer.as_ref()).unwrap();
+    sign(&[cat.account_key().unwrap()]);
+    show(ann, true);
+    w.until(&all, "it shows", || seen(ben).len() == 1);
+    join(ben);
+    rounds(ben);
+    std::thread::scope(|s| {
+        // the owner's change is under way: the list is read, and not signed yet
+        let one = ann.privnet.one_list();
+        let other = s.spawn(|| rounds(ann));
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!on_list(ann, ben), "the round waits for it");
+        sign(&[]);
+        drop(one);
+        other.join().unwrap();
+    });
+    w.until(&all, "ben is let in", || on_list(ann, ben));
+    assert!(!on_list(ann, cat));
+}

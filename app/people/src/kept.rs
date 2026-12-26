@@ -6,6 +6,7 @@
 use commonty_app_device::device::Device;
 use commonty_people::link::{Link, LIFE};
 use commonty_people::list::{Record, Send, Settings, State, With, ASK_LIFE, QUIET};
+use commonty_people::servers::{Mine, Shown};
 use commonty_people::{Key, DAY, SKEW};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +23,9 @@ pub struct Out {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<String>,
+    /// what goes beside `Say::Servers`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
     /// no box known here knows its key yet. It is sent again until its time is
@@ -47,6 +51,29 @@ pub struct Kept {
     /// by account, in hex
     pub people: BTreeMap<String, Record>,
     pub out: Vec<Out>,
+    /// the game servers this person shows to friends, and who joined by it
+    pub servers: Mine,
+    /// what each friend was last told of them, by account in hex
+    pub told: BTreeMap<String, Told>,
+    /// what each friend last said they show
+    pub theirs: BTreeMap<String, Told>,
+    /// what this person asked to join, by the id it was shown under, and when
+    pub joins: BTreeMap<String, u64>,
+}
+
+/// The servers one person showed another, and when that was said
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub at: u64,
+    pub servers: Vec<Shown>,
+}
+
+fn later(mine: &mut BTreeMap<String, Told>, other: &BTreeMap<String, Told>) {
+    for (k, t) in other {
+        if mine.get(k).is_none_or(|m| t.at > m.at) {
+            mine.insert(k.clone(), t.clone());
+        }
+    }
 }
 
 impl Kept {
@@ -60,6 +87,13 @@ impl Kept {
         }
         for (k, r) in &other.people {
             self.person(k, r);
+        }
+        self.servers.merge(&other.servers);
+        later(&mut self.told, &other.told);
+        later(&mut self.theirs, &other.theirs);
+        for (id, at) in &other.joins {
+            let mine = self.joins.entry(id.clone()).or_default();
+            *mine = (*mine).max(*at);
         }
     }
 
@@ -90,6 +124,8 @@ impl Kept {
             State::Nothing | State::Declined | State::Removed => r.chosen > 0 || now < r.at.max(r.floor).saturating_add(QUIET),
         });
         self.links.retain(|l| now < l.made.saturating_add(ASK_LIFE + DAY));
+        // unanswered as long as an ask: it may be said again
+        self.joins.retain(|_, at| now < at.saturating_add(ASK_LIFE));
         self.out.retain(|o| now < o.send.item.at.saturating_add(ASK_LIFE));
     }
 }

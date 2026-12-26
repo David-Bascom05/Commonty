@@ -13,7 +13,8 @@ the month's stamp key, the window has no Friends at all (`live` in
 A friend is someone who said yes to you, and you to them. Friends come first
 wherever someone is added, and one press shares with them. **Being friends gives
 no access**: no file, server or album opens by it; that takes a grant, as always
-(accounts.md, Access).
+(accounts.md, Access). A game server's owner may choose to show it to friends, who
+then join it (games.md, Friends' servers): that choice, for that server, is the grant.
 
 - **Finding someone**: their exact username, looked up on the device in the names
   log it already holds; a link or its QR code (`https://commonty.org/friend#...`),
@@ -67,7 +68,8 @@ wrong box would be taken for refused.
 |---|---|
 | A service or box reads who asked whom | sealed, one length, one-off key, blind stamp |
 | Someone asks in another's name | signed by a device the names log lists for that account |
-| A friend treated as having access | a pass writes one item to an inbox; no grant is ever read from the list |
+| A friend treated as having access | a pass writes one item to an inbox; no grant is ever read from the list. A game server its owner shows to friends is joined by its invite list, like any other |
+| A friend learns who the other friends are | a server shown to friends has none of them on its list until they join |
 | A box that has yet to hear of a pass or a link ends a friendship | it only says it does not know that key; the yes waits, and is over when the ask or link would be |
 | A flood of asks | stamps; a full inbox refuses new asks, never answers |
 | A link opened by the wrong person, or twice | one answer; its maker is told who, with Remove |

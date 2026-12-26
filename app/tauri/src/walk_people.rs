@@ -11,6 +11,9 @@ struct World {
     // the boxes and the users service can take an ask
     live: bool,
     links: Vec<String>,
+    // Games: the person's own servers they show, and what a friend shows
+    shown: Vec<String>,
+    joined: bool,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -21,6 +24,8 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         who: "anyone".into(),
         live: true,
         links: vec![],
+        shown: vec![],
+        joined: false,
     }))
 }
 
@@ -31,6 +36,12 @@ pub fn set(value: &Value) {
     if value["friendAsks"] == true {
         with(|w| stand(w, "ee", "wants"));
     }
+}
+
+fn servers(w: &World) -> Value {
+    let theirs: Vec<Value> = [("longhouse", "valheim-bepinex", "ann", w.joined), ("a-server-with-a-rather-long-name-of-its-own", "terraria", "cleo", false)]
+        .iter().map(|(n, g, o, asked)| json!({ "id": n, "name": n, "game": g, "owner": o, "asked": asked })).collect();
+    json!({ "live": w.live, "mine": w.shown, "theirs": if w.live { theirs } else { vec![] } })
 }
 
 fn stand(w: &mut World, id: &str, state: &'static str) {
@@ -52,6 +63,19 @@ pub fn people(action: &Value) -> Result<Value, String> {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
             "list" => {}
+            "servers" => return Ok(servers(w)),
+            "showServer" => {
+                let name = action["server"].as_str().unwrap_or("").to_string();
+                w.shown.retain(|n| *n != name);
+                if action["on"] == true {
+                    w.shown.push(name);
+                }
+                return Ok(servers(w));
+            }
+            "joinServer" => {
+                w.joined = action["id"] == "longhouse";
+                return Ok(servers(w));
+            }
             "count" if !w.live => return Ok(json!({ "count": null })),
             "count" => return Ok(json!({ "count": w.people.iter().filter(|p| p.2 == "wants").count() })),
             "find" => {

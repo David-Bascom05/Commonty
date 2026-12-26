@@ -13,7 +13,7 @@ use commonty_accounts_worker::service::State as Names;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Speak;
 use commonty_app_device::sitting::Sitting;
-use commonty_people::item::{Item, Pass, Refused};
+use commonty_people::item::{Item, Pass, Refused, Say};
 use commonty_people::link::{Code, Link, LIFE};
 use commonty_people::list::{passes, Door, With};
 use commonty_people::{Facts, Key, SKEW};
@@ -117,6 +117,9 @@ fn round(sitting: &Sitting) -> Result<(), String> {
         give(sitting, &boxes)?;
     }
     look(sitting, &boxes)?;
+    let me = sitting.device().account_key()?;
+    crate::servers::settle(sitting, &me);
+    crate::servers::tell(sitting, &me)?;
     // what came may have made a pass for somebody: known before they are told
     if crate::reading(sitting)?.all.settings.is_some() {
         give(sitting, &boxes)?;
@@ -213,9 +216,13 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
     for (place, store, n, name) in new {
         let Ok(sealed) = store.get(&name) else { continue };
         let mut keep = n.door != By::Pass;
-        match Item::open(&sealed, &secrets, &me, &Log(&names), now()) {
-            Ok(item) => {
-                if take(sitting, &me, &n, &item)? {
+        match Item::open_with(&sealed, &secrets, &me, &Log(&names), now()) {
+            Ok((item, text)) => {
+                let shows = match item.say {
+                    Say::Servers(_) | Say::Join(_) => n.door == By::Pass && crate::servers::take(sitting, &me, &item, &text)?,
+                    _ => take(sitting, &me, &n, &item)?,
+                };
+                if shows {
                     device.tell_page(crate::APP);
                 }
             }
@@ -355,7 +362,7 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
         let users = device.users()?;
         let (_, key) = users.verified_mail_key(&device.fresh_state()?, &to)?;
         let signer = device.with_client(|c| Ok(c.device_key()))?;
-        o.sealed = Some(STANDARD.encode(o.send.item.seal(&key, &signer.public(), &|m| signer.sign(m))?));
+        o.sealed = Some(STANDARD.encode(o.send.item.seal_with(o.text.as_deref().unwrap_or_default().as_bytes(), &key, &signer.public(), &|m| signer.sign(m))?));
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {

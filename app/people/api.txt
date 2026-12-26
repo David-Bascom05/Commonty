@@ -6,12 +6,15 @@ crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Block { p
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Count
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Decline { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Find { name: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: JoinServer { id: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Link
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: List
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Look { link: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Open { link: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Remove { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Scan
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Servers
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: ShowServer { server: String, game: String, on: bool }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unblock { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unlink { address: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Who { who: Who }
@@ -28,18 +31,28 @@ crate: pub mod prelude
 crate: pub trait PeopleExt
 crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
 crate: pub trait PeopleExt :: fn people_post(&self)
+crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
+crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
 crate: pub use commonty_app_device::device::now
+crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told
+crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub at: u64
+crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub servers: Vec<Shown>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub link: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub sealed: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub send: Send
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub stamp: Option<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub text: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown: bool
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub out: Vec<Out>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub people: BTreeMap<String, Record>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub servers: Mine
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub settings: Option<Settings>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub theirs: BTreeMap<String, Told>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub told: BTreeMap<String, Told>
 crate::kept: impl Kept
 crate::kept: impl Kept :: pub fn link(&mut self, l: Link)
 crate::kept: impl Kept :: pub fn of(&self, account: &Key) -> Record

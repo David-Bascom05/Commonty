@@ -600,6 +600,11 @@ impl Games {
         })
     }
 
+    /// The name of this account's own server `id`
+    pub fn own_name(&self, src: &dyn Source, id: &str) -> Option<String> {
+        self.known(src, id).ok().filter(|k| k.entry.is_some()).map(|k| k.name)
+    }
+
     fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         src.ask(&carrier, &ask, wait)

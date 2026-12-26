@@ -7621,6 +7621,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -7632,6 +7636,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
           }
           {
             name = "tempfile";
@@ -10666,15 +10674,15 @@ rec {
             packageId = "serde";
             features = [ "derive" ];
           }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
         ];
         devDependencies = [
           {
             name = "proptest";
             packageId = "proptest";
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
           }
         ];
 

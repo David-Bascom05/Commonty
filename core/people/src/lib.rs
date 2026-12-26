@@ -4,7 +4,8 @@
 //! (`item`): sealed to the other account, one length whatever it says.
 //!
 //! Being friends gives no access to anything: nothing here is read where a
-//! grant is checked. Who an account's devices are, and who is a person, come
+//! grant is checked. A person may let their friends join a game server of
+//! theirs (`servers`): that choice makes grants, one for each who joins. Who an account's devices are, and who is a person, come
 //! from the names log (`Facts`), never from what was received.
 
 #![forbid(unsafe_code)]
@@ -12,6 +13,7 @@
 pub mod item;
 pub mod link;
 pub mod list;
+pub mod servers;
 
 pub type Key = [u8; 32];
 pub type Id = [u8; 16];

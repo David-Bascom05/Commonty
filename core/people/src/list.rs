@@ -463,6 +463,8 @@ impl Record {
                 State::Friend => None,
                 _ => self.over(pair, item.id, theirs, now),
             },
+            // servers.rs takes those; they change nothing between the two
+            Say::Servers(_) | Say::Join(_) => None,
             Say::Withdrawn | Say::Ended if old && !same => None,
             // It is over from their side: what they sent before no longer
             // counts, whatever order it comes in. A yes here and a withdrawal
@@ -505,6 +507,23 @@ impl Record {
                 _ => false,
             };
         stood.then(|| Record { state: State::Nothing, at: self.at.max(sent.item.at), mine: None, theirs: None, sent: None, ..self.clone() })
+    }
+
+    /// Whether something only a friend may say counts, from the friend it says:
+    /// dated after the last end of a friendship with them, and not too old
+    pub fn heeds(&self, pair: Pair, item: &Item, door: Door, now: u64) -> bool {
+        self.state == State::Friend
+            && door == Door::Pass
+            && pair.between(item)
+            && item.at > self.floor
+            && now < item.at.saturating_add(ASK_LIFE + DAY)
+    }
+
+    /// Something said to a friend, under the pass they gave. None while there is
+    /// none: an opened link not answered yet
+    pub fn tell(&self, pair: Pair, say: Say, at: u64) -> Option<Send> {
+        let theirs = self.theirs.filter(|_| self.state == State::Friend)?;
+        pair.say(self.id, at, say, With::Pass(Pass(theirs)))
     }
 
     /// Whether an invitation from this person is shown

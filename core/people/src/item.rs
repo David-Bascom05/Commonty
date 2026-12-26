@@ -1,5 +1,6 @@
 //! What one person's device sends another person: an ask, a yes, a
-//! withdrawal, or an end. Sealed to the other account's published mail key,
+//! withdrawal, an end, or, between friends, the game servers shown to them
+//! and a wish to join one. Sealed to the other account's published mail key,
 //! with the sender's name and signature inside, so what carries or keeps it
 //! reads neither. Every item is `SEALED` bytes long, whatever it says.
 
@@ -16,6 +17,8 @@ const CONTEXT: &[u8] = b"commonty people item v1\0";
 const VERSION: u8 = 1;
 const HEAD: usize = 1 + 1 + 32 + 32 + 16 + 8 + 32;
 const FULL: usize = HEAD + 32 + 64;
+/// The longest text an item takes
+pub const MOST_TEXT: usize = PLAIN - FULL - 2;
 
 /// A key that may write to one inbox and do nothing else. Its public half is
 /// what the box knows; who holds the seed may write
@@ -51,6 +54,11 @@ pub enum Say {
     Withdrawn,
     /// no longer friends
     Ended,
+    /// to a friend: every game server shown to them, in the text beside it
+    /// (servers.rs), whose hash this is
+    Servers([u8; 32]),
+    /// to a friend: let me join the server you showed me under this id
+    Join([u8; 32]),
 }
 
 impl Say {
@@ -60,6 +68,8 @@ impl Say {
             Say::Yes(p) => (2, p.0),
             Say::Withdrawn => (3, [0; 32]),
             Say::Ended => (4, [0; 32]),
+            Say::Servers(h) => (5, *h),
+            Say::Join(id) => (6, *id),
         }
     }
     fn of(kind: u8, pass: [u8; 32]) -> Option<Say> {
@@ -68,6 +78,8 @@ impl Say {
             2 => Say::Yes(Pass(pass)),
             3 if pass == [0; 32] => Say::Withdrawn,
             4 if pass == [0; 32] => Say::Ended,
+            5 => Say::Servers(pass),
+            6 => Say::Join(pass),
             _ => return None,
         })
     }
@@ -102,6 +114,14 @@ pub enum Refused {
 }
 
 impl Item {
+    // whether `text` is what this item says goes beside it
+    fn fits(&self, text: &[u8]) -> bool {
+        match self.say {
+            Say::Servers(h) => !text.is_empty() && blake3::hash(text) == h,
+            _ => text.is_empty(),
+        }
+    }
+
     fn head(&self) -> Vec<u8> {
         let (kind, pass) = self.say.parts();
         let mut w = Vec::with_capacity(PLAIN);
@@ -118,10 +138,22 @@ impl Item {
     /// Signed by a device of the sender (`device`, and how it signs) and
     /// sealed to `mail_key`, the other account's published mail key
     pub fn seal(&self, mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String> {
+        self.seal_with(b"", mail_key, device, sign)
+    }
+
+    /// The same with the text of `Say::Servers`. The signature covers its hash
+    pub fn seal_with(&self, text: &[u8], mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String> {
+        if text.len() > MOST_TEXT || !self.fits(text) {
+            return Err("that text is not this item's".into());
+        }
         let mut plain = self.head();
         let sig = sign(&[CONTEXT, &plain].concat());
         plain.extend_from_slice(device);
         plain.extend_from_slice(&sig);
+        if !text.is_empty() {
+            plain.extend_from_slice(&(text.len() as u16).to_be_bytes());
+            plain.extend_from_slice(text);
+        }
         plain.resize(PLAIN, 0);
         crypto_box::PublicKey::from_bytes(*mail_key)
             .seal(&mut crypto_box::aead::OsRng, &plain)
@@ -131,6 +163,11 @@ impl Item {
     /// Opened with whichever of the account's mail secrets fits (newest
     /// first), and only when it is what it says
     pub fn open(sealed: &[u8], secrets: &[[u8; 32]], me: &Key, facts: &dyn Facts, now: u64) -> Result<Item, Refused> {
+        Item::open_with(sealed, secrets, me, facts, now).map(|(item, _)| item)
+    }
+
+    /// The same, and the text beside it
+    pub fn open_with(sealed: &[u8], secrets: &[[u8; 32]], me: &Key, facts: &dyn Facts, now: u64) -> Result<(Item, Vec<u8>), Refused> {
         if sealed.len() != SEALED {
             return Err(Refused::Malformed);
         }
@@ -138,7 +175,7 @@ impl Item {
             .iter()
             .find_map(|s| crypto_box::SecretKey::from_bytes(*s).unseal(sealed).ok())
             .ok_or(Refused::NotOurs)?;
-        let item = Item::read(&plain).ok_or(Refused::Malformed)?;
+        let (item, text) = Item::read(&plain).ok_or(Refused::Malformed)?;
         if item.to != *me {
             return Err(Refused::ToAnother);
         }
@@ -159,20 +196,24 @@ impl Item {
         if item.at > now + crate::SKEW {
             return Err(Refused::Ahead);
         }
-        Ok(item)
+        Ok((item, text))
     }
 
-    fn read(p: &[u8]) -> Option<Item> {
-        if p.len() != PLAIN || p[0] != VERSION || p[FULL..].iter().any(|b| *b != 0) {
+    fn read(p: &[u8]) -> Option<(Item, Vec<u8>)> {
+        if p.len() != PLAIN || p[0] != VERSION {
             return None;
         }
-        Some(Item {
+        let item = Item {
             from: arr(p, 2),
             to: arr(p, 34),
             id: arr(p, 66),
             at: u64::from_be_bytes(arr(p, 82)),
             say: Say::of(p[1], arr(p, 90))?,
-        })
+        };
+        let len = usize::from(u16::from_be_bytes(arr(p, FULL)));
+        let text = p.get(FULL + 2..FULL + 2 + len)?;
+        let rest = &p[FULL + 2 + len..];
+        (item.fits(text) && rest.iter().all(|b| *b == 0)).then(|| (item, text.to_vec()))
     }
 }
 

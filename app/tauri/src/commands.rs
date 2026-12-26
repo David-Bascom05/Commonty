@@ -468,7 +468,26 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    crate::games::live().handle(std::sync::Arc::new(crate::games::Live::new(&device)), &action)
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device));
+    // shown to friends (games.md, Friends' servers): whom the owner takes off
+    // is not let in as a friend again, which is noted first; a deleted server
+    // is shown to nobody, nor is a new one of its name
+    let own = matches!(action["do"].as_str(), Some("revoke" | "delete" | "purge"))
+        .then(|| crate::games::live().own_name(&*src, action["id"].as_str().unwrap_or_default())).flatten();
+    let list = matches!(action["do"].as_str(), Some("invite" | "revoke" | "manager")).then(|| device.privnet.one_list());
+    if let (Some(name), Some("revoke")) = (&own, action["do"].as_str()) {
+        // they are taken off whatever becomes of the note: without it they
+        // still see the server, and are not let in, for they were let in once
+        if let Err(e) = device.server_kept_from(name, action["who"].as_str().unwrap_or_default()) {
+            eprintln!("games: a person taken off is still shown the server: {e}");
+        }
+    }
+    let out = crate::games::live().handle(src, &action)?;
+    drop(list);
+    if let Some(name) = own.filter(|_| action["do"] != "revoke" && out["unsaved"] != true) {
+        device.server_deleted(&name).map_err(|e| format!("The server is deleted, but friends are still shown it: {e}"))?;
+    }
+    Ok(out)
 })}
 
 /// Guests at game servers (docs/design/games.md, Guests): a link made,
@@ -1017,6 +1036,7 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             let (invited, managers) = (keys(&action["invited"])?, keys(&action["managers"])?);
             let account = device.account_key()?;
             let me = device.with_client(|c| Ok(c.device_key()))?;
+            let _one = p.one_list();
             p.sign_invites(&account, name, &invited, &managers, me.as_ref())?;
             Ok(serde_json::json!({ "ok": true }))
         }

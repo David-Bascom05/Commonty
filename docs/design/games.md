@@ -60,7 +60,8 @@ opened on any router.
   needs one (Satisfactory's Server Manager, Valheim's "Join IP").
 - Who can reach a server: its owner, the members and guests the owner
   invited to it, and the people the owner shares it with through an
-  organisation's grants. The network refuses everyone else; nobody else
+  organisation's grants. The network refuses everyone else; but for friends
+  the owner shows it to (Friends' servers), nobody else
   on Commonty sees that it exists.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
@@ -80,6 +81,38 @@ opened on any router.
   game traffic stays off Cloudflare's terms. A guest's device is served by
   our relays on the pass its invite made (transport.md, Relays); the host
   box's own check of the guest's key keeps it to its servers.
+
+## Friends' servers
+
+Nobody's server shows to anyone unless its owner chooses so, for that server.
+The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.rs`.
+
+- **Show to friends** is a switch on the server's page, off for every new
+  server. While it is on, the owner's friends (people.md) see the server's name,
+  its game and whose it is in Games, under Friends' servers. They do not see
+  whether it runs, who plays or who else may join.
+- **Join** there asks the owner's devices, which put that friend on the
+  server's invite list without the owner doing anything. From then on it is
+  among the friend's My servers, as if invited by username. It waits for one of
+  the owner's devices to be on, once: the list is signed by a device of the
+  owner, and no box is given the right to add to it.
+- Friends are not put on the list when the switch is turned on. Everyone on the
+  list, and the box, can read it, so each friend would learn who the owner's
+  other friends are. Who joins is known to those who play there, and that is
+  their choice.
+- Turning it off, deleting the server, removing or blocking the friend, or
+  being removed by them takes everyone let in this way off the list again; who
+  was invited by username, or made a manager, stays. Turned on again it is a new
+  showing: an old wish to join opens nothing.
+- Someone the owner takes off under Who can join is not let in again by the
+  same showing, and no longer sees the server.
+- It travels between the two as anything between friends does: sealed, one
+  length, through the inbox on the boxes (people.md). At most 16 servers are
+  shown at once. A friend is told again each week, since a box keeps an item for
+  30 days, and what was said longer ago than that is not shown.
+- Two of the owner's devices that let in two friends in the same moment can
+  each sign a list without the other's friend. That friend asks again after 30
+  days, or is invited by username.
 
 ## Guests
 

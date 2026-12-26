@@ -9,6 +9,7 @@
 mod e2e;
 pub mod kept;
 mod post;
+mod servers;
 
 use commonty_accounts_core::log;
 use commonty_accounts_worker::allowance::month_of;
@@ -55,6 +56,13 @@ pub enum Ask {
     /// whose link this is, before anything is done with it
     Look { link: String },
     Open { link: String },
+    /// the game servers friends show, and which of this person's own are shown
+    Servers,
+    /// one of this person's servers shown to their friends, or no longer
+    #[serde(rename_all = "camelCase")]
+    ShowServer { server: String, game: String, on: bool },
+    /// let me join the server a friend shows under this id
+    JoinServer { id: String },
     /// a friend's link read with this phone's camera, as if pasted
     Scan,
 }
@@ -64,6 +72,7 @@ pub enum Ask {
 pub(crate) struct Held {
     line: Arc<Mutex<()>>,
     pub(crate) post: post::Memory,
+    pub(crate) bare: servers::Bare,
 }
 impl OfSitting for Held {
     const APP: &'static str = APP;
@@ -74,6 +83,12 @@ pub trait PeopleExt {
     fn people(&self, ask: &Ask) -> Result<Value, String>;
     /// Reads the inbox and sends what waits, behind the caller
     fn people_post(&self);
+    /// This person's game server `name` is deleted: a new one of that name is
+    /// shown to nobody
+    fn server_deleted(&self, name: &str) -> Result<(), String>;
+    /// Said before `person` is taken off the invite list of this person's
+    /// server `name`: they are not let in as a friend again
+    fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>;
 }
 
 fn person(s: &str) -> Result<Key, String> {
@@ -132,7 +147,7 @@ impl Read {
         passes(self.all.people.values(), &self.settings().secret, now())?;
         self.mine.people.insert(k, c.record);
         if let Some(send) = c.send {
-            self.mine.out.push(Out { send, link, stamp: None, sealed: None, unknown: false });
+            self.mine.out.push(Out { send, link, stamp: None, text: None, sealed: None, unknown: false });
         }
         Ok(())
     }
@@ -185,10 +200,23 @@ impl PeopleExt for Device {
                 let c = rule(&r.all.of(&them), r.pair(me, them))?;
                 r.keep(&them, c, link)
             })?;
+            // whoever is no friend any more leaves the servers at once
+            servers::settle(&sitting, &me);
             self.people_post();
             list()
         };
         match ask {
+            Ask::Servers => servers::shown(&sitting, &me, &st),
+            Ask::ShowServer { server, game, on } => {
+                servers::show(&sitting, &me, server, game, *on)?;
+                self.people_post();
+                servers::shown(&sitting, &me, &st)
+            }
+            Ask::JoinServer { id } => {
+                servers::join(&sitting, &me, id)?;
+                self.people_post();
+                servers::shown(&sitting, &me, &st)
+            }
             Ask::Scan => scan(),
             Ask::List => {
                 self.people_post();
@@ -281,6 +309,19 @@ impl PeopleExt for Device {
 
     fn people_post(&self) {
         self.behind(APP, post::run);
+    }
+
+    fn server_deleted(&self, name: &str) -> Result<(), String> {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        servers::deleted(&sitting, &self.account_key()?, name)?;
+        self.people_post();
+        Ok(())
+    }
+
+    fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String> {
+        servers::kept_from(&self.this_sitting().ok_or("locked")?, name, person)?;
+        self.people_post();
+        Ok(())
     }
 }
 

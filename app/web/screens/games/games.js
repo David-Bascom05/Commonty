@@ -14,6 +14,10 @@ let byId = new Map();
 let loading = null;
 // the last answer for the servers, and for each server's page
 let servers = null;
+// what friends show, and which of one's own are shown (people.md); null while
+// Friends does not work yet
+let shows = null;
+window.addEventListener("commonty-locked", () => { shows = null; });
 const pages = new Map();
 
 // a lock: what was read of the person's servers and guests goes (the
@@ -36,6 +40,7 @@ const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "ti
 const main = (label, onclick, more) => btn(label, onclick, { variant: "primary", ...more });
 const ask = (action) => invoke("games", { action });
 const guests = (action) => invoke("guests", { action });
+const people = (action) => invoke("people", { action });
 
 // where the app answers `photo:` on this system (photo://localhost/ on Linux)
 const pictures = (() => {
@@ -118,6 +123,36 @@ function serverCard(s) {
       stateWord(s.state),
       s.owner ? el("span", { className: "game", text: `${s.owner}'s` }) : null));
 }
+
+// a friend's server (games.md, Friends' servers): its name and game are all
+// that is known until one is let in, and then it is among My servers
+function friendCard(s, done) {
+  const g = byId.get(s.game);
+  const join = s.asked ? el("span", { className: "state-word working", role: "status", text: "Asked to join" })
+    : btn("Join", async () => { try { done(await people({ do: "joinServer", id: s.id })); } catch (e) { fail(e); } });
+  return el("div", { className: "server", dataset: { friend: s.id } }, cover(g),
+    el("span", { className: "who" }, el("span", { className: "name", text: s.name }), el("span", { className: "game", text: g?.name ?? "" }),
+      el("span", { className: "game", text: `${s.owner}'s` }), join));
+}
+
+// the owner's choice for this one server
+function showRow(s) {
+  const at = el("div", { className: "show-friends", hidden: true });
+  const draw = () => {
+    at.hidden = !shows;
+    if (!shows) return;
+    const on = el("c-toggle", { label: "Show to friends", checked: shows.mine.includes(s.name) });
+    on.addEventListener("change", async (e) => {
+      try { shows = known(await people({ do: "showServer", server: s.name, game: s.game, on: e.detail })); } catch (x) { fail(x); }
+      draw();
+    });
+    at.replaceChildren(el("c-row", { icon: "person", title: "Show to friends", meta: "They see its name and game, and can join", end: on }));
+  };
+  draw();
+  people({ do: "servers" }).then((r) => { shows = known(r); draw(); }).catch(() => {}); // no Friends here: the row stays away
+  return at;
+}
+const known = (r) => (r.live ? r : null);
 
 // one setting, by the egg's rules: a choice list, yes and no, a number, a password
 function field(f, value) {
@@ -240,6 +275,7 @@ export const games = {
     const grid = el("ul", { className: "ggrid" });
     const none = el("c-empty", { quiet: true, title: "No game by that name here", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
+    const friends = el("section", { className: "mine friends-servers", hidden: true });
     let open = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
@@ -299,12 +335,25 @@ export const games = {
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
+    const drawFriends = (r) => {
+      shows = known(r);
+      const all = shows?.theirs ?? [];
+      friends.hidden = all.length === 0;
+      friends.replaceChildren(el("h2", { text: "Friends' servers" }), el("div", { className: "servers" }, ...all.map((s) => friendCard(s, drawFriends))));
+    };
     if (library) draw(library); else loadLibrary().then(draw);
     if (servers) drawServers(servers);
+    if (shows) drawFriends(shows);
     // the last answer at once, a newer one behind it while the page is open
     let seen = "";
+    let said = "";
     const again = () => {
       if (!page.isConnected && seen) return;
+      people({ do: "servers" }).then((r) => {
+        const now = JSON.stringify(r);
+        if (now !== said && page.isConnected) drawFriends(r);
+        said = now;
+      }).catch(() => {}); // My servers do without it
       ask({ do: "servers" }).then((l) => {
         servers = l;
         const now = JSON.stringify(l);
@@ -314,7 +363,7 @@ export const games = {
     };
     again();
     page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),
-      mine, el("section", {}, grid, none));
+      mine, friends, el("section", {}, grid, none));
     return page;
   },
   leave() { document.querySelectorAll(".games-page .veil, .games-page .ribbon").forEach((n) => n.remove()); },
@@ -472,6 +521,7 @@ function playersSection(s, again) {
     el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
+    can.delete ? showRow(s) : null,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
       name, main("Invite", undefined, { type: "submit" })) : null,
     can.invite && s.known?.length ? el("div", { className: "row known" }, ...s.known.map((m) => btn(`Invite ${m.name}`, () => invite(m.name)))) : null,

@@ -52,6 +52,12 @@
 .state-word.broken { color: var(--danger); }
 .state-word.off { color: var(--ink-5); }
 
+/* a friend's: not opened, only joined */
+.games-page div.server { cursor: default; }
+.games-page div.server:hover { box-shadow: var(--shadow-card); }
+.games-page div.server c-button, .games-page div.server .state-word { margin-top: auto; align-self: flex-start; }
+.games-page .show-friends { margin: 8px 0; max-width: 640px; }
+
 /* a game opened over the library: a card, the library blurred and dimmed
    around it, below the header, which stays sharp. WebKitGTK draws
    backdrop-filter only with compositing on, and draws nothing at all for a

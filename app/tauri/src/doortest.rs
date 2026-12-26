@@ -456,6 +456,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         [
             r#"{"do":"find","name":"bo"}"#,
             r#"{"do":"who","who":"nobody"}"#,
+            r#"{"do":"servers"}"#,
+            r#"{"do":"showServer","server":"x","game":"y","on":true}"#,
+            r#"{"do":"joinServer","id":"00"}"#,
             r#"{"do":"unlink","address":"https://commonty.org/friend#x"}"#,
             r#"{"do":"look","link":"https://commonty.org/friend#x"}"#,
             r#"{"do":"open","link":"https://commonty.org/friend#x"}"#,

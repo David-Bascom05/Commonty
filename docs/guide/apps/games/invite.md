@@ -22,3 +22,7 @@ On the server's page, under **Who can join**, type their exact username and clic
 2. Click **Invite a guest** and send them the link. It works once, for 7 days.
 
 A friend pastes it into **Paste an invite link** on their Games page and clicks **Add**. **Remove** takes their access away; **Leave** is how a guest goes.
+
+## Show a server to friends
+
+On the server's page, under **Who can join**, turn on **Show to friends**. Your friends then see its name and game on their Games page, under **Friends' servers**, and can click **Join**. The first time, one of your devices has to be on to let them in. It is off for every server until you turn it on.
