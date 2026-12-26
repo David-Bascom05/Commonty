@@ -76,6 +76,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | AVIF, one still picture | the same, see-through parts too. One of several fields, of layers, cut or moving is not shown, and offered to be saved, as every file here that has no text and can't be drawn | the same |
 | SVG | the same, sharp at every scale | the same |
 | STEP, on Linux | faces with their colours, edges, and the assembly as a list to show or hide parts of | before and after, and one picture with what came and went |
+| IGES (.igs, .iges) and Parasolid (.x_t, .x_b, .xmt_txt, .xmt_bin), on Linux | as a STEP file, by the same program: IGES' solids, and Parasolid's bodies where its assemblies put them. An IGES file of loose surfaces, which make no solid, says that it can't be drawn; so does a body that can't be read, counted where others can | the same |
 | .fg, ForgeCAD's language | its solid, on Linux, as a STEP file's; and its text in colour, its parameters, the files it names as links | before and after, and one picture with what came and went; and its lines, as every text's |
 | URDF | the robot at rest: each link by its boxes, cylinders, balls and meshes (STL, Collada) where its joints put it, a joint that can't be at nothing in the middle of where it can be; the links to show or hide. Meshes are files of the same repository at the same commit, found by path or by package; a link whose own shape can't be read is shown by the one it bumps into things with, else counted beside the size | the same |
 | OBJ | its objects, or its groups where it names no object, to show or hide; faces of any outline; its materials' plain colours, from the .mtl files it names in the same repository at the same commit, no pictures on them. It has no units, so its size is said without one | the same |
@@ -116,6 +117,9 @@ it was handed, and a list of the system's calls it may still make. None of
 them opens a file or a connection, starts a program, signals the app or makes
 memory that can be run. Where that can't be had it reads nothing, and the
 picture isn't there: there is no weaker way.
+
+The same program reads IGES and Parasolid, which it tells by what is in them, not
+by their names.
 
 A `.fg` file is a program that makes a part, and may read others: a part it
 places, a STEP file, a font. What it names is read by Git, not by the program:
@@ -183,6 +187,7 @@ and `tests/window/previews.mjs` (a real browser).
 | a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
 | a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together (but for why a .fg isn't built, below) | why a file can't be shown is never in the file's own words |
 | a STEP file that takes its reader over | the program that reads it has shut itself in before it reads: no file, network, other program or process | it can do nothing else (each tried from inside, core/shapes/program/tests/contained.rs) |
+| an IGES or Parasolid file as either of these | the same program, shut in the same way | spoiled files of both end plainly (core/shapes/program/tests/contained.rs) |
 | a STEP file that never ends, or fills the memory | 20 s, 60 s of processor time, 3 GiB, one file at a time, 64 MiB in and out | its memory and its time end; one that goes on is ended (core/shapes/tests/contract.rs) |
 | a .fg file that names files it should not see | Git reads what it names, never the program: a plain file, by a path inside the repository, at the same commit; a link is none | roots, links and too many steps up are none (core/shapes/tests/contract.rs, core/git/view/tests/view.rs, app/git/src/e2e_git.rs); a path that leads out is refused by the program too (contained.rs) |
 | .fg files that name each other without end, or very many | each read once; 300 files, 3 000 names, 64 MiB | files that name the next for ever are refused (core/shapes/tests/contract.rs) |

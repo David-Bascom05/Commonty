@@ -84,10 +84,11 @@ pub fn written(read: Imported, colours: &Colours, said: &Said, lost: bool) -> Re
         let [x, y, z] = [c(f.x().into()), c(f.y().into()), c(f.z().into())];
         placed.push((part, [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], f.origin.x, f.origin.y, f.origin.z], o.instance_path.iter().take(DEEP).map(|n| said.uses.get(n).unwrap_or(n).as_str()).collect()));
     }
-    for (s, _) in &each {
+    // by its own number: a body Parasolid places twice is two solids of one entity
+    for (k, (s, _)) in each.iter().enumerate() {
         if used.contains(&s.entity) { continue; }
         if lost { left += 1; continue; }
-        placed.push((at[&s.entity].0, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], vec![]));
+        placed.push((k, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], vec![]));
     }
     number(&mut out, placed.len())?;
     for (part, m, names) in placed {
