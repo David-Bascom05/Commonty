@@ -397,6 +397,21 @@ in
         mv log $out
       '';
 
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker =
+    pkgs.runCommand "kit-picker"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./kit/picker.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log || { cat log; exit 1; }
+        mv log $out
+      '';
+
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
   app-errors =

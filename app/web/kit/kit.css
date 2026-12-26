@@ -105,6 +105,11 @@ button { font: inherit; color: inherit; }
 .icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; box-shadow: 1px 1px transparent; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
 .icon.s12 { width: 12px; height: 12px; } .icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
+.i-status-triage { --i: url(icons/status-triage.svg); } .i-status-backlog { --i: url(icons/status-backlog.svg); } .i-status-todo { --i: url(icons/status-todo.svg); } .i-status-started { --i: url(icons/status-started.svg); }
+.i-status-later { --i: url(icons/status-later.svg); } .i-status-done { --i: url(icons/status-done.svg); } .i-status-cancelled { --i: url(icons/status-cancelled.svg); } .i-priority-none { --i: url(icons/priority-none.svg); }
+.i-priority-low { --i: url(icons/priority-low.svg); } .i-priority-medium { --i: url(icons/priority-medium.svg); } .i-priority-high { --i: url(icons/priority-high.svg); } .i-priority-urgent { --i: url(icons/priority-urgent.svg); }
+.i-calendar { --i: url(icons/calendar.svg); } .i-cycle { --i: url(icons/cycle.svg); } .i-estimate { --i: url(icons/estimate.svg); } .i-milestone { --i: url(icons/milestone.svg); }
+.i-nobody { --i: url(icons/nobody.svg); }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }

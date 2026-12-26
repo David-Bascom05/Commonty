@@ -270,11 +270,11 @@ fn a_view_is_the_persons_own_until_shared() {
     let mut w = ws();
     let t = team(&mut w);
     let views = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["teams"][0]["views"].as_array().unwrap().clone();
-    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense"], "mine": true });
+    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense", "project"], "mine": true });
     let id = ask(&mut w, v.clone())["id"].as_str().unwrap().to_string();
     assert!(w.teams[0].team.views().is_empty(), "the team is not told of it");
     let own = views(&mut w);
-    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due"])));
+    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due", "project"])));
     // shared: the same view, the team's now, there once
     v["id"] = json!(id);
     v["mine"] = json!(false);
@@ -305,4 +305,67 @@ fn a_recurring_issue_is_listed_and_stopped() {
     let before = ask(&mut w, json!({ "do": "list", "team": t }))["count"].clone();
     w.handle(&json!({ "do": "home" }), NOW + 30 * 86_400).unwrap();
     assert_eq!(ask(&mut w, json!({ "do": "list", "team": t }))["count"], before, "none made after it was stopped");
+}
+
+#[test]
+fn several_issues_dragged_together_land_in_their_order_and_undo_as_one() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let made = |w: &mut Workspace, title: &str| ask(w, json!({ "do": "create", "team": t, "title": title, "status": "todo" }))["id"].as_str().unwrap().to_string();
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|x| made(&mut w, x));
+    let rows = |w: &mut Workspace, status: &str| {
+        let l = ask(w, json!({ "do": "list", "team": t, "group": "status", "order": "manual" }));
+        let g = l["groups"].as_array().unwrap().iter().find(|g| g["key"] == status).unwrap()["rows"].clone();
+        g.as_array().unwrap().iter().map(|r| r[0].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let was = rows(&mut w, "todo");
+    assert_eq!(was.len(), 4);
+    let [first, second, third, last] = [0, 1, 2, 3].map(|i| was[i].clone());
+    // the last and the first, in between the other two
+    ask(&mut w, json!({ "do": "move", "ids": [last, first], "after": second, "before": third }));
+    let now = vec![second.clone(), last.clone(), first.clone(), third.clone()];
+    assert_eq!(rows(&mut w, "todo"), now);
+    // to another group with nothing in it: its value, and the order they had
+    let blue = json!({ "do": "move", "ids": [second, first], "status": "doing", "priority": 1 });
+    ask(&mut w, blue);
+    assert_eq!(rows(&mut w, "doing"), [second.clone(), first.clone()]);
+    assert_eq!(rows(&mut w, "todo"), [last.clone(), third.clone()]);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), now, "status, priority and both issues in one step");
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), was);
+    // refused whole
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, b], "after": c, "before": d, "status": "nope" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+    let other = ask(&mut w, json!({ "do": "newTeam", "name": "Work", "prefix": "WRK" }))["id"].clone();
+    let far = ask(&mut w, json!({ "do": "create", "team": other, "title": "Far" }))["id"].clone();
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, far], "status": "done" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+}
+
+#[test]
+fn a_project_keeps_a_summary_and_web_pages() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let p = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    ask(&mut w, json!({ "do": "setProject", "id": p, "field": "summary", "value": " Out by spring " }));
+    assert!(w.handle(&json!({ "do": "setProject", "id": p, "field": "summary", "value": "x".repeat(301) }), NOW).is_err());
+    let page = p.clone();
+    let web = move |w: &mut Workspace| -> Vec<String> {
+        ask(w, json!({ "do": "projectLinks", "id": page }))["links"].as_array().unwrap().iter().map(|l| format!("{} {} {}", l["kind"].as_str().unwrap(), l["title"].as_str().unwrap(), l["url"].as_str().unwrap())).collect()
+    };
+    let plan = id(ask(&mut w, json!({ "do": "resource", "project": p, "title": "Floor plan", "url": "https://example.com/plan" })));
+    ask(&mut w, json!({ "do": "resource", "project": p, "id": plan, "title": "The plan", "url": "https://example.com/plan" }));
+    assert_eq!(web(&mut w), ["web The plan https://example.com/plan"]);
+    // nothing but a web page, and only a link that is there is changed
+    for bad in ["javascript:alert(1)", "example.com", "https://a b", ""] {
+        assert!(w.handle(&json!({ "do": "resource", "project": p, "url": bad }), NOW).is_err(), "{bad}");
+    }
+    assert!(w.handle(&json!({ "do": "resource", "project": p, "id": "other", "url": "https://example.com" }), NOW).is_err());
+    ask(&mut w, json!({ "do": "resource", "project": p, "id": plan, "deleted": true }));
+    assert!(web(&mut w).is_empty());
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(web(&mut w).len(), 1);
+    assert_eq!(ask(&mut w, json!({ "do": "project", "id": p }))["project"]["summary"], "Out by spring");
 }
