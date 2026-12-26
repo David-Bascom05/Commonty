@@ -97,6 +97,8 @@ pub struct Replica<D: Disk, S: Seal> {
     base: Base,
     /// by log and number; more than one variant is a fork
     held: BTreeMap<(LogId, u64), Vec<Held>>,
+    /// the first number under which each log holds more than one
+    forks: BTreeMap<LogId, u64>,
     fold: Fold,
     /// a checkpoint being agreed, and the one this device will agree to next
     candidate: Option<(Hash, Checkpoint)>,
@@ -112,7 +114,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -360,6 +362,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn drop_own_from(&mut self, n: u64) {
         let log = self.log;
         self.held.retain(|(l, at), _| *l != log || *at < n);
+        self.find_forks();
         self.refold();
     }
 
@@ -404,7 +407,32 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         variants.push(Held { shed: false, own, hash, sealed: sealed.to_vec(), batch });
+        if variants.len() > 1 {
+            let first = self.forks.entry(log).or_insert(n);
+            *first = n.min(*first);
+        }
         true
+    }
+
+    /// How many batches of `log` can count for now. A log that forked stops
+    /// there until the list names one; what others wrote having seen past that
+    /// waits for it no more than for a batch past a cut
+    fn upto(&self, log: &LogId) -> u64 {
+        let listed = self.access.upto(log);
+        match self.forks.get(log) {
+            Some(fork) if *log != self.log && self.access.cut(log).is_none() => listed.min(*fork),
+            _ => listed,
+        }
+    }
+
+    /// Finds the forks again, once held batches were let go
+    fn find_forks(&mut self) {
+        self.forks.clear();
+        for ((log, n), variants) in &self.held {
+            if variants.len() > 1 {
+                self.forks.entry(*log).or_insert(*n);
+            }
+        }
     }
 
     fn entry(log: &LogId, n: u64, sealed: &[u8], own: bool) -> Vec<u8> {
@@ -497,7 +525,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Whether `b`'s writer had seen all of `needs` that counts
     fn saw_all(&self, b: &Batch, needs: impl Iterator<Item = (LogId, u64)>) -> bool {
-        let needs: Vec<Need> = needs.map(|(log, c)| Need { seen: b.saw(&log), need: c, upto: self.access.upto(&log) }).collect();
+        let needs: Vec<Need> = needs.map(|(log, c)| Need { seen: b.saw(&log), need: c, upto: self.upto(&log) }).collect();
         rules::saw_all(&needs)
     }
 
@@ -515,7 +543,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         // everything it saw that counts is applied, so replaced values are gone
-        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.access.upto(log)))
+        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.upto(log)))
     }
 
     /// Applies every batch that can be, up to `limit` for each log
@@ -723,7 +751,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.held.contains_key(&(self.log, n)) {
             return Err(Refused::Forked);
         }
-        let behind = |log: &LogId, c: u64| count(&self.fold.applied, log) < c.min(self.access.upto(log));
+        let behind = |log: &LogId, c: u64| count(&self.fold.applied, log) < c.min(self.upto(log));
         if self.base.checkpoint.floor.iter().any(|(log, c)| behind(log, *c)) || self.access.start(&self.log).iter().any(|(log, c)| behind(log, *c)) {
             return Err(Refused::Behind);
         }
@@ -737,8 +765,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
-        // never less than a floor under a cut log, which is complete at its cut
-        for (log, c) in &self.base.checkpoint.floor {
+        // never less than a floor under a cut log, which is complete at its cut,
+        // nor than this log's last batch says, though a log it saw has forked
+        let last = self.fold.seen.get(&self.log).into_iter().flatten().map(|(log, c)| (log, c));
+        for (log, c) in self.base.checkpoint.floor.iter().chain(last) {
             if *log != self.log {
                 match seen.binary_search_by_key(log, |s| s.0) {
                     Ok(i) => seen[i].1 = seen[i].1.max(*c),
@@ -890,6 +920,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
+        self.find_forks();
         for ((log, n), variants) in &self.held {
             for h in variants {
                 journal.extend_from_slice(&Self::entry(log, *n, &h.sealed, h.own));
