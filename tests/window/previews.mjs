@@ -79,7 +79,7 @@ const made = {
   // as commonty-shapes gives it (core/shapes): a plate with a red top, and a post placed twice
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
-  "stand.step": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
+  "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
@@ -345,6 +345,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await press("Stand"); // none
   hold(await named() === "Stand false,Plate false,Left post false,Right post false" && share(await p.keep(`stand-none-${width}`), RED) < 0.001, `nothing is a picture too ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `nor is an assembly wider than the window ${at}`);
+  // the other kinds the same program reads
+  for (const n of ["stand.IGS", "stand.x_t"]) { await p.show(n); hold(await p.run("p.querySelector('.size').textContent") === "60 × 40 × 24 mm", `${n} is drawn ${at}: ${await p.run("p.innerText")}`); }
   await p.show("stand.step", "stand2.step");
   await tab("Overlay");
   await p.rest();
