@@ -268,6 +268,10 @@ goes with the space's next round, also after a restart.
 - The question also says who can change what is given and who can only open
   it. In the space, Details lists the same under Who has it. Someone who was
   given a file without being in the space is told of nobody else.
+- Pages and Projects keep a space's pages and issues in the same service, under
+  `.commonty/pages/` and `.commonty/projects/`. Files does not list them, say
+  who has them, take them back or put anything there (given.rs, `an_apps`;
+  `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
 - Take back deletes from the space what this person put there, by the signed
   author of each file, and only the very file that was shown. What others added
   stays. What someone opened or saved before, they may keep. Cut off, it is
