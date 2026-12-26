@@ -328,8 +328,10 @@ fn news(d: &Dirs) -> Vec<(&'static str, PathBuf, bool)> {
     DISKS.iter().map(|n| (*n, new_path(d, n), true)).collect()
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
-    serde_json::from_slice(&fs::read(p).ok()?).ok()
+/// None only when there is no such file
+fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<Option<T>, String> {
+    let Some(b) = commonty_storage::kept::read(p).map_err(|e| format!("{}: {e}", p.display()))? else { return Ok(None) };
+    serde_json::from_slice(&b).map(Some).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// A restore under way given up: the disks it was made for change
@@ -641,7 +643,7 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
     if there(&point_path(&d)) || there(&putting_path(&d)) {
         watch(saves, host, &id);
     }
-    let point = || read_json::<Point>(&point_path(&d)).ok_or_else(|| "no copy of it is ready".to_string());
+    let point = || read_json::<Point>(&point_path(&d))?.ok_or_else(|| "no copy of it is ready".to_string());
     match a {
         Ask::Status => {
             let error = saves.with(&id, |d| d.error.clone());
@@ -690,7 +692,7 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
         Ask::Pieces { disk: name, from, restored } => {
             let name = disk_named(&name)?;
             if restored {
-                let p: Putting = read_json(&putting_path(&d)).ok_or("nothing is being put back on it")?;
+                let p: Putting = read_json(&putting_path(&d))?.ok_or("nothing is being put back on it")?;
                 held(host, &id, |j| staged(&j).and_then(|d| serve(&j, &d, &news(&d))))?;
                 let bytes = p.bytes(name);
                 let all: Vec<u64> = (0..bytes.div_ceil(PIECE)).collect();
@@ -763,7 +765,7 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
         }),
         Ask::Put { disk: name, piece, bytes_b64 } => {
             let name = disk_named(&name)?;
-            let p: Putting = read_json(&putting_path(&d)).ok_or("nothing is being put back on it")?;
+            let p: Putting = read_json(&putting_path(&d))?.ok_or("nothing is being put back on it")?;
             let b = qmp::unb64(&bytes_b64).ok_or("not base64")?;
             if b.len() as u64 > PIECE || piece.checked_mul(PIECE).and_then(|o| o.checked_add(b.len() as u64)).is_none_or(|end| end > p.bytes(name)) {
                 return Err("not a piece of that disk".into());

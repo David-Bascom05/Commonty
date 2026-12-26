@@ -129,6 +129,10 @@ MAY = {
         ASKED: "rebuild",
         "in Trash and asked for by its owner, or 90 days of signed time after a close": "work",
     },
+    "core/compute/box/src/saves.rs": {
+        OWN: "serve",
+        "its own copies and new disks; the disks from before a restore, saved before it, once a later save is in storage or at the next restore": "gone",
+    },
     "core/compute/program/src/main.rs": {OWN: "serve"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
     "core/control/agent/src/private.rs": {OWN: "start_public"},
