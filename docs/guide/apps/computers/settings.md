@@ -25,10 +25,13 @@ Click **Access** to choose [where a terminal opens](connect.md#in-the-app-itself
 ## One computer
 
 1. Open the computer and click **Settings**.
-2. **General** shows its system, its box, whose hardware that is, and its size. You can also reset it or delete it here.
-3. **Access** has the command, address and login to copy.
+2. **General** shows its name, state, size, system and box, and whose hardware that is. You can also reset it or delete it here.
+3. **Size** shows its cores, memory and disks, and how much of each is in use.
+4. **Access** has the command, address and login to copy.
 
-**New computer this size** opens the window for a new one with the same size.
+## Another size
+
+The size of a computer can't be changed. Under **Size**, **New computer in another size** opens the window for a new one, filled in with this one's size for you to change. The new one starts empty, and the old one stays as it is.
 
 ## If something goes wrong
 
