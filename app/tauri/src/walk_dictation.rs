@@ -65,7 +65,16 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null, "said": s.history.len() })),
-        "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning") })),
+        "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning"), "run": s.recording.as_ref().map(|_| 1), "talk": s.recording.as_deref() == Some("talk") })),
+        // spoken into a message of another app
+        "talk" => {
+            s.recording = Some("talk".into());
+            Ok(json!({ "run": 1 }))
+        }
+        "talked" => {
+            s.recording = None;
+            Ok(json!({ "text": "Good morning." }))
+        }
         // the shortcut's recording, which the window did not start
         "start" => {
             if !s.model {

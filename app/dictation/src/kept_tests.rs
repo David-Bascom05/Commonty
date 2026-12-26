@@ -460,3 +460,29 @@ fn a_recording_is_measured_before_it_is_read_and_read_in_the_pieces_asked_for() 
     d.lock(commonty_app_core::lock::Why::Asked);
     assert!(read(0, 4).is_err(), "nothing of the file is held: a lock ends the reading");
 }
+
+// spoken into a message of another app: its words are handed back, and neither history nor the Record page has them
+#[test]
+fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 2, Arc::new(Hears(|| {})));
+    let level = || ask(&d, json!({ "do": "level" })).unwrap();
+    let begin = || {
+        let run = begin_as(&d, Kind::Dictation);
+        sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some(run)).unwrap();
+        run
+    };
+    let run = begin();
+    assert_eq!((level()["run"].as_u64(), &level()["talk"]), (Some(run), &json!(true)));
+    assert!(ask(&d, json!({ "do": "talked", "run": run + 1 })).is_err(), "another recording is not ended by it");
+    assert_eq!(ask(&d, json!({ "do": "talked", "run": run })).unwrap(), json!({ "text": "Good morning." }));
+    // thrown away
+    let run = begin();
+    ask(&d, json!({ "do": "talked", "run": run, "drop": true })).unwrap();
+    assert_eq!((&level()["recording"], &level()["talk"]), (&Value::Null, &json!(false)));
+    assert_eq!(ask(&d, json!({ "do": "history", "query": "" })).unwrap()["records"], json!([]));
+    assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["said"], 0);
+    // a dictation of its own is not one
+    begin_as(&d, Kind::Dictation);
+    assert_eq!(level()["talk"], json!(false));
+}

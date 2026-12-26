@@ -384,6 +384,11 @@ impl Recorder {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0.0, |a| a.capture.level())
     }
 
+    /// The recording that goes on now, if one does (`start`).
+    pub fn run(&self) -> Option<u64> {
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|a| a.run)
+    }
+
     /// Whether the recording `run` (`start`) goes on.
     pub fn goes_on(&self, run: u64) -> bool {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.run == run)

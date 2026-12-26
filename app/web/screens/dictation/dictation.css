@@ -69,3 +69,7 @@
   .dic-main { padding: 16px 16px 96px; }
   .dic-fmeter { display: none; }
 }
+
+/* the button that speaks into another app's message (talk.js) */
+.talk[hidden] { display: none; }
+.talk.live button { color: var(--paper); background: var(--danger); }

@@ -78,6 +78,8 @@ struct Live {
     meeting: Option<String>,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
     said: u64,
+    /// the last recording spoken into another app's message: the recorder's bar leaves it to that message
+    talk: Option<u64>,
 }
 
 impl OfSitting for Live {
@@ -515,6 +517,8 @@ enum Take {
     Any,
     /// this one alone
     Run(u64),
+    /// this one, spoken into a message of another app: its words go there and nowhere else
+    Talk(u64),
     /// the one the engine could not recognise, once more
     Kept,
 }
@@ -564,10 +568,11 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     if matches!(take, Take::Kept) && !rec.has_kept() {
         return Err("There is no recording to try again".into());
     }
+    let talk = matches!(take, Take::Talk(_));
     let dir = models_dir(device);
     let done = match take {
         Take::Any => rec.stop(&dir, &ctx),
-        Take::Run(run) => rec.stop_run(run, &dir, &ctx),
+        Take::Run(run) | Take::Talk(run) => rec.stop_run(run, &dir, &ctx),
         Take::Kept => rec.retry(&dir, &ctx),
     };
     // the meeting is over, unless it is kept for another try
@@ -584,6 +589,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         }
     };
     match done {
+        Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
         Finished::Dictation(d) => {
             if let Some(r) = &d.record {
                 keep(device, api, r)?;
@@ -807,6 +813,21 @@ impl DictationExt for Device {
                 begin_recording(self, &api, kind, api.current().1.microphone.as_deref())?;
                 Ok(json!({ "recording": true }))
             }
+            // spoken into a message of another app (AI, Monty)
+            Some("talk") => {
+                can_hear(self)?;
+                let run = begin_recording(self, &api, Kind::Dictation, api.current().1.microphone.as_deref())?;
+                sitting(self)?.memory(|l: &mut Live| l.talk = Some(run))?;
+                Ok(json!({ "run": run }))
+            }
+            Some("talked") => {
+                let run = action["run"].as_u64().ok_or("which recording")?;
+                if action["drop"] == true {
+                    recorder(self)?.cancel_run(run);
+                    return Ok(json!({ "ok": true }));
+                }
+                finish_recording(self, &api, &id, None, false, Take::Talk(run))
+            }
             Some("stop") => finish_recording(self, &api, &id, None, false, Take::Any),
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
@@ -847,7 +868,8 @@ impl DictationExt for Device {
             }
             Some("level") => {
                 let r = recorder(self)?;
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard() }))
+                let (run, talk) = (r.run(), sitting(self)?.memory(|l: &mut Live| l.talk).flatten());
+                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": run.is_some() && run == talk, "heard": r.heard() }))
             }
             _ => api.run(action),
         }

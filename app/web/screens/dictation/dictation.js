@@ -176,7 +176,8 @@ function floatingBar() {
     if (document.hidden || !on()) return;
     try {
       const r = await ask({ do: "level" });
-      if (r.recording === null || r.recording === undefined) { if (recording) { recording = null; changed(); } }
+      // what is spoken into a message has its own button there
+      if (r.talk || r.recording === null || r.recording === undefined) { if (recording) { recording = null; changed(); } }
       else if (!recording) { recording = { at: Date.now() - r.recording * 1000, mode: "dictate" }; changed(); }
       level.style.width = `${Math.round(Math.min(1, (r.level ?? 0) * 3) * 100)}%`;
       // the last words said, beside the meter

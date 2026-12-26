@@ -528,6 +528,18 @@ Synced through storage, in the member's own space (What is kept, and where).
   disk, swap excepted (the buffer is `mlock`ed where the system allows).
   Offloaded audio is the same on the helper.
 
+## Speaking into a message
+
+AI's composer and Monty's have a microphone button (`app/web/screens/dictation/talk.js`),
+there only where Dictation is on and its speech model is on this computer.
+
+- The words come into the field where the cursor is, while they are said, and are
+  corrected there. What the person writes meanwhile stays.
+- They are never sent by themselves. The button or Enter ends the speaking; the
+  next Enter sends. A message sent or emptied while speaking ends the recording.
+- The recording is thrown away and the words go into no history. Only at the
+  longest a dictation lasts, ten minutes, are they kept there, and the person is told.
+
 ## Meetings
 
 - Started from the app or the floating window (mode Meeting). The
