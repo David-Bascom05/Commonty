@@ -182,4 +182,14 @@ fn movies_place_not_saved_goes_with_the_next_save() {
     laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
     place(&titles[1]).unwrap();
     assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+    // so a rating and My list: never refused, sent with the next
+    full.crash_after(0);
+    laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    movies(serde_json::json!({ "do": "rate", "id": titles[0], "stars": 4 })).unwrap();
+    movies(serde_json::json!({ "do": "list", "id": titles[1], "on": true })).unwrap();
+    assert_eq!(crate::movies::unsent(&laptop, "me").len(), 2);
+    full.disarm();
+    laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+    movies(serde_json::json!({ "do": "refresh" })).unwrap();
+    assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
 }

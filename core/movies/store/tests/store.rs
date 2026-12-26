@@ -238,6 +238,66 @@ impl Blobs for Down<'_> {
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
+// offline, or storage away: never refused, and never only on this device
+#[test]
+fn a_rating_and_my_list_that_storage_did_not_take_are_kept_and_sent_at_the_next_sync() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut m = Movies::open(dirs[0].path(), [1; 32], [2; 32], "family1").unwrap();
+    let file = bytes(1 << 20, 3);
+    let mut add = |name: &str| {
+        let f = file.clone();
+        let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f.clone()))) };
+        let a = adding(name, file.len() as u64);
+        let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+        m.add_file(&lib, &open, a, &t, 100).unwrap();
+        t
+    };
+    let (rated, listed) = (add("Charade (1963).mp4"), add("Notorious (1946).mp4"));
+    // rated on both devices before: there is a record to join
+    m.rate(&Mine(&mine), &rated, Some(2), 150).unwrap();
+    let mut other = Movies::open(dirs[1].path(), [3; 32], [2; 32], "family1").unwrap();
+    other.refresh(&lib, &Mine(&mine)).unwrap();
+
+    let down = Down { inner: &mine, down: std::sync::atomic::AtomicBool::new(true) };
+    m.rate(&Mine(&down), &rated, Some(5), 200).expect("a rating is not refused");
+    m.list(&Mine(&down), &listed, true, 201).expect("nor My list");
+    assert_eq!(m.unsent().len(), 2);
+    drop(m);
+    let mut m = Movies::open(dirs[0].path(), [1; 32], [2; 32], "family1").unwrap();
+    assert_eq!(m.records().get(&rated).unwrap().rating, Some(5), "there when the app is opened again");
+    down.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    m.refresh(&lib, &Mine(&down)).unwrap();
+    assert!(m.unsent().is_empty());
+    other.refresh(&lib, &Mine(&mine)).unwrap();
+    assert_eq!(other.records().get(&rated).unwrap().rating, Some(5), "the other device has it");
+    assert!(other.records().get(&listed).unwrap().listed);
+}
+
+// the app sends with the library free: what is changed while a record is on
+// its way is not taken for sent with it
+#[test]
+fn a_change_made_while_the_record_was_being_sent_stays_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+    let f = bytes(1 << 20, 3);
+    let len = f.len() as u64;
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f.clone()))) };
+    let a = adding("Charade (1963).mp4", len);
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    m.place_here(&v, Place::new(600, Some(6000), 200, "laptop"), true).unwrap();
+    let (name, record) = m.record_of(&t).unwrap();
+    Movies::store_record_as(&Mine(&mine), &name, record.clone()).unwrap();
+    let down = Down { inner: &mine, down: std::sync::atomic::AtomicBool::new(true) };
+    let _ = m.rate(&Mine(&down), &t, Some(4), 201);
+    m.sent(&t, &record).unwrap();
+    assert_eq!(m.unsent(), vec![t.clone()], "the rating is not there yet");
+    m.send_unsent(&Mine(&mine)).unwrap();
+    assert!(m.unsent().is_empty());
+}
+
 #[test]
 fn a_place_whose_save_failed_is_marked_not_sent_and_sent_at_the_next_sync() {
     let dir = tempfile::tempdir().unwrap();

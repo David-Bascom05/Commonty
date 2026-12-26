@@ -7,7 +7,7 @@ use commonty_movies_monty::Movies;
 
 fn movies_app() -> Movies {
     let mut lib = MoviesLib::default();
-    let title = |id: &str, kind, name: &str, year| Title { id: id.into(), kind, name: name.into(), year, tmdb: None, unmatched: false, added: 7, main: None, still: None, trashed: None };
+    let title = |id: &str, kind, name: &str, year| Title { id: id.into(), kind, name: name.into(), year, tmdb: None, unmatched: false, added: 7, main: None, still: None, trashed: None, other: Default::default() };
     lib.titles.insert("f1".into(), title("f1", Kind::Film, "Alien", Some(1979)));
     lib.titles.insert("s1".into(), title("s1", Kind::Show, "Severance", None));
     lib.titles.insert("f2".into(), title("f2", Kind::Film, "No file", None));

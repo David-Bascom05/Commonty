@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+base64 = "0.22"
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-projects = { path = "../../core/projects" }
