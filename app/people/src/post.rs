@@ -406,35 +406,73 @@ fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
 }
 
 // After a device is taken off, the others move the account's key on when they
-// next sync, and the log does not say when: it is read anew for this long
+// next sync, and the log does not say when: for this long the key is read again
+// before each message, and after it at most this often, for as long as a newer
+// one is owed
 const MOVES: u64 = 7 * DAY;
 
-// Of the account `to`, what the names log says of keys that count no more: its
-// recovery key and the devices taken off. A device more changes no key
-fn taken_off(st: &Names, to: &Key) -> Option<(String, bool)> {
-    let w = &st.signin.accounts[signin::find(&st.signin, to)?];
-    let all = [&w.root[..], &w.removed.concat()].concat();
-    Some((blake3::hash(&all).to_hex().to_string(), w.removed.is_empty()))
+// Of an account, what the names log says of keys that count no more: its
+// recovery key and the devices taken off, from the day that is asked, which is
+// when the key moves; done a day or more later, it says the same. A device more
+// changes no key
+struct TakenOff {
+    ways: String,
+    // how many there are, a recovery key replaced among them
+    gone: u64,
+    // how many its devices asked for since its recovery key was last replaced: one
+    // called off is in no list, and may have moved the key
+    asked: u64,
+    // when its recovery key last asked for one, 0: never. How many it did, and how
+    // many of those were called off, is not said
+    by_root: u64,
+    // how often its recovery key was replaced: what was asked before that, and
+    // called off, is forgotten with it
+    rotations: u64,
+}
+
+impl TakenOff {
+    fn of(st: &Names, to: &Key) -> Option<TakenOff> {
+        let w = &st.signin.accounts[signin::find(&st.signin, to)?];
+        let gone: BTreeSet<Key> = w.removed.iter().copied().chain(w.pending.iter().map(|p| p.key)).collect();
+        let asked = w.asks.iter().map(|a| a.n).sum::<u64>();
+        let all = [&w.root[..], &w.asked_at.to_be_bytes(), &asked.to_be_bytes(), &gone.iter().flatten().copied().collect::<Vec<u8>>()].concat();
+        Some(TakenOff { ways: blake3::hash(&all).to_hex().to_string(), gone: gone.len() as u64, asked, by_root: w.asked_at, rotations: w.rotations })
+    }
+
+    // how many newer keys may be to come since `had` was read, or since ever
+    fn more(&self, had: Option<&crate::kept::Theirs>) -> u64 {
+        let (gone, asked, by_root, rotations) = had.map_or((0, 0, 0, 0), |h| (h.gone, h.asked, h.by_root, h.rotations));
+        // nothing says how many
+        if self.rotations != rotations || (self.by_root != 0 && self.by_root != by_root) {
+            return u64::MAX;
+        }
+        self.gone.saturating_sub(gone).max(self.asked.saturating_sub(asked)).max(u64::from(had.is_some()))
+    }
 }
 
 // The key what goes to `to` is sealed to. Asking the users Worker for it tells
 // it that this account writes to that one, so it is kept, and asked for only
-// where there is none, theirs may have changed, or a message was not delivered
+// where there is none, theirs may have changed, or a message was not delivered.
+// Each device taken off owes a newer key: which one a newer key was for, nothing
+// says, so none is final before as many came
 fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let device = sitting.device();
     let names = device.fresh_state()?;
-    let (ways, never) = taken_off(&names, to).ok_or("that account has no ways in")?;
-    let who = hex::encode(to);
+    let off = TakenOff::of(&names, to).ok_or("that account has no ways in")?;
+    let (who, t) = (hex::encode(to), now());
     let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
-    let same = had.as_ref().filter(|h| h.ways == ways);
-    if let Some(h) = same.filter(|h| h.sure) {
+    let same = had.as_ref().filter(|h| h.ways == off.ways);
+    if let Some(h) = same.filter(|h| !h.doubt && (h.owed == 0 || (t.abs_diff(h.since) >= MOVES && t.abs_diff(h.at) < MOVES))) {
         return commonty_accounts::users::hex32(&h.key);
     }
     let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
-    let t = now();
-    let since = same.map_or(t, |h| h.since);
-    let sure = t >= since.saturating_add(MOVES) || (had.is_none() && never) || same.is_some_and(|h| gen > h.gen);
-    let new = crate::kept::Theirs { key: hex::encode(key), gen, ways, since, at: had.map_or(t, |h| t.max(h.at + 1)), sure };
+    // of a first one, which of them the key now there is from is not known
+    let owed = same.map_or_else(|| off.more(had.as_ref()).saturating_add(had.as_ref().map_or(0, |h| h.owed)), |h| h.owed);
+    let owed = owed.saturating_sub(had.as_ref().map_or(0, |h| gen.saturating_sub(h.gen)));
+    let new = crate::kept::Theirs {
+        key: hex::encode(key), gen, ways: off.ways, gone: off.gone, asked: off.asked, by_root: off.by_root, rotations: off.rotations, owed, doubt: false,
+        since: same.map_or(t, |h| h.since), at: had.as_ref().map_or(t, |h| t.max(h.at + 1)),
+    };
     changing(sitting, |r| {
         r.mine.keys.insert(who, new);
         Ok(())

@@ -10,6 +10,7 @@ import { AREA, Plan, dashed, extent } from "../../app/web/shared/preview/read/pl
 import { told } from "../../app/web/shared/preview/read/told.js";
 import { glyph } from "../../app/web/shared/preview/read/strokes.js";
 import * as made from "./preview/kicad.mjs";
+import { worked } from "./preview/soon.mjs";
 
 const refused = (f, why) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; });
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -141,9 +142,9 @@ test("nothing is called the same for its number alone", () => {
 });
 
 test("a drawing whose items all have one number is compared quickly", () => {
-  const p = (by) => { const q = new Plan(); for (let i = 0; i < 200_000; i++) { q.layer("a").line([i, by, i, 5], 1); q.end(); } q.items.fill(7); return q; }, at = performance.now();
+  const p = (by) => { const q = new Plan(); for (let i = 0; i < 200_000; i++) { q.layer("a").line([i, by, i, 5], 1); q.end(); } q.items.fill(7); return q; }, ms = worked();
   const [gone, added] = told(p(0), p(1));
-  assert.ok(!gone.includes(0) && !added.includes(0) && performance.now() - at < 4000, `${performance.now() - at} ms`);
+  assert.ok(!gone.includes(0) && !added.includes(0) && ms() < 4000, `${ms()} ms`);
 });
 
 test("a library lays its symbols out by name, two of them alike", () => {
@@ -180,7 +181,7 @@ test("spoiled files are drawn or refused, and nothing else", () => {
 });
 
 test("limits are for the whole file, repeats and measuring too", () => {
-  const began = performance.now(), heavy = `(symbol "T:CHIP" (symbol "CHIP_1_1" ${"(circle (center 0 0) (radius 90000) (stroke (width 1) (type default)) (fill (type none)))".repeat(400)}))`;
+  const ms = worked(), heavy = `(symbol "T:CHIP" (symbol "CHIP_1_1" ${"(circle (center 0 0) (radius 90000) (stroke (width 1) (type default)) (fill (type none)))".repeat(400)}))`;
   refused(() => schematic(made.sheet(Array.from({ length: 20000 }, (_, i) => made.placed(1000 + i, i % 200, 50, 0, "U")).join(""), heavy)), /more in it/);
   refused(() => symbols(made.library(heavy, ...Array.from({ length: 20000 }, (_, i) => `(symbol "S${i}" (extends "T:CHIP"))`))), /more in it/);
   // one made of itself
@@ -191,5 +192,5 @@ test("limits are for the whole file, repeats and measuring too", () => {
   assert.equal(dashed([0, 0, 1e5, 0], [1e-9, 1e-9]).length, 1);
   schematic(made.sheet(`(polyline (pts (xy 0 0) (xy 90000 0)) (stroke (width 0.000001) (type dash)))`));
   schematic(made.sheet(`(paper "User" 100000 100000)`));
-  assert.ok(performance.now() - began < 15000, `${performance.now() - began} ms`);
+  assert.ok(ms() < 15000, `${ms()} ms`);
 });
