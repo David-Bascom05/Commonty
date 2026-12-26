@@ -101,7 +101,8 @@ class TranslateService : Service() {
         r.startRecording()
         thread = Thread {
             // a tenth of a second at a time, one buffer, wiped after use
-            val sound = ShortArray(RATE / 10)
+            // 40 ms: half of what the engine hears at once (talk.rs, STEP)
+            val sound = ShortArray(RATE / 25)
             while (recorder === r) {
                 val n = r.read(sound, 0, sound.size)
                 if (n < 0) break
