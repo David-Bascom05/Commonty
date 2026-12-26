@@ -66,6 +66,9 @@ pub struct Settings {
     /// a device that has one; the PIN as ever after it. Set by the `passwords` command
     /// (`fingerprint`), never by `set`
     pub passwords_fingerprint: bool,
+    /// Files' own switch: the apps' folders shown beside the person's files
+    /// (docs/design/files.md, Names); off unless turned on
+    pub files_apps: bool,
 }
 
 /// What the New computer form starts with
@@ -118,6 +121,7 @@ impl Default for Settings {
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
             passwords_fingerprint: false,
+            files_apps: false,
         }
     }
 }
@@ -207,6 +211,7 @@ impl Settings {
             }
             "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
+            "filesApps" => self.files_apps = value.as_bool().ok_or("the apps' folders are shown or not")?,
             // one service at a time: {"mail": false}
             "previews" => {
                 let m = value.as_object().filter(|m| m.len() == 1).ok_or("one service's previews, on or off")?;

@@ -75,6 +75,10 @@ fn begin() {
 
 /// Where the made-up device is
 struct World {
+    /// Files' switch, the apps' folders shown; and a sync that has the
+    /// storage and does not let go
+    files_apps: bool,
+    sync_holds: bool,
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
@@ -121,6 +125,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    files_apps: false,
+    sync_holds: false,
     no_account: false,
     password: true,
     offline: false,
@@ -191,7 +197,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
@@ -335,6 +341,12 @@ fn opened(id: &str) -> Result<Value, String> {
     }))
 }
 
+pub(crate) fn files_apps() -> bool { world().files_apps }
+pub(crate) fn held_by_a_sync() {
+    while world().sync_holds { std::thread::sleep(std::time::Duration::from_millis(20)); }
+}
+pub(crate) fn empty() -> bool { world().empty }
+
 fn things() -> Value {
     if world().empty {
         return json!([]);
@@ -400,7 +412,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" => true,
+        "list_things" | "open_thing" | "files" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -427,6 +439,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "files" => {
+            let space = world().space.clone();
+            match space {
+                Some(space) => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
+                None => crate::walk_files::files(&args["action"]),
+            }
+        }
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {
             lock();
@@ -567,12 +586,19 @@ fn list_things(space: Option<&str>) -> Value {
     }
 }
 
+/// The files of the shared space that is picked; None in one's own
+pub(crate) fn of_a_space() -> Option<Value> {
+    let picked = world().space.is_some();
+    picked.then(|| list_things(None))
+}
+
 fn open_thing(name: String) -> Result<Value, String> {
     if world().space.is_some() {
         return if name == "Design/overview.txt" { Ok(json!({ "name": name, "size": 24, "text": "Acme's private design" })) }
             else { Err("no such shared file".into()) };
     }
     match name.as_str() {
+        n if crate::walk_files::text(n).is_some() => Ok(json!({ "name": name, "size": 900, "text": crate::walk_files::text(n) })),
         "notes.txt" => Ok(json!({ "name": name, "size": 1200, "text": "Box setup\n\n- plug in the stick\n- network cable\n- power\n" })),
         _ => Ok(json!({ "name": name, "size": 4_200_000, "text": null })),
     }
@@ -1004,6 +1030,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.sync_holds = value["syncHolds"].as_bool().unwrap_or(w.sync_holds);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1131,6 +1158,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             }
         }
         return Ok(json!({}));
+    }
+    if name == "filesApps" {
+        world().files_apps = value == true;
+        return Ok(status_now()["settings"].clone());
     }
     Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200 }))
 }
@@ -1768,13 +1799,35 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
-        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page .pick"),
-        s("FilesSettings", "__w.click('.files-top c-button button', 'Files settings')", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
-        s("FilesSettingsBack", "__w.click('.files-page c-button button', 'Files')", ".files-page .pick"),
-        s("FilesFolder", "__w.click('.files-page .pick', 'Photos')", ".files-page .pick"),
-        s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", ".viewer .page"),
-        s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
-        s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
+        s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
+        s("FilesInManagerBack", "__w.click('.files-page c-button button', 'Files')", ".fs-list .fs-row"),
+        s("FilesPicked", "import('./screens/files/files.js').then((m) => m.files.look({ details: true })); setTimeout(() => __w.click('.fs-row', 'Lake house plan.md'), 200)", "=document.querySelector('.fs-pane h2')?.textContent === 'Lake house plan.md' && document.querySelectorAll('.fs-row.on').length === 1 && document.querySelector('.fs-act button[aria-label=Delete]')"),
+        s("FilesNewFolder", "__w.world({ syncHolds: true }).then(() => { import('./screens/files/files.js').then((m) => m.files.look({ details: false })); __w.click('.fs c-sidebar c-button button'); setTimeout(() => __w.click('.c-menu button', 'Folder'), 200); setTimeout(() => { const f = document.querySelector('.fs-name'); f.value = 'Summer'; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 500); })", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Summer') && !document.querySelector('.fs-name') && document.querySelector('[data-id=Summer]').classList.contains('on')"),
+        s("FilesRename", "(() => { const r = document.querySelector('[data-id=\"lake.jpg\"]'); r.click(); r.focus(); r.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })); setTimeout(() => { const f = document.querySelector('.fs-name'); window.__sel = f.value.slice(f.selectionStart, f.selectionEnd); f.value = 'the lake.jpg'; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 200) })()", "=window.__sel === 'lake' && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('the lake.jpg') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('lake.jpg')"),
+        s("FilesDrag", "(() => { const ev = (t, el, r) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'mouse', button: 0, clientX: r.left + 90, clientY: r.top + 20 })); const at = (n) => document.querySelector(`[data-id=\"${n}\"]`); at('Budget 2027.csv').click(); at('the lake.jpg').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); const a = at('the lake.jpg'), to = at('Summer').getBoundingClientRect(); ev('pointerdown', a, a.getBoundingClientRect()); ev('pointermove', document.body, to); window.__ghost = document.querySelector('.fs-ghost')?.textContent + at('Summer').classList.contains('into'); ev('pointerup', document.body, to) })()", "=window.__ghost === '2true' && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('the lake.jpg') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Budget 2027.csv') && !document.querySelector('.fs-ghost')"),
+        s("FilesInFolder", "document.querySelector('[data-id=Summer]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv,Summer/the lake.jpg' && document.querySelector('.fs-top h1').textContent === 'Summer'"),
+        s("FilesSynced", "__w.world({ syncHolds: false })", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv,Summer/the lake.jpg'"),
+        s("FilesMovePane", "__w.click('.fs-row', 'the lake.jpg'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=Move]').click(); setTimeout(() => __w.click('.fs-dir', 'My files'), 200); }, 200)", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
+        s("FilesMoved", "__w.click('.fs-pane c-button button')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv' && !document.querySelector('.fs-pane .fs-dirs')"),
+        s("FilesDelete", "__w.click('.fs-top .up', 'My files'); setTimeout(() => { __w.click('.fs-row', 'Lake house'); document.querySelector('[data-id=\"backup.py\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); document.querySelector('[data-id=\"backup.py\"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); }, 400)", "=document.querySelector('.fs-foot .t')?.textContent === '2 deleted' && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py')"),
+        s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
+        s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
+        s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
+        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
+        s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
+        s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
+        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FileMarkdown", "document.querySelector('.fs-set c-toggle button').click(); setTimeout(() => { import('./screens/files/files.js').then((m) => m.files.look({ set: false })); setTimeout(() => document.querySelector('[data-id=\"Lake house plan.md\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 300); }, 500)", "=document.querySelector('.fv-page.md h1')?.textContent === 'Lake house plan'"),
+        s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
+        s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
+        // Files looks through its own names from the header, as Git does
+        s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
+        // and a screen with no search of its own looks through every app
+        s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
         s("GitNewBadName", "__w.type('#repo-name', 'Gar den'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.new-form .said').textContent === \"Letters, digits, '.', '_' and '-', starting with a letter or digit\""),
@@ -2492,7 +2545,7 @@ fn desktop() -> Vec<Step> {
         // each screen that reads storage draws its content within 300 ms from
         // what the device holds (`from_device`), never waiting on the network
         s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
-        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .head, .files-page c-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.fs-body [data-id], .fs-body c-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         // and with the mail service dead: the same list, within the same time
         s("DrawsFromDeviceMailDead", "(async () => { const m = await import('./app.js'); await __w.world({ offline: true }); m.go('home'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
@@ -2509,7 +2562,7 @@ fn desktop() -> Vec<Step> {
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
-        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page c-empty"),
+        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
     ]
 }
 
@@ -2520,7 +2573,14 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
-        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".files-page .pick"),
+        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".fs-list .fs-row"),
+        s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
+        s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
+        s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
+        s("PhoneFilesFolder", "__w.click('.fs-dir', 'Recipes'); setTimeout(() => { __w.click('.fs-pane c-button button'); setTimeout(() => document.querySelector('[data-id=Recipes]').dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })), 200); }, 200)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Recipes/Lease.pdf') && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneFilesDelete", "document.querySelector('[data-id=\"Recipes/bread.jpg\"] .fs-more').click(); setTimeout(() => __w.click('.c-menu button', 'Delete'), 200)", "=document.querySelector('.fs-foot .t')?.textContent === 'bread.jpg deleted'"),
+        s("PhoneFilesGrid", "__w.click('.fs-foot button', 'Undo'); __w.click('c-header .home'); setTimeout(() => import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); }), 400)", ".fs-grid .pic"),
+        s("PhoneFile", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page.md h1"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
@@ -2753,12 +2813,15 @@ fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
     if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
+static BEGUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// After the window is set up: the steps, then the page's report
 pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
     }
     let _ = APP.set(app.clone());
+    if std::env::var_os("WALK_FROM").is_some() { signed_in(); }
     std::thread::spawn(move || {
         // the git world is made before the steps, not inside one (making
         // its storage takes a while on a slow machine)
@@ -2813,7 +2876,13 @@ pub fn run(app: tauri::AppHandle) {
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
             let mut failed: Vec<&str> = Vec::new();
+            // a shorter walk too: signed in already, from WALK_FROM on
+            let from = std::env::var("WALK_FROM").ok();
+            let mut begun = from.is_none() || BEGUN.load(Ordering::SeqCst);
             for st in steps {
+                begun |= from.as_deref() == Some(st.name);
+                if !begun { continue; }
+                BEGUN.store(true, Ordering::SeqCst);
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
