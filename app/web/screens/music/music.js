@@ -1092,6 +1092,7 @@ function archiveItemView() {
       r.files.length ? el("div", { className: "mu-actions" }, bigPlay(has, () => playArchive(r.item, r.files[0]))) : null,
       r.files.length ? table(r.files.map((f) => ({ key: archiveKey(r.item.id, f.name), title: f.title, sub: f.format, of: r.item.title, art: art_, ms: f.seconds ? f.seconds * 1000 : null, play: () => playArchive(r.item, f), soon: () => warm(r.item.id, f.name) })))
         : el("p", { className: "mu-empty", text: "This item has no audio files we can play." })].filter(Boolean));
+    if (r.files.length) warm(r.item.id, r.files[0].name); // as a record's
     markNow();
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
   return body;
@@ -1138,6 +1139,7 @@ function serverAlbumView() {
     const rows = r.songs.map((so) => ({ key: serverKey(id, so), title: so.title, sub: so.artist || a.artist, of: a.name, art: art_, ms: so.seconds ? so.seconds * 1000 : null, play: () => go(so), soon: () => warmServer(id, a.id, so) }));
     body.replaceChildren(webHead("Album on a server", a.name, art_, [a.artist ? el("button", { type: "button", className: "mu-link", text: a.artist, onclick: () => show({ kind: "server", id, query: a.artist }) }) : null, a.year ? `${a.artist ? " · " : ""}${a.year}` : ""].filter(Boolean)),
       el("div", { className: "mu-actions" }, bigPlay(ofList(rows.map((s) => s.key), { kind: "serveralbum", id }), () => go(r.songs[0]), !rows.length)), table(rows));
+    if (rows.length) rows[0].soon();
     markNow();
   }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)); });
   return body;
@@ -1550,7 +1552,7 @@ function drawBar() {
       onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
     // the next song of the same record: its cover stays
     const art_ = cur?.art ?? null;
-    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(of?.name ?? cur.title, art_);
+    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover((s.podcast?.feed ? by : of)?.name ?? cur.title, art_); // the initials of what it is from, as on its page
     barBits = { big, t1, t2, seek, playing: null, art: art_, pic };
     // a button in hand by the keyboard is so in the new bar too
     const named = (b) => b.ariaLabel || b.textContent, kind = (b) => (b.closest("c-iconbutton") ?? b).className;

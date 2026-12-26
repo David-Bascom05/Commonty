@@ -336,6 +336,8 @@ impl Remote {
             }
             b.append(&mut taken(&mut body, most - b.len(), wanted)?);
             if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
+            // read to its end, the connection is used again: a jump has it at once
+            if (i + 1) * BLOCK >= end { let _ = io::Read::read(&mut body, &mut [0u8; 1]); }
             self.start.lock().unwrap_or_else(|e| e.into_inner()).push((i, b));
             Ok(())
         })?;

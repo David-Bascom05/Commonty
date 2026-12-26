@@ -806,7 +806,8 @@ and for the song left stops there, and is asked for anew when it is wanted.
 
 **Another server's album and a plain item of the Archive** play the same way:
 the whole album or item from the song pressed, the next one opened before it is
-due, and the start of a song asked for ahead when the pointer rests on it.
+due, and the start of a song asked for ahead when the pointer rests on it, the
+first one's when the page is opened.
 The sizes are as the server or the Archive listed them; a server that sends another
 copy than it listed says how long that is with its first answer. Where one size
 is missing only the song pressed is opened, and an item's page goes on to the
