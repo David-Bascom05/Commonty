@@ -945,8 +945,9 @@ fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
     }
     // the agent's socket, in a folder only this user reaches
     let base = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = base.join(format!("commonty-ssh-{}-{nonce}", std::process::id()));
+    // short: a socket's whole path is at most 107 bytes, 103 on a Mac
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let dir = base.join(format!("commonty-{:x}-{nonce:x}", std::process::id()));
     std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let sock = dir.join("agent.sock");
     let listener = std::os::unix::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
