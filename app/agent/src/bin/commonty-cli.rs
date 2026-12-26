@@ -337,6 +337,7 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> 
             Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &v["plan"]["install"]),
                 "build": or("build", &v["plan"]["build"]), "output": or("output", &v["plan"]["output"]) }))
         }
+        "build" => Some(json!({ "to": "build" })),
         "live" => Some(json!({ "to": "live", "id": id()?, "hold": named.contains_key("hold") })),
         "previews" => Some(json!({ "to": "previews", "open": on()? })),
         "mine-only" => Some(json!({ "to": "mineOnly", "on": on()? })),
@@ -1360,7 +1361,7 @@ mod tests {
         for wrong in ["live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
             assert!(of(wrong).is_err(), "{wrong}");
         }
-        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "forget blog ab3", "remove blog"] {
+        for changes in ["set-up blog", "build blog", "live blog ab1", "previews blog on", "mine-only blog on", "forget blog ab3", "remove blog"] {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");

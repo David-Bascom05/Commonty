@@ -745,6 +745,7 @@ impl Risk {
             Risk::ChangeSite { repo, to } => match to.as_str() {
                 "setUp" => format!("make a site from {repo}, readable by anyone"),
                 "remove" => format!("take down the site of {repo}"),
+                "build" => format!("build the site of {repo} again"),
                 _ => format!("change what the site of {repo} shows, or who holds it"),
             },
             Risk::UpdateAction { repo, uses, to } => {
