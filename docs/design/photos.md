@@ -204,7 +204,10 @@ at the size it is shown. It is met by making loading and drawing fast:
     place shows its photo's colours in the frame it comes on screen, before
     its month is read. The device makes them once from each pack of tiles,
     behind the window and never while it asks for a picture. A computer reads
-    the packs it never held for this, one at a time; a phone makes them only
+    the packs it never held for this, one at a time, and keeps them on its
+    disk, the newest months first, while they fill less than half of what
+    "Keep recently viewed" allows (`Photos::pack_ahead`): a month opened later
+    has its tiles here, and nothing looked at goes for them. A phone makes them only
     of what it looked at, so no data is spent on them, and a month never seen
     there comes as before. Kept sealed on the device (the local record
     `glances`), never in storage. The same drags: 98 to 100 % of the places

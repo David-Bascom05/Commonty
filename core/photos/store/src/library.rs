@@ -1156,6 +1156,25 @@ impl Photos {
     /// A pack this device holds already, never read from storage.
     pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.tiles.get(name).or_else(|| self.recent.get(name).map(Arc::new)) }
 
+    /// Whether a pack read before anyone looked at it is to be kept: up to
+    /// half the recent cache, so that nothing viewed goes for it.
+    pub fn room_ahead(&self) -> bool { self.recent.bytes() < self.recent.cap() / 2 }
+
+    /// Whether a pack is on this device's disk.
+    pub fn pack_kept(&self, name: &str) -> bool { self.recent.has(name) }
+
+    /// A pack nobody looked at yet, from this device or read from storage,
+    /// and then kept while there is room; never put among the packs in memory,
+    /// which are the screen's.
+    pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
+        let one = self.one_fetch(name);
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(here) = self.pack_held(name) { return Ok(here); }
+        let got = b.get(name)?;
+        if self.room_ahead() { self.keeping(name, || self.recent.keep(name, got.clone())); }
+        Ok(Arc::new(got))
+    }
+
     /// Whether a pack is held here (memory or the recent cache), without
     /// reading it: what is drawn first (photos.md, Browsing).
     pub fn held(&self, size: Size, id: &[u8; 32]) -> bool {

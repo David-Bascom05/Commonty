@@ -139,7 +139,9 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
+crate::library: impl Photos :: pub fn pack_kept(&self, name: &str) -> bool
 crate::library: impl Photos :: pub fn pictureless(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String>
 crate::library: impl Photos :: pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)>
@@ -153,6 +155,7 @@ crate::library: impl Photos :: pub fn recent_get(&self, name: &str) -> Option<Ve
 crate::library: impl Photos :: pub fn recent_put(&self, name: &str, bytes: &[u8])
 crate::library: impl Photos :: pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String>
 crate::library: impl Photos :: pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String>
+crate::library: impl Photos :: pub fn room_ahead(&self) -> bool
 crate::library: impl Photos :: pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn set_recent(&self, bytes: u64)
 crate::library: impl Photos :: pub fn set_safe(&self, safe: crate::cache::Safe)
