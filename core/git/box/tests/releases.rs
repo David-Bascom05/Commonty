@@ -222,6 +222,14 @@ fn releases_and_caches_in_storage() {
     assert_eq!(v["releases"][0]["tag"], "v1.0", "{v}");
     let url = v["releases"][0]["assets"][0]["url"].as_str().unwrap().to_string();
     assert_eq!(get(&url).1, payload);
+    // the app saves it by its hash; one that is not there writes nothing
+    let app = commonty_git::app::Local::new(&w.p("app"), "bo").with_site(&site);
+    let mut got = Vec::new();
+    app.public_file("ann", "tool", &asset.oid, &mut got).unwrap();
+    assert_eq!(got, payload);
+    let mut none = Vec::new();
+    assert_eq!(app.public_file("ann", "tool", &"0".repeat(64), &mut none).unwrap_err(), "This file is not there any more");
+    assert!(none.is_empty());
 
     // caches: GitHub's lookup, saved once, a pull request's in its own scope
     let mut c = Client::open(&w.p("laptop")).unwrap();

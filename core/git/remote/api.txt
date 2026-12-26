@@ -104,6 +104,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: P
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Packages { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Paths { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Public { path: String, query: BTreeMap<String, String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PublicSave { owner: String, repo: String, oid: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PullDiff { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Queue { repo: String, number: u64, on: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueuePass { repo: String }
@@ -147,6 +148,7 @@ crate::app: impl Local :: pub fn mirror(&self, c: &mut dyn Storage, repo: &str) 
 crate::app: impl Local :: pub fn new(dir: &Path, username: &str) -> Local
 crate::app: impl Local :: pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String>
 crate::app: impl Local :: pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String>
+crate::app: impl Local :: pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::app: impl Local :: pub fn quick(&self, a: &Action) -> Option<Result<Value, String>>
 crate::app: impl Local :: pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String>
 crate::app: impl Local :: pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String>

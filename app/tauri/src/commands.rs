@@ -374,10 +374,16 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
+    // a file of anyone's public repository, from the site, where the person says
+    if let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = &action {
+        device.unlocked_here()?;
+        let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
+        return crate::save::save(&app, name, |f| local.public_file(owner, repo, oid, f));
+    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
@@ -1026,6 +1032,10 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
+    }
+    // an export or an attachment goes where the person says, not to the window
+    if let Some(name) = crate::save::of_passwords(&action) {
+        return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));
     }
     device.passwords(&action)
 })}

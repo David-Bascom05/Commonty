@@ -82,7 +82,7 @@ crate::commands: pub fn emoji(device: State<'_, Device>, action: serde_json::Val
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
-crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>)
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
@@ -176,6 +176,11 @@ crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
 crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
+crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
+crate::save: pub fn bytes_of(answer: &Value) -> Result<Vec<u8>, String>
+crate::save: pub fn of_passwords(action: &Value) -> Option<&str>
+crate::save: pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
+crate::save: pub fn write(place: &std::path::Path, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
 crate::services: pub fn register()
 crate::services: pub mod prelude
@@ -245,5 +250,8 @@ crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
+crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>
+crate::walk_save: pub fn save(name: &str, bytes: &[u8], picture: &'static str) -> Result<Value, String>
+crate::walk_save: pub fn saved() -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)
