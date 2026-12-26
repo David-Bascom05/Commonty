@@ -9,6 +9,7 @@ import { play as playVideo, takeHeld as takeVideo } from "./video.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
+import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
@@ -93,6 +94,12 @@ export const photo = {
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
+    const press = presses(async (e, on) => {
+      await invoke("photos", { action: { do: "favourite", id: e.id, on } });
+      e.flags = on ? e.flags | 1 : e.flags & ~1;
+      forgetMonths();
+    }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
+    const favourite = () => press(list[at], Boolean(list[at].flags & 1));
     const close = () => go("photos", { view, at: photos.lastScroll });
     const eye = viewer({
       close,
@@ -100,7 +107,7 @@ export const photo = {
         act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
         "details",
-        act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
+        act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
         act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
         view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))

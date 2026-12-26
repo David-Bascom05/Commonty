@@ -39,6 +39,8 @@ impl OfSitting for HiddenUntil {
 #[derive(Clone)]
 struct Opened {
     lib: Arc<RwLock<Photos>>,
+    // its records of this device alone, also while a change holds `lib`
+    locals: Arc<commonty_photos_store::library::Locals>,
     token: String,
     fitted: Arc<Fitted>,
     // the one photo zoomed into, its original decoded (render's Deep)
@@ -354,7 +356,8 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default() };
+    let locals = p.read().unwrap_or_else(|e| e.into_inner()).locals();
+    let o = Opened { lib: p, locals, token, fitted, deep: Arc::default(), glances: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -684,11 +687,18 @@ impl PhotosExt for Device {
             return Ok(d);
         }
         if what == "draft" {
-            // the editor's work so far, or none of it left
-            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            // the editor's work so far, or none of it left. It never waits: a
+            // save on its way holds the library, and the app may stop before
+            // it is done. (Unchecked then; one of no photo goes at the next.)
             let i = id(action)?;
-            lib.get(&i, shown).ok_or("no such photo")?;
-            photos_draft::keep(&lib, &i, recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?)?;
+            let lib = match p.try_read() {
+                Ok(lib) => Some(lib),
+                Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+            if let Some(lib) = &lib { lib.get(&i, shown).ok_or("no such photo")?; }
+            let draft = recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?;
+            photos_draft::keep_on(&opened(self)?.locals, lib.as_ref().map(|l| l.library()), &i, draft)?;
             return Ok(json!({ "ok": true }));
         }
         if what == "shot" {
@@ -766,9 +776,9 @@ impl PhotosExt for Device {
                 // `seen`: every edit the editor has shown; `instead`: those of
                 // another device this one was chosen over
                 let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()) };
-                if let Some(asked) = lib.edit_over(&b, &i, now, r, recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
-                // saved: a draft that cannot be taken away now is offered again, no more
-                if let Err(e) = photos_draft::keep(&lib, &i, None) { eprintln!("photos: a saved draft stays: {e}"); }
+                if let Some(asked) = lib.edit_over(&b, &i, now, r.clone(), recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
+                // saved: its draft that cannot be taken away now is offered again, no more
+                if let Err(e) = photos_draft::saved(&lib, &i, r.as_ref()) { eprintln!("photos: a saved draft stays: {e}"); }
                 Ok(json!({ "ok": true }))
             }
             "trashDays" => {
