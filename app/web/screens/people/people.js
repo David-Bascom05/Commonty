@@ -212,7 +212,8 @@ function draw() {
     if (state !== found.person.state) { found.person.state = state; drawFound(); }
   }
   const waits = l.usedUp ? "You have asked as many people as one month allows. The rest go next month."
-    : l.unsent && l.away ? "Something waits to be sent. It goes when your boxes can be reached." : null;
+    : l.unsent && l.away ? "Something waits to be sent. It goes when your boxes can be reached."
+    : l.unsent && l.noKey ? "Something waits to be sent. It goes by itself." : null;
   parts.lists.replaceChildren(...[
     waits ? el("c-notice", { tone: "wait", text: waits }) : null,
     sect("Asking to be your friend", l.asks.map((p) => row(p, `Asked ${when(p.at)}`,

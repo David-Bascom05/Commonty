@@ -46,11 +46,14 @@ crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub servers: Vec<Shown>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub link: Option<String>
-crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub sealed: Option<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub sealed: Option<Sealed>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub send: Send
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub stamp: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub text: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown_since: Option<u64>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed :: pub item: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed :: pub to: String
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub asked: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub at: u64
@@ -61,7 +64,6 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub key: String
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub owed: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub rotations: u64
-crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub since: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
