@@ -12,7 +12,9 @@ guide=$here/../docs/guide
 picture() {
   case $1 in
     Files) echo apps/files/list ;;
-    FileViewer) echo apps/files/open ;;
+    FileMarkdown) echo apps/files/open ;;
+    FilesUploads) echo apps/files/upload ;;
+    FilesTrash) echo apps/files/trash ;;
     FilesBuckets) echo apps/files/buckets ;;
     GamesLibrary) echo apps/games/library ;;
     GamesRibbon) echo apps/games/start ;;

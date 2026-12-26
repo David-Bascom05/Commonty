@@ -60,6 +60,8 @@ struct FaceReq {
     month: u8,
     dom: u8,
     day: u32,
+    /// what the window kept of the counters from an earlier run
+    kept: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -77,17 +79,10 @@ enum Req {
     MemoryDeleteAll,
     MemorySwitch { on: bool },
     Face(FaceReq),
+    /// a look the face gave was really shown
+    Shown,
     Tuck,
     Untuck,
-}
-
-// all it holds of a sitting ends with the panel's own (`forget` at a lock)
-struct Service;
-impl commonty_app_device::hooks::Service for Service {
-    fn forget(&self, _: &crate::device::Device, _: u64) {}
-}
-pub fn register() {
-    commonty_app_device::hooks::register("monty", &Service);
 }
 
 /// The member's own sealed files, through the device: nothing else is written.
@@ -96,18 +91,23 @@ pub struct DeviceStore<'a>(pub &'a crate::device::Device);
 impl Store for DeviceStore<'_> {
     /// Ok(None) only when there is no such file; a read that fails is an error
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.0.saves("monty").read(name)?.map(|t| t.bytes))
+        if !self.0.file_exists(name)? {
+            return Ok(None);
+        }
+        self.0.get_file(name).map(Some)
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let s = self.0.saves("monty");
-        s.save(name, bytes, s.stamp(name)?).map(|_| ()).map_err(|e| e.to_string())
+        self.0.save_file(name, bytes)
     }
     /// What sync kept beside the file when two devices wrote it at once
     /// ("name (conflict from device).json"); one that cannot be read is an error
     fn conflict_copies(&self, name: &str) -> Result<Vec<Vec<u8>>, String> {
-        let s = self.0.saves("monty");
-        let Some(t) = s.read(name)? else { return Ok(vec![]) };
-        t.others.iter().map(|o| s.read_other(name, o.stamp)).collect()
+        let listed = self.0.read_copy()?.list();
+        let mut out = vec![];
+        for l in listed.iter().filter(|l| l.conflict && l.path == name) {
+            out.push(self.0.get_file(&l.name)?);
+        }
+        Ok(out)
     }
 }
 
@@ -147,13 +147,18 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
     if let Req::Face(f) = &req {
         let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
         let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };
+        inner.face.restore(&f.kept, t);
         let ev = inner.face.tick(&c, &x);
-        return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": inner.face.tucked_at.is_some() }));
+        return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": inner.face.tucked_at.is_some(), "kept": inner.face.kept() }));
     }
     match &req {
         Req::Tuck => {
             inner.face.tuck(&Clock { s: t, day: 0, month: 0, dom: 0, minute_of_day: 0 });
             return Ok(serde_json::json!({ "tucked": true }));
+        }
+        Req::Shown => {
+            inner.face.shown();
+            return Ok(serde_json::json!({ "kept": inner.face.kept() }));
         }
         Req::Untuck => {
             inner.face.untuck();
@@ -298,75 +303,6 @@ mod t {
         assert!(load_memory(&st).unwrap().notes().is_empty());
     }
 
-    // the release and this version were told something in turn in one folder
-    #[cfg(unix)]
-    #[test]
-    fn a_folder_two_versions_worked_in_has_all_it_was_told() {
-        super::register();
-        commonty_app_device::testing::between(|d| {
-            let mut all: Vec<String> = commonty_monty::persist::load_memory(&super::DeviceStore(d)).unwrap().notes().iter().map(|n| n.text.clone()).collect();
-            all.sort();
-            assert_eq!(all, ["Anna is my sister", "Bob is my brother", "Cem is my cousin"]);
-        });
-    }
-
-    // told something by a person whose app ends at every step, also while a
-    // sync has the storage
-    #[cfg(unix)]
-    #[test]
-    fn what_it_is_told_is_there_whichever_step_the_app_ends_at() {
-        use commonty_app_device::device::Device;
-        use commonty_app_device::testing::{ended_at_every_step, hold_client};
-        use commonty_monty::memory::Kind;
-        use commonty_monty::persist::{load_memory, save_memory};
-        super::register();
-        let before = |d: &Device| {
-            let mut mem = commonty_monty::memory::Memory::default();
-            mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap();
-            save_memory(&super::DeviceStore(d), &mem).unwrap();
-        };
-        let shows = |d: &Device| {
-            let mem = load_memory(&super::DeviceStore(d)).unwrap();
-            format!("{} {:?}", mem.on, mem.notes().iter().map(|n| n.text.clone()).collect::<Vec<_>>())
-        };
-        let told = |d: &Device| {
-            let id = load_memory(&super::DeviceStore(d)).unwrap().notes()[0].id.to_string();
-            super::command(&super::Monty::default(), &super::DeviceStore(d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).map(drop)
-        };
-        ended_at_every_step(&before, &told, &shows);
-        ended_at_every_step(
-            &before,
-            &|d| {
-                let _sync = hold_client(d);
-                told(d)
-            },
-            &shows,
-        );
-    }
-
-    // kept at once during a sync, read back, and joined with another device's
-    #[cfg(unix)]
-    #[test]
-    fn what_it_is_told_waits_for_no_sync() {
-        use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
-        use commonty_monty::persist::{load_memory, MEMORY_FILE};
-        super::register();
-        let tmp = tempfile::tempdir().unwrap();
-        let d = alone(tmp.path());
-        d.unlock(Some(PIN)).unwrap();
-        let on = |yes: bool| super::command(&super::Monty::default(), &super::DeviceStore(&d), &json!({ "do": "memory_switch", "on": yes })).unwrap();
-        // a file an older version wrote
-        on(true);
-        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
-        with_a_sync_out(&d, || {
-            on(false);
-            assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
-        });
-        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
-        assert_eq!(d.with_client(|c| Ok(c.heads_of(MEMORY_FILE).len())).unwrap(), 1);
-        assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
-    }
-
     #[test]
     fn a_memory_file_that_cannot_be_read_is_not_overwritten() {
         use commonty_monty::persist::{Store, MEMORY_FILE};
@@ -387,5 +323,10 @@ mod t {
         let r = super::command(&m, &st, &json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
         assert_eq!(r["hat"], "santa");
         assert_eq!(super::command(&m, &st, &json!({"do":"tuck"})).unwrap()["tucked"], true);
+        assert_eq!(super::command(&m, &st, &json!({"do":"shown"})).unwrap()["kept"]["looks"], 1);
+        // the next run of the app goes on from what the window kept
+        let r = super::command(&m, &st, &json!({"do":"face","visible":true,"day":7})).unwrap();
+        let r = super::command(&super::Monty::default(), &st, &json!({"do":"face","visible":true,"day":7,"kept":r["kept"]})).unwrap();
+        assert_eq!((&r["tucked"], &r["kept"]["day"]), (&json!(true), &json!(7)));
     }
 }

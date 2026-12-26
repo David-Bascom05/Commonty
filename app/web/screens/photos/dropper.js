@@ -5,7 +5,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke } from "../../app.js";
+import { invoke, fail } from "../../app.js";
+import { copyText } from "../../kit/failure.js";
 import { pixelAt } from "./frame.js";
 import { hex, seenPixels, turnedBy } from "./pixels.js";
 
@@ -66,8 +67,20 @@ export function dropper(ed, done) {
   }
   return {
     move: show,
-    // exactly this pixel, once its square is here
-    async pick(e) { const p = pixel(e); if (!p) return; try { stop(await pixels.get(p.x, p.y)); } catch (err) { stop(null); ed.wrong(err); } },
+    // exactly this pixel, once its square is here; its HEX is copied too
+    async pick(e) {
+      const p = pixel(e);
+      if (!p || over) return;
+      const c = pixels.get(p.x, p.y), copied = copyText(c.then(hex)).catch(() => false);
+      try { stop(await c); } catch (err) { stop(null); ed.wrong(err); return; }
+      if (!(await copied)) { fail("Could not copy the colour"); return; }
+      // over the photo: a toast would stand on the tools
+      const told = `${hex(await c)} copied`;
+      ed.waits(told);
+      setTimeout(() => ed.waits("", told), 2500);
+    },
+    // a finger that turned out to pinch, or was taken away
+    hide() { last = null; lens.hidden = true; },
     stop: () => stop(null),
   };
 }

@@ -617,6 +617,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
         delivery: obj(1),
         source: obj(2),
         sent: 0,
+        once: false,
     };
     let send = |e: &mut Engine, by: u8, n: &JobNotice| own(e, &signer, &key(by), "job-send", serde_json::to_string(n).unwrap(), &w);
     // the box shows its CI key for its owner
@@ -637,6 +638,18 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&report).unwrap(), None, &w.fleet).unwrap();
     let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["reports"][0]["state"], "candidate");
+    // a job every device names the same (a schedule's) is sent once: a
+    // second send of it is refused, to this box or another of the owner's
+    let once = JobNotice { once: true, ..notice(7, 90) };
+    send(&mut engine, 60 + 90, &once).unwrap();
+    let told = ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap();
+    assert!(!told.contains("once"), "a box is told nothing of it: {told}");
+    for to in [90, 91] {
+        let again = JobNotice { once: true, ..notice(7, to) };
+        assert!(send(&mut engine, 60 + to, &again).unwrap_err().contains("job-taken"));
+    }
+    ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&JobReport { job: once.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }).unwrap(), None, &w.fleet).unwrap();
+    assert!(send(&mut engine, 60 + 90, &once).unwrap_err().contains("job-taken"), "after it reported");
     assert_eq!(status["transport"], "{\"encryption_key\":\"k\"}");
     assert!(own(&mut engine, &signer, &key(60 + 91), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).is_err());
     // reported, it no longer waits
@@ -716,6 +729,7 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
         delivery: ObjectRef { oid: hex::encode([1u8; 32]), size: 1 },
         source: ObjectRef { oid: hex::encode([2u8; 32]), size: 1 },
         sent: 0,
+        once: false,
     };
     own(&mut engine, &signer, &key(60 + 95), "job-send", serde_json::to_string(&notice).unwrap(), &w).unwrap();
     // the box leaves and is added again (another ownership): nothing of the
@@ -768,7 +782,7 @@ fn an_owner_request_needs_a_current_device_of_the_owning_account() {
     let notice = commonty_control_worker::jobs::JobNotice {
         assignment: String::new(),
         job: hex::encode([5u8; 32]), box_key: hexkey(80), space: hex::encode([7u8; 32]),
-        delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0,
+        delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0, once: false,
     };
     assert_eq!(code(own(&mut engine, &signer, &key(60 + 80), "job-send", serde_json::to_string(&notice).unwrap(), &w)), Some((403, "not-allowed".into())));
 }
@@ -1344,4 +1358,107 @@ fn a_members_game_server_and_its_chip_ins() {
     // taking back again, or by one who never gave: no such server
     assert!(chip(&mut engine, 4, 0, 0, None).unwrap_err().contains("no such game server"));
     assert!(chip(&mut engine, 2, 0, 0, None).is_err(), "nor the owner");
+}
+
+// Two reservations signed at the same moment: the controller takes one
+// request at a time, each against what the one before it saved, so together
+// they never pass half of the member's boxes.
+#[test]
+fn reservations_made_at_once_never_pass_the_half_together() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    // two boxes of 8 cores and 32 GB, each with room for 6: half of both is 8
+    for id in [1u64, 2] {
+        let key = hexkey(id as u8 + 60);
+        let capabilities = ["compute", "compute-cpu:6000", "compute-memory:24576", "box-cpu:8000", "box-memory:32768"].map(String::from).into();
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: key.clone(), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities, capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: vec!["nixos".into()], ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(key.clone());
+        let joined = serde_json::from_value(json!({
+            "owner_key": "", "record_digest": "", "owner_tag": commonty_control_worker::engine::tagger(&signer).tag(&key, &w.david),
+            "sealed": [], "sealed_for": [], "lifecycle": "Active", "joined_at": 100, "names_count": 0,
+        }))
+        .unwrap();
+        engine.fleet.boxes.insert(key, joined);
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let create = |n: u8| json!({ "id": format!("{n}123456789abcdef"), "name": format!("c{n}"), "os": "nixos", "cpuMillis": 3000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "myHardwareOnly", "user": "dana",
+        "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"] }).to_string();
+    let answers: Vec<_> = (1..=3).map(|n| ask(&mut engine, &signer, &key(2), "computer-create", create(n), Some((&st, count)), &w.fleet)).collect();
+    assert!(answers[0].is_ok() && answers[1].is_ok(), "{answers:?}");
+    assert!(answers[2].as_ref().unwrap_err().contains("half of what your boxes have"), "{answers:?}");
+    assert_eq!(engine.compute.kept.len(), 2);
+}
+
+// Satisfactory (4 cores, 12 GB) asked for with Any box by a member who added
+// a box of that size whose own room is less: it starts on the one box of the
+// fleet with room, and what that box says later never stops it.
+#[test]
+fn a_large_game_starts_on_any_box_for_who_added_as_much() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    // david's box: 4 cores and 12 GB in all, 8 of it for computers. The
+    // other is nobody's he knows
+    for (id, owner, room) in [(1u64, w.david, "compute-memory:8192"), (3, w.ravi, "compute-memory:65536")] {
+        let key = hexkey(id as u8 + 60);
+        let mut capabilities: std::collections::BTreeSet<String> = ["compute", "compute-cpu:8000", room].map(String::from).into();
+        capabilities.extend(if id == 1 { ["box-cpu:4000", "box-memory:12288"] } else { ["box-cpu:24000", "box-memory:69632"] }.map(String::from));
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: key.clone(), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: capabilities.into_iter().collect(), capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: vec!["games".into()], ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(key.clone());
+        let joined = serde_json::from_value(json!({
+            "owner_key": "", "record_digest": "", "owner_tag": commonty_control_worker::engine::tagger(&signer).tag(&key, &owner),
+            "sealed": [], "sealed_for": [], "lifecycle": "Active", "joined_at": 100, "names_count": 0,
+        }))
+        .unwrap();
+        engine.fleet.boxes.insert(key, joined);
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let acc = Some((&st, count));
+    let id = "0123456789abcdef";
+    let made = ask(&mut engine, &signer, &key(2), "game-create", json!({ "id": id, "name": "factory", "game": "satisfactory", "cpuMillis": 4000,
+        "memory": 12u64 << 30, "disk": 32u64 << 30, "where": "any",
+        "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"] }).to_string(), acc, &w.fleet).unwrap();
+    let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+    assert_eq!((made["box"].as_str(), made["running"].as_bool()), (Some("home3"), Some(true)));
+    // its box takes the orders, then refuses a resize: the size it had is
+    // admitted again, against all david added
+    let mut after = 0;
+    let mut report = |engine: &mut Engine, refuse: bool| {
+        let got: serde_json::Value = serde_json::from_str(&ask(engine, &signer, &key(63), "compute-orders", json!({ "after": after }).to_string(), None, &w.fleet).unwrap()).unwrap();
+        let done: Vec<_> = got["orders"].as_array().unwrap().iter().map(|o| {
+            let v: serde_json::Value = serde_json::from_str(o["payload"].as_str().unwrap()).unwrap();
+            after = o["sequence"].as_u64().unwrap();
+            if refuse && v["do"] == "resize" { json!({ "seq": after, "error": "no" }) } else { json!({ "seq": after }) }
+        }).collect();
+        assert!(!done.is_empty());
+        // a controller just started knows no allowances yet
+        engine.compute.allowances.clear();
+        ask(engine, &signer, &key(63), "compute-orders", json!({ "after": after, "done": done }).to_string(), None, &w.fleet).unwrap();
+    };
+    report(&mut engine, false);
+    assert!(engine.compute.kept[id].running);
+    ask(&mut engine, &signer, &key(2), "game-change", json!({ "id": id, "do": "resize", "cpuMillis": 3000, "memory": 12u64 << 30, "disk": 40u64 << 30 }).to_string(), acc, &w.fleet).unwrap();
+    report(&mut engine, true);
+    let k = &engine.compute.kept[id];
+    assert!(k.resize_failed && k.running, "{k:?}");
 }

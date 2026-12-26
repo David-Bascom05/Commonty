@@ -7,11 +7,14 @@
 use commonty_pages_core::formula::Value;
 use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
 use loro::{
-    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
+    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId,
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+mod undo;
+pub use undo::{Tracked, Undone, MAX_STEPS};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -35,7 +38,7 @@ fn corrupt<E: std::fmt::Debug>(e: E) -> Error {
 
 // marks that grow when typing at their end; the rest stay put
 pub const GROWING: &[&str] = &["bold", "italic", "underline", "strike", "color", "highlight"];
-pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment"];
+pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment", "emoji"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Span {
@@ -131,7 +134,7 @@ pub struct Doc {
     peer: u64,
     // this device's own counter already handed out by `take`
     taken: i32,
-    undo: Option<UndoManager>,
+    steps: undo::Steps,
     waiting: bool,
 }
 
@@ -159,7 +162,7 @@ impl Doc {
     pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
         let peer = peer_id(device, &id);
         let doc = new_loro(peer)?;
-        Ok(Doc { doc, id, peer, taken: 0, undo: None, waiting: false })
+        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false })
     }
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
@@ -176,7 +179,7 @@ impl Doc {
     pub fn branch(&self) -> Result<Doc, Error> {
         self.commit();
         let doc = settled(self.doc.fork(), self.peer)?;
-        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, undo: None, waiting: false })
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false })
     }
 
     /// Takes this device's own changes from the other of the two. Whether both
@@ -363,7 +366,6 @@ impl Doc {
         canonical(&self.doc.get_deep_value())
     }
 
-    // undo and redo take back only this device's own edits
     /// Every change the document has, newest first
     pub fn history(&self) -> Result<Vec<Version>, Error> {
         self.commit();
@@ -379,37 +381,45 @@ impl Doc {
         Ok(out)
     }
 
+    /// Of `all` (from `history`), the places right before several lines were taken
+    /// out at once, or others written in their stead, as putting a version back
+    /// does. Read off the changes themselves, so older ones are found too
+    pub fn rewritten(&self, all: &[Version]) -> HashSet<(u64, i32)> {
+        let mut by_peer: HashMap<u64, Vec<&Version>> = HashMap::new();
+        for v in all { by_peer.entry(v.peer).or_default().push(v); }
+        let does = |peer: u64, from: i32, to: i32, what: &str| {
+            let ops = |c| serde_json::to_value(c).ok().and_then(|c| c["ops"].as_array().cloned()).unwrap_or_default();
+            self.doc.export_json_in_id_span(IdSpan::new(peer, from, to)).into_iter().flat_map(ops)
+                .any(|o| o["container"].as_str().is_some_and(|c| c.ends_with(":Tree")) && o["content"]["type"] == what)
+        };
+        let mut out = HashSet::new();
+        for (peer, mut vs) in by_peer {
+            vs.sort_by_key(|v| v.counter);
+            // the place before the run of lines taken out, how many, and when the last went
+            let mut run: Option<(i32, u32, i64)> = None;
+            for w in vs.windows(2) {
+                let (before, v) = (w[0], w[1]);
+                // (a line taken out is one operation in a change of its own)
+                if v.counter == before.counter + 1 && does(peer, v.counter, v.counter + 1, "delete") {
+                    let (from, n, _) = run.unwrap_or((before.counter, 0, 0));
+                    run = Some((from, n + 1, v.at));
+                    continue;
+                }
+                let Some((from, n, at)) = run.take() else { continue };
+                if n > 1 || (v.at - at <= 1 && does(peer, before.counter + 1, v.counter + 1, "create")) { out.insert((peer, from)); }
+            }
+            if let Some((from, 2.., _)) = run { out.insert((peer, from)); }
+        }
+        out
+    }
+
     /// The page's blocks as they were after `v`
     pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
         self.commit();
         let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
-        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false };
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false };
         Ok(d.blocks())
     }
-
-    pub fn undo(&mut self) -> Result<bool, Error> {
-        self.commit();
-        self.undo_manager().undo().map_err(corrupt)
-    }
-    pub fn redo(&mut self) -> Result<bool, Error> {
-        self.commit();
-        self.undo_manager().redo().map_err(corrupt)
-    }
-    // the undo manager starts with the first edit it is to group
-    pub fn track_undo(&mut self) {
-        self.undo_manager();
-    }
-    fn undo_manager(&mut self) -> &mut UndoManager {
-        if self.undo.is_none() {
-            let mut u = UndoManager::new(&self.doc);
-            u.set_merge_interval(500);
-            u.add_exclude_origin_prefix("remote");
-            self.undo = Some(u);
-        }
-        self.undo.as_mut().unwrap()
-    }
-
-    // ----- a page: a tree of blocks -----
 
     fn blocks_tree(&self) -> LoroTree {
         let t = self.doc.get_tree("blocks");
@@ -426,22 +436,37 @@ impl Doc {
         meta.insert("type", kind).map_err(corrupt)?;
         meta.insert_container("text", LoroText::new()).map_err(corrupt)?;
         self.commit();
+        self.did_add(&id.to_string());
         Ok(id.to_string())
+    }
+
+    /// A new block that is what it is by a property: the two are one edit to
+    /// take back, and where the block stays for others' words, the property does
+    pub fn add_block_with(&mut self, parent: Option<&str>, index: usize, kind: &str, key: &str, value: &serde_json::Value) -> Result<String, Error> {
+        let id = self.add_block(parent, index, kind)?;
+        let on = self.steps.pause();
+        let set = self.set_block_prop(&id, key, value);
+        self.steps.resume(on);
+        set.map(|()| id)
     }
 
     pub fn move_block(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error> {
         let t = self.blocks_tree();
+        let name = id;
         let id = tree_id(id)?;
         let p = parent_of(parent)?;
         let n = t.children_num(p).unwrap_or(0);
         let same = t.parent(id) == Some(p);
         let max = if same { n.saturating_sub(1) } else { n };
+        let was = undo::stands(&t, id);
         t.mov_to(id, p, index.min(max)).map_err(|e| Error::Refused(format!("{e:?}")))?;
         self.commit();
+        self.did_move(name, was);
         Ok(())
     }
 
     pub fn delete_block(&mut self, id: &str) -> Result<(), Error> {
+        self.did_delete(id);
         self.blocks_tree().delete(tree_id(id)?).map_err(corrupt)?;
         self.commit();
         Ok(())
@@ -560,8 +585,11 @@ impl Doc {
     }
 
     pub fn set_block_type(&mut self, id: &str, kind: &str) -> Result<(), Error> {
-        self.block_meta(id)?.insert("type", kind).map_err(corrupt)?;
+        let meta = self.block_meta(id)?;
+        let was = meta_str(&meta, "type");
+        meta.insert("type", kind).map_err(corrupt)?;
         self.commit();
+        self.did_kind(id, was, kind);
         Ok(())
     }
 
@@ -571,8 +599,10 @@ impl Doc {
             Some(ValueOrContainer::Container(Container::Map(m))) => m,
             _ => meta.insert_container("props", LoroMap::new()).map_err(corrupt)?,
         };
+        let was = props.get(key).map_or(serde_json::Value::Null, |v| loro_json(&v.get_deep_value()));
         props.insert(key, json_to_loro(value)).map_err(corrupt)?;
         self.commit();
+        self.did_prop(id, key, was, value);
         Ok(())
     }
 
@@ -616,8 +646,10 @@ impl Doc {
         let len = t.len_utf16();
         let pos = pos.min(len);
         let delete = delete.min(len - pos);
+        self.did_splice(id, &t, pos, delete);
         t.splice_utf16(pos, delete, insert).map_err(corrupt)?;
         self.commit();
+        self.did_write(id, &t, pos, insert);
         Ok(())
     }
 
@@ -631,6 +663,7 @@ impl Doc {
         if s >= e {
             return Ok(());
         }
+        self.did_mark(id, &t, s, e, key, value);
         if value.is_null() || value == &serde_json::Value::Bool(false) {
             t.unmark_utf16(s..e, key).map_err(corrupt)?;
         } else {
@@ -925,7 +958,7 @@ impl Doc {
     // ----- comments and the inbox: plain maps and lists of entries -----
 
     pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error> {
-        if !["threads", "entries", "meta"].contains(&map) {
+        if !["threads", "entries", "meta", "emoji"].contains(&map) {
             return Err(Error::Refused(map.into()));
         }
         self.doc.get_map(map).insert(key, json_to_loro(v)).map_err(corrupt)?;
@@ -1082,8 +1115,10 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
 }
 
 fn spans(t: &LoroText) -> Vec<Span> {
-    t.to_delta()
-        .into_iter()
+    delta_spans(t.to_delta())
+}
+fn delta_spans(d: Vec<loro::TextDelta>) -> Vec<Span> {
+    d.into_iter()
         .filter_map(|d| match d {
             loro::TextDelta::Insert { insert, attributes } => Some(Span {
                 text: insert,

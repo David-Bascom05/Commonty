@@ -138,7 +138,7 @@ service! {
     /// and a check or an approval is for one. A review that does not approve is
     /// a comment.
     Repository = "repo", thing "repository", access Some(Service::Git),
-    places [Device, OwnBox], served false,
+    places [Device, OwnBox], served true,
     {
         Fetch = "fetch", "Clone and fetch", Read, Thing, writes false, stores false, risky false;
         Comment = "comment", "Comment", Comment, Thing, writes true, stores false, risky false;
@@ -151,6 +151,9 @@ service! {
         SetCheck = "set-check", "Set checks on commits", Write, Part, writes true, stores false, risky true;
         Edit = "edit", "Edit and close pull requests and issues", Comment, Thing, writes true, stores false, risky false;
         Approve = "approve", "Approve pull requests", Comment, Part, writes true, stores false, risky true;
+        Release = "release", "Make releases", Write, Thing, writes true, stores true, risky true;
+        Package = "package", "Publish and delete packages", Write, Thing, writes true, stores true, risky true;
+        Workflow = "workflow", "Change workflows", Write, Thing, writes true, stores true, risky true;
     }
 }
 

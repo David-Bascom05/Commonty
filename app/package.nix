@@ -18,6 +18,15 @@
   # Music's player: the sound output (cpal) and the Opus decoder
   alsa-lib,
   libopus,
+  # models on this device: the ggml engine's CMake build, and Vulkan for the
+  # graphics card (headers and shader compiler; the loader is opened at run time)
+  cmake,
+  shaderc,
+  spirv-headers,
+  vulkan-headers,
+  vulkan-loader,
+  # the small model the AI tests answer with, by hash (core/ai/models.nix)
+  fetchurl,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -49,45 +58,31 @@ let
   rust = import ../core/rust.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
-  # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, fleet.json and the export renderer's font
-  src = rust.cargoSource [
-    ./tauri/build.rs
-    # the build scripts of the device's and the services' crates (desktop and
-    # mobile, the app's version)
-    ./device/build.rs
-    ./org/build.rs
-    ./photos/build.rs
-    ./movies/build.rs
-    ./mail/build.rs
-    ./git/build.rs
-    ./computers/build.rs
-    ./games/build.rs
-    ./passwords/build.rs
-    ./updater/build.rs
-    ./tauri/tauri.conf.json
-    ./tauri/capabilities
-    ./tauri/icons
-    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
-    ./photos/map
-    # used folders as releases left them, which a photos test opens
-    ./photos/tests/data
-    # data folders of the last releases, which the app's upgrade test opens
-    ./device/tests/data
-    ./web
-    # the guides the window shows (tauri/build.rs copies them in)
-    ../docs/guide
-    ./isolation
-    ../fleet/fleet.json
-    # the export renderer's font, compiled in (photos-render text.rs)
-    ../core/photos/render/fonts
-    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
-    ../core/passwords/pages
-    # the Ente fixtures the Photos import's end-to-end test reads
-    ../core/photos/import/tests
-    # named by the storage crate's manifest, so cargo wants the file
-    ../core/storage/store/tests/scale_pins.rs
-  ];
+  # what draws a STEP file, a program of its own (../core/shapes)
+  shapes = pkgs.callPackage ../core/shapes/package.nix { };
+
+  # the workspace, what every app build takes (sources.nix), and the desktop
+  # tests' own data
+  src = rust.cargoSource (
+    import ./sources.nix
+    ++ [
+      # used folders as releases left them, which a photos test opens
+      ./photos/tests/data
+      # pages and databases as earlier versions left them, which Pages' tests open
+      ./pages/tests
+      # data folders of the last releases, which the app's upgrade test opens
+      ./device/tests/data
+      # the Ente fixtures the Photos import's end-to-end test reads
+      ../core/photos/import/tests
+      # the ggml engine's C layer and vendored whisper.cpp and llama.cpp, and
+      # the tests that run it
+      ../core/ai/engine/native
+      ../core/ai/engine/vendor
+      ../core/ai/engine/tests
+      ../core/ai/device/tests
+      ./ai/tests
+    ]
+  );
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
     version = "0.6.0";
@@ -96,6 +91,7 @@ let
     # optimised, stripped, without the public release's whole-program
     # optimisation (Cargo.toml, profile.quick)
     buildType = "quick";
+    buildFeatures = [ "vulkan" ];
     # with the commands Developer settings puts on PATH (docs/design/agent.md),
     # kept in lib/commonty: not on the system's PATH, and not wrapped (the
     # wrapper would wrap bin and libexec), so they are the bytes the app copies
@@ -128,6 +124,8 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
+      "commonty-app-ai"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
@@ -144,6 +142,7 @@ let
     # the updater's HTTP client wants the system's certificates even for the
     # tests' local server
     preCheck = ''
+      export COMMONTY_TEST_CHAT_MODEL=${(import ../core/ai/models.nix { inherit fetchurl; }).chat}
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
     ''
     + lib.optionalString (commonty != null) ''
@@ -167,13 +166,20 @@ let
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
+      cmake
+      shaderc
     ];
+    # CMake is the engine's build tool alone
+    dontUseCmakeConfigure = true;
     buildInputs = [
       openssl
       tpm2-tss
       udev
       alsa-lib
       libopus
+      spirv-headers
+      vulkan-headers
+      vulkan-loader
       webkitgtk_4_1
       libsoup_3
       gtk3
@@ -204,11 +210,12 @@ let
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/
       done
+      cp ${shapes}/bin/commonty-shapes $out/lib/commonty/
     '';
-    # the tray icon's library is opened at run time
+    # the tray icon's library and Vulkan's loader are opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator vulkan-loader ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";
@@ -303,6 +310,8 @@ if runTests then
         export WALK_MOVIE=$PWD/walk-film.mkv PATH=${ffmpeg-headless}/bin:$PATH
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
+        # Photos' buttons, keys and scroll bar by the X server's own pointer
+        export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool GDK_CORE_DEVICE_EVENTS=1
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }

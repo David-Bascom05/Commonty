@@ -48,7 +48,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
+/// What an app keeps on this device alone (`Saves::keep_here`): never sent
+const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
+// in the listed name of a version beside the one that has the path
+const COPY: &str = " (conflict from ";
 /// One save at most: it is held in memory whole
 pub const MOST_BYTES: usize = 32 << 20;
 /// What one app may have waiting at once: refused past it, nothing dropped
@@ -362,6 +366,10 @@ fn file_of(name: &str) -> String {
     format!("{FOLDER}/{}", hex::encode(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
 }
 
+fn here_of(name: &str) -> String {
+    file_of(name).replacen(FOLDER, HERE, 1)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -536,6 +544,10 @@ type Put<'a> = dyn Fn(&mut Client) -> bool + 'a;
 // A copy of storage, every text of a name in it and here, newest first, and
 // the bytes of the one waiting here
 type Looked<C> = (C, Vec<Other>, Option<Vec<u8>>);
+
+// A copy of storage, the path of a whole file's listed name, which text that
+// name reads, and its bytes if it is the one waiting here
+type Whole<C> = (C, String, Option<Stamp>, Option<Vec<u8>>);
 
 // What a look at one save found (`Folder::look_at`)
 enum Found {
@@ -926,6 +938,28 @@ impl Folder {
         Ok((Stamp { at, base: on.and_then(|s| s.base) }, rx))
     }
 
+    fn keep_here(&self, app: &str, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        if !under(app, name) {
+            return Err(NotSaved::Refused(format!("not a name of {app}'s")));
+        }
+        if bytes.len() > MOST_BYTES {
+            return Err(NotSaved::TooLarge);
+        }
+        let at = now_ms();
+        let (gen, sealed) = self.seal(name, at, None, bytes)?;
+        let k = Kept { kind: Kind::Text, how: How::Typed, app: app.into(), at, since: at, size: bytes.len() as u64, base: None, given: None, gone: vec![], gen, sealed };
+        commonty_storage::kept::write(&self.dir.join(here_of(name)), &k.encode()).map_err(|e| NotSaved::Refused(e.to_string()))
+    }
+
+    fn read_here(&self, ring: &Ring, app: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(b) = commonty_storage::kept::read(&self.dir.join(here_of(name))).map_err(|e| e.to_string())? else { return Ok(None) };
+        let k = Kept::decode(&b).map_err(|e| e.to_string())?;
+        match k.open(ring).map_err(|e| e.to_string())? {
+            (n, text) if k.app == app && n == name => Ok(Some(text)),
+            _ => Err("kept under another's name".into()),
+        }
+    }
+
     // the text waiting for this file, if one is, written by whoever comes first
     fn write_next(&self, file: &str) {
         if guard(&self.state).turns.get(file).is_none_or(|t| t.next.is_none()) {
@@ -1069,6 +1103,12 @@ impl Folder {
         self.write(&file, &k)
     }
 
+    /// Whatever text of `name` waits here let go, the newest of the name or
+    /// not: for one whose versions storage forgets too (`Client::purge`)
+    pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved> {
+        self.remove(app, name, Stamp { at: u64::MAX, base: None })
+    }
+
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
         self.heads(None)
@@ -1128,15 +1168,22 @@ impl Folder {
         Ok((c, all, here))
     }
 
+    // the name's file as it counts: a change to a record that is gone says
+    // nothing, and what storage has of it unsaid is let go too
+    fn stands(&self, c: &Client, name: &str) -> Result<Option<Kept>, String> {
+        let mut k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
+        if let Some(k) = &mut k {
+            self.let_go(c, name, k);
+        }
+        Ok(k)
+    }
+
     // every text of a name, newest first, and the one waiting here
     fn texts(&self, c: &Client, app: &str, name: &str) -> Result<(Vec<Other>, Option<Kept>), String> {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let mut k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
-        if let Some(k) = &mut k {
-            self.let_go(c, name, k);
-        }
+        let k = self.stands(c, name)?;
         let here = k.as_ref().filter(|k| k.kind == Kind::Text);
         let mut all: Vec<Other> = c
             .heads_of(name)
@@ -1348,6 +1395,51 @@ impl Folder {
         Ok(names)
     }
 
+    // What a whole file's listed name reads: the path, and its text or that of
+    // one copy beside it, as they are once storage has what waits here. That
+    // holds the path as soon as it is in storage, whatever came beside it, so
+    // it does here. None: let go here, or taken the path's place
+    fn whole<C: Deref<Target = Client>>(&self, copy: impl Fn() -> Result<C, String>, app: &str, listed: &str) -> Result<Whole<C>, String> {
+        let name = path_of(&*copy()?, listed);
+        if !under(app, &name) {
+            return Err(format!("not a name of {app}'s"));
+        }
+        let file = file_of(&name);
+        self.write_next(&file);
+        let _busy = self.busy(&file);
+        let c = copy()?;
+        let k = self.stands(&c, &name)?;
+        let (top, beside) = in_place(&c, &name, k.as_ref());
+        let stamp = match listed == name {
+            true => top,
+            false => c.resolve(listed).ok().map(|v| Stamp::stored(v.id)).filter(|v| beside.contains(v)),
+        };
+        let here = k.filter(|k| stamp.is_some_and(|s| s.at == k.at)).map(|k| k.open(c.ring()).map(|t| t.1)).transpose().map_err(|e| e.to_string())?;
+        Ok((c, name, stamp, here))
+    }
+
+    // A whole file in the place of the one its name reads, as storage writes
+    // it (`put`): every other version of the name stays, for whoever has not
+    // read it yet
+    fn write_whole<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if !under(app, name) {
+            return Err(format!("not a name of {app}'s"));
+        }
+        let file = file_of(name);
+        self.write_next(&file);
+        let _busy = self.busy(&file);
+        let c = &*copy()?;
+        let old = self.kept(&file).map_err(|e| e.to_string())?;
+        let at = guard(&self.state).stamp(old.as_ref().map_or(0, |k| k.at + 1));
+        let old = old.filter(|k| !k.removed_since(c, name));
+        let mut now = old.as_ref().map(Kept::head);
+        if let Some(k) = &mut now {
+            self.let_go(c, name, k);
+        }
+        let base = in_place(c, name, now.as_ref()).0.and_then(|s| s.base);
+        self.keep(&file, app, name, bytes, at, base, How::Typed, old).map_err(|e| e.to_string())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
@@ -1433,9 +1525,23 @@ impl Folder {
     }
 }
 
-// a whole file has no parts to join: the one written last is the file
-fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
-    Some(mine.to_vec())
+// the text a whole file's path reads with `k` waiting, and the versions beside
+fn in_place(c: &Client, name: &str, k: Option<&Kept>) -> (Option<Stamp>, Vec<Stamp>) {
+    let here = k.filter(|k| k.kind == Kind::Text).map(|k| Stamp { at: k.at, base: k.base });
+    let mut heads: Vec<Stamp> = c
+        .heads_of(name)
+        .iter()
+        .filter(|v| k.is_none_or(|k| !k.gone.contains(&v.id)) && here.is_none_or(|h| h.base != Some(v.id)))
+        .map(|v| Stamp::stored(v.id))
+        .collect();
+    let top = here.or_else(|| (!heads.is_empty()).then(|| heads.remove(0)));
+    (top, heads)
+}
+
+// the path of a listed name: its own, or that of the file it is a copy of
+fn path_of(c: &Client, listed: &str) -> String {
+    let copy = listed.contains(COPY).then(|| c.resolve(listed).ok()).flatten();
+    copy.map_or_else(|| listed.to_string(), |v| String::from_utf8_lossy(&v.path).into_owned())
 }
 
 // What storage is told a text was made from. One saved after a removal is made
@@ -1500,6 +1606,14 @@ impl Device {
         }
     }
 
+    // the app closes: every save goes into storage, due or not
+    pub(crate) fn give_all_saves(&self) {
+        let f = folder(&self.storage_dir());
+        if f.heads(None).iter().any(|(_, k)| matches!(k.kind, Kind::Text | Kind::Removed)) {
+            let _ = self.with_client_mut_bg(|c| Ok(f.give(c, true)));
+        }
+    }
+
     // the uploader's part (send.rs): what is due goes into storage, the
     // client free for others between the rounds. Whether any still waits
     pub(crate) fn give_saves(&self) -> bool {
@@ -1544,6 +1658,17 @@ impl Saves {
         self.told(name, self.folder().save(self.app, name, bytes, on))
     }
 
+    /// On this device alone, sealed as a save is and never sent: what is
+    /// written every few seconds and only wanted after a crash
+    pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        self.known()?;
+        self.folder().keep_here(self.app, name, bytes)
+    }
+
+    pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.folder().read_here(self.device.read_copy()?.ring(), self.app, name)
+    }
+
     /// The save of `name`, or every save here, that does not open, set aside
     /// (`Folder::set_aside_damaged`); one whose head is damaged may be any
     /// app's: it no longer says whose it is
@@ -1580,13 +1705,8 @@ impl Saves {
 
     /// The stamp of the newest text, which is not read; None when there is none
     pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String> {
-        Ok(self.stamps(name)?.first().copied())
-    }
-
-    /// The stamp of every text, newest first; none is asked of a box
-    pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String> {
         let (_, all, _) = self.folder().look(|| self.device.read_copy(), self.app, name)?;
-        Ok(all.iter().map(|t| t.stamp).collect())
+        Ok(all.first().map(|t| t.stamp))
     }
 
     // One text's bytes: a box asked for them is waited for as long as for
@@ -1688,54 +1808,66 @@ impl Saves {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
+    // whether `write` and `delete` may touch it, storage free or not
+    fn owns(&self, name: &str) -> Result<(), String> {
+        self.known().map_err(|e| e.to_string())?;
+        under(self.app, name).then_some(()).ok_or_else(|| format!("not a name of {}'s", self.app))
+    }
+
     // a change of a file in storage itself: false, and nothing done, when the
     // client is not free, or something of the name waits all the same, that
     // would undo it later
     fn at_once(&self, name: &str, change: impl FnOnce(&mut Client) -> Result<(), Error>) -> Result<bool, String> {
         let done = self.device.change_at_once(Some(self.app), |c| {
             let f = self.folder();
-            let Some(_busy) = f.free(name) else { return Ok(false) };
+            let Some(_busy) = f.free(&path_of(c, name)) else { return Ok(false) };
             change(c).map_err(|e| self.device.write_failed(e)).map(|()| true)
         })?;
         Ok(done == Some(true))
     }
 
-    /// A whole file, the newest wins: into storage if the client is free,
-    /// else kept here (`update_joined`), never waiting for a sync. Not for a
+    /// A whole file in the place of the one there: into storage if the client
+    /// is free, else kept here, never waiting for a sync. Either way what
+    /// another device left beside it stays, to be read and joined. Not for a
     /// key, a counter, a grant or a record of who may do what: those wait
     /// for storage itself (`save_file`)
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.owns(name)?;
         if crate::reads::deferrable(name) {
             return self.device.by(self.app).save_file(name, bytes);
         }
         if self.at_once(name, |c| c.put(name, bytes).map(drop))? {
             return Ok(());
         }
-        self.update_joined(name, newest, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ())
+        self.told(name, self.folder().write_whole(|| self.device.read_copy(), self.app, name, bytes))
     }
 
-    /// A file deleted: in storage at once, or, a sync holding the client,
-    /// every text of it let go here (`remove`) and in storage after
+    /// A file deleted, by its path or a copy's listed name: in storage at
+    /// once, or, a sync holding the client, let go here (`remove`) and in
+    /// storage after. That version alone: one beside it takes its place
     pub fn delete(&self, name: &str) -> Result<(), String> {
+        self.owns(name)?;
         if self.at_once(name, |c| c.delete(name).map(drop))? {
             return Ok(());
         }
-        while let Some(stamp) = self.stamp(name)? {
-            self.remove(name, stamp).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        let (_, path, stamp, _) = self.folder().whole(|| self.device.read_copy(), self.app, name)?;
+        stamp.map_or(Ok(()), |s| self.remove(&path, s).map_err(|e| e.to_string()))
     }
 
-    /// What waits here of `name`: None when storage has all there is, then
-    /// read it as any file; Some(None) when it was deleted here
+    /// What waits here of a file `write` and `delete` keep, by its path or a
+    /// copy's listed name (`overlay`): None when storage has it as it is,
+    /// then read it as any file; Some(None) when it was deleted here
     pub fn kept(&self, name: &str) -> Result<Option<Option<Vec<u8>>>, String> {
         if !self.waits() {
             return Ok(None);
         }
-        match self.stamp(name)? {
-            None => Ok(Some(None)),
-            Some(s) if s.at == 0 => Ok(None),
-            Some(_) => Ok(Some(self.read(name)?.map(|t| t.bytes))),
+        let (c, path, stamp, here) = self.folder().whole(|| self.device.read_copy(), self.app, name)?;
+        match (stamp, here) {
+            (None, _) => Ok(Some(None)),
+            (_, Some(bytes)) => Ok(Some(Some(bytes))),
+            (Some(s), _) if c.resolve(name).is_ok_and(|v| Some(v.id) == s.base) => Ok(None),
+            // the one before it was let go here, storage not told yet
+            (Some(s), _) => self.fetch(c, &path, s).map(|b| Some(Some(b))),
         }
     }
 
@@ -1752,17 +1884,38 @@ impl Saves {
     }
 
     /// `list`, storage's names under `prefix` each with a mark of its
-    /// version, as it is with what waits here
+    /// version ("device.seq"), as it is with what waits here. What another
+    /// device left of a file that waits here is listed beside it once storage
+    /// has both
     pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {
         if !self.waits() {
             return Ok(());
         }
-        let (there, waiting) = (self.names(prefix)?, self.waiting());
-        list.retain(|(n, _)| n.contains(" (conflict from ") || there.contains(n));
-        let mut all: std::collections::BTreeMap<String, String> = std::mem::take(list).into_iter().collect();
-        for w in waiting {
-            let Some(name) = w.name.filter(|n| there.contains(n)) else { continue };
-            all.insert(name, format!("saved here {}", w.at));
+        if !under(self.app, &format!("{prefix}x")) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        let f = self.folder();
+        f.write_all_next();
+        // what is here first: a text given to storage meanwhile is in the copy
+        let here = f.heads(Some(self.app));
+        let c = self.device.read_copy()?;
+        let mut all: BTreeMap<String, String> = std::mem::take(list).into_iter().collect();
+        for (file, _) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
+            let Some(name) = f.name_in(c.ring(), file) else { continue };
+            // a copy's name leaves its path before the ending
+            let folder = name.rfind('/').map_or(0, |i| i + 1);
+            let stem = name[folder..].rfind('.').map_or(name.len(), |i| folder + i);
+            let listed: Vec<_> = c.list_under(&name[..stem]).into_iter().filter(|l| l.path == name).collect();
+            let k = f.stands(&c, &name)?;
+            let (top, beside) = in_place(&c, &name, k.as_ref());
+            all.remove(&name);
+            for l in listed.iter().filter(|l| l.conflict && !beside.contains(&Stamp::stored(l.version))) {
+                all.remove(&l.name);
+            }
+            if let Some(s) = top.filter(|_| name.starts_with(prefix)) {
+                let mark = s.base.filter(|_| s.at == 0).map_or_else(|| format!("saved here {}", s.at), |v| format!("{}.{}", v.device, v.seq));
+                all.insert(name, mark);
+            }
         }
         list.extend(all);
         Ok(())
@@ -1828,6 +1981,23 @@ mod tests {
         at(c).give(c, true);
         c.sync().unwrap();
         at(c).give(c, true);
+    }
+
+    // kept on this device alone: read back, nothing of it waits or is given
+    #[test]
+    fn what_is_kept_here_never_goes_to_the_boxes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.read_here(a.ring(), "music", "music/p/queue"), Ok(None));
+        for text in [&b"one"[..], b"two"] {
+            f.keep_here("music", "music/p/queue", text).unwrap();
+            assert_eq!(f.read_here(a.ring(), "music", "music/p/queue").unwrap().as_deref(), Some(text));
+        }
+        assert!(f.waiting(Some(a.ring())).is_empty());
+        assert_eq!(f.give(&mut a, true), 0);
+        assert!(a.heads_of("music/p/queue").is_empty());
+        assert!(f.keep_here("music", "mail/drafts/1", b"x").is_err() && f.read_here(a.ring(), "mail", "music/p/queue").is_err());
     }
 
     #[test]
@@ -2796,6 +2966,146 @@ mod tests {
             sent(&mut a);
             assert_eq!(record(&a).as_deref(), Some("two"), "cut {cut}");
         }
+    }
+
+    // A whole file waits here, and another device's change of it, or its
+    // deletion, comes meanwhile: the one written here is read, both stay
+    #[test]
+    fn what_comes_while_a_whole_file_waits_stays_beside_it() {
+        for deleted in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let write = |a: &Client, text: &str| at(a).write_whole(|| Ok(a), "mail", N, text.as_bytes()).unwrap();
+            let reads = |a: &Client| at(a).whole(|| Ok(a), "mail", N).unwrap().3.map(|b| String::from_utf8(b).unwrap());
+            write(&a, "first");
+            sent(&mut a);
+            b.sync().unwrap();
+            write(&a, "here");
+            match deleted {
+                true => b.delete(N).unwrap(),
+                false => b.put(N, b"there").map(drop).unwrap(),
+            }
+            b.sync().unwrap();
+            a.sync().unwrap();
+            assert_eq!(reads(&a).as_deref(), Some("here"));
+            write(&a, "here again");
+            assert_eq!(reads(&a).as_deref(), Some("here again"));
+            sent(&mut a);
+            let mut left: Vec<_> = a.heads_of(N).iter().map(|v| String::from_utf8(a.read_version(v).unwrap()).unwrap()).collect();
+            left.sort();
+            assert_eq!(left, ["here again", "there"][..if deleted { 1 } else { 2 }]);
+        }
+    }
+
+    // Another app's file is refused whether storage is free or not
+    #[cfg(unix)]
+    #[test]
+    fn a_name_of_another_app_is_neither_written_nor_deleted() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let theirs = "photos/e/one";
+        d.with_client_mut(|c| c.put(theirs, b"theirs").map(drop).map_err(|e| e.to_string())).unwrap();
+        let m = d.saves("mail");
+        for in_a_sync in [false, true] {
+            let _sync = in_a_sync.then(|| crate::testing::hold_client(&d));
+            let no = Err("not a name of mail's".to_string());
+            for name in [theirs, "photos/e/new", "photos/settings", "mailbox/one"] {
+                assert_eq!(m.write(name, b"mine"), no, "{name}, in a sync: {in_a_sync}");
+                assert_eq!(m.delete(name), no, "{name}, in a sync: {in_a_sync}");
+            }
+        }
+        assert_eq!(d.saves_waiting(), []);
+        assert_eq!(d.with_client(|c| Ok(c.list().into_iter().map(|l| (c.get(&l.name).unwrap(), l.name)).collect::<Vec<_>>())).unwrap(), [(b"theirs".to_vec(), theirs.to_string())]);
+    }
+
+    // Files written and deleted whole, in every order, some with versions other
+    // devices left beside them: what is listed and read while a sync has the
+    // storage, and what storage has after, is what it is with the storage free
+    #[cfg(unix)]
+    #[test]
+    fn a_whole_file_is_the_same_with_and_without_a_sync() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let m = d.saves("mail");
+        // w: written, d: deleted, c: the first copy deleted by its listed name
+        let mut orders = vec![String::new()];
+        for _ in 0..3 {
+            orders = orders.iter().flat_map(|o| ["", "w", "d", "c"].map(|n| format!("{o}{n}"))).collect::<BTreeSet<_>>().into_iter().collect();
+        }
+        let all: Vec<(usize, String)> = (0..4).flat_map(|beside| orders.iter().map(move |o| (beside, o.clone()))).collect();
+        let name = |with: &str, i: usize| format!("mail/{with}{i:03}/f.txt");
+        d.with_client_mut(|c| {
+            for (i, (heads, _)) in all.iter().enumerate() {
+                for with in ["free", "sync"] {
+                    let n = name(with, i);
+                    let first = c.put(&n, b"first").unwrap();
+                    match heads {
+                        0 => c.delete(&n).unwrap(),
+                        1 => {}
+                        _ => (1..=*heads).for_each(|h| { c.put_on(&n, format!("version {h}").as_bytes(), Some(first)).unwrap(); }),
+                    }
+                }
+            }
+            c.save().map_err(|e| e.to_string())
+        })
+        .unwrap();
+        // the names under a file's folder as an app lists them, and what each reads
+        let shown = |with: &str, i: usize| -> Vec<(String, String)> {
+            let folder = name(with, i).replace("f.txt", "");
+            let mut list = d.with_client(|c| Ok(c.list_under(&folder).into_iter().map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect::<Vec<_>>())).unwrap();
+            m.overlay(&folder, &mut list).unwrap();
+            let read = |n: &str| match m.kept(n).unwrap() {
+                Some(kept) => kept,
+                None => d.with_client(|c| Ok(c.get(n).ok())).unwrap(),
+            };
+            let bytes = |n: &str| read(n).map_or("not there".into(), |b| String::from_utf8(b).unwrap());
+            // (a second copy's name has its version's number)
+            let mut out: Vec<_> = list.iter().map(|(n, _)| (n.contains(" (conflict from ").to_string(), bytes(n))).collect();
+            out.sort();
+            out.push(("the name".into(), bytes(&name(with, i))));
+            out
+        };
+        let work = |with: &str| -> Vec<Vec<Vec<(String, String)>>> {
+            let one = |(i, (_, order)): (usize, &(usize, String))| {
+                let done = |(step, what): (usize, char)| {
+                    let n = name(with, i);
+                    match what {
+                        'w' => m.write(&n, format!("written {step}").as_bytes()).unwrap(),
+                        // storage says so of one that is not there
+                        'd' => drop(m.delete(&n)),
+                        _ => {
+                            let folder = n.replace("f.txt", "");
+                            let mut list = d.with_client(|c| Ok(c.list_under(&folder).into_iter().map(|l| (l.name, String::new())).collect::<Vec<_>>())).unwrap();
+                            m.overlay(&folder, &mut list).unwrap();
+                            let copy = list.into_iter().map(|l| l.0).filter(|n| n.contains(" (conflict from ")).max_by_key(|n| n.len());
+                            copy.into_iter().for_each(|c| m.delete(&c).unwrap());
+                        }
+                    }
+                    shown(with, i)
+                };
+                order.chars().enumerate().map(done).collect()
+            };
+            all.iter().enumerate().map(one).collect()
+        };
+        let free = work("free");
+        let sync = crate::testing::hold_client(&d);
+        let held = work("sync");
+        drop(sync);
+        d.with_client_mut(|c| Ok(m.folder().give(c, true))).unwrap();
+        let mut other = Vec::new();
+        for (i, of) in all.iter().enumerate() {
+            if free[i] != held[i] {
+                other.push(format!("{of:?}: free {:?}, in a sync {:?}", free[i], held[i]));
+            }
+            if shown("free", i) != shown("sync", i) {
+                other.push(format!("{of:?} after: free {:?}, after a sync {:?}", shown("free", i), shown("sync", i)));
+            }
+        }
+        assert!(other.is_empty(), "{} of {}:\n{}", other.len(), all.len(), other[..other.len().min(12)].join("\n"));
     }
 
     #[cfg(unix)]

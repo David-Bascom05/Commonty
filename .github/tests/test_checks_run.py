@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import changes  # noqa: E402
+import nixchecks  # noqa: E402
 import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -62,6 +63,15 @@ ALLOWED = {
 # built as part of the VM tests that boot them (their very derivation)
 BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos"}
 
+# folders whose *.test.mjs are found and run by themselves, at any depth: a new
+# one needs no line anywhere. (the file that finds them, its line)
+FOUND = {
+    "app/web": ("tests/default.nix", "find web -name '*.test.mjs'"),
+    "tests/kit": (".github/tests/test_web.py", '"tests/kit"'),
+    "tests/movies": (".github/tests/test_web.py", '"tests/movies"'),
+    "tests/web": (".github/tests/test_web.py", '"tests/web"'),
+}
+
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
@@ -70,37 +80,8 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
-    # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
-    # the guides against the screens: run by a test in .github/tests
-    "tests/web/guide.test.mjs": (".github/tests/test_guide.py", "tests/web/guide.test.mjs"),
-    "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
-    "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
-    "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
-    "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
-    "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
-    "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
-    "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
-    "app/web/screens/pages/files.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/files.test.mjs}"),
-    "app/web/screens/pages/icons.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/icons.test.mjs}"),
-    "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),
-    "app/web/screens/pages/links.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/links.test.mjs}"),
-    "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
-    "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
-    "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
-    "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
-    "app/web/screens/photos/edit.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/edit.test.mjs}"),
-    "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),
-    "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
-    "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
-    "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
-    "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
-    "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
-    "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
-    "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
-    "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
-    "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
-    "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
-    "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
+    "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
+    "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
@@ -110,8 +91,9 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
-    "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
+    "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
+    "tests/kit/picker.sh": ("tests/default.nix", "${./kit/picker.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
     # helpers and scripts a person runs, not tests of their own
@@ -135,6 +117,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # makes the recordings that tests/web/terminal.test.mjs reads
+    "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check
     # names it
     "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
@@ -167,7 +151,7 @@ def checks():
 
 
 def named():
-    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows()))
+    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows())) | set(nixchecks.CHECKS)
 
 
 def crates():
@@ -187,7 +171,7 @@ class Checks(unittest.TestCase):
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
                          and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
-        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks), or say why not")
+        self.assertEqual(missing, [], "add each to a workflow (nixchecks.py), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
         names, ran = checks(), named()
@@ -203,19 +187,13 @@ class Checks(unittest.TestCase):
     # 4 GB and a minute: never beside other work on somebody's own machine
     @unittest.skipUnless(os.environ.get("VM_PLAN_NEEDS_NIX"), "evaluates every check: os.yml's checks job does")
     def test_the_names_read_are_the_flake_s(self):
-        def flake(apply):
-            done = subprocess.run(
-                ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-                 "--apply", apply], capture_output=True, text=True)
-            # what nix said, when it failed: its exit status alone told nobody why
-            self.assertEqual(done.returncode, 0, f"nix eval --apply {apply!r} ended with {done.returncode}:\n{done.stderr[-6000:]}")
-            return json.loads(done.stdout)
-
-        read = checks()
-        self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))
         # a NixOS test has a driver: vm.yml runs exactly these
-        self.assertEqual(sorted(n for n, vm in read.items() if vm),
-                         sorted(flake("cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)")))
+        done = subprocess.run(
+            ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
+             "--apply", "builtins.mapAttrs (_: c: c ? driverInteractive)"], capture_output=True, text=True)
+        # what nix said, when it failed: its exit status alone told nobody why
+        self.assertEqual(done.returncode, 0, f"nix eval ended with {done.returncode}:\n{done.stderr[-6000:]}")
+        self.assertEqual({n: bool(vm) for n, vm in checks().items()}, json.loads(done.stdout))
 
 
 class Files(unittest.TestCase):
@@ -224,7 +202,15 @@ class Files(unittest.TestCase):
         for pattern in ("**/*.test.mjs", "**/test_*.py", "**/*_test.py", "tests/**/*.sh", ".github/**/test_*.py"):
             found |= {os.path.relpath(f, ROOT) for f in glob.glob(f"{ROOT}/{pattern}", recursive=True)}
         found = {f for f in found if not {"node_modules", "target"} & set(f.split("/"))}
+        for where, line in FOUND.values():
+            self.assertIn(line, text(where))
+        listed = [f for f in FILES if f.endswith(".test.mjs") and any(f.startswith(d + "/") for d in FOUND)]
+        self.assertEqual(listed, [], "found and run by themselves now: take these lines out, and their cp and node --test in tests/default.nix")
         for f in sorted(found):
+            if f.endswith(".test.mjs"):
+                self.assertIn("node:test", text(f), f"{f} holds no test node would run")
+                if any(f.startswith(d + "/") for d in FOUND):
+                    continue
             rule = [p for p in FILES if pathlib.PurePath(f).match(p)]
             self.assertTrue(rule, f"nothing runs {f}: add the job, and it here")
             if FILES[rule[0]] is None:

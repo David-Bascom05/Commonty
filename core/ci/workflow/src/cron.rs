@@ -111,6 +111,20 @@ impl Cron {
         self.minute & (1 << minute) != 0 && self.hour & (1 << hour) != 0 && self.month & (1 << month) != 0 && date_ok
     }
 
+    /// The latest minute after `since` and no later than `until` the line
+    /// fires
+    pub fn last(&self, since: u64, until: u64) -> Option<u64> {
+        let mut t = until / 60 * 60;
+        let end = since.max(until.saturating_sub(4 * 366 * 86_400));
+        while t > end {
+            if self.fires(t) {
+                return Some(t);
+            }
+            t -= 60;
+        }
+        None
+    }
+
     /// The first minute strictly after `unix` the line fires, within ~4 years.
     pub fn next(&self, unix: u64) -> Option<u64> {
         let mut t = (unix / 60 + 1) * 60;

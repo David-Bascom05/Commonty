@@ -804,42 +804,7 @@ fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
     }
 }
 
-#[test]
-fn a_change_is_kept_here_without_writing_every_photo_again() {
-    let b = Mem::default();
-    let dir = tempfile::tempdir().unwrap();
-    let mut one = device(dir.path());
-    let a = ids(&one.add(&b, (0..70).map(|i| up(&format!("{i}.txt"), format!("note {i}").into_bytes(), T)).collect(), T).unwrap());
-    let at = |name: &str| dir.path().join(name.replace('/', "_"));
-    let disk = |name: &str| std::fs::read(at(name)).unwrap();
-    let whole = disk(STATE);
-    one.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
-    let trip = one.album_named(&b, "Trip", T + 1).unwrap();
-    one.album(&b, &trip, |l| l.album_add(&trip, &a[..2])).unwrap();
-    assert!(disk(STATE) == whole && disk(SINCE).len() < whole.len() / 4);
-    let since = disk(SINCE);
-    let shown = |p: &Photos| (p.library().items.values().filter(|i| i.favourite).count(), p.library().albums.get(&trip).map(|a| a.items.len()));
-    assert_eq!(shown(&device(dir.path())), (1, Some(2)), "opened again");
-    // past so many the whole is written, and the changes before are in it
-    for id in &a[1..] { one.change(&b, id, T + 2, |l| l.favourite(id, true)).unwrap(); }
-    assert!(disk(STATE) != whole);
-    assert_eq!(shown(&device(dir.path())), (70, Some(2)));
-    // changes of another write of it are not put over this one, nor over
-    // one a version without them wrote
-    one.album(&b, &trip, |l| { l.albums.remove(&trip); Ok(()) }).unwrap();
-    one.refresh(&b).unwrap();
-    let put = |name: &str, bytes: &[u8]| std::fs::write(at(name), bytes).unwrap();
-    put(SINCE, &since);
-    assert_eq!(shown(&device(dir.path())), (70, None));
-    let d = Disk::new(dir.path(), [3; 32]).unwrap();
-    let mut older: serde_json::Value = serde_json::from_slice(&d.get(STATE).unwrap()).unwrap();
-    older.as_object_mut().unwrap().remove("write");
-    d.put(STATE, &serde_json::to_vec(&older).unwrap()).unwrap();
-    assert_eq!(shown(&device(dir.path())), (70, None));
-    let mut one = device(dir.path());
-    one.change(&b, &a[0], T + 3, |l| l.favourite(&a[0], false)).unwrap();
-    assert_eq!(shown(&device(dir.path())), (69, None));
-}
+fn parts(p: &Packs) -> serde_json::Value { serde_json::to_value(p).unwrap() }
 
 // every way the library changes here or elsewhere, in any order: what a
 // restart opens is what was there before it, though a change of one photo
@@ -851,9 +816,9 @@ fn a_restart_opens_the_library_as_it_was_after_any_change() {
     let (mut p, mut other) = (device(d1.path()), device(d2.path()));
     let same = |p: &Photos, dir: &Path, step: &str| {
         let again = device(dir);
-        assert_eq!(again.lib, p.lib, "{step}");
-        assert_eq!(again.stamps, p.stamps, "{step}");
-        assert!(again.packs == p.packs && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
+        assert_eq!(*again.lib, *p.lib, "{step}");
+        assert_eq!(*again.stamps, *p.stamps, "{step}");
+        assert!(parts(&again.packs) == parts(&p.packs) && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
     };
     // enough of them for a change not to write them all
     p.add(&b, (0..80).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap();
@@ -889,33 +854,11 @@ fn a_restart_opens_the_library_as_it_was_after_any_change() {
             let mut old = device(d.path());
             old.refresh(&b).unwrap();
             p.refresh(&b).unwrap();
-            assert!(old.lib == p.lib && old.stamps == p.stamps && old.packs == p.packs, "step {i}: read again from an older record");
+            assert!(*old.lib == *p.lib && *old.stamps == *p.stamps && parts(&old.packs) == parts(&p.packs), "step {i}: read again from an older record");
         }
     }
     assert!(whole < 150, "the whole record written {whole} times of 400");
 }
-
-// a sync that brings nothing writes nothing, and one that brings one photo's
-// change writes that photo
-#[test]
-fn reading_again_writes_what_came_and_not_the_library() {
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
-    let a = ids(&p.add(&b, (0..70).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap());
-    p.refresh(&b).unwrap();
-    other.refresh(&b).unwrap();
-    let files = || (p_file(d1.path(), STATE), p_file(d1.path(), SINCE));
-    let was = files();
-    p.refresh(&b).unwrap();
-    assert!(files() == was, "nothing came, and it was written");
-    other.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
-    p.refresh(&b).unwrap();
-    let now = files();
-    assert!(now.0 == was.0 && now.1.is_some_and(|s| s.len() < 2_000), "one photo came, and the library was written");
-    assert!(device(d1.path()).get(&a[0], false).unwrap().favourite);
-}
-fn p_file(dir: &Path, name: &str) -> Option<Vec<u8>> { std::fs::read(dir.join(name.replace('/', "_"))).ok() }
 
 // Reading the library again takes steps by the photos, not by their square
 // (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
@@ -965,4 +908,149 @@ fn reading_again_grows_with_the_photos_not_their_square() {
         b.1.into_inner().unwrap()
     });
     assert_eq!(asked[0], asked[1]);
+}
+
+#[test]
+fn a_change_is_written_alone_and_is_there_after_a_sudden_stop() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    let whole = one.disk.get(STATE).unwrap();
+    one.change(&b, &a[0], T + 1, |l| l.hide(&a[0], true)).unwrap();
+    assert_eq!(one.disk.get(STATE).unwrap(), whole, "20,000 photos written again for one change");
+    // stopped, opened, changed again, stopped: both are there, the hidden one hidden
+    let mut two = device(dir.path());
+    assert_eq!(two.month(View::Timeline, two.summary(View::Timeline, false)[0].month, false).len(), 1, "a hidden photo shows again");
+    two.change(&b, &a[1], T + 2, |l| l.favourite(&a[1], true)).unwrap();
+    let mut three = device(dir.path());
+    assert!(three.lib.get(&a[0]).unwrap().hidden && three.lib.get(&a[1]).unwrap().favourite);
+    // once the whole is written, nothing is noted beside it
+    three.save().unwrap();
+    assert_eq!(three.disk.get(SINCE).unwrap(), b"[]");
+    let four = device(dir.path());
+    assert!(four.lib.get(&a[0]).unwrap().hidden && four.lib.get(&a[1]).unwrap().favourite);
+    // an older note says nothing over a newer record, and brings back nothing gone
+    let mut old = four.lib.get(&a[0]).unwrap().clone();
+    (old.hidden, old.changed) = (false, T);
+    let mut gone = old.clone();
+    (gone.id, gone.changed) = ([5; 32], T + 50);
+    four.disk.put(SINCE, &serde_json::to_vec(&vec![old, gone]).unwrap()).unwrap();
+    let five = device(dir.path());
+    assert!(five.lib.get(&a[0]).unwrap().hidden && five.lib.get(&[5; 32]).is_none());
+}
+
+#[test]
+fn a_note_written_late_takes_nothing_newer_away() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    let early = one.note();
+    one.change(&b, &a, T + 1, |l| l.favourite(&a, true)).unwrap();
+    early.keep().unwrap();
+    assert!(device(dir.path()).lib.get(&a).unwrap().favourite, "changed after the note was taken");
+    let early = one.note();
+    one.change(&b, &a, T + 2, |l| l.hide(&a, true)).unwrap();
+    one.save().unwrap();
+    early.keep().unwrap();
+    assert!(device(dir.path()).lib.get(&a).unwrap().hidden, "an older note written over a newer record");
+}
+
+#[test]
+fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    let look = two.look().read(&b).unwrap();
+    assert_eq!(two.take(look), Some(true));
+    assert_eq!(two.lib.items.len(), 2);
+    let look = two.look().read(&b).unwrap();
+    assert_eq!(two.take(look), Some(false), "nothing new");
+    // changed here while storage was read: that look is not taken, the next is
+    let look = two.look();
+    two.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+    let look = look.read(&b).unwrap();
+    assert_eq!(two.take(look), None);
+    assert!(two.lib.get(&a[0]).unwrap().favourite);
+    let look = two.look().read(&b).unwrap();
+    assert!(two.take(look).is_some() && two.lib.get(&a[0]).unwrap().favourite);
+}
+
+// a read holds no lock, so its bytes can come after a change let them go
+#[test]
+fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut change = before.clone();
+    change.turn += 1;
+    change.let_go("photos/s/gone");
+    let kept = |p: &Photos, name: &str| { let mut k = false; p.keeping(name, || k = true); k };
+    assert!(!kept(&before, "photos/s/gone"), "kept after its photo was gone");
+    assert!(kept(&before, "photos/s/other") && kept(&change, "photos/s/gone"));
+}
+
+// a change is made on a copy; one that broke off after it was written down
+// leaves the library before it, whose next note must not count as older
+#[test]
+fn a_note_after_a_copy_that_was_let_go_is_still_written() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    let mut copy = one.clone();
+    for _ in 0..3 { copy.save().unwrap(); }
+    drop(copy);
+    one.change(&b, &a, T + 1, |l| l.hide(&a, true)).unwrap();
+    one.save().unwrap();
+    assert!(one.disk.get(SINCE).is_none_or(|s| s == b"[]"), "noted alone still: the whole was taken for an older one");
+    assert!(device(dir.path()).lib.get(&a).unwrap().hidden);
+}
+
+// Trash emptied moves other photos' tiles to other packs before the change is
+// in place: a tile asked for then comes, and is not blank
+#[test]
+fn a_tile_that_moves_with_a_change_under_way_comes_all_the_same() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    let tile = one.image(&b, Size::Grid, &a, false).unwrap();
+    let month = month_of(one.get(&a, false).unwrap());
+    let lib = crate::Shared::new(one);
+    let ((moved, has_moved), (go, let_go)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    std::thread::scope(|s| {
+        let (lib, b, tile) = (&lib, &b, &tile);
+        s.spawn(move || {
+            let mut change = lib.write();
+            change.write_packs(b, Size::Grid, month, Vec::new(), 7, vec![(a, tile.clone())]).unwrap();
+            moved.send(()).unwrap();
+            let _ = let_go.recv();
+        });
+        has_moved.recv().unwrap();
+        assert!(lib.read().image(b, Size::Grid, &a, false).is_err(), "the tile never moved");
+        let asked = s.spawn(move || lib.image(b, Size::Grid, &a, false));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(go);
+        assert_eq!(&asked.join().unwrap().unwrap(), tile);
+        // one not there at all is said to be so, with nothing under way
+        assert!(lib.image(b, Size::Grid, &[9; 32], false).is_err());
+    });
+}
+
+// a video without a picture has no tile: asked for during a long change, it is
+// said so at once, and takes no place from the tiles that are there
+#[test]
+fn a_photo_without_a_tile_waits_for_no_change() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    one.packs.at.remove(&at_key(Size::Grid, &a));
+    let lib = crate::Shared::new(one);
+    let (said, hears) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let change = lib.write();
+        let (lib, b) = (&lib, &b);
+        s.spawn(move || said.send(lib.image(b, Size::Grid, &a, false)));
+        let answer = hears.recv_timeout(std::time::Duration::from_secs(10));
+        drop(change);
+        assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
+    });
 }

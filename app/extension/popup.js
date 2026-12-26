@@ -1,0 +1,117 @@
+// The popup from the browser's bar: drawn by the browser, over no page. The
+// logins of the site open; words typed look through all of them
+import { draw, el, note } from "./list.js";
+const { settings, signIn, notOn } = globalThis.chosen;
+const list = document.getElementById("list"), find = document.getElementById("find");
+const port = chrome.runtime.connect({ name: "popup" });
+const $ = (id) => document.getElementById(id), gen = $("gen");
+let first = null, asked = "", wait, byKey = false;
+const words = () => find.value.trim();
+const press = (e, m) => { if (e.isTrusted || byKey) port.postMessage(m); };
+const show = (v) => {
+  if (v.site === null && v.ok) return list.replaceChildren(note("Open a site to fill a login there"));
+  draw(list, v, copy, true);
+};
+// a part of a login onto the clipboard: a user name is here already; a
+// password or code the app copies, and takes away again after a while
+let told;
+const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
+const FRONT = "This desktop lets only the window in front copy. Copy it in Commonty";
+const PARTS = { user: "User name", password: "Password", code: "One-time code" };
+const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
+function copy(e, m) {
+  if (m.do !== "copy") return press(e, m);
+  if (!e.isTrusted) return;
+  if (m.what === "user") onto(m.user, "user"); else port.postMessage({ do: "copy", what: m.what, id: m.id });
+}
+port.onMessage.addListener((v) => {
+  if (v.copy) {
+    const words = v.did ? (v.copy === "made" ? "Copied" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
+    return v.copy === "made" ? void ($("said").textContent = words) : say(words);
+  }
+  if (v.filled || v.put) return window.close();
+  if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
+  if (v.made !== undefined) return made(v);
+  if (v.filled === false) return list.replaceChildren(note("There is no login form on this page"));
+  // an answer to words that have changed since
+  if (v.found !== undefined && v.found !== words()) return;
+  if (v.found === undefined) {
+    first = v;
+    if (!v.ok) { find.value = asked = ""; making(false); setting(false); }
+    $("foot").hidden = !v.ok;
+    // nothing to look through until the app is open
+    if (find.hidden && v.ok) { find.hidden = false; find.focus(); } else find.hidden = !v.ok;
+  }
+  show(v);
+});
+find.addEventListener("input", () => {
+  clearTimeout(wait);
+  // one letter says too little, one sign of Chinese or Japanese enough
+  const w = words();
+  if (w.length > 1 || /[^\x00-\u024f]/.test(w)) wait = setTimeout(() => { if (asked !== words()) port.postMessage({ do: "find", text: asked = words() }); }, 120);
+  else { asked = ""; if (first) show(first); }
+});
+addEventListener("keydown", (e) => {
+  if (!e.isTrusted || !gen.hidden || !$("set").hidden) return;
+  const rows = [...list.querySelectorAll(".row, .go")], i = rows.indexOf(document.activeElement);
+  if (e.key === "Enter" && e.target === find && !e.isComposing) {
+    // the words as they are now, not an answer to those before
+    if (words() === asked) { byKey = true; rows[0]?.click(); byKey = false; }
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && rows.length) {
+    e.preventDefault();
+    const to = i + (e.key === "ArrowDown" ? 1 : -1);
+    if (to < 0 && !find.hidden) find.focus(); else rows[Math.min(Math.max(to, 0), rows.length - 1)].focus();
+  }
+});
+$("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); };
+
+// ---- a new password: made by the app, shown here, kept in the app once it is taken ----
+let turn = 0, soon;
+const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
+function making(on) {
+  if (on) setting(false);
+  gen.hidden = !on;
+  list.hidden = on;
+  find.hidden = on || !first?.ok;
+  $("new").textContent = on ? "Back to logins" : "New password";
+  $("pw").textContent = $("said").textContent = "";
+  if (on) { make(); $("another").focus(); } else if (!find.hidden) find.focus();
+}
+function made(v) {
+  if (gen.hidden || v.made !== turn) return; // closed, or asked for another since
+  if (!v.ok) { making(false); $("foot").hidden = find.hidden = true; return draw(list, v, press); }
+  $("pw").textContent = v.ok.password;
+  $("put").hidden = !v.field;
+}
+$("new").onclick = () => making(gen.hidden);
+$("length").oninput = () => { $("long").textContent = $("length").value; clearTimeout(soon); soon = setTimeout(make, 80); };
+for (const id of ["digits", "symbols", "another"]) $(id).addEventListener(id === "another" ? "click" : "change", () => { $("said").textContent = ""; make(); });
+$("copy").onclick = (e) => {
+  const password = $("pw").textContent;
+  if (e.isTrusted && password) port.postMessage({ do: "copied", password });
+};
+// ---- settings ----
+function setting(on) {
+  if (on) making(false);
+  $("set").hidden = !on;
+  list.hidden = on;
+  find.hidden = on || !first?.ok;
+  $("settings").textContent = on ? "Back to logins" : "Settings";
+  if (on) { chosen(); $("signin").focus(); }
+}
+// the site open now, and the others to be left alone, each to be taken back
+async function chosen() {
+  const s = await settings(), here = first?.host;
+  $("signin").checked = s.signIn;
+  $("offer").hidden = !here;
+  $("offer").querySelector("span").textContent = `Offer logins on ${here}`;
+  $("here").checked = !s.notOn.includes(here);
+  const others = s.notOn.filter((x) => x !== here);
+  $("sites").hidden = !others.length;
+  $("sites").replaceChildren(el("h2", { textContent: "Nothing offered on" }), ...others.map((x) =>
+    el("div", {}, el("span", { textContent: x }), el("button", { className: "quiet", textContent: "Offer again", onclick: async (e) => { if (e.isTrusted) { await notOn(x, false); chosen(); } } }))));
+}
+$("here").onchange = (e) => { if (e.isTrusted && first?.host) notOn(first.host, !e.target.checked); };
+$("settings").onclick = () => setting($("set").hidden);
+$("signin").onchange = (e) => { if (e.isTrusted) signIn(e.target.checked); };
+$("put").onclick = (e) => { if (e.isTrusted && $("pw").textContent) port.postMessage({ do: "put", password: $("pw").textContent }); };

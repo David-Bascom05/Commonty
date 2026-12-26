@@ -1,6 +1,9 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "take.rs"]
+mod take;
+pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -27,7 +30,10 @@ mod listed;
 #[path = "last_word.rs"]
 mod last_word;
 pub use based::{safe_name, Saved};
-use based::Base;
+use based::{usable_name, Base};
+#[path = "drive.rs"]
+mod drive;
+pub(crate) use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -72,6 +78,7 @@ use commonty_storage_core::ratio::{
 };
 use rayon::prelude::*;
 use std::cmp::Reverse;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -82,10 +89,36 @@ use std::sync::{Arc, Mutex};
 // duplicate reads of one bundle. No payload is retained in these lock slots.
 static REBUILD_LOCKS:[Mutex<()>;2]=[Mutex::new(()),Mutex::new(())];
 
+// A large file is read by workers of its own: each waits on a box for as long
+// as its part takes, and with rayon's own all waiting so, nothing else in the
+// program that uses them went on (a sync, a small file) until it was read
+fn apart<T: Send>(large: bool, read: impl FnOnce() -> T + Send) -> T {
+    static WORKERS: std::sync::LazyLock<Option<rayon::ThreadPool>> =
+        std::sync::LazyLock::new(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!("large-read-{i}")).build().ok());
+    match WORKERS.as_ref().filter(|_| large) {
+        Some(workers) => workers.install(read),
+        None => read(),
+    }
+}
+
+// `read` of each of a bundle's few parts at once, each on a thread of its own:
+// they wait on boxes, and never on one of rayon's workers
+fn at_once<A: Sync, T: Send>(parts: &[A], read: impl Fn(&A) -> Result<T, Error> + Sync) -> Result<Vec<T>, Error> {
+    if let [one] = parts {
+        return Ok(vec![read(one)?]);
+    }
+    std::thread::scope(|scope| {
+        let each: Vec<_> = parts.iter().map(|p| scope.spawn(|| read(p))).collect();
+        each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
 // files above this size that change often thin their history by default
 pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
+/// What a save is refused with when the account may keep no more
+pub const ALLOWANCE_FULL: &str = "this account's storage allowance is full";
 // the log is folded into a fresh catalog once it grows past this
 pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
 // Each save logs its open bundle's whole record, so a bundle takes so many
@@ -108,6 +141,8 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
+    // where it was: the path asked for, or an earlier name before a rename
+    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -3889,12 +3924,10 @@ impl Client {
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
         self.pin(&ids);
-        let prepared = {
-            let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(data, &cuts, &ids, &known)?
-        };
-        let refs = self.append_chunks(prepared)?;
-        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
+        let known = |id: &Hash| self.has_chunk(id);
+        let v = pipeline::prepare(data, &cuts, &ids, &known)
+            .and_then(|prepared| self.append_chunks(prepared))
+            .and_then(|refs| self.commit_on(&path, refs, data.len() as u64, false, base));
         self.unpin(&ids);
         v
     }
@@ -3954,41 +3987,8 @@ impl Client {
         self.put_reader_at(clean_path(path)?, reader, Base::Head)
     }
 
-    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
-        let mut refs = Vec::new();
-        let mut size = 0u64;
-        let mut pinned = Vec::new();
-        let mut buf = vec![0u8; pipeline::SEGMENT];
-        loop {
-            let mut filled = 0;
-            while filled < buf.len() {
-                let n = reader.read(&mut buf[filled..])?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
-            if filled == 0 {
-                break;
-            }
-            let data = &buf[..filled];
-            let cuts = pipeline::cut(data);
-            let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
-            self.pin(&ids);
-            pinned.extend_from_slice(&ids);
-            let prepared = {
-                let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(data, &cuts, &ids, &known)?
-            };
-            refs.extend(self.append_chunks(prepared)?);
-            size += filled as u64;
-            if filled < buf.len() {
-                break;
-            }
-        }
-        let v = self.commit_on(&path, refs, size, false, base);
-        self.unpin(&pinned);
-        v
+    fn put_reader_at(&mut self, path: String, reader: impl Read, base: Base) -> Result<VersionId, Error> {
+        take::take_at(path, reader, base, &mut |step| step(self))
     }
 
     // Pins: chunks a save in progress uses. Cleanup treats them as used, so a
@@ -4095,7 +4095,7 @@ impl Client {
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
             if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
-                return Err(Error::Refused("this account's storage allowance is full".into()));
+                return Err(Error::Refused(ALLOWANCE_FULL.into()));
             }
         }
         let refs = prepared.iter().map(|p| ChunkRef { id: p.id, len: p.len as u64 }).collect();
@@ -4210,12 +4210,17 @@ impl Client {
         chunk_id(self.ring.naming(), &w.buf)
     }
 
+    // whether nothing at hand was saved over a version, nor let it go
+    fn is_newest(&self, v: &Version) -> bool {
+        let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
+        !replaced && !self.coming.unread.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id)
+    }
+
     // the version holding the name at `path`, deleted ones last
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in self.cat.index.versions.of_path(path.as_bytes()) {
-            let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
-            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            if !self.is_newest(v) {
                 continue;
             }
             best = match best {
@@ -4378,6 +4383,12 @@ impl Client {
         self.cat.index.versions.of_path(path.as_bytes()).into_iter().cloned().collect()
     }
 
+    /// Every version there is, at every path: what was ever written, for a
+    /// check of its form
+    pub fn every_version(&self) -> Vec<Version> {
+        self.cat.index.versions.iter().cloned().collect()
+    }
+
     /// Whether the history rules have let a version go: its content may be gone
     pub fn is_forgotten(&self, id: VersionId) -> bool {
         contains_id(&self.cat.index.forgotten, &id)
@@ -4491,8 +4502,13 @@ impl Client {
         self.named(self.cat.index.listing(unread))
     }
 
-    fn named(&self, rows: Vec<(&Version, bool)>) -> Vec<Listed> {
-        let mut taken: HashSet<String> = rows.iter().filter(|(_, conflict)| !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
+    fn named(&self, mut rows: Vec<(&Version, bool)>) -> Vec<Listed> {
+        // a folder's own entry is no file (drive.rs)
+        rows.retain(|(v, _)| !is_folder_entry(&v.path));
+        // only a conflict copy looks for a name that is free: without one, no
+        // set of every name is built, which was most of a listing's time
+        let copies = rows.iter().any(|(_, conflict)| *conflict);
+        let mut taken: HashSet<Cow<str>> = rows.iter().filter(|(_, conflict)| copies && !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path)).collect();
         rows.into_iter()
             .map(|(v, conflict)| {
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4508,7 +4524,7 @@ impl Client {
                     [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
                         .into_iter()
                         .map(named)
-                        .find(|n| taken.insert(n.clone()))
+                        .find(|n| taken.insert(n.clone().into()))
                         .unwrap_or_else(|| named(numbered))
                 } else {
                     path.clone()
@@ -4589,11 +4605,36 @@ impl Client {
             slots.push(slot);
             rest = tail;
         }
-        slots
-            .into_par_iter()
-            .zip(refs.par_iter())
-            .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))?;
+        apart(v.size > KEEP_FILE_MAX, || {
+            slots
+                .into_par_iter()
+                .zip(refs.par_iter())
+                .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))
+        })?;
         Ok(out)
+    }
+
+    /// A file's chunks in their order, each given to `each` as it comes while
+    /// the next few are on their way: for what looks at a file before it is
+    /// whole here
+    pub fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>) -> Result<(), Error>) -> Result<(), Error> {
+        const AHEAD: usize = 8;
+        self.still_open()?;
+        let refs = self.manifest(self.resolve(name)?)?;
+        let way = crate::boxes::carried();
+        std::thread::scope(|scope| {
+            let mut rest = refs.iter();
+            let mut coming = std::collections::VecDeque::new();
+            loop {
+                while coming.len() < AHEAD {
+                    let Some(r) = rest.next() else { break };
+                    let way = &way;
+                    coming.push_back(scope.spawn(move || crate::boxes::carry_on(way, || self.read_chunk(r))));
+                }
+                let Some(next) = coming.pop_front() else { return Ok(()) };
+                each(next.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?)?;
+            }
+        })
     }
 
     /// Whether a file's chunks stay on the device once read: small, and in
@@ -4623,6 +4664,17 @@ impl Client {
     pub fn is_here(&self, name: &str) -> bool {
         let Ok(v) = self.resolve(name) else { return false };
         self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
+    }
+
+    /// The same of one version
+    pub fn version_here(&self, v: &Version) -> bool {
+        self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
+    }
+
+    // whether what it holds is still in the catalog: if not, a read of it asks
+    // no box
+    pub(crate) fn version_listed(&self, v: &Version) -> bool {
+        self.cat.manifests.contains_key(&v.content)
     }
 
     // a chunk readable here with no box: kept, or in its bundle's cache
@@ -5069,17 +5121,14 @@ impl Client {
             pos += take;
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
-        let read: Vec<Vec<u8>> = parts
-            .par_iter()
-            .map(|&(p, o, l)| {
-                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
-                    if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
-                        return Ok(b);
-                    }
+        let read = at_once(&parts, |&(p, o, l)| {
+            if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
+                if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
+                    return Ok(b);
                 }
-                self.read_piece_range(stripe, p, o, l)
-            })
-            .collect::<Result<_, _>>()?;
+            }
+            self.read_piece_range(stripe, p, o, l)
+        })?;
         Ok(read.concat())
     }
 
@@ -5096,10 +5145,7 @@ impl Client {
         let plen = stripe.piece_len;
         let a = offset / 64 * 64;
         let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
-        let got: Vec<(u64, Vec<u8>)> = from
-            .par_iter()
-            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
-            .collect::<Result<_, Error>>()?;
+        let got = at_once(from, |&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))?;
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         for (i, bytes) in got {
             pieces[i as usize] = Some(bytes);
@@ -5197,11 +5243,15 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions.of_path(path.as_bytes())
+        let here = self.cat.index.versions.of_path(path.as_bytes());
+        let before = self.renamed_from(&here);
+        let mut out: Vec<HistoryEntry> = here
             .into_iter()
+            .chain(before)
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
+                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -7032,7 +7082,7 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: self.cat.index.listing(&BTreeSet::new()).len(),
+            files: self.cat.index.listing(&BTreeSet::new()).iter().filter(|(v, _)| !is_folder_entry(&v.path)).count(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

@@ -20,7 +20,7 @@
     # the controller that is live, which must open the state this tree's writes
     # (tests/default.nix, control-way-back). Changed on each deploy of a
     # controller, to its commit
-    controller.url = "github:David-Bascom05/Commonty/59900da1f4606cea6273f5b216ea46beb777aa25";
+    controller.url = "github:David-Bascom05/Commonty/548fba26c5bd74659d68faeebec4cd3f17a677f3";
     controller.flake = false;
   };
 
