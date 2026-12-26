@@ -34,14 +34,21 @@ export function montyTab() {
   }
 
   function noteRow(n) {
-    const row = el("c-row", { icon: "comment", title: n.text, badge: n.new ? "New" : undefined,
-      action2: "Edit", rename: { ariaLabel: "What Monty remembers", maxLength: 300 }, action: "Delete", danger: true });
-    row.onrename = (text) => call({ do: "memory_edit", id: n.id, text });
-    row.onaction = () => call({ do: "memory_delete", id: n.id });
-    return row;
+    // as wide as its row and as high as its words: `under` holds the same words
+    const text = el("textarea", { value: n.text, rows: 1, maxLength: 300, ariaLabel: "What Monty remembers" });
+    const under = el("div", { className: "monty-note" }, text), words = () => { under.dataset.words = text.value; };
+    // one line of words, however it is typed or pasted; Enter is done
+    text.addEventListener("input", () => { if (/[\r\n]/.test(text.value)) text.value = text.value.replace(/[\r\n]+/g, " "); words(); });
+    text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); text.blur(); } });
+    text.addEventListener("change", () => call({ do: "memory_edit", id: n.id, text: text.value }));
+    words();
+    const del = el("c-button", { label: "Delete", variant: "quiet", size: "tiny" });
+    del.addEventListener("click", () => call({ do: "memory_delete", id: n.id }));
+    return el("div", { className: "monty-note-row" }, under, el("span", { className: "end" }, n.new ? el("c-badge", { text: "New", tone: "green" }) : null, del));
   }
 
-  const clear = () => confirmPopup({ title: "Delete everything Monty remembers?", text: "This cannot be undone.", yes: "Delete all", onyes: () => call({ do: "memory_delete_all" }) });
+  const clear = () => confirmPopup({ title: "Delete everything?", text: "Monty forgets everything he remembers about you.", yes: "Delete all", safe: true,
+    onyes: () => call({ do: "memory_delete_all" }) });
 
   draw();
   call({ do: "memory_list" });

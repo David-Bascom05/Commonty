@@ -19,6 +19,7 @@ commonty-control-worker = { path = "../../core/control/worker", features = ["lib
 commonty-git = { path = "../../core/git/remote" }
 commonty-git-keys = { path = "../../core/git/keys" }
 commonty-accounts-limited = { path = "../../core/accounts/limited" }
+commonty-shapes = { path = "../../core/shapes" }
 commonty-storage = { path = "../../core/storage/store" }
 ed25519-dalek = "2"
 getrandom = "0.2"

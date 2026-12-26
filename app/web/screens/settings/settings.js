@@ -924,7 +924,7 @@ export const licences = {
     const text = el("pre", { className: "licence-text" });
     const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { if (pick.value === file) text.textContent = t; }, fail);
     const pick = el("c-select", { label: "Licence", value: "NOTICES.txt", options: [["Notices", "NOTICES.txt"], ["AGPL 3.0", "AGPL-3.0.txt"], ["LGPL 2.1", "LGPL-2.1.txt"],
-      ["GPL 2.0", "GPL-2.0.txt"], ["BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"], ["OFL 1.1 (fonts)", "OFL-1.1.txt"], ["Unicode", "unicode.txt"]].map(([label, value]) => ({ value, label })) });
+      ["GPL 2.0", "GPL-2.0.txt"], ["MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"], ["BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"], ["Apache 2.0 (fonts)", "Apache-2.0.txt"], ["OFL 1.1 (fonts)", "OFL-1.1.txt"], ["Unicode", "unicode.txt"]].map(([label, value]) => ({ value, label })) });
     pick.addEventListener("change", () => show(pick.value));
     show("NOTICES.txt");
     const page = flowFrom("device", "Licences", true, pick, text);
