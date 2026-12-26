@@ -1460,6 +1460,8 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 const LAYOUT: &str = include_str!("walk_layout.js");
 // a person's pointer, wheel and keys on Photos (walk_photos.js)
 const HANDS: &str = include_str!("walk_photos.js");
+// for the guides' test, when it asks: every name on each screen
+const NAMES: &str = include_str!("walk_names.js");
 
 /// What Monty remembers in the walk: two notes, until they are deleted
 fn memory(action: &Value) -> Value {
@@ -4130,7 +4132,8 @@ pub fn run(app: tauri::AppHandle) {
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
-             {HELPERS}{SCROLL_KIT}{PREP_KIT}{LAYOUT}{HANDS}", home = HOME
+             {HELPERS}{SCROLL_KIT}{PREP_KIT}{LAYOUT}{HANDS}{names}", home = HOME,
+            names = if std::env::var_os("WALK_NAMES").is_some() { NAMES } else { "" }
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -4177,7 +4180,7 @@ pub fn run(app: tauri::AppHandle) {
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__guideLook?.({name:?}); window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
@@ -4257,13 +4260,22 @@ pub fn run(app: tauri::AppHandle) {
                  if (!faces.length || faces.some((f) => f.status !== 'loaded')) window.__errors.push(name + ' did not load (' + [...document.fonts].map((f) => f.family + ' ' + f.weight + ' ' + f.status).join(', ') + ')');\
                }\
                for (const [what, steps] of Object.entries(window.__layout || {})) window.__errors.push('layout at ' + what + ' (on ' + steps.length + ': ' + steps.slice(0, 5).join(', ') + ')');\
-               window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors } });\
+               window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors, looks: window.__guideLooks } });\
              })();",
         );
     });
 }
 
 fn verdict(value: &Value) {
+    // WALK_NAMES=file: what each screen showed, and the sections walked
+    // (walk_names.js; tests/web/guide-walk.mjs reads it)
+    if let Some(to) = std::env::var_os("WALK_NAMES") {
+        let sections = chosen().unwrap_or_else(|| SECTIONS.to_vec());
+        if let Err(e) = std::fs::write(&to, json!({ "sections": sections, "looks": value["looks"] }).to_string()) {
+            eprintln!("walk: {}: {e}", to.to_string_lossy());
+            crate::testexit::end(1);
+        }
+    }
     let mut bad = Vec::new();
     let steps = value["steps"].as_array().cloned().unwrap_or_default();
     if steps.len() != total() {

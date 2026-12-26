@@ -1341,6 +1341,11 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
+With `WALK_NAMES=file` it writes down what each screen shows and what was
+pressed on the way there (`walk_names.js`). `tests/web/guide-walk.mjs` holds
+the guides to it: what a guide says to press is on the screen it has led to by
+then. A changed guide walks its app's section.
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented

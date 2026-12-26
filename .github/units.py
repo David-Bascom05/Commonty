@@ -84,8 +84,13 @@ WALK_FILES = {
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
-            "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_names.js", "app/check-native-ui.sh",
+            "tests/web/guide-walk.mjs", "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
+
+# the guides, held to the screens the walk has seen (tests/web/guide-walk.mjs);
+# apps/<name> is that app's section
+GUIDES = {"docs/guide/start-here": ["settings"], "docs/guide/your-boxes": ["settings"], "docs/guide/sharing": ["org"]}
+GUIDES |= {f"docs/guide/apps/{s}": [s] for s in SECTIONS if s not in ("shell", "settings", "org")}
 
 # files outside a crate that crates read: the units they touch
 READ_BY = {
@@ -214,6 +219,7 @@ def plan(files, names, deps, walked=None):
     """What a change runs. files None: everything (main, tags, an unknown range).
     walked: the sections of a file of the whole walk of which only some steps changed"""
     walked = walked or {}
+    guided = {s for f in files or [] if f.endswith(".md") for k, v in GUIDES.items() if matches(f, k) for s in v}
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
@@ -234,6 +240,7 @@ def plan(files, names, deps, walked=None):
                 promised.add(d)
     rev = dependents(deps)
     run = touched | up(promised, rev)
+    sections.update(guided)
     for d in run:
         sections.update(WALKED.get(names[d], []))
     # started only for their audits of what they read: apart, so they never

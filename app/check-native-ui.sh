@@ -96,6 +96,8 @@ run_case() {
   # the film player's window is composited, as people's are: its steps seek
   # in a playing film, and have no budget the software path misses
   [[ $name == walk-player ]] || isolated+=(WEBKIT_DISABLE_DMABUF_RENDERER=1)
+  # what each of the walk's screens shows, for the guides (below)
+  [[ $mode != walk ]] || isolated+=("WALK_NAMES=$ui_logs/$name-names.json")
   if [[ $mode != smoke ]]; then
     if env -u DISPLAY "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$name-refused.log" 2>&1; then
       echo "--$mode ran without Xvfb" >&2; return 1
@@ -268,6 +270,8 @@ if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
   WALK_PLAYER=only WALK_SECTIONS=movies run_case walk 600 1400x900 walk-player
   grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk-player.log"
 fi
+# what the guides say to press is on the screens they lead to
+node "$(dirname "$0")/../tests/web/guide-walk.mjs" "$ui_logs"/walk*-names.json
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 # UI_AGENT=0: a walk split over machines runs it on one of them
 if [[ ${UI_AGENT:-1} != 0 ]]; then

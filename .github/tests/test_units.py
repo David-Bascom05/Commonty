@@ -130,6 +130,14 @@ class Units(unittest.TestCase):
         self.assertEqual(p["units"], [])
         self.assertFalse(p["walk"])
 
+    def test_a_guide_walks_its_app(self):
+        p = plan("docs/guide/apps/git/settings.md")
+        self.assertEqual((p["sections"], p["units"]), (["shell", "git"], []))
+        self.assertEqual(plan("docs/guide/sharing/people.md")["sections"], ["shell", "org"])
+        self.assertFalse(plan("docs/guide/apps/git/code.png", "docs/guide/developers/index.md")["walk"])
+        for app in os.listdir(os.path.join(units.ROOT, "docs/guide/apps")):
+            self.assertIn(f"docs/guide/apps/{app}", units.GUIDES)
+
     def test_the_workspace_or_ci_runs_everything(self):
         for f in ("Cargo.lock", "Cargo.toml", ".github/workflows/app.yml"):
             p = plan(f)
