@@ -382,8 +382,10 @@ async function passkeys(m, from) {
   const site = origin(from.origin), tab = from.tab.id;
   if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site)) return false;
   const ask1 = { n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true };
+  const from1 = Date.now();
   const v = await ask({ do: "passwords.passkeys", origin: site, rp: ask1.rp, allow: ask1.allow });
-  if (!v.ok?.logins.length) return false;
+  // later than the page has its no (bridge.js): nothing comes up after it
+  if (!v.ok?.logins.length || Date.now() - from1 > 500) return false;
   const old = keys.get(tab);
   if (old) unasked(tab, old);
   const k = { site, document: from.documentId, token: crypto.randomUUID(), ask: ask1, logins: v.ok.logins };

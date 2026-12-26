@@ -76,6 +76,7 @@ Each has a test of that name before the part ships: in
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
+| A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
 | A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
 | Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
 | A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
@@ -116,6 +117,11 @@ change that script, so nothing it says is believed:
   https. Only the window's own page is answered, no frame in it.
 - **The key** stays in the app, which writes what is signed itself, the site's
   name in it. The browser gets the signature.
+- **Only after a press on the page**, one request for each, within five
+  seconds. A page that asks by itself gets nothing, and the app is not asked:
+  it would know its visitors by their passkeys, signed out too.
+- **Every no is the same**: none here, not pressed, not allowed, locked. The
+  same answer, after the same 0.7 seconds; then the browser's own window.
 - **A press** in our question picks the passkey, by the rules of the menu.
 - **"The person is proven"** is told to the site only after the PIN was given
   in Commonty's window for that one request, tied to it by its challenge. A
