@@ -84,6 +84,12 @@ fn mend(dir: &Path, keys: &Keys) -> Result<Vec<&'static str>, Error> {
     }
 }
 
+/// The part of a counter that holds what `old` had counted from its batch
+/// `from` on, made again by `new`
+fn part(old: &LogId, new: &LogId, from: u64) -> Vec<u8> {
+    commonty_records::hash(&[&b"made again"[..], old, new, &from.to_le_bytes()].concat())[..16].to_vec()
+}
+
 /// What this device last saw of each writer, and since when by its own clock
 type Heard = BTreeMap<LogId, (u64, u64)>;
 
@@ -279,9 +285,10 @@ impl Store {
             self.keep_unsent(&doubtful)?;
         }
         for mut op in safe {
-            if op.kind == Kind::Counter {
-                // what was added, under the new log's own count
-                op.member = self.replica.log.to_vec();
+            // what was added stands beside the new log's own count, under a name
+            // of its own: made again once more, after a stop, it is the same
+            if op.kind == Kind::Counter && op.member == old.log {
+                op.member = part(&old.log, &self.replica.log, from);
             }
             // the last change to a cell is the change
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));

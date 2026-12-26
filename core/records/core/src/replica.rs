@@ -931,7 +931,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
-                if op.kind == Kind::Counter {
+                // another part of the counter is written whole each time
+                if op.kind == Kind::Counter && op.member == self.log {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
                     op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
                 }

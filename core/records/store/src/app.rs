@@ -410,9 +410,10 @@ impl Db {
     /// Writes what `change` does as one batch: on this device when it returns,
     /// on the boxes at the next sync
     pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
-        let log = self.log;
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        // a sync may have gone on to a new log since this copy last followed
+        let log = store.log();
         let needed = Self::needed(store.replica.cells(), table);
         if needed > table.version {
             return Err(Error::NewerApp);
