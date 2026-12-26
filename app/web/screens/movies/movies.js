@@ -1268,6 +1268,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     mark("answered");
     trace("answered", mine, r.on ?? "", r.offset ?? "");
     if (!sb) {
+      // closed while the conversion was asked for: the video's own error, which
+      // comes with it, ends this stream (failed)
+      if (source.readyState !== "open") { trace("closed", mine); return; }
       if (!MediaSource.isTypeSupported(r.mime)) { giveUp("no H.264 here"); return; }
       sb = source.addSourceBuffer(r.mime);
       sb.mode = "segments";

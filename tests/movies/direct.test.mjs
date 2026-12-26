@@ -19,7 +19,7 @@ const soon = () => new Promise((ok) => setTimeout(ok, 0));
 // a film whose pictures begin 1000 of 15360 ticks after 0, as its edit list says
 const lagging = { edits: [{ segment_duration: 0, media_time: 1024 }], timescale: 15360, samples: [{ cts: 1024, duration: 512, timescale: 15360 }] };
 
-function world(t, { edits, timescale = 24, samples = [] } = {}) {
+function world(t, { edits, timescale = 24, samples = [], closed = false } = {}) {
   const log = [];
   // the window's buffer. It says that an update is over (`updating`) a moment
   // before it tells of it (`updateend`): `over` and `tell` are those two steps
@@ -39,22 +39,25 @@ function world(t, { edits, timescale = 24, samples = [] } = {}) {
     done() { this.over(); this.tell(); }
   }
   const sb = new Buffer();
-  const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb });
+  // (as the window's: it takes these only while it is open)
+  const must = (what) => { if (source.readyState !== "open") throw new DOMException(`${what}: the source is ${source.readyState}`, "InvalidStateError"); };
+  const source = Object.assign(new EventTarget(), { readyState: closed ? "closed" : "open", addSourceBuffer: () => { must("addSourceBuffer"); return sb; } });
+  Object.defineProperty(source, "duration", { set: () => must("duration") });
   const video = Object.assign(new EventTarget(), { currentTime: 0, seeking: false });
   const track = { id: 1, codec: "avc1.640028", type: "video", timescale, nb_samples: 240, duration: 10 * timescale, edits };
-  const file = { setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => samples, getTrackById: (id) => id, getTrackDuration: () => 1000,
+  const info = { videoTracks: [track], duration: 240, timescale: 24 };
+  const file = { appendBuffer() { log.push("read"); this.onReady(info); return 10; }, setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => samples, getTrackById: (id) => id, getTrackDuration: () => 1000,
     seekTrack: (at) => { log.push(`seek ${at.toFixed(4)}`); return { offset: 0, time: at }; },
     releaseUsedSamples() {}, start() {}, stop() {}, seek: (at) => ({ offset: 0, time: at }) };
   const names = ["lagOf", "sooner", "createFile", "NEAR", "edgeAt", "endsBy", "joined", "withoutLeading", "leads", "turn", "early", "taken", "fetch", "window", "MediaSource", "release", "CHUNK", "AHEAD", "BEHIND", "MP4BoxBuffer"];
   const engine = { isTypeSupported: () => true };
   const make = new Function(...names, `${code}; return player;`);
   // (its bytes never come: the pieces are given by hand)
-  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, null)(video, source, "film");
+  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, closed ? new Map([["film", Promise.resolve({ status: 206, range: "bytes 0-9/1000", ab: new ArrayBuffer(10) })]]) : new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, { fromArrayBuffer: (ab) => ab })(video, source, "film");
   const stop = p.start((why) => log.push(`cannot ${why}`));
   t.after(stop);
-  file.onReady({ videoTracks: [track], duration: 240, timescale: 24 });
-  sb.done();
-  return { sb, video, log, piece: (name) => file.onSegment(1, sb, name, 1) };
+  if (!closed) { file.onReady(info); sb.done(); }
+  return { source, sb, video, log, piece: (name) => file.onSegment(1, sb, name, 1) };
 }
 
 // Seen in the window, 2026-12-26: an H.264 film stood for good at 67 s with
@@ -134,4 +137,51 @@ test("a jump out of the stretch being read lets go of what is held before anythi
   assert.deepEqual(w.log.slice(-2), ["abort", "remove all"]);
   w.sb.done();
   assert.equal(w.log.at(-1), "append 150 s");
+});
+
+// Its first bytes are often here before the window has opened the source: they
+// are asked for ahead of the tap. Read then, the film failed with an
+// InvalidStateError and never started
+test("a film whose first bytes are here before the source is open waits for it, and then starts", async (t) => {
+  const w = world(t, { closed: true });
+  await soon();
+  assert.deepEqual(w.log, []);
+  w.source.readyState = "open";
+  w.source.dispatchEvent(new Event("sourceopen"));
+  await soon();
+  assert.deepEqual(w.log, ["read", "append head"]);
+});
+
+// The same for a film being converted (movies.js): its answer can take seconds,
+// and the window can have closed the source meanwhile. That is told by the
+// video's own error, which ends the stream; nothing is asked of the source
+test("a conversion that answers after the source has closed asks nothing of it", async () => {
+  const page = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
+  const at = page.indexOf("function convertedStream("), body = page.slice(at, page.indexOf("\n}\n", at) + 2);
+  assert.ok(at > 0 && body.includes("addSourceBuffer"), "the stream is where this test looks");
+  const asked = [], said = [], threw = [];
+  let answer;
+  const source = Object.assign(new EventTarget(), { readyState: "closed", addSourceBuffer: () => { throw new DOMException("not open", "InvalidStateError"); } });
+  const video = Object.assign(new EventTarget(), { currentTime: 0 });
+  const ask = (a) => { asked.push(a.do); return a.do === "convert" ? new Promise((ok) => { answer = ok; }) : Promise.resolve(); };
+  const make = new Function("ask", "trace", "window", "copying", "MediaSource", "ranges", "NEAR", "endsBy", "fetch", "base", `${body}; return convertedStream;`);
+  const stream = make(ask, () => {}, { __movies: {} }, () => null, { isTypeSupported: () => true }, () => "", 0.1, () => false, () => new Promise(() => {}), "");
+  const caught = (e) => threw.push(e.name);
+  process.on("unhandledRejection", caught);
+  const stop = stream(video, source, { id: "v" }, 0, (why) => said.push(why));
+  assert.deepEqual(asked, []);
+  source.readyState = "open";
+  source.dispatchEvent(new Event("sourceopen"));
+  assert.deepEqual(asked, ["convert"]);
+  source.readyState = "closed";
+  answer({ session: "s", mime: "video/mp4" });
+  await soon();
+  await soon();
+  process.off("unhandledRejection", caught);
+  assert.deepEqual(threw, []);
+  // the error that closed it: said once, and the conversion is let go
+  video.dispatchEvent(new Event("error"));
+  assert.deepEqual(said, ["the window could not play this video"]);
+  stop();
+  assert.deepEqual(asked, ["convert", "convertStop"]);
 });

@@ -177,6 +177,9 @@ function player(video, source, url) {
 
   async function pump() {
     if (fetching || stopped || failed || next >= total) return;
+    // before the window has opened the source it takes no buffer and no length:
+    // sourceopen comes here again. (What is asked for at once is, all the same)
+    if (source.readyState === "closed") return;
     // held: its opening range only
     if (waiting && next > 0) return;
     if (ready && readTo - video.currentTime > AHEAD && !video.seeking) return;
