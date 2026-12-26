@@ -43,7 +43,7 @@ function edit(ans, kit, was = {}) {
   if (!ans) return;
   const teams = kit.teams().filter((t) => writes(t.rung));
   if (!teams.length) { kit.toast("Your role does not allow this"); return; }
-  const name = el("input", { className: "pj-in-title", placeholder: "Initiative name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "" });
+  const name = el("input", { className: "pj-in-title", placeholder: "Initiative name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "" }); // a title at its own size, as an issue's: no kit part
   const d = { target: was.target || null, team: was.team ?? teams[0].id };
   const what = longText({ cls: "pj-what", label: "Description", hint: "Add a description, or press / for commands", value: was.description ?? "", open: kit.openSite, fail: kit.fail });
   // whose people see it; it can hold every team's projects
