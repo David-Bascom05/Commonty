@@ -314,9 +314,14 @@ links         Git links, page links, attachments (Integrations)
 
 ## Screens
 
-- The sidebar: Inbox, My issues, then the space's teams, each with Triage,
-  Issues, Active cycle, Projects and its views; Roadmap at the top of the
-  space. Guests see Shared with me: the projects they were added to.
+- The sidebar: Inbox, My issues and Projects, the favourites, then the
+  space's teams, each with Issues and its views, Cycles when it has them and
+  Triage while something waits in it; Settings at the foot. A team's Gantt,
+  Time and money, Reports, Import and deleted issues are in the menu beside
+  its name. Guests see Shared with me: the projects they were added to. On a
+  phone the first three, New issue and a Teams menu are a bar at the top.
+- A team's issues have tabs: all, active (planned and not closed), backlog
+  and this cycle, each keeping its own layout and filter.
 - Views: list (grouped, sorted, with sub-issues folded under their parent),
   board (columns by status, assignee, priority, label, project, cycle or a
   select field; swimlanes by another; WIP limits per column, shown when
@@ -326,7 +331,8 @@ links         Git links, page links, attachments (Integrations)
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
   column on the right, as Linear has them (David, 2026-12-20).
-- Projects: the list of a team's projects with progress, lead and target;
+- Projects: every team's projects with progress, lead and target, as a
+  list, a roadmap or by initiative;
   a project page with its issues, milestones, updates and linked pages.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.

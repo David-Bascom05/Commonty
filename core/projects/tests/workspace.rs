@@ -72,6 +72,25 @@ fn issues_numbered_listed_and_changed() {
 }
 
 #[test]
+fn a_teams_tabs_split_its_issues_by_state() {
+    let mut w = ws();
+    let t = team(&mut w);
+    for status in ["triage", "backlog", "todo", "doing", "done", "cancelled"] {
+        ask(&mut w, json!({ "do": "create", "team": t, "title": status, "status": status }));
+    }
+    let mut titles = |scope: &str| {
+        let l = ask(&mut w, json!({ "do": "list", "team": t, "scope": scope, "group": "none", "order": "number" }));
+        let mut all: Vec<String> = l["rows"].as_object().unwrap().values().map(|r| r["title"].as_str().unwrap().to_string()).collect();
+        all.sort();
+        all.join(" ")
+    };
+    assert_eq!(titles("planned"), "doing todo", "what is being worked on or next");
+    assert_eq!(titles("backlog"), "backlog");
+    assert_eq!(titles("active"), "backlog doing todo", "everything open");
+    assert_eq!(titles(""), "backlog cancelled doing done todo");
+}
+
+#[test]
 fn an_issues_milestone_is_its_projects_and_goes_with_it() {
     let mut w = ws();
     let t = team(&mut w);

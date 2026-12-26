@@ -489,6 +489,7 @@ impl Workspace {
                     "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
                     "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
+                    "planned" => matches!(kind, Some(StatusKind::Unstarted | StatusKind::Started)),
                     "cycle" => current.is_some() && cycle_fn(i) == current,
                     s if s.starts_with("project:") => i.project.as_deref() == Some(&s[8..]),
                     s if s.starts_with("cycle:") => cycle_fn(i).as_deref() == Some(&s[6..]),

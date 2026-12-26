@@ -6,7 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
-import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
+import { act, actRow, addLine, drawIdle, field, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -134,11 +134,11 @@ export async function load() {
 // The page at `place`: a team's settings, or with no team the person's own
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
-export function page(place, { title, names, mine, moveTo, issueForm }) {
+export function page(place, { title, names, mine, moveTo, issueForm, newTeam }) {
   go = moveTo;
   form = issueForm;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
-  const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
+  const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs, el("span", { className: "pj-grow" }), act("New team", newTeam, { ic: "plus" })));
   if (!place.team) { box.append(mine()); return box; }
   if (picked !== place.team || !root) {
     picked = place.team;
