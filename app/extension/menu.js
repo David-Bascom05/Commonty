@@ -15,14 +15,14 @@ const fitting = (v, text) => {
   const words = text.trim().toLowerCase();
   return { ...v, ok: { logins: v.ok.logins.filter((l) => !words || `${l.user} ${l.name}`.toLowerCase().includes(words)) } };
 };
-let typed = "";
+let typed = "", asked = false; // by a right-click: then nothing to be left alone from
 const show = (v) => {
   at = -1;
   const now = v.ok?.logins ? fitting(v, typed) : v;
   // none goes with it: nothing in the way of the typing, until some do again
   if (typed && now.ok?.logins && !now.ok.logins.length) list.replaceChildren();
   else draw(list, now, (e, m) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press(m); });
-  if (list.children.length) list.append(never((e) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press({ do: "never" }); }));
+  if (list.children.length && !asked) list.append(never((e) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press({ do: "never" }); }));
   list.hidden = !list.children.length;
   // a row that has just come under the pointer was not the one meant
   drawn = performance.now();
@@ -39,6 +39,7 @@ port.onMessage.addListener((v) => {
   }
   if ("filled" in v) return;
   if ("typed" in v) { typed = v.typed; if (all?.ok?.logins) show(all); return; }
+  asked ||= v.asked === true;
   all = v;
   show(v);
 });

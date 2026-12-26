@@ -98,11 +98,13 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const of = code && next.get(from.tab.id)?.site === site ? next.get(from.tab.id).id : null;
     if (of) drop(next, from.tab.id);
     // on a site to be left alone the app is not asked
-    const first = quiet(site).then((no) => no && m.asked !== true ? { why: "quiet" } : make ? made(true) : fits(site, code)).then((v) => {
-      const its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
+    const first = quiet(site).then(async (no) => {
+      if (no && m.asked !== true) return { why: "quiet" };
+      if (make) return made(true);
+      const v = await fits(site, code), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
     });
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first });
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first, asked: m.asked === true });
     first.then((v) => {
       const up = m.asked === true || (v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed");
       if (!up) menus.delete(m.token);
@@ -160,7 +162,7 @@ function menu(p, token) {
     if (m.do === "size") page({ do: "size", height: m.height });
     else if (m.do === "never") notOn(new URL(at.site).host, true).then(() => page({ do: "close" }));
   });
-  at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
+  at.first.then((v) => { if (menus.get(token) === at) p.postMessage({ ...v, asked: at.asked }); });
 }
 
 async function popup(p) {

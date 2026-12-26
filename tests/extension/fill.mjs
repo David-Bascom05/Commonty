@@ -296,7 +296,7 @@ test("a changed password, in two steps, and Not now", async () => {
   await p.goto("https://library.test/script"); await wait(300);
   await type(p, "eve", "made-up-eve"); await p.click("#b");
   const n = await barUp(p);
-  await n.locator(".quiet").click();
+  await n.locator(".quiet", { hasText: "Not now" }).click();
   await until(() => !barOf(p));
   await p.reload(); await noBar(p);
   assert.equal(kept().length, 1);
@@ -862,7 +862,7 @@ test("the right-click menu", async () => {
   await choose(p, "#u", "save");
   b = await barUp(p);
   assert.match(await b.locator("#list").textContent(), /Not saved.*No password is typed in here/);
-  await b.locator(".quiet").click(); await until(() => !barOf(p));
+  await b.locator(".quiet", { hasText: "Not now" }).click(); await until(() => !barOf(p));
   // a new password in the field chosen, and nowhere else
   await choose(p, "#p", "new");
   m = await menuUp(p); await wait(300);
@@ -1009,6 +1009,7 @@ test("started_by_the_browser", async () => {
 // everything the extension has stored after all of the above, by the
 // browser's own word and in the files of its profile: settings, no more
 test("what is stored", async () => {
+  await freshCounts();
   await setSignIn(true);
   const p = await visit("/", "left-alone.test"), w = ctx.serviceWorkers()[0], pop = await popupOver(p);
   await pop.click("#settings"); await until(() => pop.locator("#here").isChecked()); await pop.locator("#here").uncheck();
