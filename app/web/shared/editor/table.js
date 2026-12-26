@@ -91,8 +91,8 @@ let mouse = "";
 // `line(cell)`: the element a cell is written in. `act(edit, cell)`: an edit of
 // the table's shape, then the cursor in the cell that `cell(table)` says.
 // `turn(key)`: the head's look on or off. `remove()`: the table goes. `become()`:
-// it is a database from now on
-export function tableEl(b, { line, act, turn, remove, become }) {
+// it is a database from now on, where there are any. `sides`: a column can be its head
+export function tableEl(b, { line, act, turn, remove, become, sides = true }) {
   const t = b.table, rows = t.rows.length, cols = t.cols.length;
   // the cell the handles are for: under the mouse, or with the cursor
   let at = { r: 0, c: 0 };
@@ -111,9 +111,9 @@ export function tableEl(b, { line, act, turn, remove, become }) {
       { label: `Insert ${back}`, onpick: () => add(row, true, now) }, { label: `Insert ${on}`, onpick: () => add(row, false, now) },
       ...(i > 0 ? [{ label: `Move ${row ? "up" : "left"}`, onpick: () => move(row, i, i - 1, now) }] : []),
       ...(i < n - 1 ? [{ label: `Move ${row ? "down" : "right"}`, onpick: () => move(row, i, i + 2, now) }] : []),
-      { label: `Header ${what}`, many: true, checked: t[key], onpick: () => turn(key) },
+      ...(row || sides ? [{ label: `Header ${what}`, many: true, checked: t[key], onpick: () => turn(key) }] : []),
       { label: `Delete ${what}`, danger: true, onpick: () => less(row ? "delete_row" : "delete_col", row ? t.rows[i].id : t.cols[i], n, now) },
-      { heading: "Table" }, { label: "Turn into a database", onpick: become }, { label: "Delete table", danger: true, onpick: remove },
+      { heading: "Table" }, ...(become ? [{ label: "Turn into a database", onpick: become }] : []), { label: "Delete table", danger: true, onpick: remove },
     ];
   };
   const scroll = el("div", { className: "ptscroll" }), mark = el("div", { className: "ptdrop", hidden: true });

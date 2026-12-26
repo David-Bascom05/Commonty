@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { change } from "./take.js";
+import { change } from "../../shared/editor/take.js";
 import { sender, unsaved } from "./edits.js";
 
 // an app with one page's edits: `mode` says what it does with the next command

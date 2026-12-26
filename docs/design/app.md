@@ -170,6 +170,34 @@ Decided 2026-12-08 (David): most people will not want every app.
 - Not yet: a family's or an organisation's own; in the icon of a page, in
   Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
 
+## The editor
+
+One text editor for every app (`app/web/shared/editor`): the lines, the "/"
+menu, Markdown as it is typed, the bar over chosen words, lists, checkboxes and
+tables. An app gives it a host; what is kept, and where, is the host's.
+
+- `editor.js` is the editor of a page's lines. Pages is its host: every change
+  goes to it as an edit of one line.
+- `text.js` is the host for a text kept as **Markdown**, for all other apps:
+  `textEditor({ value, label, hint, small, onchange, onleave, open, fail,
+  attach, image, offers, choose })` gives `{ el, value, focus(where), empty() }`.
+  `el` goes into any element; the full form keeps 32px free at its left for the
+  handle of a line, `small` is the form for a comment. `textView(markdown,
+  { open, tick, image })` is the text as it reads: a checklist's mark pressed
+  gives the text with that one mark changed.
+- **What nobody changed comes back letter for letter**: a line keeps the
+  Markdown it came from, and the space around it, until it is edited
+  (`lines.js`). What Markdown has and the editor has not stands as it is
+  written. The kit's reader and this go by the same rules (`kit/mdparts.js`).
+- The "/" menu has what the text can hold: in Markdown no page, database,
+  callout, toggle or colour, and files only where the host takes them
+  (`attach`).
+- A key the text has no use for goes on to the element around it: Ctrl+Enter,
+  Esc when nothing of its own is open, Tab outside a list. One it used does not.
+- It stores nothing, and a lock empties every text there is, with its undo.
+
+Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app

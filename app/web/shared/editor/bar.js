@@ -8,18 +8,19 @@ import "../../kit/toolbar.js";
 import { open } from "../../kit/layer.js";
 import { menu } from "../../kit/menu.js";
 import { popover } from "../../kit/popover.js";
-import "../../shared/kit/tones.js";
+import "../kit/tones.js";
 import { address, carried, runsOf } from "./marks.js";
 
 const COMMAND = /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const MARKS = [["bold", "Bold", "B"], ["italic", "Italic", "I"], ["underline", "Underline", "U"], ["strike", "Strike through", "Shift+S"], ["code", "Code", "E"]];
+const TONES = [["color", "Words", "words"], ["highlight", "Behind", "behind"]];
 
 // asks for a web address beside `anchor`; done(address), "" to take it away
 export function askLink(anchor, { now = "", done }) {
   const field = el("c-field", { label: "Web address", placeholder: "example.com", inputmode: "url", value: now });
   const wrong = el("c-notice", { tone: "warn", text: "Type a web address, as example.com", hidden: true });
   const set = (to) => { p.close(); done(to); };
-  const p = popover(anchor, { label: "Link", className: "pages-link", body: el("form", { onsubmit: (e) => {
+  const p = popover(anchor, { label: "Link", className: "editor-link", body: el("form", { onsubmit: (e) => {
     e.preventDefault();
     const to = address(field.value);
     wrong.hidden = Boolean(to);
@@ -28,8 +29,9 @@ export function askLink(anchor, { now = "", done }) {
 }
 
 // chosen(): { b, text, start, end } or null; put(on, key, to) marks it;
-// kinds(b): what the line can be, as a menu's items
-export function markBar({ chosen, put, kinds }) {
+// kinds(b, on): what the line can be, as a menu's items; has(key, on): whether
+// the text can keep this mark
+export function markBar({ chosen, put, kinds, has }) {
   let shown = null, pressed = false, timer = 0;
   const shut = () => shown?.close(false);
   const key = (c) => `${c.b.id} ${c.start} ${c.end}`;
@@ -45,19 +47,19 @@ export function markBar({ chosen, put, kinds }) {
   }
   function colour(anchor) {
     const { on } = shown, runs = runsOf(on.b);
-    const p = popover(anchor, { label: "Colour", body: [["color", "Words", "words"], ["highlight", "Behind", "behind"]].map(([k, label, kind]) =>
+    const p = popover(anchor, { label: "Colour", body: TONES.filter(([k]) => has(k, on)).map(([k, label, kind]) =>
       el("c-tones", { label, kind, value: carried(runs, on.start, on.end, k) || "", onchange: (e) => { p.close(); put(on, k, e.detail); } })) });
   }
   function show(on) {
-    const marks = new Map(MARKS.map(([k, label, sign]) => [k, el("c-iconbutton", { icon: k, size: "small", label: `${label} (${COMMAND}${sign})`, pressed: false,
+    const marks = new Map(MARKS.filter(([k]) => has(k, on)).map(([k, label, sign]) => [k, el("c-iconbutton", { icon: k, size: "small", label: `${label} (${COMMAND}${sign})`, pressed: false,
       onclick: () => put(shown.on, k, !carried(runsOf(shown.on.b), shown.on.start, shown.on.end, k)) })]));
-    marks.set("link", el("c-iconbutton", { icon: "link", size: "small", label: `Link (${COMMAND}K)`, pressed: false, onclick: link }));
+    if (has("link", on)) marks.set("link", el("c-iconbutton", { icon: "link", size: "small", label: `Link (${COMMAND}K)`, pressed: false, onclick: link }));
     const tone = el("c-iconbutton", { icon: "tone", size: "small", label: "Colour", popup: "dialog", onclick: () => colour(tone) });
-    const items = kinds(on.b);
+    const items = kinds(on.b, on);
     const turn = el("c-button", { label: items.find((i) => i.checked)?.label ?? "Text", variant: "quiet", icon: "down", onclick: () => menu(turn, items, { label: "Turn into" }) });
     turn.title = "Turn into";
-    const panel = el("div", { className: "pages-bar", onmousedown: (e) => { if (!e.target.closest("input")) e.preventDefault(); } },
-      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), null, tone] }));
+    const panel = el("div", { className: "editor-bar", onmousedown: (e) => { if (!e.target.closest("input")) e.preventDefault(); } },
+      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), ...(TONES.some(([k]) => has(k, on)) ? [null, tone] : [])] }));
     const r = getSelection().getRangeAt(0).getBoundingClientRect();
     shown = { on, marks, panel };
     // a finger's own menu stands over the text: there the bar is under it
@@ -82,6 +84,6 @@ export function markBar({ chosen, put, kinds }) {
   return {
     shut,
     // the link's field at once, from the keyboard
-    link() { look(); if (shown) link(); },
+    link() { look(); if (shown?.marks.has("link")) link(); },
   };
 }

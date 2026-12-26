@@ -1,7 +1,7 @@
 // What a page's past says (past.js shows it): the days, and what each time changed
 "use strict";
 
-import { cut, marked, runsOf } from "./marks.js";
+import { cut, marked, runsOf } from "../../shared/editor/marks.js";
 
 const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
 
