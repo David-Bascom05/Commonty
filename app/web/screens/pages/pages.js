@@ -16,6 +16,7 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
+import { fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
 import { ownImage, picture } from "../../shared/emoji/own.js";
@@ -252,7 +253,6 @@ document.addEventListener("keydown", (e) => {
 
 // ---- databases: the table view ----
 
-const COLUMN_TYPES = [["text", "Text"], ["number", "Number"], ["checkbox", "Checkbox"], ["select", "Select"], ["date", "Date"], ["formula", "Formula"], ["relation", "Relation"], ["rollup", "Rollup"]];
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const dayOf = (c) => (c && c.date != null ? new Date(c.date).toISOString().slice(0, 10) : "");
 
@@ -264,6 +264,25 @@ async function dbEdit(page, edits) {
 // taken out of the page does not say in every engine what was typed: it is asked
 const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
 const saveCell = () => cells.open?.();
+
+// a select's new option, named beside the cell it is for
+const NEW = "\n";
+async function newOption(anchor, page, col, done) {
+  const { popover } = await import("../../kit/popover.js");
+  const name = el("c-field", { label: "New option", maxlength: 80 });
+  const add = async () => {
+    const o = name.value.trim().replace(/,/g, " ");
+    if (!o) return;
+    const { id, ...def } = col;
+    const options = [...new Set([...(col.options ?? []), o])];
+    try { await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]); } catch { return; } // `dbEdit` said why
+    col.options = options;
+    p.close();
+    done(o);
+  };
+  const p = popover(anchor, { label: "New option", className: "pages-pop", body: el("div", { className: "dbfield", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } }, name, el("c-button", { label: "Add", onclick: add })) });
+  name.input.focus();
+}
 
 function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
@@ -298,8 +317,13 @@ function cellInput(page, col, row, state) {
     return c;
   }
   if (col.type === "select") {
-    const s = el("select", { ariaLabel: col.name, onchange: () => save(s.value || null, s.value) }, el("option", { value: "", text: "" }),
-      ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
+    const s = el("select", { ariaLabel: col.name, onchange: (e) => {
+      if (s.value !== NEW) { save(s.value || null, s.value); return; }
+      // (nothing is chosen yet: the cell stays as it is, for the panel beside it)
+      e.stopPropagation();
+      s.value = row.cells[col.id] ?? "";
+      newOption(s, page, col, (o) => { s.lastChild.before(el("option", { value: o, text: o })); s.value = o; s.dispatchEvent(new Event("change", { bubbles: true })); });
+    } }, el("option", { value: "", text: "" }), ...(col.options ?? []).map((o) => el("option", { value: o, text: o })), el("option", { value: NEW, text: "New option…" }));
     put = (v) => { s.value = v ?? ""; };
     put(cell);
     return s;
@@ -350,19 +374,32 @@ function databaseBox(page, inside = false) {
     } catch (e) { fail(e); } finally { reading = false; }
   };
   area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
+  // what is worked out follows what is typed
+  area.addEventListener("change", () => { if (area.querySelector(".dbval")) setTimeout(draw); });
+  // a new row, with the cursor in its name
+  const addRow = async () => {
+    const row = newId();
+    try { await dbEdit(page, [{ do: "add_row", row }]); } catch { return; } // `dbEdit` said why
+    await draw();
+    area.querySelector(`tr[data-row="${row}"] input`)?.focus();
+  };
+  // (a table has its own, under its last row)
+  const top = el("button", { type: "button", className: "plain-btn", onclick: addRow }, icon("plus", 14), "New row");
   const show = (d) => {
+    top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
     const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
-    const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col" },
-      el("button", { type: "button", className: "dbsort", title: "Sort",
-        onclick: () => { state.sort = state.sort?.prop === c.id && !state.sort.descending ? { prop: c.id, descending: true } : { prop: c.id, descending: false }; draw(); } },
-      c.name, state.sort?.prop === c.id ? el("span", { className: "arrow", text: state.sort.descending ? "↓" : "↑", ariaHidden: "true" }) : null),
-      c.id === "name" ? null : el("button", { type: "button", className: "dbx", ariaLabel: `Remove ${c.name}`, onclick: async () => { await dbEdit(page, [{ do: "remove_column", column: c.id }]); draw(); } }, icon("x", 12)))),
-    el("th", {}, el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const body = d.rows.map((r) => el("tr", {}, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
+    const sorted = (c) => (state.sort?.prop !== c.id ? null : state.sort.descending ? "down" : "up");
+    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
+    const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col", dataset: { column: c.id } },
+      el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
+        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => { state.sort = way && { prop: c.id, descending: way === "down" }; draw(); } }) },
+      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
+    el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
+    const body = d.rows.map((r) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
       el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
-      el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
+      el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const selects = d.columns.filter((c) => c.type === "select");
     if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) { owed = true; return; } state.mode = "table"; }
     const board = state.mode === "board" ? boardView(page, d, state, draw)
@@ -377,7 +414,9 @@ function databaseBox(page, inside = false) {
         onclick: () => { state.mode = m; draw(); } }, t)));
     area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
-      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
+      // the next row, where it will stand
+      ...(state.mode === "table" && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: addRow })] : []),
+      ...(d.rows.length || (state.mode === "table" && !state.find) ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
@@ -386,9 +425,15 @@ function databaseBox(page, inside = false) {
     el("div", { className: "dbbar" }, modes,
       el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
         oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
-      el("button", { type: "button", className: "plain-btn", onclick: async () => { await dbEdit(page, [{ do: "add_row", row: newId() }]); draw(); } }, icon("plus", 14), "New row")),
+      top),
     area);
   return { holder, draw, first: async () => { const d = await read(); show(d); return d; } };
+}
+
+async function dropRow(page, r, redraw) {
+  try { await dbEdit(page, [{ do: "delete_row", row: r.id }]); } catch { return; } // `dbEdit` said why
+  redraw();
+  toast(`${r.cells.name || "Untitled"} is in Deleted`, "", () => dbEdit(page, [{ do: "put_back_row", row: r.id }]).then(redraw, () => null)); // `dbEdit` said why
 }
 
 async function databaseView(page, wrap) {
@@ -428,7 +473,7 @@ function rowFields({ db, id }) {
     if (made !== cells.made) { setTimeout(draw); return; }
     owed = false;
     box.replaceChildren(...d.columns.filter((c) => c.id !== "name").map((c) => el("label", { className: "rowfield", dataset: { column: c.id } }, el("span", { text: c.name }), cellInput(db, c, d.rows[0], { options: d.options }))),
-      el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(db, d.columns, draw) }, icon("plus", 14), "Column"));
+      el("button", { type: "button", className: "plain-btn", onclick: (e) => { const b = e.currentTarget; columnsOf.add(() => b, db, d.columns, draw); } }, icon("plus", 14), "Column"));
   };
   box.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(() => draw().catch(fail)); });
   // (one that is worked out follows what is typed)
@@ -539,33 +584,8 @@ function boardView(page, d, state, redraw) {
       } }, icon("plus", 14), "New")))));
 }
 
-function addColumn(page, columns, redraw) {
-  const name = el("input", { type: "text", ariaLabel: "Column name", placeholder: "Name", maxLength: 80, autofocus: true });
-  const type = el("select", { ariaLabel: "Type" }, ...COLUMN_TYPES.map(([v, t]) => el("option", { value: v, text: t })));
-  const formula = el("input", { type: "text", ariaLabel: "Formula", placeholder: 'prop("cost") * 2', hidden: true });
-  const options = el("input", { type: "text", ariaLabel: "Options", placeholder: "Options, comma separated", hidden: true });
-  const target = el("select", { ariaLabel: "Database", hidden: true }, ...tree.filter((n) => n.kind === "database").map((n) => el("option", { value: n.id, text: n.title || "Untitled" })));
-  const through = el("select", { ariaLabel: "Relation", hidden: true }, ...columns.filter((c) => c.type === "relation").map((c) => el("option", { value: c.id, text: c.name })));
-  const prop = el("input", { type: "text", ariaLabel: "Column id to read", placeholder: "Column id to read (name for the Name column)", value: "name", hidden: true });
-  const fn = el("select", { ariaLabel: "Roll up as", hidden: true }, ...["count", "sum", "min", "max", "list"].map((f) => el("option", { value: f, text: f })));
-  type.onchange = () => {
-    formula.hidden = type.value !== "formula"; options.hidden = type.value !== "select";
-    target.hidden = type.value !== "relation";
-    for (const x of [through, prop, fn]) x.hidden = type.value !== "rollup";
-  };
-  const problem = el("c-notice", { tone: "warn", hidden: true });
-  const make = el("button", { type: "button", className: "c-btn primary", text: "Add column", onclick: async () => {
-    const def = { name: name.value.trim(), type: type.value };
-    if (type.value === "formula") def.formula = formula.value;
-    if (type.value === "relation") def.target = target.value;
-    if (type.value === "rollup") Object.assign(def, { relation: through.value, prop: prop.value.trim(), fn: fn.value });
-    if (type.value === "select") def.options = options.value.split(",").map((o) => o.trim()).filter(Boolean);
-    try { await ask({ do: "db_edit", page, edits: [{ do: "add_column", column: `c${newId()}`, def }] }); p.close(); redraw(); }
-    catch (e) { problem.failure = e; problem.hidden = false; }
-  } });
-  const p = popup({ title: "New column", className: "pages-pop small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
-}
+const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
+  popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)) });
 
 const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
@@ -915,7 +935,11 @@ async function pageInside(b, mirror, kind) {
   // the line the command was typed in goes on under it when there is none
   if (next) send({ do: "delete_block", block: b.id });
   else { sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
-  if (kind === "database") send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+  if (kind === "database") {
+    send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+    // three rows to write in at once
+    await dbEdit(id, [0, 1, 2].map(() => ({ do: "add_row", row: newId() }))).catch(() => null); // `dbEdit` said why, the table is there
+  }
   await flush();
   open.add(mirror.id);
   if (kind === "database") {

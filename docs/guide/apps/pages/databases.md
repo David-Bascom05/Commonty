@@ -9,7 +9,7 @@ description: Rows with columns, shown as a table, board, list, gallery, calendar
 
 1. In a page, type `/database` and press Enter.
 2. Name it.
-3. Add rows with **New row**. To add a column, click **Column**, give it a **Name** and a **Type**, and click **Add column**.
+3. Add rows with **New row**. To add a column, click **Column**, choose its kind, give it a **Name** and click **Add**.
 
 ## Look at it another way
 
