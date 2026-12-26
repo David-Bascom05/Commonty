@@ -61,6 +61,7 @@ crate: pub mod retention_rpc
 crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
+crate: pub mod shelf
 crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
@@ -2302,6 +2303,22 @@ crate::shared_recovery: pub const PREFIX_SUFFIX:&str
 crate::shared_recovery: pub fn expired_commit(name:&str, proofs:Vec<Vec<u8>>, policy:&crate::time_evidence::Policy, allow_bootstrap:bool, read:&dyn Fn(&str) -> Vec<Vec<u8>>) -> bool
 crate::shared_recovery: pub fn name(bytes:&[u8]) -> Result<String, Error>
 crate::shared_recovery: pub fn owner(namespace:&str) -> [u8;32]
+crate::shelf: #[derive(Clone)] pub struct ShelfKey
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub bytes: Vec<u8>
+crate::shelf: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub name: String
+crate::shelf: impl ShelfKey
+crate::shelf: impl ShelfKey :: pub fn from_bytes(whole: Key) -> ShelfKey
+crate::shelf: impl ShelfKey :: pub fn item(&self, plain: &[u8]) -> Result<Item, Error>
+crate::shelf: impl ShelfKey :: pub fn name(&self, plain: &[u8]) -> String
+crate::shelf: impl ShelfKey :: pub fn open_item(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn open_list(&self, bytes: &[u8], seen: u64) -> Result<(u64, Vec<u8>), Error>
+crate::shelf: impl ShelfKey :: pub fn random() -> Result<ShelfKey, Error>
+crate::shelf: impl ShelfKey :: pub fn seal_list(&self, number: u64, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn to_bytes(&self) -> Zeroizing<Key>
+crate::shelf: pub const LIST: &str
+crate::shelf: pub const MOST: usize
+crate::shelf: pub fn objects(f: &SharedFile) -> BTreeSet<Hash>
 crate::spot: pub fn answer(store: &dyn PieceStore, st: &Stripe, index: u32, leaf: u64) -> Option<Answer>
 crate::spot: pub fn blocks_in(st: &Stripe) -> u64
 crate::spot: pub fn challenge(store: &dyn PieceStore, st: &Stripe, index: u32, random: u64) -> bool

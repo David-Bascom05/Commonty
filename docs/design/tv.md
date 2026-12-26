@@ -44,7 +44,8 @@ one to leave a note, ending in 366 days at most.
 
 A person's device writes the TV's shelf: a sealed list of its titles, and for
 each video the keys of that file's own chunks
-(`commonty_storage::shared::SharedFile`), sealed to the TV. The key of a
+(`commonty_storage::shared::SharedFile`), sealed under a key of that shelf
+alone, which the TV gets when it is let in. The key of a
 generation, which opens everything, is never in it. The shelf names the
 stored objects its videos are in; a box serves the TV those and no others. A
 title added later reaches the TV when one of the person's devices is next
@@ -68,7 +69,7 @@ name, no title, and no key that opens anything.
 | A false note from a TV | it can move where a film was stopped, only for titles on its shelf |
 | A code photographed, or someone standing between | the six digits and the press on the signed-in device (accounts.md, Adding a device) |
 | Approved as a full device by mistake | a TV's code is not a device's: "Add a device", in an app from before TVs too, finds nobody waiting under it |
-| A box or the users Worker swaps the shelf | sealed to the TV and signed by a device of the account; an older one is refused |
+| A box or the users Worker swaps the shelf | sealed under a key no box has, each file bound to its name; a list older than one seen is refused |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
@@ -81,6 +82,23 @@ under is made from the TV's code for TVs alone. Nothing is added to the
 account; the TV gets one letter, sealed to its key and bound to the request
 the person saw, and only once there were digits to compare. The letter will
 say whose TV it is, where the boxes are and what opens its shelf.
+
+## The shelf
+
+`commonty_storage::shelf` seals it, `commonty_movies_store::tv` says what of
+Movies is on it. An item is a picture, a subtitle or one video's chunk keys,
+named by a keyed hash of what it holds: it never changes, and none can stand in
+another's place. The list names the items and is the one file written over. It
+carries a number, and the TV takes none lower than it has seen. Sizes are
+padded as a chunk's are.
+
+The list holds what a TV draws and plays: titles, years, descriptions, seasons,
+tracks, where a film was stopped. Not a file's own name, a rating, a device's
+name, or anything of a title in Trash or not given. A video that is not on the
+boxes yet waits, and holds up no other.
+
+A device puts the items first, then orders the pass, then puts the list: so
+the TV never shows a title it cannot play, and one taken back stops first.
 
 ## The pass
 
@@ -102,15 +120,18 @@ and is let into no other protocol (the feed, converting, computers, games),
 those added later with it.
 
 Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`,
-`core/storage/store/tests/adding_tv.rs`.
+`core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
+`core/movies/store/tests/tv.rs`. The app starts on an Android TV emulator in
+`android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
 
 ## Built
 
 - The box's side: the pass, and serving a TV by it. No TV can be let in yet, so
   no box holds a pass.
-
 - The exchange that lets a TV in, with no screen that uses it.
+- The shelf of a person's own Movies, made and read; no device writes it to a
+  box yet.
 
-Not yet: the screens that let a TV in, writing its shelf and pass,
+Not yet: the screens that let a TV in, writing its shelf and pass to the boxes,
 Devices showing and removing it, reaching a box through a relay, and the TV's
 own screens.

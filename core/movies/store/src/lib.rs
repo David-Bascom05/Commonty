@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod record;
+pub mod tv;
 
 /// How much of a video plays from this device before the network is
 /// needed, from its start or from where it stopped.
