@@ -842,10 +842,13 @@ other row, cover and scroll place as they are. What the app answers never
 puts back what the person did after it was asked.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot. On both, a press on the cover or the title in the bar opens the player
-over the page, with the order, the lyrics, the queue and where it plays; a
-second press, Esc or its button closes it. The artist's and the record's
-names in it lead to their pages.
+foot. A press in the bar beside the names opens the player over the page, on a
+phone a press anywhere in the bar but its buttons; a second press, Esc or its
+button closes it. In both the bar and the player the title and the cover lead
+to the album or the record, the artist's name to the artist, and "Playing
+from" to the playlist, album, artist, mix or radio the song was started from.
+The page says that at the press and the app keeps it with that queue, for as
+long as the queue plays and in memory only.
 
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down
