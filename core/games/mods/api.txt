@@ -49,8 +49,11 @@ crate::ficsit: pub fn search(answer: &Value, build: &str) -> Result<Vec<Found>, 
 crate::ficsit: pub fn search_url(q: &str) -> String
 crate::ficsit: pub type Mods = BTreeMap<String, Mod>
 crate::modrinth: pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error>
+crate::modrinth: pub fn project_url(project: &str) -> String
+crate::modrinth: pub fn runs_on(version: &Value) -> Result<(String, String), Error>
 crate::modrinth: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
 crate::modrinth: pub fn search_url(q: &str, loader: Option<&str>, game_version: Option<&str>, modpacks: bool) -> String
+crate::modrinth: pub fn version_url(version: &str) -> String
 crate::modrinth: pub fn versions_url(project: &str, loader: &str, game_version: &str) -> String
 crate::named: #[derive(Debug, Default, PartialEq, Eq)] pub struct Item
 crate::named: #[derive(Debug, Default, PartialEq, Eq)] pub struct Item :: pub names: Vec<String>

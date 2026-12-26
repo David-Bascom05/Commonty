@@ -1012,6 +1012,15 @@ impl Games {
             "create" => self.create(&src, a),
             what @ ("start" | "stop" | "restart") => {
                 let k = self.known(&*src, id)?;
+                // a game that gave up, in a VM that is on: its runner takes a
+                // start only after a stop (those of boxes up to 0.49)
+                let failed = self.at(&*src, |st| st.heard.get(id).is_some_and(|h| h.status["vm"] == true && h.status["status"]["status"] == "failed"))?;
+                if what == "start" && failed && may(k.place, Action::StartStop) && k.entry.as_ref().is_none_or(|c| c["running"] == true) {
+                    self.ask_in_turn(&*src, &k, json!({ "do": "stop" }), CHANGE_WAIT)?;
+                    self.ask_in_turn(&*src, &k, json!({ "do": "start" }), CHANGE_WAIT)?;
+                    self.at(&*src, |st| st.heard.remove(id))?;
+                    return Ok(json!({}));
+                }
                 if k.entry.is_some() {
                     return self.change(&*src, id, json!({ "id": id, "do": what }), a["anyway"] == true);
                 }
@@ -1468,6 +1477,11 @@ impl Games {
         let (_, m) = self.mods_of(src, &k)?;
         let get = |url: &str| -> Result<Value, String> { serde_json::from_slice(&src.mods_get(url)?).map_err(|_| "the mod source said something else".to_string()) };
         let found = match m.source {
+            ModSource::Modrinth if m.loader.is_none() => {
+                let form = self.at(src, |st| st.form_heard(id))?;
+                let (loader, gv) = self.pack_runs_on(src, &form)?;
+                modrinth::search(&get(&modrinth::search_url(q, Some(&loader), Some(&gv), false))?)
+            }
             ModSource::Modrinth => modrinth::search(&get(&modrinth::search_url(q, m.loader.as_deref(), None, false))?),
             ModSource::Thunderstore => thunderstore::search(&get(&thunderstore::search_url(m.community.as_deref().unwrap_or_default(), q))?),
             ModSource::Ficsit => {
@@ -1491,6 +1505,28 @@ impl Games {
     // the build of the game its server says is installed
     fn game_build(&self, on: &Value) -> Result<String, String> {
         on["build"].as_str().map(String::from).ok_or_else(|| "this server's version of the game can't be read, so no mod was added and nothing on it changed. If it has never run, start it once".into())
+    }
+
+    // the loader and Minecraft version of a Modrinth modpack's server: those
+    // of the pack its settings name, found as its install script finds it
+    fn pack_runs_on(&self, src: &dyn Source, form: &Value) -> Result<(String, String), String> {
+        use commonty_games_mods::modrinth;
+        let set = |k: &str| form[k].as_str().map(str::trim).unwrap_or_default().to_string();
+        let (pack, version) = (set("PROJECT_ID"), set("VERSION_ID"));
+        if pack.is_empty() {
+            return Err("set the server's modpack in Settings first".into());
+        }
+        // a pack uploaded by hand
+        if pack == "zip" {
+            return Err("this server's modpack is not from Modrinth: drop a mod's file here".into());
+        }
+        let get = |url: &str| -> Result<Value, String> { serde_json::from_slice(&src.mods_get(url)?).map_err(|_| "Modrinth said something else".to_string()) };
+        let version = if version.is_empty() || version == "latest" {
+            get(&modrinth::project_url(&pack))?["versions"].as_array().and_then(|v| v.last()?.as_str().map(String::from)).ok_or("Modrinth lists no version of this server's modpack")?
+        } else {
+            version
+        };
+        modrinth::runs_on(&get(&modrinth::version_url(&version))?).map_err(|e| e.to_string())
     }
 
     // the Minecraft version a server runs, for Modrinth: its setting, or
@@ -1519,8 +1555,10 @@ impl Games {
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
         let files = match m.source {
             ModSource::Modrinth => {
-                let loader = m.loader.clone().ok_or("mods can't be found for this game: its loader is missing")?;
-                let gv = self.game_version(src, g, &form)?;
+                let (loader, gv) = match m.loader.clone() {
+                    Some(l) => (l, self.game_version(src, g, &form)?),
+                    None => self.pack_runs_on(src, &form)?,
+                };
                 with_dependencies(project, &mut |p| modrinth::pick(p, &get(&modrinth::versions_url(p, &loader, &gv))?, &loader, &gv))
             }
             ModSource::Thunderstore => with_dependencies(project, &mut |p| thunderstore::pick(&get(&thunderstore::package_url(p).ok_or(Error::Answer("a package name"))?)?)),
@@ -2172,6 +2210,20 @@ mod tests {
             if let Some(r) = url.strip_prefix("https://api.ficsit.app/v1/version/") {
                 return Ok(file(r.split('/').next().unwrap()));
             }
+            // a NeoForge modpack of two versions, and a mod for every loader and game version
+            if let Some(what) = url.strip_prefix("https://api.modrinth.com/v2/") {
+                let v = |l: &str, g: &str| json!({ "name": "Extra", "version_number": "1", "loaders": [l, "x"], "game_versions": [g], "dependencies": [],
+                    "files": [{ "primary": true, "url": format!("https://cdn.modrinth.com/data/{l}-{g}.jar"), "hashes": {} }] });
+                return Ok(match what {
+                    "project/pack" => json!({ "versions": ["old", "new"] }),
+                    "version/old" => v("fabric", "1.20.1"),
+                    "version/new" => v("neoforge", "1.21.1"),
+                    w if w.starts_with("project/extra/version?") => json!([v("fabric", "1.20.1"), v("neoforge", "1.21.1"), v("fabric", "1.21.1")]),
+                    w if w.starts_with("search?") && w.contains("neoforge") && w.contains("1.21.1") => json!({ "hits": [{ "project_id": "extra", "title": "Extra" }] }),
+                    _ => return Err(format!("none: {what}")),
+                }.to_string().into_bytes());
+            }
+            if url.starts_with("https://cdn.modrinth.com/data/") { return Ok(b"PK".to_vec()); }
             if !url.starts_with("https://api.ficsit.app/v2/query?") { return Err("none".into()); }
             let one = |r: &str, version: &str, needs: Value| json!({ "mod_reference": r, "name": r, "versions": [{ "version": version, "game_version": ">=520140", "stability": "release", "dependencies": needs,
                 "targets": [{ "targetName": "LinuxServer", "link": format!("/v1/version/{r}/LinuxServer/download"), "size": 9, "hash": commonty_games_mods::sha256(&file(r)) }] }] });
@@ -2271,6 +2323,28 @@ mod tests {
         assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
         assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
         assert_eq!(guests_state(None)["state"], "unknown");
+    }
+
+    // a modpack's server has the pack's own loader and Minecraft version
+    #[test]
+    fn a_mod_for_a_modpack_fits_the_pack() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "pack", "game": "minecraft-modpack", "boxKey": hex::encode([2u8; 32]) }] })));
+        *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": [], "pieces": true })));
+        let form = |project: &str, version: &str| g.at(&*src, |st| {
+            st.heard.insert(id.into(), Heard { settings: json!({ "settings": { "PROJECT_ID": project, "VERSION_ID": version } }), ..Heard::default() });
+        }).unwrap();
+        for (version, file) in [("latest", "neoforge-1.21.1.jar"), ("", "neoforge-1.21.1.jar"), ("old", "fabric-1.20.1.jar")] {
+            form("pack", version);
+            assert_eq!(g.mod_install(&*src, id, "extra").unwrap()["installed"], json!([file]), "{version}");
+        }
+        form("pack", "latest");
+        assert_eq!(g.mod_search(&*src, id, "ex").unwrap()[0]["project"], "extra");
+        form("", "latest");
+        assert_eq!(g.mod_install(&*src, id, "extra").unwrap_err(), "set the server's modpack in Settings first");
+        form("zip", "latest");
+        assert!(g.mod_install(&*src, id, "extra").unwrap_err().contains("drop a mod's file here"));
     }
 
     #[test]
@@ -2602,6 +2676,25 @@ mod tests {
         assert_eq!(asks(), before, "not asked again so soon");
         g.handle(src.clone(), &json!({ "do": "server", "id": id, "again": true })).unwrap();
         assert_eq!(asks(), before + 1);
+    }
+
+    #[test]
+    fn start_brings_a_failed_game_up_again() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        let go = |status: Value| {
+            g.at(&*src, |st| {
+                st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
+                st.heard.insert(id.into(), Heard { at: 1_000, status, ..Heard::default() });
+            }).unwrap();
+            f.did.lock().unwrap().clear();
+            g.handle(src.clone(), &json!({ "do": "start", "id": id })).unwrap();
+            f.did.lock().unwrap().clone()
+        };
+        let failed = json!({ "vm": true, "spec": true, "status": { "status": "failed", "why": "the game exited, 3 times" }, "want_running": true });
+        assert_eq!(go(failed), ["game stop", "game start"]);
+        assert_eq!(go(json!({ "vm": false, "status": null, "want_running": false })), ["controller", "game start"]);
     }
 
     #[test]
