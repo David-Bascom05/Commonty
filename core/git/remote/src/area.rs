@@ -32,6 +32,9 @@ pub trait Area {
     fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
         ids.iter().map(|id| self.get_pack(id)).collect()
     }
+    // a pack's whole bytes from its start, a piece at a time as they come;
+    // after an error what was given is worth nothing
+    fn pack_in_order(&mut self, id: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String>;
     // a pack from its start, read as far as asked: for what is
     // looked at before the whole pack is here. Its objects say themselves
     // whether they are the ones asked for; the pack is checked when whole
@@ -199,6 +202,9 @@ impl Area for Private<'_> {
     }
     fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
         self.get_many(&ids.iter().map(|id| format!("packs/{id}.pack")).collect::<Vec<_>>())
+    }
+    fn pack_in_order(&mut self, id: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> {
+        self.c.get_in_order(&format!("{}packs/{id}.pack", self.base), each)
     }
     fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String> {
         self.c.reader(&format!("{}packs/{id}.pack", self.base))
@@ -836,6 +842,21 @@ impl Area for Public {
         let sets = self.parts("packs");
         let me = &*self;
         side_by_side(ids, 4, |id| me.pack_of(id, &sets))
+    }
+    // only while the boxes list one set of its parts: which of two is the
+    // pack is known once each is whole (`pack_of`)
+    fn pack_in_order(&mut self, id: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> {
+        let sets: Vec<_> = self.parts("packs").into_iter().filter(|((p, _), _)| p == id).collect();
+        let [((_, total), parts)] = &sets[..] else { return Err(format!("pack {id} is not listed once")) };
+        let (parts, mut hash): (Vec<_>, _) = (parts.iter().collect(), blake3::Hasher::new());
+        for four in parts.chunks(4) {
+            for got in side_by_side(four, 4, |(i, hashes)| hashes.iter().find_map(|h| self.get_any(&format!("packs/{id}.{total}.{i}.{h}")).ok())) {
+                let got = got.ok_or_else(|| format!("no box holds pack {id} whole"))?;
+                hash.update(&got);
+                each(got);
+            }
+        }
+        if hash.finalize().to_hex().as_str() == id { Ok(()) } else { Err(format!("pack {id} is not what its name says")) }
     }
     fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String> {
         let sets = self.parts("packs");
