@@ -158,8 +158,10 @@ pub struct Note { n: u64, local: Local, disk: Arc<Disk>, written: Arc<Written> }
 // changed since, which are written alone and at once
 #[derive(Default)]
 struct Written { whole: Mutex<u64>, since: Mutex<BTreeMap<String, (u64, Item)>>, albums: Mutex<Albums> }
-// each album changed since, none for one deleted
-type Albums = BTreeMap<String, (u64, Option<core::Album>)>;
+// each album changed since, none for one deleted, with the version of it that
+// storage has: a change is made over that, and a refresh reads any other
+type Noted = (Option<core::Album>, Option<String>);
+type Albums = BTreeMap<String, (u64, Noted)>;
 
 impl Note {
     pub fn keep(self) -> Result<(), String> {
@@ -674,9 +676,12 @@ impl Photos {
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.id), (0, i.clone()));
             local.lib.take(i);
         }
-        // an album says no time of its own: every refresh reads them all
-        for (k, a) in disk.get(SINCE_ALBUMS).and_then(|b| serde_json::from_slice::<BTreeMap<String, Option<core::Album>>>(&b).ok()).unwrap_or_default() {
-            written.albums.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), (0, a.clone()));
+        // an album says no time of its own, but its stamp comes with it: where
+        // storage has another by now, the next refresh reads that
+        for (k, noted) in disk.get(SINCE_ALBUMS).and_then(|b| serde_json::from_slice::<BTreeMap<String, Noted>>(&b).ok()).unwrap_or_default() {
+            written.albums.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), (0, noted.clone()));
+            let (a, stamp) = noted;
+            match stamp { Some(s) => { local.stamps.insert(album_name(&k), s); } None => { local.stamps.remove(&album_name(&k)); } }
             match a { Some(a) => { local.lib.albums.insert(k, a); } None => { local.lib.albums.remove(&k); } }
         }
         Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
@@ -742,7 +747,7 @@ impl Photos {
         let n = self.notes.fetch_add(1, Relaxed) + 1;
         let many = {
             let mut albums = self.written.albums.lock().unwrap_or_else(|e| e.into_inner());
-            albums.insert(id.into(), (n, self.lib.albums.get(id).cloned()));
+            albums.insert(id.into(), (n, (self.lib.albums.get(id).cloned(), self.stamps.get(&album_name(id)).cloned())));
             if albums.len() <= MOST_SINCE { put_albums(&self.disk, &albums)?; }
             albums.len() > MOST_SINCE
         };
