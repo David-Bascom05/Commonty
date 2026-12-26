@@ -145,7 +145,7 @@ Decided 2026-12-08 (David): most people will not want every app.
   between apps), said aloud to screen readers. The order is the account's,
   a second file beside the choices (`.commonty/home-order`), synced and
   sealed the same way, the later order winning; apps turned off keep their
-  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
 
 ## Emoji
@@ -167,8 +167,12 @@ Decided 2026-12-08 (David): most people will not want every app.
   the person takes the emoji out of the list.
 - A version from before this shows the name and keeps the mark when it saves the
   page; the record and the pictures are not its files, and it leaves them alone.
-- Not yet: a family's or an organisation's own; in the icon of a page, in
-  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+- In a text kept as Markdown (`shared/editor/text.js`) it is a picture with that
+  name, `![:party_cat:](its place)`. The copy goes where the text's pictures go,
+  so whoever reads the text sees it. An app that gives the editor a place for
+  pictures (`attach` and `image`) has them; any other offers letters alone.
+- Not yet: a family's or an organisation's own; in the icon of a page, and in
+  Mail (the picker is there for them: `pickEmoji` with `own`).
 
 ## The editor
 
@@ -347,6 +351,10 @@ sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
 colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
+
+A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
+typed into to narrow it, and takes one or several. Projects' issue rows,
+picked bar and issue page set their fields with it.
 
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is

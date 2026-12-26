@@ -6,6 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
+import { drawn as emojiEl, ownEmoji, picture as ownPicture } from "../emoji/own.js";
 import { editor, plain } from "./editor.js";
 import { lines, markdownOf, wordsOf } from "./lines.js";
 import { cut, runsOf, tidy } from "./marks.js";
@@ -94,11 +95,14 @@ function shape(blocks, e) {
 //   attach(only, files)    a file is to go in: from the "/" menu (`only`: "image", "video",
 //                          "audio", "pdf" or nothing) or `files` pasted. Gives (a promise of)
 //                          [{ name, url, image }]; without it no command for files is there
-//   image(url)             (a promise of) the address a picture is shown from, or null
+//   image(url)             (a promise of) the address a picture is shown from, or null.
+//                          With both, the person's own emoji are offered: one that is used goes
+//                          in as a small picture named `:its_name:`, for whoever reads the text
 //   offers(text, at), choose(hit, put)  what "@" offers, as editor.js has it; put(words, link)
+//   kinds                  the kinds of line it offers, fewer than all
 // A key it has no use for goes on to the element around it: Ctrl+Enter, Esc when
 // nothing of its own is open, Tab outside a list
-export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, image, offers, choose }) {
+export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, image, offers, choose, kinds = KINDS }) {
   let page = { blocks: [] }, before = "", said = value, inside = false;
   let undo = [], redo = [], last = null, apart = true, when = 0, telling = false;
 
@@ -165,9 +169,23 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
     } catch (e) { fail(e); }
   }
 
+  // a copy of the picture goes with the text, once; those who read it have no list of this person's
+  const taken = new Map();
+  async function own(id) {
+    const { name } = (await ownEmoji()).find((e) => e.id === id) ?? {}, had = taken.get(id);
+    if (had && md().includes(`](${had})`)) return { name, file: had };
+    const src = name && await ownPicture(id);
+    if (!src) throw new Error("This emoji cannot be read now");
+    const bytes = Uint8Array.from(atob(src.slice(src.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+    const [got] = await attach("image", [new File([bytes], `${name}.png`, { type: "image/png" })]);
+    if (!got) throw new Error("This emoji could not be put in");
+    taken.set(id, got.url);
+    return { name, file: got.url };
+  }
+
   const ed = editor({
     label, hint: hint ?? "Type / for commands", marks: MARKS, fail,
-    kinds: (k) => KINDS.includes(k.type) || (k.type === "attach" && Boolean(attach)) || (k.type === "link" && Boolean(offers)),
+    kinds: (k) => kinds.includes(k.type) || (k.type === "attach" && Boolean(attach)) || (k.type === "link" && Boolean(offers)),
     // (only lists stand inside each other in Markdown)
     nests: (b, over) => LISTS.includes(b.type) && LISTS.includes(over.type),
     sides: false,
@@ -182,6 +200,8 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
     open: (url) => open?.(url),
     shortcuts: () => true,
     recent: () => [], used: () => {},
+    picture: (url) => image?.(url) ?? null,
+    useOwn: attach && image && own,
     offers, choose: choose && ((hit, b) => choose(hit, (words, link) => ed.putLink(b, hit.from, hit.to, words, link))),
     row(b) {
       if (b.type !== "image") return null;
@@ -296,6 +316,11 @@ export function ticked(text, n) {
 export function textView(text, { open, tick, image } = {}) {
   const web = (url) => (/^https?:\/\//i.test(url.trim()) ? url.trim() : null);
   const drawn = (url, alt) => {
+    if (/^:[^:\s]+:$/.test(alt)) {
+      const at = el("span", { text: alt });
+      Promise.resolve(image(url)).then((src) => { if (src) at.replaceWith(emojiEl(alt.slice(1, -1), src)); }, () => {}); // its name stands there
+      return el("span", {}, at);
+    }
     const holder = el("span", { className: "epic" }, el("span", { className: "ealt" }, icon("photos", 16), alt || "Picture"));
     picture(url, alt, image).then((i) => { if (i) holder.replaceChildren(i); });
     return holder;

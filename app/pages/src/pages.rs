@@ -42,6 +42,8 @@ pub struct Pages {
     // the window's blocks whose text went into a block of its own, until it reads the page
     placed: HashMap<(DocId, String), String>,
     pub prefs: Prefs,
+    // each page's dates that remind, as of that version of it
+    reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
     last: Option<String>,
     // documents changed since they were last journaled
     touched: Vec<DocId>,
@@ -125,7 +127,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), reminds: HashMap::new(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -221,9 +223,11 @@ impl Pages {
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
+            Some("reminders") => Ok(self.reminders()),
             Some("links_to") => Ok(self.links_to(action["page"].as_str().ok_or("no page")?)),
             Some("move_page") => self.move_page(action),
             Some("move_lines") => self.move_lines(action),
+            Some("put_template") => self.put_template(action),
             Some("deleted") => Ok(json!({ "pages": self.deleted(action["section"].as_str().unwrap_or(PRIVATE)) })),
             Some("put_back") => self.put_back(action["page"].as_str().ok_or("no page")?),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
@@ -444,10 +448,15 @@ impl Pages {
             let at = at.saturating_sub(blocks.iter().find(|x| x.id == b).map_or(0, table::lead));
             // by the name the window knows it by
             let line = self.pages.get(&id).and_then(|d| d.blocks().iter().find(|x| x.id == b).and_then(lines::target).map(|p| format!("{}{p}", lines::ID)));
-            let b = line.or_else(|| self.alias.iter().find(|((p, _), real)| *p == id && **real == b).map(|((_, k), _)| k.clone())).unwrap_or(b);
+            let b = line.unwrap_or_else(|| self.known_as(&id, &b));
             json!({ "block": b, "start": at, "end": at })
         });
         Ok(json!({ "did": true, "at": at, "pages": pages }))
+    }
+
+    // a line by the name the window knows it by: one it made keeps the name it gave it
+    pub(crate) fn known_as(&self, page: &DocId, block: &str) -> String {
+        self.alias.iter().find(|((p, _), real)| p == page && *real == block).map_or(block, |((_, k), _)| k).to_string()
     }
 
     fn read(&mut self, page: &str) -> Result<Value, String> {
@@ -849,8 +858,8 @@ impl Pages {
 
     fn put_back(&mut self, page: &str) -> Result<Value, String> {
         self.restore_page(page)?;
-        self.row_back(page)?;
-        Ok(json!({ "ok": true }))
+        let lost = self.row_back(page)?;
+        Ok(json!({ "ok": true, "lost": lost }))
     }
 
     fn restore_page(&mut self, page: &str) -> Result<(), String> {
@@ -1022,9 +1031,11 @@ impl Pages {
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", button::BUTTON, web::PREVIEW].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
+                if key == button::BUTTON && !of(button::may) { return Err("not a button's lines".into()); }
+                if key == web::PREVIEW && !of(web::may) { return Err("not what a page says".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -1194,6 +1205,12 @@ mod columns;
 mod moving;
 #[path = "pages_files.rs"]
 mod files;
+#[path = "pages_button.rs"]
+mod button;
+#[path = "pages_web.rs"]
+mod web;
+#[path = "pages_dates.rs"]
+mod dates;
 #[path = "pages_links.rs"]
 mod links;
 #[path = "pages_emoji.rs"]
@@ -1223,7 +1240,8 @@ pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 
 /// Those that say more than that they are there: an address, or a colour's name
 /// or, on a name like `:cat:`, the page's own copy of that picture (docs/design/app.md, Emoji)
-pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji"];
+/// or the day or the person the words mean (pages_dates.rs)
+pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji", "date", dates::PERSON];
 /// The colours of words and of what is behind them, each its own tone in the window
 pub const TONES: &[&str] = &["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
 
@@ -1250,7 +1268,7 @@ fn an_icon(i: &str) -> bool {
 }
 
 fn fits(key: &str, v: &str) -> bool {
-    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), _ => false }
+    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), dates::DATE => dates::a_date(v), dates::PERSON => dates::a_person(v), _ => false }
 }
 
 /// How deep a line stands at most
@@ -1301,6 +1319,8 @@ fn drawn_json(b: &Block) -> Value {
             if let Some(x) = b.props.get(k).and_then(|x| x.as_str()).filter(|x| ok(x)) { v[k] = json!(x); }
         }
     }
+    if let Some(x) = button::of(b) { v["type"] = json!(button::BUTTON); v[button::BUTTON] = json!(x); }
+    if let Some(x) = web::of(b) { v["type"] = json!(web::PREVIEW); v[web::PREVIEW] = json!(x); }
     v
 }
 
@@ -3939,6 +3959,10 @@ pub(crate) mod tests {
             let r = p.handle(&json!({ "do": "read", "page": id })).unwrap()["blocks"].clone();
             assert_eq!(r.as_array().unwrap().iter().map(|b| b["inline"] == true).collect::<Vec<_>>(), [false, true, false], "only a database stands open");
         }
+        // and in the page's past
+        let v = p.handle(&json!({ "do": "history", "page": page })).unwrap()["versions"][0].clone();
+        let was = p.handle(&json!({ "do": "history_view", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap()["blocks"].clone();
+        assert_eq!(was.as_array().unwrap().iter().filter(|b| b["inline"] == true).map(|b| b["page"].clone()).collect::<Vec<_>>(), [json!(costs)]);
         for inside in [false, true] {
             let md = p.handle(&json!({ "do": "export", "page": page, "format": "markdown", "inside": inside })).unwrap()["text"].as_str().unwrap().to_string();
             assert!(md.contains("### Costs\n\n| Name | Price |\n| --- | --- |\n| Hotel | 120 |\n"), "{md}");

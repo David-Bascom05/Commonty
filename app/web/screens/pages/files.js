@@ -44,6 +44,14 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     for (const s of seen.values()) if (s.address) URL.revokeObjectURL(s.address);
     seen.clear();
   };
+  // a picture's address, for what shows it its own way; null where it is not to be had
+  async function src(name) {
+    if (!seen.has(name)) {
+      const r = await ask({ do: "file_show", name }).catch(() => null); // what shows it does without
+      if (r && !seen.has(name)) seen.set(name, { src: `data:${r.mime};base64,${r.base64}` });
+    }
+    return seen.get(name)?.src ?? null;
+  }
   function picture(b, mirror, row) {
     const show = (src) => {
       row.classList.add("seen");
@@ -95,7 +103,9 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   }
   return {
     add,
+    keep: put,
     forget,
+    src,
     async paste(mirror, b, given) {
       const list = [];
       for (const f of given) {

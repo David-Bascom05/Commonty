@@ -1,12 +1,8 @@
 # commonty-app-passwords: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Service for Passwords
 crate: pub fn register()
-crate: pub mod icons
 crate: pub mod passwords
 crate: pub mod prelude
-crate::icons: impl Fetch for Web
-crate::icons: impl Resolver for PublicOnly
-crate::icons: pub struct Web
 crate::passwords: impl DeviceStore
 crate::passwords: impl Host for PwHost
 crate::passwords: impl PasswordsExt for Device

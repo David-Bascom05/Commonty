@@ -349,6 +349,15 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             let (name, bytes) = d.emoji_picture(id)?;
             Ok(json!({ "name": name, "file": d.page_file_add(s("page")?, &format!("{id}.png"), &mut bytes.as_slice())?["name"] }))
         })(),
+        // what a web link leads to, asked for because the person said so: its picture is
+        // the page's own from here on
+        Some("web_preview") => (|| {
+            let page = s("page")?;
+            let p = crate::preview::read(&commonty_web::Web::within(crate::preview::WAIT), s("url")?)?;
+            let mut out = json!({ "title": p.title, "about": p.about });
+            if let Some(b) = p.picture { out["name"] = d.page_file_add(page, "preview.jpg", &mut b.as_slice())?["name"].clone(); }
+            Ok(out)
+        })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
         // a picture, a film or a sound for the page itself, by its name alone
         Some("file_show") => (|| {

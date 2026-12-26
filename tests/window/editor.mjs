@@ -8,7 +8,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browser, page, serve } from "./corner.mjs";
 
-const APP = `window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name) => (name === "status"
+// a small orange square
+const CAT = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mN4kKCAFTEMLQkAksZYAaMB5tAAAAAASUVORK5CYII=";
+const APP = `const CAT = "${CAT}"; window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => (name === "emoji" ? Promise.resolve(args.action.do === "list" ? { emoji: [{ id: "c1", name: "party_cat", by: "ann" }] } : { pictures: { c1: CAT } }) : name === "status"
   ? Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["pages"], settings: {} }) : new Promise(() => {})) } };`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -115,6 +117,32 @@ await p.type("/file"); await p.press("Enter");
 await p.until("__t.e.value.includes('plan')", "the files are in");
 same(await p.value(), "x\n\n![a  cat .png](files/1)\n\n[plan.pdf](https://x.org/2)", "files from the host");
 await p.picture("files");
+
+// the person's own emoji: found by its name, its picture given to the host once,
+// small in the line, and read by somebody who has none
+await p.put(`{ value: '', image: (url) => (url === 'files/cat' ? 'data:image/png;base64,${CAT}' : null), attach: async (only, files) => { (window.__given ??= []).push([only, files.length, files[0].name, files[0].type, files[0].size > 50]); return [{ name: files[0].name, url: 'files/cat', image: true }]; } }`);
+await p.run("__t.e.focus()");
+await p.type("Good :party");
+await p.until("document.querySelector('.slash, [role=listbox]')?.textContent.includes('party_cat')", "the own emoji is offered");
+await p.press("Enter");
+await p.until("__t.e.value.includes('party_cat')", "the own emoji is in");
+await p.type(" day :party");
+await p.until("document.querySelector('.slash, [role=listbox]')?.textContent.includes('party_cat')", "it is offered again");
+await p.press("Enter");
+await p.until("__t.e.value.split('party_cat').length === 3", "a second one is in");
+same([await p.value(), await p.run("__given")], ["Good ![:party_cat:](files/cat) day ![:party_cat:](files/cat)", [["image", 1, "party_cat.png", "image/png", true]]], "own emoji as Markdown");
+await p.until("document.querySelectorAll('#around .pemo.seen').length === 2", "both are drawn");
+hold(await p.run("[...document.querySelectorAll('#around .pemo')].every((e) => e.offsetHeight < 30)"), "an emoji is as high as its line");
+await p.picture("emoji");
+await p.run("(() => { const v = __t.view(__t.e.value, { image: () => 'data:image/png;base64,' + CAT_ }); v.id = 'read'; document.getElementById('around').append(v); })()".replace("CAT_", JSON.stringify(CAT)));
+await p.until("document.querySelectorAll('#read .ownemoji').length === 2", "the reading form draws them");
+hold(await p.run("document.querySelector('#read p').textContent === 'Good  day ' && [...document.querySelectorAll('#read .ownemoji')].every((e) => e.offsetHeight < 30 && e.offsetHeight > 10)"), "small there too");
+// where no file can go in, only letters are offered
+await p.put("{ value: '' }");
+await p.run("__t.e.focus()");
+await p.type(":party");
+await p.until("document.querySelector('.slash, [role=listbox]')", "letters are offered");
+hold(!await p.run("document.querySelector('.slash, [role=listbox]').textContent.includes('party_cat')"), "none of the own without a place for its picture");
 
 // pasted Markdown is what it says
 await p.put("{ value: '' }");

@@ -9,7 +9,7 @@ import "../../kit/iconbutton.js";
 import "../../kit/toggle.js";
 import { changes, clock, dayName, days, said, seen } from "./history.js";
 
-// live: the page's own element; draw(lines): one for the lines of another time;
+// live: the page's own element; draw(lines): (a promise of) one for the lines of another time;
 // put(): the page was put back; gone(): the bar is closed. Gives { shut, past }
 export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   const scroll = document.getElementById("view");
@@ -33,7 +33,7 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   } });
   const copy = el("c-button", { label: "Copy", variant: "quiet", icon: "copy", onclick: async () => {
     // as it was, without the marks
-    const all = await at2(chosen), out = draw(all.filter((x) => x.how !== "gone").map(({ b }) => ({ b, how: "" })));
+    const all = await at2(chosen), out = await draw(all.filter((x) => x.how !== "gone").map(({ b }) => ({ b, how: "" })));
     out.classList.add("hcopy");
     live.after(out);
     getSelection().selectAllChildren(out);
@@ -57,8 +57,9 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   async function drawn(i, look = false) {
     const all = await at2(i).catch((e) => { if (open && chosen === i) fail(e); return null; });
     if (!all || !open || chosen !== i) return;
+    const next = await draw(marks ? all.map((x) => ({ ...x, b: x.how === "changed" ? seen(x.b, x.was) : x.b })) : all.filter((x) => x.how !== "gone").map(({ b }) => ({ b, how: "" })));
+    if (!open || chosen !== i) return;
     if (!shown) top = scroll.scrollTop;
-    const next = draw(marks ? all.map((x) => ({ ...x, b: x.how === "changed" ? seen(x.b, x.was) : x.b })) : all.filter((x) => x.how !== "gone").map(({ b }) => ({ b, how: "" })));
     if (shown) shown.replaceWith(next); else live.after(next);
     shown = next;
     live.hidden = true;
