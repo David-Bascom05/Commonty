@@ -2479,6 +2479,15 @@ mod kept_when_busy {
         );
     }
 
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (".commonty/games/1/worlds.json", ".commonty/games/2/worlds.json");
+        commonty_app_device::testing::a_copy_stays_beside_a_write("games", one, other, &|d, n, b| Live(d.this_sitting()).store_write(n, b), &|d, n| Live(d.this_sitting()).store_read(n)?.ok_or_else(|| "not there".into()));
+    }
+
     #[test]
     fn a_backup_list_is_kept_and_a_world_waits_while_a_sync_holds_the_storage() {
         crate::register();
