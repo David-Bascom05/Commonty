@@ -58,7 +58,8 @@ crate::api: impl Api
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
-crate::api: impl Api :: pub fn empty_trash(&self)
+crate::api: impl Api :: pub fn empty_trash(&self, now: i64)
+crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
 crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
@@ -505,8 +506,8 @@ crate::vault: impl Vault :: pub fn goes_at(&self, id: &str) -> Option<i64>
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
 crate::vault: impl Vault :: pub fn key_fields(v: &Map<String, Value>) -> bool
 crate::vault: impl Vault :: pub fn load(store: &dyn Store) -> Result<Vault, String>
-crate::vault: impl Vault :: pub fn long_in_trash(&self) -> Vec<String>
-crate::vault: impl Vault :: pub fn note_trash(&mut self, store: &dyn Store) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn long_in_trash(&self, now: i64) -> Vec<String>
+crate::vault: impl Vault :: pub fn note_trash(&mut self, store: &dyn Store, now: i64) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>
