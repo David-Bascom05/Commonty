@@ -31,7 +31,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); glances.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -39,8 +39,9 @@ export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 // a screen of tiles as one small picture (commonty-photos-render, sheet):
 // each SHEET_CELL pixels square, SHEET_ACROSS to a row
 const sheetUrl = (ids) => `${base}gs/${ids.join("-")}`;
-// every photo of a view in 16 colours (glances.js), by view
-const glances = new Map();
+// every photo of a view in 16 colours (glances.js): kept with its months, so
+// forgotten with them
+const glancesOf = (view) => months.get(`${view}/glances`);
 function glanceOf(rgba) {
   const c = el("canvas", { className: "glance", width: SIDE, height: SIDE });
   c.getContext("2d", { willReadFrequently: true }).putImageData(new ImageData(rgba, SIDE, SIDE), 0, 0);
@@ -289,7 +290,7 @@ export function month(view, m, count) {
   months.set(key, kept);
   return kept.p;
 }
-export function forgetMonths() { months.clear(); opens.clear(); glances.clear(); }
+export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
 const opens = new Map();
@@ -472,10 +473,10 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glances.get(view), summary)) return;
+      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
-      fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) glances.set(view, g); } })
+      fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
         .catch((e) => console.info("photos: glances", e)).then(() => { reading = false; });
     };
 
@@ -511,16 +512,22 @@ export const photos = {
       return lo;
     }
 
+    // a tile, before it is known whose
+    function place() {
+      const b = el("button", { type: "button", className: "ph-tile" });
+      b.style.width = b.style.height = `${tile}px`;
+      return b;
+    }
     // `rough`: a small picture first, from the screen's sheet (`sheets`), and
     // the tiles' own once that is there
     async function fill(rowEl, r, rough) {
       // in this frame, before its month is read: the tiles in their colours
       const early = [];
       if (quick) {
-        const seen = Array.from({ length: Math.min(cols, r.count - r.start) }, (_, c) => coloursOf(glances.get(view), r.month, r.count, r.start + c));
+        const seen = Array.from({ length: Math.min(cols, r.count - r.start) }, (_, c) => coloursOf(glancesOf(view), r.month, r.count, r.start + c));
         if (seen.some(Boolean)) for (const g of seen) {
-          const b = el("button", { type: "button", className: "ph-tile" }, g && glanceOf(g));
-          b.style.width = b.style.height = `${tile}px`;
+          const b = place();
+          if (g) b.append(glanceOf(g));
           early.push(b);
         }
         rowEl.append(...early);
@@ -538,12 +545,11 @@ export const photos = {
       rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
-        const b = early[i] ?? el("button", { type: "button", className: "ph-tile" });
+        const b = early[i] ?? place();
         b.ariaLabel = `Photo, ${when(e.taken, false)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() });
-        b.style.width = b.style.height = `${tile}px`;
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
