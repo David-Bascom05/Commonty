@@ -75,6 +75,10 @@ fn begin() {
 
 /// Where the made-up device is
 struct World {
+    /// Files' switch, the apps' folders shown; and a sync that has the
+    /// storage and does not let go
+    files_apps: bool,
+    sync_holds: bool,
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
@@ -121,6 +125,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    files_apps: false,
+    sync_holds: false,
     no_account: false,
     password: true,
     offline: false,
@@ -191,7 +197,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
@@ -335,6 +341,12 @@ fn opened(id: &str) -> Result<Value, String> {
     }))
 }
 
+pub(crate) fn files_apps() -> bool { world().files_apps }
+pub(crate) fn held_by_a_sync() {
+    while world().sync_holds { std::thread::sleep(std::time::Duration::from_millis(20)); }
+}
+pub(crate) fn empty() -> bool { world().empty }
+
 fn things() -> Value {
     if world().empty {
         return json!([]);
@@ -400,7 +412,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "open_pdf" | "pdf" => true,
+        "list_things" | "open_thing" | "files" | "open_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -426,6 +438,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "files" => {
+            let space = world().space.clone();
+            match space {
+                Some(space) => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
+                None => crate::walk_files::files(&args["action"]),
+            }
+        }
         "open_pdf" => crate::walk_pdf::open(),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
@@ -568,12 +587,19 @@ fn list_things(space: Option<&str>) -> Value {
     }
 }
 
+/// The files of the shared space that is picked; None in one's own
+pub(crate) fn of_a_space() -> Option<Value> {
+    let picked = world().space.is_some();
+    picked.then(|| list_things(None))
+}
+
 fn open_thing(name: String) -> Result<Value, String> {
     if world().space.is_some() {
         return if name == "Design/overview.txt" { Ok(json!({ "name": name, "size": 24, "text": "Acme's private design" })) }
             else { Err("no such shared file".into()) };
     }
     match name.as_str() {
+        n if crate::walk_files::text(n).is_some() => Ok(json!({ "name": name, "size": 900, "text": crate::walk_files::text(n) })),
         "notes.txt" => Ok(json!({ "name": name, "size": 1200, "text": "Box setup\n\n- plug in the stick\n- network cable\n- power\n" })),
         _ => Ok(json!({ "name": name, "size": 4_200_000, "text": null })),
     }
@@ -995,6 +1021,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.sync_holds = value["syncHolds"].as_bool().unwrap_or(w.sync_holds);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1109,6 +1136,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             }
         }
         return Ok(json!({}));
+    }
+    if name == "filesApps" {
+        world().files_apps = value == true;
+        return Ok(status_now()["settings"].clone());
     }
     Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200 }))
 }
@@ -1746,11 +1777,32 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
-        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page .pick"),
-        s("FilesSettings", "__w.click('.files-top c-button button', 'Files settings')", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
-        s("FilesSettingsBack", "__w.click('.files-page c-button button', 'Files')", ".files-page .pick"),
+        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
+        s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
+        s("FilesInManagerBack", "__w.click('.files-page c-button button', 'Files')", ".fs-list .fs-row"),
+        s("FilesPicked", "import('./screens/files/files.js').then((m) => m.files.look({ details: true })); setTimeout(() => __w.click('.fs-row', 'Lake house plan.md'), 200)", "=document.querySelector('.fs-pane h2')?.textContent === 'Lake house plan.md' && document.querySelectorAll('.fs-row.on').length === 1 && document.querySelector('.fs-act button[aria-label=Delete]')"),
+        s("FilesNewFolder", "__w.world({ syncHolds: true }).then(() => { import('./screens/files/files.js').then((m) => m.files.look({ details: false })); __w.click('.fs c-sidebar c-button button'); setTimeout(() => __w.click('.c-menu button', 'Folder'), 200); setTimeout(() => { const f = document.querySelector('.fs-name'); f.value = 'Summer'; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 500); })", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Summer') && !document.querySelector('.fs-name') && document.querySelector('[data-id=Summer]').classList.contains('on')"),
+        s("FilesRename", "(() => { const r = document.querySelector('[data-id=\"lake.jpg\"]'); r.click(); r.focus(); r.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })); setTimeout(() => { const f = document.querySelector('.fs-name'); window.__sel = f.value.slice(f.selectionStart, f.selectionEnd); f.value = 'the lake.jpg'; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 200) })()", "=window.__sel === 'lake' && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('the lake.jpg') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('lake.jpg')"),
+        s("FilesDrag", "(() => { const ev = (t, el, r) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'mouse', button: 0, clientX: r.left + 90, clientY: r.top + 20 })); const at = (n) => document.querySelector(`[data-id=\"${n}\"]`); at('Budget 2027.csv').click(); at('the lake.jpg').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); const a = at('the lake.jpg'), to = at('Summer').getBoundingClientRect(); ev('pointerdown', a, a.getBoundingClientRect()); ev('pointermove', document.body, to); window.__ghost = document.querySelector('.fs-ghost')?.textContent + at('Summer').classList.contains('into'); ev('pointerup', document.body, to) })()", "=window.__ghost === '2true' && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('the lake.jpg') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Budget 2027.csv') && !document.querySelector('.fs-ghost')"),
+        s("FilesInFolder", "document.querySelector('[data-id=Summer]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv,Summer/the lake.jpg' && document.querySelector('.fs-top h1').textContent === 'Summer'"),
+        s("FilesSynced", "__w.world({ syncHolds: false })", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv,Summer/the lake.jpg'"),
+        s("FilesMovePane", "__w.click('.fs-row', 'the lake.jpg'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=Move]').click(); setTimeout(() => __w.click('.fs-dir', 'My files'), 200); }, 200)", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
+        s("FilesMoved", "__w.click('.fs-pane c-button button')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Summer/Budget 2027.csv' && !document.querySelector('.fs-pane .fs-dirs')"),
+        s("FilesDelete", "__w.click('.fs-top .up', 'My files'); setTimeout(() => { __w.click('.fs-row', 'Lake house'); document.querySelector('[data-id=\"backup.py\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); document.querySelector('[data-id=\"backup.py\"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); }, 400)", "=document.querySelector('.fs-foot .t')?.textContent === '2 deleted' && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py')"),
+        s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
+        s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
+        s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
+        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
+        s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
+        s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
+        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FileMarkdown", "document.querySelector('.fs-set c-toggle button').click(); setTimeout(() => { import('./screens/files/files.js').then((m) => m.files.look({ set: false })); setTimeout(() => document.querySelector('[data-id=\"Lake house plan.md\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 300); }, 500)", "=document.querySelector('.fv-page.md h1')?.textContent === 'Lake house plan'"),
+        s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
+        s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
-        s("FilePdf", "__w.click('.files-page .pick', 'Taxes 2026'); setTimeout(() => __w.click('.files-page .pick', 'lease.pdf'), 300)", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
+        s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
         s("FilePdfPages", "__w.click('.pdfv-acts c-button button', 'Pages')", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo-,Done,Save-,Turn-,Delete-'"),
         s("FilePdfMoved", "(() => { const t = document.querySelector('.pdfv-small'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); document.querySelectorAll('.pdfv-small')[0].click(); __w.click('.pdfv-arrange c-button button', 'Turn'); })()", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0' && document.querySelector('.pdfv-arrange').textContent.includes('Cancel')"),
         s("FilePdfDelete", "__w.click('.pdfv-small:nth-of-type(3)'); __w.click('.pdfv-small'); __w.click('.pdfv-arrange c-button button', 'Delete')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete page 3?'"),
@@ -1770,11 +1822,12 @@ fn desktop() -> Vec<Step> {
         s("FilePdfMarked", "__w.click('.pdfv-marking c-button button', 'Save'); setTimeout(() => __w.click('.pdfv-marking c-button button', 'Done'), 500)", "=document.querySelectorAll('.pdfv-mark').length === 5 && document.querySelector('.pdfv-says')?.ariaLabel.includes('Ask Anna') && !document.querySelector('.pdfv-marking') && document.querySelector('.pdfv-search').offsetWidth > 0"),
         s("FilePdfFill", "__w.click('.pdfv-acts c-button button', 'Fill in'); setTimeout(() => { __w.click('.pdfv-marking c-button button', 'Next'); setTimeout(() => { const i = document.activeElement; i.value = 'Zoë Vale'; i.dispatchEvent(new Event('input', { bubbles: true })); }, 700); }, 400)", "=document.querySelector('.pdfv-place input')?.ariaLabel === 'Full name' && document.querySelector('.pdfv-place input').offsetWidth > 60 && document.querySelector('.pdfv-said').textContent === '1 of 1 filled in' && [...document.querySelectorAll('.pdfv-marking c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo,Next-,Cancel,Save'"),
         s("FilePdfFilled", "__w.click('.pdfv-marking c-button button', 'Save')", "=document.querySelector('.pdfv-said')?.textContent === 'Saved' && document.querySelector('.pdfv-place input').value === 'Zoë Vale' && !document.querySelector('.pdfv-kept') && ((p, i) => Math.abs(p.top - i.top) < 1 && Math.abs(p.bottom - i.bottom) < 1)(document.querySelector('.pdfv-place').getBoundingClientRect(), document.querySelector('.pdfv-place input').getBoundingClientRect())"),
-        s("FilePdfLeft", "__w.click('.pdfv-marking c-button button', 'Done'); setTimeout(() => __w.click('.viewer .back-link'), 200); setTimeout(() => __w.click('.files-top .up', 'Files'), 600)", "=!document.querySelector('.pdfv') && document.querySelector('.files-page .pick') && !document.querySelector('.files-top .up')"),
-        s("FilesFolder", "__w.click('.files-page .pick', 'Photos')", ".files-page .pick"),
-        s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", ".viewer .page"),
-        s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
-        s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("FilePdfLeft", "document.querySelector('.fv-act button[aria-label=Back]').click()", "=!document.querySelector('.pdfv') && [...document.querySelectorAll('.fs-row.on')].map((r) => r.dataset.id).join() === 'Taxes 2026/lease.pdf'"),
+        // Files looks through its own names from the header, as Git does
+        s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
+        // and a screen with no search of its own looks through every app
+        s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
         s("GitNewBadName", "__w.type('#repo-name', 'Gar den'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.new-form .said').textContent === \"Letters, digits, '.', '_' and '-', starting with a letter or digit\""),
@@ -2006,12 +2059,24 @@ fn desktop() -> Vec<Step> {
         // the page's own work for the click: the best of five, which a machine
         // busy with something else does not stretch; the last one stays open
         s("GamesRibbon", "(() => { const ms = []; for (let i = 0; i < 5; i++) { if (i) __w.click('.ribbon .close'); const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); ms.push(document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1); } window.__r = Math.min(...ms); window.__note = `ribbon in ${ms.map(Math.round).join(', ')} ms`; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon .cover.big')?.dataset.name.startsWith('Valheim') && document.querySelector('.ribbon .cover.big img') && document.querySelector('.ribbon .start') && document.querySelector('.games-page.veiled') && Math.abs(document.querySelector('.games-page .veil').getBoundingClientRect().top - document.querySelector('c-header').getBoundingClientRect().bottom) < 2 && getComputedStyle(document.querySelector('.ggrid li.soft')).filter.includes('blur') && ![...document.querySelectorAll('.ggrid li.soft')].some((li) => li.getBoundingClientRect().top >= innerHeight)"),
+        // the ribbon as David keeps it: the window's width, 460 px high (400 in a narrow one), the
+        // cover standing over it, Start at the far right
+        s("GamesRibbonLook", "", "=(() => { const b = (q) => document.querySelector(q).getBoundingClientRect(); const r = b('.ribbon'), c = b('.ribbon .cover.big'), f = b('.ribbon .fields'), t = b('.ribbon .start'), wide = innerWidth > 1100; window.__note = JSON.stringify({ ribbon: [r.width, r.height], cover: [c.width, c.height] }); return Math.abs(r.width - document.querySelector('#view').clientWidth) < 2 && r.left === 0 && Math.abs(r.height - (wide ? 460 : 400)) < 1 && Math.abs(c.width - (wide ? 450 : 300)) < 1 && c.top < r.top - 50 && c.bottom > r.bottom + 50 && c.right < f.left && f.right < t.left && f.bottom <= r.bottom; })()"),
+        // the line under the choice says what the one chosen means
+        s("GamesWhere", "(() => { const c = document.querySelector('.ribbon .where'), l = () => document.querySelector('.ribbon .runs-on').textContent; const pick = (v) => { const i = c.querySelector('select'); i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); return l(); }; window.__on = [l(), pick('mine'), pick('any')]; })()", "=window.__on.join('|') === 'Your boxes first, then others|Only yours, up to a share of them|Your boxes first, then others' && !/chip-in|allowance/i.test(document.querySelector('.ribbon').textContent)"),
         s("GamesRibbonClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon') && !document.querySelector('.veil') && !document.querySelector('.games-page .soft')"),
         s("GamesMoreSettings", "__w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); setTimeout(() => { __w.click('.ribbon summary'); setTimeout(() => { const f = document.querySelector('.ribbon .fields'); f.scrollTop = f.scrollHeight; }, 200); }, 200)", "=(() => { const f = document.querySelector('.ribbon .fields'); if (!f?.classList.contains('end') || getComputedStyle(f).maskImage !== 'none') return false; const last = [...f.querySelectorAll('[data-set]')].pop().getBoundingClientRect(); return last.bottom <= f.getBoundingClientRect().bottom; })()"),
         s("GamesMoreClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon')"),
+        // opened from a library scrolled part way: the library stays there, what shows of it blurred,
+        // and what is scrolled in under the open game too; closed, it is there still
+        s("GamesRibbonScrolled", "(() => { __w.type('.games-page .gsearch input', ''); const v = document.querySelector('#view'); v.scrollTop = 900; window.__top = v.scrollTop; const li = [...document.querySelectorAll('.ggrid li')].find((l) => l.getBoundingClientRect().top > 100); li.querySelector('.tile').click(); window.__opened = v.scrollTop; })()", "=(() => { const v = document.querySelector('#view'); const on = [...document.querySelectorAll('.ggrid li')].filter((l) => { const r = l.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }); return window.__top > 500 && window.__opened === window.__top && v.scrollTop === window.__top && document.querySelector('.ribbon') && on.length > 5 && on.every((l) => getComputedStyle(l).filter.includes('blur')); })()"),
+        s("GamesRibbonUnder", "document.querySelector('#view').scrollTop += 700", "=(() => { const on = [...document.querySelectorAll('.ggrid li')].filter((l) => { const r = l.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }); return on.length > 5 && on.every((l) => l.classList.contains('soft')); })()"),
+        s("GamesRibbonBack", "(() => { window.__top = document.querySelector('#view').scrollTop; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); })()", "=!document.querySelector('.ribbon') && !document.querySelector('.games-page .soft') && window.__top > 1000 && document.querySelector('#view').scrollTop === window.__top && document.activeElement?.classList.contains('tile')"),
         // no room: what the game needs and what is free, staying by the button
-        s("GamesNoRoom", "__w.type('.games-page .gsearch input', 'satisfactory'); __w.click('.ggrid li:not([hidden]) .tile', 'Satisfactory'); setTimeout(() => __w.click('.ribbon .start button'), 100)", "=document.querySelector('.ribbon .refusal')?.textContent.startsWith('Satisfactory needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB') && !document.querySelector('.ribbon .start button').disabled"),
-        s("GamesStart", "__w.type('.games-page .gsearch input', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start button'), 100)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'terraria' && document.querySelector('.server-page .copy input').value === 'terraria.david.internal:7777'"),
+        s("GamesNoRoom", "__w.type('.games-page .gsearch input', 'satisfactory'); __w.click('.ggrid li:not([hidden]) .tile', 'Satisfactory'); setTimeout(() => __w.click('.ribbon .start button'), 100)", "=document.querySelector('.ribbon .refusal')?.textContent.startsWith('Satisfactory needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 6 GB') && !document.querySelector('.ribbon .start button').disabled"),
+        // and with a controller up to 0.48, which gives no numbers
+        s("GamesNoRoomOld", "__w.world({ gamesOld: true }).then(() => __w.click('.ribbon .start button'))", "=document.querySelector('.ribbon .refusal')?.textContent.startsWith('Satisfactory needs 12 GB of memory and 4 cores: more than you may use on other people') && !document.querySelector('.ribbon .start button').disabled"),
+        s("GamesStart", "__w.world({ gamesOld: false, gamesQuiet: true }); __w.type('.games-page .gsearch input', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start button'), 100)", "=/^terraria-[0-9a-f]{6}$/.test(document.querySelector('.server-page .spanel h2')?.textContent ?? '') && document.querySelector('.server-page .copy input').value === `${document.querySelector('.server-page .spanel h2').textContent}.david.internal:7777` && !document.querySelector('.server-page .gsection ul.plist li')"),
         s("GamesRunning", "setTimeout(() => __w.click('.server-page .back button'), 1800)", "=[...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('terraria') && c.textContent.includes('running'))"),
         // a server's page from My servers within 100 ms, from what was read before
         s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs') && getComputedStyle(document.querySelector('.server-page c-tabs button')).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('.server-page .back')).backgroundColor !== getComputedStyle(document.querySelector('c-header')).backgroundColor"),
@@ -2027,6 +2092,16 @@ fn desktop() -> Vec<Step> {
         // the kept worlds, newest first, and a deleted server's beside them
         s("GameWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2 && [...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'From oldworld, deleted') && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Back up now')"),
         // the game does not say it saved: nothing ends until the person says so
+        // a box that stops answering is said once, over every tab, and what is
+        // known without it stays
+        s("GameBoxSilent", "__w.world({ gamesMute: true }).then(() => __w.click('.server-page c-tabs button', 'Players'))", "=!document.querySelector('.unheard').hidden && (document.querySelector('.games-page').innerText.match(/are not known|has not answered|Not known/g) ?? []).length === 1 && !!document.querySelector('.addmember')"),
+        s("GameBoxSilentWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=(document.querySelector('.games-page').innerText.match(/are not known|has not answered|Not known/g) ?? []).length === 1 && document.querySelectorAll('.gsection ul.plist')[0]?.children.length >= 2"),
+        s("GameBoxBack", "__w.world({ gamesMute: false }).then(() => __w.click('.unheard button', 'Try again'))", "=document.querySelector('.unheard').hidden"),
+        // a box never heard from: every tab has what is known without it, and Settings shows
+        // no form until it has the server's own, which it then draws by itself
+        s("GameNeverHeard", "__w.click('.server-page .back button'); (() => { const go = () => { const c = [...document.querySelectorAll('.games-page .server')].find((x) => x.textContent.includes('quiet')); if (!c) return setTimeout(go, 200); c.click(); const look = () => { if (document.querySelector('.unheard')?.hidden !== false) return setTimeout(look, 200); window.__tabs = [...document.querySelectorAll('.server-page c-tabs button')].map((b) => { b.click(); const s = document.querySelector('.server-page .gsection'); return [b.textContent, s.querySelectorAll('button, input, select, pre').length, s.querySelectorAll('[data-set]').length]; }); __w.click('.server-page c-tabs button', 'Settings'); }; look(); }; go(); })()", "=(window.__note = JSON.stringify(window.__tabs ?? null)) && window.__tabs?.length === 6 && window.__tabs.every(([t, n, set]) => (n > 0 || t === 'Chip in') && set === 0) && !!document.querySelector('.size-form') && !!document.querySelector('[data-waits]')"),
+        s("GameHeardAtLast", "__w.world({ gamesQuiet: false }).then(() => __w.click('.unheard button', 'Try again'))", "=document.querySelector('.unheard').hidden && document.querySelector('.gsection [data-set=SERVER_NAME]')?.value === 'Quiet hall'"),
+        s("GameHeardLeft", "__w.click('.server-page .back button'); setTimeout(() => __w.click('.games-page .server', 'midgard'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'midgard' && !!document.querySelector('.server-page c-tabs')"),
         s("GameUnsaved", "__w.world({ gamesSilent: true }).then(() => __w.click('.server-page .spanel button', 'Stop'))", "=document.querySelector('.server-page .ending b')?.textContent === 'The game has not confirmed that it saved.' && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Stop anyway,Keep it running' && document.querySelector('.server-page .state-word')?.textContent === 'running'"),
         s("GameKeptOn", "__w.click('.ending button', 'Keep it running')", "=!document.querySelector('.ending') && [...document.querySelectorAll('.server-page .spanel button')].some((b) => b.textContent === 'Stop')"),
         s("GameDeleteUnsaved", "__w.click('.server-page .spanel button', 'Delete'); setTimeout(() => __w.click('.server-page .spanel button', 'Delete it'), 100)", "=document.querySelector('.ending .spec')?.textContent.includes('the last kept world is what stays') && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Delete anyway,Keep it running'"),
@@ -2406,7 +2481,7 @@ fn desktop() -> Vec<Step> {
         // each screen that reads storage draws its content within 300 ms from
         // what the device holds (`from_device`), never waiting on the network
         s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
-        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .head, .files-page c-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.fs-body [data-id], .fs-body c-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         // and with the mail service dead: the same list, within the same time
         s("DrawsFromDeviceMailDead", "(async () => { const m = await import('./app.js'); await __w.world({ offline: true }); m.go('home'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
@@ -2423,7 +2498,7 @@ fn desktop() -> Vec<Step> {
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
-        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page c-empty"),
+        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
     ]
 }
 
@@ -2434,8 +2509,15 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
-        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".files-page .pick"),
-        s("PhoneFilePdf", "__w.click('.files-page .pick', 'Taxes 2026'); setTimeout(() => { __w.click('.files-page .pick', 'lease.pdf'); setTimeout(() => __w.click('.pdfv-acts c-button button', 'Pages'), 900); }, 300)", "=[...document.querySelectorAll('.pdfv-small img')].some((i) => i.naturalWidth > 0) && document.documentElement.scrollWidth <= innerWidth"),
+        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".fs-list .fs-row"),
+        s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
+        s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
+        s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
+        s("PhoneFilesFolder", "__w.click('.fs-dir', 'Recipes'); setTimeout(() => { __w.click('.fs-pane c-button button'); setTimeout(() => document.querySelector('[data-id=Recipes]').dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })), 200); }, 200)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Recipes/Lease.pdf') && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneFilesDelete", "document.querySelector('[data-id=\"Recipes/bread.jpg\"] .fs-more').click(); setTimeout(() => __w.click('.c-menu button', 'Delete'), 200)", "=document.querySelector('.fs-foot .t')?.textContent === 'bread.jpg deleted'"),
+        s("PhoneFilesGrid", "__w.click('.fs-foot button', 'Undo'); __w.click('c-header .home'); setTimeout(() => import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); }), 400)", ".fs-grid .pic"),
+        s("PhoneFile", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page.md h1"),
+        s("PhoneFilePdf", "import('./app.js').then((a) => a.go('file', { name: 'Taxes 2026/lease.pdf' })); setTimeout(() => __w.click('.pdfv-acts c-button button', 'Pages'), 900)", "=[...document.querySelectorAll('.pdfv-small img')].some((i) => i.naturalWidth > 0) && document.documentElement.scrollWidth <= innerWidth"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
@@ -2668,12 +2750,15 @@ fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
     if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
+static BEGUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// After the window is set up: the steps, then the page's report
 pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
     }
     let _ = APP.set(app.clone());
+    if std::env::var_os("WALK_FROM").is_some() { signed_in(); }
     std::thread::spawn(move || {
         // the git world is made before the steps, not inside one (making
         // its storage takes a while on a slow machine)
@@ -2728,7 +2813,13 @@ pub fn run(app: tauri::AppHandle) {
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
             let mut failed: Vec<&str> = Vec::new();
+            // a shorter walk too: signed in already, from WALK_FROM on
+            let from = std::env::var("WALK_FROM").ok();
+            let mut begun = from.is_none() || BEGUN.load(Ordering::SeqCst);
             for st in steps {
+                begun |= from.as_deref() == Some(st.name);
+                if !begun { continue; }
+                BEGUN.store(true, Ordering::SeqCst);
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }

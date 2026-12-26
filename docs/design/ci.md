@@ -1063,6 +1063,25 @@ machines: vm.yml's build job evaluates a test here, at the commit the change
 is measured against and where it last passed, and starts no job for one whose
 machines are the same.
 
+### The flake's checks
+
+`checks` evaluates every check of the flake that is no VM test (`CHECKS`,
+`.github/nixchecks.py`) and builds those whose derivation is not on main's
+record of what passed. A derivation's name is a hash of all it is made from, so
+no list says which files a check reads. A green run leaves the names of what it
+built itself as an artifact. After a merge `passed.yml` adds them to the
+record, a cache only main writes, for a run of this repository's `os.yml` that
+was dispatched and green, whose commits are all on main (its merges may add
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+builds nothing. A run without a record, or with a check that does not evaluate,
+builds all; so does a complete run, whatever the record says. As with every
+earlier pass, who may already push here could forge one, by a planted cache of
+their branch too.
+
+In the same job, the tests that evaluate every check run for a change to what
+an evaluation reads or to `.github`; the disk keys' power cuts for one to
+`os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
+
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
 pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
@@ -1096,8 +1115,8 @@ app  linux             every crate's tests and clippy but storage's
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
-os   checks            the flake's quick checks, the workflows' own tests
-     builds            the control and accounts Workers, storage as it ships
+os   checks            the flake's checks but the VM tests, the workflows' own
+                       tests, every box's evaluation
      engine            every job here planned by the pinned CI engine
      ci-windows        core/ci's Windows crates, checked
 storage tests          storage, transport and network, in both builds
@@ -1257,7 +1276,7 @@ the test passed only if every one did. No job takes anything another one
 built, but three slow parts that only `flake.lock` changes (the ZFS module,
 the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
 its cache by store path (`kept.yml`), as it does the outside crates of
-`os.yml`'s checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
+the flake's checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
