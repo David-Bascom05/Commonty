@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Which jobs a run needs (docs/design/ci.md). Every gated workflow's first job
 # asks:   changes.py <app|os|storage|proofs|vm>
-# and gets lines for $GITHUB_OUTPUT.
+# and gets lines for $GITHUB_OUTPUT. (`steps`: os.yml's checks, about its own.)
 # - The queue's run (BASE says what it is built on) asks for what differs.
 # - A dispatch without a base, the complete run a release needs, asks for all.
 # - A run for main (a push, the daily run, the queue's dispatch after a merge)
@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 import units
 from units import matches
@@ -58,9 +59,6 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
-        "builds": RUST + ["Cargo.nix", "flake.nix", "flake.lock", "core/rust.nix", "tests/default.nix", "tests/storage",
-                          "core/storage", "core/control", "core/accounts", "core/buckets", ".github/workflows/os.yml", ".github/actions/nix-crates"]
-        + closure(["commonty-storage-net", "commonty-control-worker", "commonty-accounts-worker", "commonty-buckets-files"]),
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
@@ -72,6 +70,10 @@ JOBS = {
         "code": ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
     },
 }
+# steps of os.yml's checks that a change to other files cannot end differently:
+# the tests that evaluate every check for its kind, and the disk keys' power cuts
+STEPS = {"flake": ["*.nix", "flake.lock", "*.json", "*.toml", "Cargo.lock", "*SOURCE_HASHES", ".github"],
+         "disks": ["os/base/disks", "tests/disks", ".github"]}
 # a storage change starts storage.yml; one to Git alone does not, though its
 # test over that storage is there
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
@@ -79,8 +81,10 @@ ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.p
 # what runs a VM test
 VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
-# the longest path that holds the file; a path that is not here starts all.
-# Of those, only the ones whose machines the change alters run (vm-plan.py)
+# the longest path that holds the file. A path that is not here starts none in
+# a crate that is in no box (boxes, below), those of the box's crates built from
+# it in one that is, and all anywhere else. Of those, only the ones whose
+# machines the change alters run (vm-plan.py)
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
@@ -90,9 +94,10 @@ AREAS = {
     # every service's sign-in; what it changes for one shows in that one's promises
     "core/accounts": ["access", "control"], "core/held": ["git"],
     "core/control": ["control"], "os/services/control": ["control"], "core/ci": ["ci"], "os/services/ci": ["ci"],
+    # no VM test has a machine with it (test_changes.py)
+    "core/buckets": [],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
-    "core/vmm": ["ci", "compute", "games"], "core/photos": [], "core/pages": [], "core/passwords": [], "core/monty": [],
-    "core/projects": [], "core/loopback": [], "core/music": [], "core/updates": ["updates"],
+    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
@@ -114,7 +119,8 @@ NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-ro
 # touches a file with some, or what every system's build is made from. The
 # complete run tests every change on all of them
 DESKTOP_CFG = re.compile(r"""\bcfg!?\s*\([^\n]*?(\bwindows\b|\bunix\b|target_os\s*=\s*"(linux|macos|windows)"
-                         |\btarget_(family|vendor|env|arch|pointer_width|endian)\b)""", re.VERBOSE)
+                         |\btarget_(family|vendor|env|arch|pointer_width|endian)\b)
+                         |\bos::(unix|linux|windows|macos|fd)\b|\b(libc|windows_sys|windows|objc2)::""", re.VERBOSE)
 
 
 def needs(files, prefixes):
@@ -227,22 +233,106 @@ def asked(base, head):
     return between(base, head) if base else None
 
 
+APP_YML, WALK_RS = ".github/workflows/app.yml", "app/tauri/src/walk.rs"
+APP_JOBS = {"linux", "walk-build", "walk", "platforms", "platforms-lint", "android"}
+
+
+def jobs_changed(base, head):
+    """The jobs of app.yml that differ; None: what all of them share does, or a job this does not know"""
+    def of(commit):
+        top, _, rest = (git("show", f"{commit}:{APP_YML}") or "").partition("\njobs:\n")
+        # the comments above a job are its own
+        parts = re.split(r"(?m)^((?:  #.*\n)*  [\w-]+:\n)", rest)
+        jobs = {re.search(r"(?m)^  ([\w-]+):", name)[1]: name + body for name, body in zip(parts[1::2], parts[2::2])}
+        return re.sub(r"(?m)^#.*\n", "", top + parts[0]), {n: re.sub(r"(?m)^ *#.*\n", "", t) for n, t in jobs.items()}
+    (top, was), (still, now) = of(base), of(head)
+    changed = {n for n in {*was, *now} if was.get(n) != now.get(n)}
+    return changed if was and top == still and changed <= APP_JOBS else None
+
+
+def steps_changed(base, head):
+    """The sections of the walk's steps that differ in walk.rs; None: something else in it does"""
+    def of(commit):
+        text = git("show", f"{commit}:{WALK_RS}") or ""
+        starts = {n: s for table in re.findall(r"(?ms)^const \w+_SECTIONS: .*?^\];", text) for n, s in re.findall(r'\("(\w+)", "([\w-]+)"\)', table)}
+        rest, steps, at = [], [], None
+        for line in text.splitlines():
+            step = re.match(r'        s\("(\w+)", ', line)
+            if re.match(r"fn (desktop|phone)\(\) -> Vec<Step> \{", line):
+                at = "shell"
+            elif line.startswith("}"):
+                at = None
+            elif at and step:
+                at = starts.get(step[1], at)
+            if at and line.startswith("        ") and (step or steps and steps[-1][0] == at):
+                steps.append((at, line))
+            else:
+                rest.append(line)
+        return rest, steps
+    (rest, was), (still, now) = of(base), of(head)
+    if not was or rest != still:
+        return None
+    changed = {s for s in {s for s, _ in was + now} if [t for a, t in was if a == s] != [t for a, t in now if a == s]}
+    # every section starts from the shell, and the organisation's from Settings
+    return None if "shell" in changed else changed | ({"org"} if "settings" in changed else set())
+
+
 @functools.cache
 def units_of(base, head):
-    return units.plan(asked(base, head), NAMES, DEPS)
+    """What the app's jobs test of a change (units.plan). A file they all share
+    counts for what differs in it: the lock and the manifest for the crates that
+    use it, app.yml for its jobs, walk.rs for its steps"""
+    files = asked(base, head)
+    if files is None:
+        return {**units.plan(None, NAMES, DEPS), "desktop": list(DESKTOP), "files": None, "jobs": set()}
+    whole, walked = set(), {}
+    if APP_YML in files and (jobs := jobs_changed(base, head)) is not None:
+        files, whole = [f for f in files if f != APP_YML], jobs
+    if needs(files, SETUP):
+        whole = whole | {"linux"}
+    if {*files} & {*SHARED[:2]} and (reached := shared(base, head, DIRS.values(), own=True)) is not None:
+        files = [f for f in files if f not in SHARED[:2]] + [f"{d}/Cargo.toml" for d in reached]
+    if WALK_RS in files and (some := steps_changed(base, head)) is not None:
+        walked = {WALK_RS: some}
+    plan, all_of = units.plan(files, NAMES, DEPS, walked), units.plan(None, NAMES, DEPS)
+    desktop = list(DESKTOP) if whole & {"platforms", "platforms-lint"} else desktop_units(plan)
+    if "linux" in whole:
+        plan = {**plan, "units": all_of["units"], "audits": []}
+    if whole & {"walk-build", "walk"}:
+        plan = {**plan, "sections": all_of["sections"], "walk": True}
+    return {**plan, "desktop": desktop, "files": files, "jobs": whole}
+
+
+# what a Mac and Windows run of the app itself, whatever it is written in
+STARTED = ["app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/tauri.conf.json", "app/tauri/capabilities", "app/tauri/icons"]
+
+
+def for_one_system(f, base, head):
+    """Whether what a change alters in a Rust file, by its top-level items, has code for one desktop system"""
+    def of(commit):
+        out = [""]
+        for line in (git("show", f"{commit}:{f}") or "").splitlines():
+            # an item's attributes and comments are before it
+            if line[:1].strip() and line[0] not in ")]}" and not re.match(r"\s*(#|//)", out[-1].rpartition("\n")[2] or "x"):
+                out.append("")
+            out[-1] += "\n" + line
+        return out
+    was, now = of(base), of(head)
+    return any(DESKTOP_CFG.search(i) for i in [i for i in was if i not in now] + [i for i in now if i not in was])
 
 
 def platform_change(files, base, head):
     """Whether a change can end differently on another desktop system"""
     crates = [d for n in DESKTOP for d in units.reads(DIRS[n], DEPS)]
     for f in files:
-        if f in RUST or f == ".github/workflows/app.yml":
+        if f in RUST or f == APP_YML or needs([f], STARTED):
             return True
         if not needs([f], crates):
             continue
         if f.endswith(("/Cargo.toml", "/build.rs")):
             return True
-        if f.endswith(".rs") and any(DESKTOP_CFG.search(git("show", f"{c}:{f}") or "") for c in (base, head)):
+        # the window walk runs on Linux only
+        if f.endswith(".rs") and not f.startswith("app/tauri/src/walk") and for_one_system(f, base, head):
             return True
     return False
 
@@ -272,26 +362,27 @@ def app(base, head, mode, event):
             return False
         return name in units_of(run.base, run.sha)[what]
 
-    def left(job, names):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, "units", n))]
+    def left(job, names, what="desktop"):
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, what, n))]
 
-    out["linux"] = left("linux", [n for n in plan["units"] if n in linux])
+    out["linux"] = left("linux", [n for n in plan["units"] if n in linux], "units")
     # the window and the commands, which the app's and Git's tests run
-    out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"])
+    out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"] if n not in plan["audits"])
     out["linux"] = " ".join(out["linux"])
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
-    some = desktop_units(plan)
+    some = plan["desktop"]
     if files is not None:
         # the two Macs share their code: the Intel one tests a complete run
-        systems = systems[:2] if platform_change(files, base, head) else []
+        systems = systems[:2] if plan["jobs"] & {"platforms", "platforms-lint"} or platform_change(plan["files"], base, head) else []
     jobs = [{"os": s, "units": " ".join(left(f"platforms ({s})", some))} for s in systems]
     out["platforms"] = json.dumps([j for j in jobs if j["units"]])
     out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""
     reads = JOBS["app"]["android"]
-    out["android"] = (files is None or needs([f for f in files if not needs([f], NOTES)], reads)) and not past.passed("android", reads)
+    # no page can change what clippy says
+    out["android"] = (files is None or "android" in plan["jobs"] or needs([f for f in plan["files"] if not needs([f], NOTES + units.PAGES)], reads)) and not past.passed("android", reads)
     return out
 
 
@@ -300,6 +391,86 @@ def whole(workflow, base, head):
     files, past = asked(base, head), History(workflow, head)
     return {job.replace("-", "_"): (files is None or needs(files, ASKED_BY.get((workflow, job), reads))) and not past.passed(job, reads)
             for job, reads in JOBS[workflow].items()}
+
+
+def steps(base, head):
+    files = asked(base, head)
+    return {step: files is None or needs(files, reads) for step, reads in STEPS.items()}
+
+
+@functools.cache
+def boxes():
+    """The crates a box or a VM test's machine is built from, and what their Nix files read"""
+    def under(d):
+        return [os.path.relpath(os.path.join(at, f), ROOT) for at, _, fs in os.walk(os.path.join(ROOT, d)) for f in fs]
+    todo = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
+    read, text = set(), []
+    while todo:
+        f = os.path.normpath(todo.pop())
+        f = os.path.join(f, "default.nix") if os.path.isfile(os.path.join(ROOT, f, "default.nix")) else f
+        # Cargo.nix names every crate there is
+        if f in read or f in SHARED or f.startswith(".."):
+            continue
+        read.add(f)
+        if f.endswith(".nix") and os.path.isfile(os.path.join(ROOT, f)):
+            with open(os.path.join(ROOT, f)) as t:
+                nix = re.sub(r"(?m)#.*$", "", t.read())
+            text.append(nix)
+            todo += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
+    names, deps = units.graph(("dependencies", "build-dependencies"))
+    named = {n for t in text for n in re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", t)}
+    todo, crates = [d for d, n in names.items() if n in named], set()
+    while todo:
+        d = todo.pop()
+        if d not in crates:
+            crates.add(d)
+            todo += deps[d]
+    return crates, read, deps
+
+
+# what the whole workspace shares: it counts by what a box's crates use of it
+SHARED = ["Cargo.toml", "Cargo.lock", "Cargo.nix"]
+
+
+def shared(base, head, crates, own=False):
+    """The crates that a change to the workspace's lock or manifest reaches; None: any.
+    own: not through another of ours, whose dependents its plan starts"""
+
+    def of(commit):
+        root, lock = (tomllib.loads(git("show", f"{commit}:{f}") or "") for f in SHARED[:2])
+        there = {}
+        for p in lock.get("package", []):
+            there.setdefault(p["name"], []).append(p)
+
+        def one(said):
+            name, version, source = (said.split(" ", 2) + ["", ""])[:3]
+            return next(p for p in there[name] if version in ("", p["version"]) and source in ("", f"({p.get('source')})"))
+
+        def reached(name):
+            out, todo = {}, [name]
+            while todo:
+                p = one(todo.pop())
+                key = (p["name"], p["version"], p.get("source"))
+                if key not in out:
+                    on = [one(d) for d in p.get("dependencies", [])]
+                    out[key] = (p.get("checksum"), sorted((q["name"], q["version"], q.get("source", "")) for q in on))
+                    todo += [d for d in p.get("dependencies", []) if not own or one(d).get("source")]
+            return out
+        uses = root.get("workspace", {})
+        uses.pop("members", None)
+        return uses.pop("dependencies", {}), root, reached
+
+    (was, rest, old), (now, still, new) = of(base), of(head)
+    if not rest or rest != still:
+        return None
+    altered, out = {n for n in {*was, *now} if was.get(n) != now.get(n)}, set()
+    for d in crates:
+        try:
+            if old(NAMES[d]) != new(NAMES[d]) or altered & set(re.findall(r"(?m)^\"?([\w-]+)", git("show", f"{head}:{d}/Cargo.toml") or "")):
+                out.add(d)
+        except (KeyError, StopIteration):
+            out.add(d)
+    return out
 
 
 def areas(files):
@@ -319,8 +490,24 @@ def areas(files):
             # a folder of VM tests, or a check's own files
             out.update({f.split("/")[1]} & {*tests().values()})
         else:
-            return None
+            some = unplaced(f)
+            if some is None:
+                return None
+            out.update(some)
     return out
+
+
+def unplaced(f):
+    """The folders for a file no area names, by its crate; None: all of them"""
+    crates, read, deps = boxes()
+    d = units.unit_of(f, DIRS.values())
+    if d is None or any(matches(f, p) for p in read if p != d):
+        return None
+    if d not in crates:
+        return set()
+    users = units.up([d], units.dependents(deps)) & crates
+    hits = [max((p for p in AREAS if matches(u, p)), key=len, default=None) for u in users]
+    return {a for p in hits if p for a in AREAS[p]} or None
 
 
 def vm(base, head):
@@ -330,7 +517,10 @@ def vm(base, head):
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         changed = redefined(base, head) if "tests/default.nix" in files else set()
-        some = None if changed is None else areas([f for f in files if f != "tests/default.nix"])
+        rest = [f for f in files if f not in ["tests/default.nix"] + SHARED]
+        # Cargo.nix is made from the lock and the manifests; alone, by another crate2nix
+        reached = shared(base, head, boxes()[0]) if {*files} & {*SHARED[:2]} else None if "Cargo.nix" in files and not needs(files, ["*Cargo.toml"]) else set()
+        some = None if changed is None or reached is None else areas(rest + [f"{d}/Cargo.lock" for d in reached])
         own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []
@@ -377,7 +567,11 @@ def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/
 
 def main():
     env = os.environ
-    out = plan(sys.argv[1], env.get("BASE", ""), env["GITHUB_SHA"], env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
+    base, head = env.get("BASE", ""), env["GITHUB_SHA"]
+    if sys.argv[1] == "steps":
+        out = {k: str(v).lower() for k, v in steps(base, head).items()}
+    else:
+        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
     print(lines, end="")
     with open(env["GITHUB_OUTPUT"], "a") as f:

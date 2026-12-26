@@ -20,6 +20,8 @@ use std::time::Duration;
 /// Mail's index and filter (commonty-app-mail names them by these)
 pub const MAIL_INDEX: &str = "mail/index.json";
 pub const MAIL_FILTER: &str = "mail/filter.json";
+/// and the first words of each message
+pub const MAIL_WORDS: &str = "mail/words.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -27,6 +29,7 @@ pub const KEPT: &[&str] = &[
     commonty_app_core::apps::FOLDER,
     MAIL_INDEX,
     MAIL_FILTER,
+    MAIL_WORDS,
     "photos/state",
     "photos/settings",
     "movies/state",
@@ -51,25 +54,21 @@ pub fn deferrable(name: &str) -> bool {
 /// The window's names for the services a changed file belongs to (app.js,
 /// `commonty-changed`)
 pub fn services_of(name: &str) -> Vec<&'static str> {
-    if name.starts_with("photos/") {
-        vec!["photos", "home"]
-    } else if name.starts_with("movies/") {
-        vec!["movies", "home"]
-    } else if name.starts_with("mail/") {
-        vec!["mail"]
-    } else if name.starts_with("git/") {
-        vec!["git"]
-    } else if name.starts_with(".commonty/pages") {
-        vec!["pages"]
-    } else if name.starts_with(".commonty/passwords/") {
-        vec!["passwords"]
-    } else if commonty_app_core::apps::own_file(name) {
-        // a person's own file under projects/ or music/ is Files'
-        vec![if name.starts_with("music/") { "music" } else { "projects" }]
-    } else if name.starts_with(commonty_app_core::apps::FOLDER) {
-        vec!["home", "settings"]
-    } else {
-        vec!["files", "home"]
+    match commonty_app_core::names::keeper(name) {
+        Some("photos") => vec!["photos", "home"],
+        Some("movies") => vec!["movies", "home"],
+        Some("mail") => vec!["mail"],
+        Some("git") => vec!["git"],
+        Some("music") => vec!["music"],
+        Some("projects") => vec!["projects"],
+        Some("monty") => vec!["monty"],
+        Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
+        Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        // every screen that draws them: the window's own list (shared/emoji)
+        Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
+        Some(_) => vec!["home", "settings"],
+        // a person's own, whatever its folder is called
+        None => vec!["files", "home"],
     }
 }
 
@@ -211,6 +210,7 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),
@@ -219,6 +219,12 @@ mod tests {
             ("music/settings", &["music"]),
             ("music/song.mp3", &["files", "home"]),
             ("notes.txt", &["files", "home"]),
+            ("~photos/cat.jpg", &["files", "home"]),
+            ("photos/2026/cat.jpg", &["files", "home"]),
+            ("projects/house/plan.pdf", &["files", "home"]),
+            ("projects/you", &["projects"]),
+            ("music/settings", &["music"]),
+            ("monty/memory.json", &["monty"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");
         }

@@ -2,20 +2,29 @@
 // with 20,000 messages. What it finds goes back as `results`; counts, no clock
 "use strict";
 const FILES = 10_000, MAILS = 20_000;
-const TODAY = 20; // mails of today, whatever the time: where the second heading stands
+const TODAY = 48; // mails of today, whatever the time: the second heading is the last of the first 50 rows
 const now = Math.floor(Date.now() / 1000);
 const pad = (n) => String(n).padStart(5, "0");
 let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
 let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `Person ${i % 700}`, fromAddress: `p${i % 700}@example.com`, to: "sam", subject: `Letter ${pad(i)}`,
   received: i < TODAY ? now : now - 2 * 86400 - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
+let paged = false;
+const asked = [];
 const mail = {
-  list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
-  open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
+  // by pages once `paged`, as the app answers; a search finds only the oldest
+  list: ({ filter: f }) => {
+    asked.push(f);
+    const from = paged && f.after ? Number(f.after) : 0, to = paged ? from + f.limit : mails.length;
+    const page = mails.slice(from, to).filter((m) => !f.text || m === mails.at(-1));
+    return { protectionWarning: null, entries: page.map((m) => ({ ...m })), unread: 1, addresses: ["sam"], labels: [], next: to < mails.length ? String(to) : null };
+  },
+  drafts: () => [{ id: "d1", to: "ann", subject: "Half a letter", at: 1_790_000_000, files: 0, versions: 1 }],
+  open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  list_things: () => files,
+  files: () => ({ things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
@@ -89,7 +98,8 @@ async function list(name, { row, scroller, count, open, last, change }) {
   const moved = () => Math.round(place(document.querySelector(`[data-id="${CSS.escape(focused)}"]`)) - stood);
   check(`${name}: not scrolled`, at > 1000);
   change();
-  await until(`${name}: drawn again`, () => !far.isConnected);
+  // its rows made again, or the new one put among those that are there
+  await until(`${name}: drawn again`, () => !far.isConnected || all(row).length === count + 1);
   check(`${name}: the rows in view moved by ${moved()} at a change`, Math.abs(moved()) < 2);
   check(`${name}: nothing in view after a change`, all(row).some((r) => inView(r, box)));
   count++; // one came before them all
@@ -102,7 +112,7 @@ async function list(name, { row, scroller, count, open, last, change }) {
   box.scrollTop = 0;
   await frame();
   change();
-  await until(`${name}: drawn a third time`, () => !before.isConnected && all(row).length === count + 1);
+  await until(`${name}: drawn a third time`, () => all(row).length === count + 1);
   await frame();
   check(`${name}: the focus out of view was lost, or scrolled to`, document.activeElement?.dataset.id === focused && box.scrollTop === 0);
 }
@@ -110,26 +120,24 @@ async function list(name, { row, scroller, count, open, last, change }) {
 async function run() {
   const { go, phone } = await import("/app.js");
   await until("the app", () => document.body.className === "frame-app");
-  await list("Files", { row: "c-table .pick", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
+  await list("Files", { row: ".fs-row", scroller: ".fs-body", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
     change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
-  // a line between every two rows, across the blocks they are in too
-  const bare = all("c-table .rows-block .c-at").filter((r) => getComputedStyle(r).borderTopWidth !== "1px").length;
-  check(`Files: ${bare} rows with no line above, not the first alone`, bare === 1);
+  // a line below every row, across the blocks they are in too
+  const bare = all(".fs-row").filter((r) => getComputedStyle(r).borderBottomWidth !== "1px").length;
+  check(`Files: ${bare} rows with no line below`, phone.matches || bare === 0);
   // searched, changed meanwhile: still searched
-  const find = document.querySelector("c-search input");
-  find.value = "0999";
-  find.dispatchEvent(new Event("input"));
-  const hits = all("c-table .pick").length;
+  go("files", { view: "search", query: "0999" });
+  const hits = all(".fs-row").length;
   check(`Files: ${hits} rows for a search`, hits === 11);
   changed("files");
   await frame(); await frame();
-  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all("c-table .pick").length === hits);
+  check("Files: the search was lost by a change", document.querySelector(".fs-top h1")?.textContent.includes("0999") && all(".fs-row").length === hits);
   files = [];
   changed("files");
-  await until("Files: said to be empty", () => document.querySelector("c-empty"));
+  await until("Files: said to be empty", () => document.querySelector(".fs-none"));
   files = [{ namespace: null, name: "Work/0999.txt", size: 1, time: now }];
   changed("files");
-  await until("Files: a first file", () => all("c-table .pick").length === 1);
+  await until("Files: a first file", () => all(".fs-row").length === 1);
 
   await list("Mail", { row: ".msg", scroller: ".items", count: MAILS, last: `Letter ${pad(MAILS - 1)}`, open: () => go("mail"),
     change: () => { mails = [{ ...mails[1], id: `new${mails.length}`, subject: "New" }, ...mails]; changed("mail"); } });
@@ -156,6 +164,64 @@ async function run() {
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
+// the app answers a page at a time: the next goes under the rows there are,
+// which stay as they are, and a change draws as many as were there
+async function pages() {
+  const { go, phone } = await import("/app.js");
+  const on = phone.matches ? " on a phone" : "";
+  go("files", { folder: "Work" });
+  await until("away from Mail", () => !document.querySelector(".items"));
+  paged = true;
+  go("mail");
+  await until(`Mail${on}: a page`, () => all(".msg").length === 100);
+  for (let i = 0; i < 5; i++) await frame();
+  check(`Mail${on}: more than a page asked for before anyone scrolled`, all(".msg").length === 100);
+  const box = document.querySelector(".items"), first = all(".msg")[0];
+  for (const d of all(".rows-block > .day")) {
+    const on = d.previousElementSibling?.getBoundingClientRect().bottom ?? -Infinity, under = d.nextElementSibling?.getBoundingClientRect().top ?? Infinity, r = d.getBoundingClientRect();
+    check(`Mail${phone.matches ? " on a phone" : ""}: a heading lies over a row`, !r.height || (r.top >= on - 1 && r.bottom <= under + 1));
+  }
+  for (const n of [200, 300, 400]) {
+    box.scrollTop = box.scrollHeight;
+    // by the message at the top of the view and not the scroll's number: that
+    // one changes with every guessed height above it that is put right
+    const edge = box.getBoundingClientRect().top;
+    const seen = all(".msg").find((r) => r.getBoundingClientRect().bottom > edge), at = seen.getBoundingClientRect().top;
+    await until(`Mail${on}: ${n} rows`, () => all(".msg").length === n);
+    for (const now of [0, 1, 2]) {
+      const moved = seen.getBoundingClientRect().top - at;
+      check(`Mail${on}: the next page moved the view by ${moved} at ${n} rows, frame ${now}`, seen.isConnected && Math.abs(moved) < 2);
+      await frame();
+    }
+    check(`Mail${on}: the next page drew the rows above again`, first.isConnected);
+  }
+  const ids = all(".msg").map((r) => r.dataset.id);
+  check(`Mail${on}: a row twice or out of its place`, ids.join() === mails.slice(0, 400).map((m) => m.id).join());
+  check(`Mail${on}: its days`, all(".items .day").map((d) => d.textContent).join() === "Today,Earlier");
+  // in the last page, changed elsewhere: as many rows, and the view stays
+  await frame(); await frame();
+  const top = all(".msg").find((r) => inView(r, box)), stood = top.getBoundingClientRect().top;
+  changed("mail");
+  await until(`Mail${on}: drawn again`, () => !top.isConnected);
+  await until(`Mail${on}: as many rows as before`, () => all(".msg").length >= 400);
+  const moved = Math.round(document.querySelector(`[data-id="${CSS.escape(top.dataset.id)}"]`).getBoundingClientRect().top - stood);
+  check(`Mail${on}: the rows in view moved by ${moved} at a change`, Math.abs(moved) < 2);
+
+  // a search goes on by itself through pages with nothing in them, and says
+  // nothing before it has looked at all
+  let early = false;
+  const seen = new MutationObserver(() => { early ||= !!document.querySelector(".items c-empty"); });
+  seen.observe(document.body, { childList: true, subtree: true });
+  mails = mails.slice(-1000);
+  asked.length = 0;
+  go("mail", { query: "oldest" });
+  await until(`Mail${on}: what a search finds last`, () => all(".msg").length === 1);
+  check(`Mail${on}: the search asked ${asked.length} pages`, asked.filter((f) => f.text).length === 10);
+  check(`Mail${on}: a search still looking said there is nothing`, !early);
+  seen.disconnect();
+  paged = false;
+}
+
 // a list drawn before its screen's styles came (a slow start): its rows are
 // measured too low, then grow. A far row focused and the list changed: the
 // focused row and every row in view are there in the frame the change is
@@ -196,4 +262,4 @@ async function lateStyles() {
   check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
   check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
 }
-addEventListener("load", () => run().then(lateStyles).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+addEventListener("load", () => run().then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

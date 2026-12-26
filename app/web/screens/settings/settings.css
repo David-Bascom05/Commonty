@@ -55,6 +55,15 @@
 .developer .levels:empty { display: none; }
 .developer .level { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-3); }
 
+/* Monty: a note takes its row's width and wraps; its words stand twice, once
+   unseen, so the field is as high as they are */
+.monty-note-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; padding: 12px 20px; }
+.monty-note-row .end { display: flex; align-items: center; gap: 8px; }
+.monty-note { flex: 1 1 260px; min-width: 0; display: grid; }
+.monty-note::after { content: attr(data-words) " "; visibility: hidden; }
+.monty-note > textarea, .monty-note::after { grid-area: 1 / 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: var(--t)/1.45 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.monty-note > textarea { width: 100%; height: 100%; margin: 0; resize: none; overflow: hidden; background: var(--paper); color: var(--ink); outline-color: var(--amber); }
+
 /* Apps: a switch a row; turning one off asks under it */
 .app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }
 .app-ask p { margin: 0; max-width: 640px; }
@@ -75,7 +84,8 @@
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
 .link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
-.sub-pin { display: flex; align-items: center; gap: var(--s3); }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
 .sub-box { display: grid; gap: var(--s4); }
 
 /* Add a device: the code for the new one, then who is asking */
@@ -89,3 +99,5 @@
 .adding .check-number { font: 600 44px var(--mono); letter-spacing: 0.08em; color: var(--navy); text-align: center; white-space: nowrap; }
 .adding .two { display: flex; gap: 10px; }
 .adding .two > * { flex: 1; }
+
+.settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
