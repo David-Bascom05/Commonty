@@ -729,14 +729,22 @@ the document model in JavaScript).
 
 ## Page history
 
-- The corner menu's History lists the times the page changed under their day,
-  the newest first, with the page as it is now already shown (`history.js`).
-- A time shows the page as it was, with its looks: headings, marks, ticks,
-  tables and lines inside lines. Against the time before it, a line that was
-  new or changed is marked, and one taken out stands where it stood. Each mark
-  is also said to a screen reader.
-- "Put the page back to this" is an edit like any other: the times after it
-  stay in the list, and Undo gives them back.
+- The corner menu's History, or `/history`, opens a bar beside the page
+  (`past.js`). It lists the times the page changed under their day, the
+  newest first: when, on what device, and what, in a few words. What a time
+  changed is read once its row is in sight. On a phone the bar is under the page.
+- A time chosen is shown in the page's own place, whole, drawn by what draws
+  the page. It is read and copied from; nothing in it is pressed or written.
+  Against the time before it, what is new is marked, word by word in a line
+  that changed, and what was taken out is struck where it stood. A switch turns
+  that off. Each marked line is also said to a screen reader.
+- Escape, closing the bar or "The page now" gives back today's page where it
+  was, with the cursor: it was only hidden meanwhile, and goes on taking in
+  what comes from elsewhere.
+- Restore is an edit like any other: the times after it stay in the list, and
+  Undo gives them back. Copy takes the whole page as it was, with its looks.
+- The title and the icon are those of today: a page's past has its lines only.
+  A table made as a database stands as its line, for its rows have their own past.
 
 ## The handle of a line
 
