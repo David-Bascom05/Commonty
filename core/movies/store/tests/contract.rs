@@ -32,7 +32,7 @@ fn bytes(n: usize) -> Vec<u8> { (0..n).map(|i| (i as u8).wrapping_mul(29).wrappi
 fn with_film(m: &mut Movies, lib: &Mem, file: &[u8]) -> (String, String) {
     let parsed = parse("Zabriskie Point (1970).mp4");
     let a = Adding { name: "Zabriskie Point (1970).mp4".into(), size: file.len() as u64, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year,
-        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![] };
+        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![], unread: vec![] };
     let t = m.title_for(lib, Kind::Film, &a.title, a.year, 100).unwrap();
     let f = file.to_vec();
     let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f.clone()))) };
