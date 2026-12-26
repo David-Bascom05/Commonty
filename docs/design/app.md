@@ -278,6 +278,14 @@ menu under Recent errors until the lock. One way for all: `app/web/kit/failure.j
 - The app is asked for its words when an error is copied, not when it is
   shown, and holds none of them after: reading them all is the slow part.
 - An error nothing on the page caught is under Recent errors too.
+- A service or a box that did not answer is one line everywhere, "No
+  connection"; what the app said of it is in the copy alone. The app marks
+  such an error where the asking failed (`core/accounts/client/src/away.rs`),
+  and only `failure.js` reads the mark; no words are looked at. A box slow
+  because it is at work for this device (a sync, a big file) is not marked.
+- Try again beside it asks the same once more, of what was picked then. With
+  something typed on the page the same button is pressed instead, so the text
+  is read as it stands. What nobody pressed has none in a toast.
 
 Threats, each with its test:
 

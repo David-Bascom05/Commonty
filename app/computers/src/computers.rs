@@ -7,6 +7,7 @@
 use crate::prelude::*;
 pub use commonty_app_device::ask_pace::openssh_public;
 use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY, LIST_MOST_WAIT};
+use commonty_app_device::away;
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, OfSitting, Sitting};
@@ -527,19 +528,19 @@ impl ComputersExt for Device {
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
-        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
+        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| away::no_answer("not connected to the fleet")))?;
         let ask = json!({ "node": node }).to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {
-                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
-                let mut s = conn.open().await.map_err(|e| e.to_string())?;
+                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(away::no_answer)?;
+                let mut s = conn.open().await.map_err(away::no_answer)?;
                 s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
                 (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
-            }).await.map_err(|_| "its box did not answer".to_string())?
+            }).await.map_err(|_| away::no_answer("its box did not answer"))?
         }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         if let Some(e) = v.get("error") {

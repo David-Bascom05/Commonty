@@ -348,7 +348,7 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
     let get = |path: &str| -> Result<Vec<u8>, String> {
         let url = format!("{site}/api/v1/repos/{username}/{repo}/{path}");
         crate::may_reach(&url)?;
-        let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = ureq::get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
     };
     let list: serde_json::Value = serde_json::from_slice(&get("talk")?).map_err(|e| e.to_string())?;

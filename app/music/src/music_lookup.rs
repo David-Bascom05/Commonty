@@ -26,11 +26,11 @@ fn agent() -> ureq::Agent {
 }
 impl Fetch for Http {
     fn json(&self, url: &str) -> Result<Value, String> {
-        let b = agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(lookup::MOST_ANSWER as u64).read_to_vec().map_err(|e| e.to_string())?;
+        let b = agent().get(url).call().map_err(|e| commonty_app_device::away::asking("the music service did not answer", &e))?.body_mut().with_config().limit(lookup::MOST_ANSWER as u64).read_to_vec().map_err(|e| e.to_string())?;
         serde_json::from_slice(&b).map_err(|e| e.to_string())
     }
     fn bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())
+        agent().get(url).call().map_err(|e| commonty_app_device::away::asking("the music service did not answer", &e))?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())
     }
 }
 
