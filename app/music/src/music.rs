@@ -118,7 +118,7 @@ pub(crate) struct Maker {
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         // a podcast episode: from the web by ranges, nothing of the library in it
-        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s, &crate::music_remote::up_of(s.device()))).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
+        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s, &crate::music_remote::net_of(s.device()))).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;

@@ -105,9 +105,23 @@ pub struct Remote {
 }
 
 /// One playing of a file: once let go of (a jump, another song) it asks for nothing more.
-pub(crate) struct Reading { file: Arc<Remote>, left: Arc<AtomicBool>, up: Up }
+pub(crate) struct Reading { file: Arc<Remote>, left: Arc<AtomicBool>, net: Net }
 
-impl Reading { pub(crate) fn new(file: Arc<Remote>, up: Up) -> Reading { Reading { file, left: Default::default(), up } } }
+impl Reading { pub(crate) fn new(file: Arc<Remote>, net: Net) -> Reading { Reading { file, left: Default::default(), net } } }
+
+/// What a playing has of the device: whether the network is there, and work behind the player.
+#[derive(Clone)]
+pub(crate) struct Net { pub(crate) up: Up, pub(crate) behind: Behind }
+
+pub(crate) fn net_of(device: &commonty_app_device::device::Device) -> Net {
+    let d = device.clone();
+    Net { up: up_of(device), behind: Arc::new(move |work| d.behind("music", move |s| work(&|| s.now()))) }
+}
+
+/// Work on a thread of its own for the sitting there is (`Device::behind`): it is given whether that
+/// sitting still stands. Not begun while locked, and let go of then; whether it began.
+pub(crate) type Behind = Arc<dyn Fn(Work) -> bool + Send + Sync>;
+pub(crate) type Work = Box<dyn FnOnce(&dyn Fn() -> bool) + Send>;
 
 /// Whether the network is there.
 pub(crate) type Up = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -137,12 +151,12 @@ impl RangeSource for Reading {
     fn stop(&self) -> bool { self.left.store(true, Ordering::Release); true }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         read(self.file.size, at, buf, &|i, two| {
-            unless_away(&*self.up, || {
+            unless_away(&*self.net.up, || {
                 let wanted = || !self.left.load(Ordering::Acquire);
                 if !wanted() { return Err(let_go()); }
                 let began = std::time::Instant::now();
                 let _feeding = (!self.file.here(i)).then(Feeding::new);
-                self.file.block(i, two, &wanted).inspect(|_| { self.file.at.store(i, Ordering::SeqCst); self.file.read_on(i, &self.left) }).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
+                self.file.block(i, two, &wanted).inspect(|_| { self.file.at.store(i, Ordering::SeqCst); self.file.read_on(i, &self.left, &self.net.behind) }).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
             })
         })
     }
@@ -416,8 +430,9 @@ impl Remote {
     }
 
     /// The part `i` is being played: what follows it is fetched now, not when it has run out, by a thread
-    /// of its own: the rest of the head's answer, or the next parts behind it. One such answer at a time.
-    fn read_on(self: &Arc<Remote>, i: u64, left: &Arc<AtomicBool>) {
+    /// of its own: the rest of the head's answer, or the next parts behind it. One such answer at a time,
+    /// and a lock ends it.
+    fn read_on(self: &Arc<Remote>, i: u64, left: &Arc<AtomicBool>, behind: &Behind) {
         let next = i + 1;
         // two parts in a row: a player that reads the tag and goes past the picture does not ask for the picture
         if i == 0 || next * BLOCK >= self.size || self.here(next) || !self.here(i - 1) || next < HEAD && !self.listed { return; }
@@ -426,18 +441,25 @@ impl Remote {
         // the head's parts are waited for where its answer is kept (`Coming`)
         *on = Some(if next < HEAD { (0, 0) } else { (next, next + ONWARD) });
         drop(on);
-        let (file, left, feeding) = (self.clone(), left.clone(), Feeding::new());
-        let run = move || {
+        let (file, left, again, feeding, coming) = (self.clone(), left.clone(), behind.clone(), Feeding::new(), OnItsWay(self.clone()));
+        behind(Box::new(move |sitting| {
             let _feeding = feeding;
-            let wanted = || !left.load(Ordering::Acquire);
+            let wanted = || !left.load(Ordering::Acquire) && sitting();
             // what does not come is asked for by who needs it
             if next < HEAD { for k in next..HEAD.min(file.size.div_ceil(BLOCK)) { if file.block(k, false, &wanted).is_err() { break; } } } else { let _ = file.ask(next, false, &wanted); }
-            *file.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            file.onward.1.notify_all();
+            drop(coming);
             // the player came to the last part in hand meanwhile, and was told one is on its way
-            if wanted() { file.read_on(file.at.load(Ordering::SeqCst), &left); }
-        };
-        if std::thread::Builder::new().name("music-onward".into()).spawn(run).is_err() { *self.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+            if wanted() { file.read_on(file.at.load(Ordering::SeqCst), &left, &again); }
+        }));
+    }
+}
+
+/// While parts are on their way behind the player; dropped, they are not, also when that work never began.
+struct OnItsWay(Arc<Remote>);
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        *self.0.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.onward.1.notify_all();
     }
 }
 
@@ -493,6 +515,9 @@ pub(crate) mod tests {
         });
         (url, asked)
     }
+
+    // the network there, and work behind on a plain thread
+    pub(crate) fn there() -> Net { Net { up: Arc::new(|| true), behind: Arc::new(|work| { std::thread::spawn(move || work(&|| true)); true }) } }
 
     pub(crate) fn data(n: usize) -> Vec<u8> { (0..n).map(|i| (i % 251) as u8).collect() }
 
@@ -674,7 +699,7 @@ pub(crate) mod tests {
         for (first, r) in [(false, r.clone()), (true, Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))))] {
             std::thread::scope(|s| {
                 if first { s.spawn(|| r.warm()); let n = sent.load(Ordering::SeqCst); until(n + 1); s.spawn(|| { std::thread::sleep(Duration::from_millis(30)); r.ahead(false); }); }
-                let play = Reading::new(r.for_playing(), Arc::new(|| true));
+                let play = Reading::new(r.for_playing(), there());
                 for at in [0, BLOCK - 100, BLOCK * 5] { assert_eq!(play.read_at(at, &mut buf).unwrap(), 4096); assert_eq!(buf, file[at as usize..at as usize + 4096]); }
             });
         }
@@ -684,7 +709,7 @@ pub(crate) mod tests {
     fn what_follows_is_asked_for_while_the_last_part_plays_and_each_part_is_there_as_it_lands() {
         let file = data(BLOCK as usize * 9 + 77);
         let (url, sent) = drips(file.clone());
-        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), Arc::new(|| true));
+        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), there());
         let sent = || sent.load(Ordering::SeqCst);
         let mut whole = Vec::new();
         for i in 0..10u64 {
@@ -699,11 +724,40 @@ pub(crate) mod tests {
         assert_eq!(sent(), file.len(), "and none asked for twice");
     }
 
+    // the device's stand-in is Unix's alone
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_ends_what_is_fetched_behind_the_player_and_none_begins_while_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let file = data(BLOCK as usize * 40);
+        let (url, sent) = drips(file.clone());
+        let net = Net { up: Arc::new(|| true), ..net_of(&d) };
+        let play = |sent: &AtomicUsize, blocks: u64| {
+            let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), net.clone());
+            for i in 0..blocks { play.read_at(i * BLOCK, &mut [0u8; 4096]).unwrap(); }
+            (play, sent.load(Ordering::SeqCst))
+        };
+        // the last part of the start plays: what follows it is on its way
+        let (first, before) = play(&sent, HEAD);
+        let t = std::time::Instant::now();
+        while sent.load(Ordering::SeqCst) <= before { assert!(t.elapsed().as_secs() < 20, "it is fetched while unlocked"); std::thread::sleep(Duration::from_millis(2)); }
+        d.lock(commonty_app_core::lock::Why::Asked);
+        std::thread::sleep(Duration::from_millis(300)); // what was on the line lands, and the server finds it closed
+        let after = sent.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(sent.load(Ordering::SeqCst), after, "nothing more came after the lock");
+        assert!(first.file.onward.0.lock().unwrap().is_none(), "and nobody waits for it");
+        // locked, none begins, and none is waited for
+        assert!(!(net.behind)(Box::new(|_| unreachable!("locked"))));
+    }
+
     #[test]
     fn the_start_of_the_next_song_waits_until_the_one_that_plays_has_its_own() {
         let file = data(BLOCK as usize * 6);
         let ((url, sent), (next, asked)) = (drips(file.clone()), drips(file.clone()));
-        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), Arc::new(|| true));
+        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), there());
         let mut buf = vec![0u8; 4096];
         play.read_at(0, &mut buf).unwrap();
         std::thread::scope(|s| {
@@ -719,7 +773,7 @@ pub(crate) mod tests {
     fn a_part_read_for_a_song_left_stops_on_its_way() {
         let file = data(BLOCK as usize * 12);
         let (url, sent) = drips(file.clone());
-        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), Arc::new(|| true));
+        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), there());
         std::thread::scope(|s| {
             let read = s.spawn(|| play.read_at(BLOCK * 6 + BLOCK / 2 + 1, &mut [0u8; 64]));
             while sent.load(Ordering::SeqCst) == 0 { std::thread::sleep(Duration::from_millis(2)); }
@@ -742,7 +796,7 @@ pub(crate) mod tests {
         let there = Arc::new(AtomicBool::new(false));
         let up: Up = { let t = there.clone(); Arc::new(move || t.load(Ordering::SeqCst)) };
         let remote = Arc::new(Remote::listed_here(&format!("http://{at}/a.mp3"), file.len() as u64, &new_agent(false)));
-        let r = Reading::new(remote, up);
+        let r = Reading::new(remote, Net { up, ..self::there() });
         let mut buf = vec![0u8; 4096];
         let kind = |r: io::Result<usize>| r.unwrap_err().kind();
         for place in [0, BLOCK * 9] {

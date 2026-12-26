@@ -111,8 +111,12 @@ crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
+crate::music_podcast: impl Readied
 crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
+crate::music_remote: impl Drop for Feeding
+crate::music_remote: impl Drop for OnItsWay
+crate::music_remote: impl Feeding
 crate::music_remote: impl RangeSource for Reading
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Reading
