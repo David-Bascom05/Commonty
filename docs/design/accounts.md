@@ -615,6 +615,16 @@ which lend part of a person's rung and never more (limited-keys.md).
 - Git adds rules of its own on top of the ladder later (per-folder write
   rules, branch protection); they only ever narrow what a rung allows.
 
+Kinds of things: Files, Git, Photos and Movies have names in a record; any
+other kind has a number (`kind-4` to `kind-15`), and every version folds it the
+same way: its grants, key sets and epochs count, so all keys come out alike on
+every device, box and Worker. A version with no place for a kind does not show
+its things, and that is all: a new kind needs no step of its own before it is
+used. A change nobody here can read at all is another matter, as it may be the
+one that takes somebody out: a device leaves that record alone and goes on with
+the others, and a box gives nobody anything by it, rather than by the record as
+it was before.
+
 ### Keys follow grants
 
 - An organisation's read keys come one set per service, and one per thing
