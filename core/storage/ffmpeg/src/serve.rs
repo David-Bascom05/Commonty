@@ -1,6 +1,7 @@
 //! One video over plain HTTP, for one session (movies.md, Casting and
 //! Playing): a TV fetching what is cast, or ffmpeg reading what it
-//! converts. It answers exactly one address, `/<token>/v`, with a random
+//! converts. It answers exactly one address, `/<token>/v` (a film given to
+//! a TV in pieces: the names its caller knows under `/<token>/`), with a random
 //! 128-bit token, and only to the one peer the session names: the first
 //! client's address (a TV), or connections held by one process tree (the
 //! ffmpeg this device started; there the token is no secret, as a
@@ -31,6 +32,18 @@ pub const MAX_CONN: usize = 8;
 /// Reads `len` bytes of the video from `at` (fewer at its end).
 pub type Ranges = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>;
 
+/// What a session answers under one name.
+pub enum Body {
+    /// `total` bytes of `kind`, read by ranges
+    File { kind: &'static str, total: u64, read: Ranges },
+    /// all of a small thing, or of one piece
+    Whole { kind: &'static str, bytes: Arc<Vec<u8>> },
+}
+
+/// The body under a name (what follows `/<token>/`), waited for if it is
+/// still being made; None: there is none.
+pub type Names = Arc<dyn Fn(&str) -> Option<Body> + Send + Sync>;
+
 /// Whom a session answers.
 #[derive(Clone)]
 pub enum Peer {
@@ -51,6 +64,8 @@ pub struct Session {
 
 impl Session {
     pub fn stop(&self) { self.stop.store(true, Ordering::SeqCst); }
+    /// Whether it ended: stopped, or by itself after IDLE.
+    pub fn ended(&self) -> bool { self.stop.load(Ordering::SeqCst) }
 }
 impl Drop for Session {
     fn drop(&mut self) { self.stop(); }
@@ -63,11 +78,14 @@ fn token() -> std::io::Result<String> {
 }
 
 struct Shared {
-    path: String,
-    total: u64,
-    kind: &'static str,
-    read: Ranges,
+    // "/<token>/"
+    under: String,
+    names: Names,
+    // a TV's own player reads pieces and subtitles as a page does, which
+    // asks leave of the server (CORS); ffmpeg does not
+    pages: bool,
     peer: Peer,
+    stop: Arc<AtomicBool>,
     first: Mutex<Option<IpAddr>>,
     last: Mutex<Instant>,
     open: AtomicUsize,
@@ -76,15 +94,24 @@ struct Shared {
 /// Serve `total` bytes of `kind` ("video/mp4") on `bind` (127.0.0.1 for
 /// ffmpeg, the LAN address for a TV), port chosen by the system.
 pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session> {
+    let names: Names = Arc::new(move |name| (name == "v").then(|| Body::File { kind, total, read: read.clone() }));
+    begin(bind, "v", names, false, peer)
+}
+
+/// Serve what `names` knows to a TV on `bind`, the LAN address; the
+/// session's url is that of `first`.
+pub fn start_names(bind: IpAddr, first: &str, names: Names) -> std::io::Result<Session> { begin(bind, first, names, true, Peer::FirstAddress) }
+
+fn begin(bind: IpAddr, first: &str, names: Names, pages: bool, peer: Peer) -> std::io::Result<Session> {
     let listener = TcpListener::bind(SocketAddr::new(bind, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let tok = token()?;
     let host = match bind { IpAddr::V6(a) => format!("[{a}]"), IpAddr::V4(a) => a.to_string() };
-    let url = format!("http://{host}:{port}/{tok}/v");
+    let url = format!("http://{host}:{port}/{tok}/{first}");
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
-    let shared = Arc::new(Shared { path: format!("/{tok}/v"), total, kind, read, peer, first: Mutex::new(None), last: Mutex::new(Instant::now()), open: AtomicUsize::new(0) });
+    let shared = Arc::new(Shared { under: format!("/{tok}/"), names, pages, peer, stop: stop.clone(), first: Mutex::new(None), last: Mutex::new(Instant::now()), open: AtomicUsize::new(0) });
     std::thread::spawn(move || {
         while !s2.load(Ordering::SeqCst) {
             if shared.last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
@@ -222,21 +249,47 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shar
     let mut w = conn;
     loop {
         let Some((method, target, asked, close)) = request(&mut r, Instant::now() + DEADLINE)? else { return Ok(()) };
-        if target != sh.path || (method != "GET" && method != "HEAD") {
-            w.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-            return Ok(());
+        let name = target.strip_prefix(&sh.under).unwrap_or_default();
+        let known = !name.is_empty() && !sh.stop.load(Ordering::SeqCst);
+        if known {
+            if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
         }
-        if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
-        let total = sh.total;
+        let leave = if sh.pages { "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range\r\n" } else { "" };
+        if known && sh.pages && method == "OPTIONS" {
+            write!(w, "HTTP/1.1 204 No Content\r\n{leave}Access-Control-Allow-Methods: GET, HEAD\r\nAccess-Control-Allow-Headers: Range\r\n\r\n")?;
+            if close { return Ok(()); }
+            continue;
+        }
+        let body = if known && (method == "GET" || method == "HEAD") { (sh.names)(name) } else { None };
+        let Some(body) = body else {
+            write!(w, "HTTP/1.1 404 Not Found\r\n{leave}Content-Length: 0\r\nConnection: close\r\n\r\n")?;
+            return Ok(());
+        };
         // said back when asked to close: ffmpeg 8 otherwise sends its next
         // request down the connection closed here, and what it was reading
         // ends early (a film cut short, nothing after a seek near its end)
         let closing = if close { "Connection: close\r\n" } else { "" };
+        let (kind, total, read) = match body {
+            Body::File { kind, total, read } => (kind, total, read),
+            // whole when no part is asked for: a player takes a playlist only so
+            Body::Whole { kind, bytes } if asked.is_none() => {
+                write!(w, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{leave}{closing}\r\n", bytes.len())?;
+                if method == "GET" { w.write_all(&bytes)?; }
+                if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
+                if close { return Ok(()); }
+                continue;
+            }
+            Body::Whole { kind, bytes } => {
+                let total = bytes.len() as u64;
+                let read: Ranges = Arc::new(move |at, len| Ok(bytes.get(at as usize..(at + len) as usize).unwrap_or_default().to_vec()));
+                (kind, total, read)
+            }
+        };
         let Some((start, len)) = range(asked.as_deref(), total) else {
-            write!(w, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n")?;
+            write!(w, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\n{leave}Content-Length: 0\r\n\r\n")?;
             continue;
         };
-        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n{closing}\r\n", sh.kind, start + len - 1)?;
+        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n{leave}{closing}\r\n", start + len - 1)?;
         if method == "GET" {
             // in parts, so a long answer never sits whole in memory; a
             // client that goes away ends it
@@ -246,7 +299,9 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shar
             // part is read whole from storage before it is sent
             let (mut at, mut step) = (start, FIRST_PART);
             while at < start + len {
-                let part = (sh.read)(at, step.min(start + len - at)).map_err(std::io::Error::other)?;
+                // a cast that stopped sends nothing more of the film
+                if sh.pages && sh.stop.load(Ordering::SeqCst) { return Ok(()); }
+                let part = read(at, step.min(start + len - at)).map_err(std::io::Error::other)?;
                 step = (step * 2).min(PART);
                 if part.is_empty() { return Ok(()); }
                 w.write_all(&part)?;

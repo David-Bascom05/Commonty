@@ -7,6 +7,7 @@
 pub use commonty_storage_convert as order;
 #[cfg(unix)]
 pub mod daemon;
+pub mod hls;
 pub mod plan;
 pub mod segments;
 pub use commonty_storage_ffmpeg::{sandbox, serve, still};

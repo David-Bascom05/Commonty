@@ -3,9 +3,10 @@
 //! A receiver fetches over plain HTTP, so this device serves the film's
 //! bytes on its LAN address at a URL with a random 128-bit token
 //! (commonty_movies_convert::serve, `Peer::FirstAddress`): only that URL,
-//! only to the receiver's address once it has first fetched it, and only
-//! while the cast lasts; it stops when the cast stops, the app locks, or
-//! after ten minutes with nothing asked. Accepted: anyone on the home
+//! (or in pieces under it: movies_cast_film.rs), only to the receiver's
+//! address once it has first fetched it, and only while the cast lasts; it
+//! stops when the cast stops, the app locks, or after ten minutes with
+//! nothing asked. Accepted: anyone on the home
 //! network who can see the traffic sees that film while it is cast.
 //!
 //! Cast speaks protobuf CastMessages over TLS to port 8009 (written here by
@@ -21,6 +22,9 @@ use commonty_app_org::prelude::*;
 use crate::movies_airplay as airplay;
 use commonty_app_device::device::Device;
 use crate::movies_cast_auth::{self as auth, field_bytes, Pb};
+use crate::movies_cast_film::{Film, Media, Plays, Showing, Subs, Why};
+use crate::movies_convert::MoviesConvertExt;
+use commonty_movies_convert::plan::Target;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
@@ -234,6 +238,7 @@ pub enum Order {
     Play,
     Pause,
     Seek(f64),
+    Subtitles(Subs),
     Stop,
 }
 
@@ -277,27 +282,86 @@ pub fn device_auth<S: Read + Write>(mut stream: S, tls_cert: &[u8], roots: &[&[u
     }
 }
 
+/// The receiver is asked how it stands this often while it plays: it says so
+/// by itself only when something changes, and the window shows the time.
+const ASK: Duration = Duration::from_secs(2);
+
+// a film to load, at a place in it
+fn load(media: &Media, at: f64, playing: bool, req: i64) -> Value {
+    let mut m = json!({ "contentId": media.url, "contentType": media.mime, "streamType": "BUFFERED" });
+    if media.pieces {
+        m["hlsSegmentFormat"] = json!("fmp4");
+        m["hlsVideoSegmentFormat"] = json!("fmp4");
+    }
+    if !media.subs.is_empty() {
+        m["tracks"] = media.subs.iter().enumerate().map(|(n, (url, lang))| {
+            let lang = if lang.is_empty() { "und" } else { lang };
+            json!({ "trackId": n + 1, "type": "TEXT", "subtype": "SUBTITLES", "trackContentId": url, "trackContentType": "text/vtt", "language": lang, "name": format!("{} {lang}", n + 1) })
+        }).collect();
+    }
+    let mut v = json!({ "type": "LOAD", "requestId": req, "autoplay": playing, "currentTime": at, "media": m });
+    if !media.subs.is_empty() { v["activeTrackIds"] = shown(media.shown); }
+    v
+}
+
+fn shown(sub: Option<usize>) -> Value { json!(sub.map(|n| n + 1).into_iter().collect::<Vec<_>>()) }
+
 /// One cast on a Chromecast that proved itself: launch the Default Media
-/// Receiver, load the URL, then take orders until Stop, answering its pings.
-pub fn cast_play(stream: Proven<impl Read + Write>, url: &str, mime: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
+/// Receiver, load the film, then take orders until Stop, answering its
+/// pings. A film it refuses, or that is served no more, is loaded anew as
+/// `plays` says, where it stood.
+pub fn cast_play(stream: Proven<impl Read + Write>, mut media: Media, plays: &dyn Plays, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
     let Proven(mut stream) = stream;
     let io = |e: std::io::Error| e.to_string();
     let send = |s: &mut dyn Write, dest: &str, ns: &str, v: Value| s.write_all(&frame("sender-0", dest, ns, &v.to_string())).and_then(|_| s.flush());
+    let now = || state.lock().unwrap_or_else(|e| e.into_inner());
     send(&mut stream, "receiver-0", NS_CONNECTION, json!({ "type": "CONNECT" })).map_err(io)?;
     send(&mut stream, "receiver-0", NS_RECEIVER, json!({ "type": "LAUNCH", "appId": DEFAULT_RECEIVER, "requestId": 1 })).map_err(io)?;
     let mut transport: Option<String> = None;
-    let mut media: Option<i64> = None;
+    // the film as loaded last: its number on the TV once the TV gives it,
+    // the request that loaded it, and the numbers of those before
+    let (mut on, mut loaded, mut before) = (None::<i64>, 0i64, i64::MIN);
+    // whether it is to play once loaded
+    let mut playing = true;
+    let mut again: Option<Why> = None;
+    let mut waiting_for: std::collections::VecDeque<Order> = Default::default();
     let mut req = 2i64;
-    let mut idle = Instant::now();
+    let (mut idle, mut asked) = (Instant::now(), Instant::now());
+    now().at = from;
     loop {
-        // orders first, once the media is loaded
-        if let (Some(t), Some(id)) = (&transport, media) {
-            while let Ok(o) = orders.try_recv() {
+        waiting_for.extend(orders.try_iter());
+        // orders wait until the film is loaded, but for Stop
+        if on.is_none() && waiting_for.contains(&Order::Stop) {
+            if transport.is_some() { let _ = send(&mut stream, "receiver-0", NS_RECEIVER, json!({ "type": "STOP", "requestId": req + 1 })); }
+            return Ok(());
+        }
+        if let (Some(t), Some(id)) = (&transport, on) {
+            while let (None, Some(o)) = (again, waiting_for.pop_front()) {
                 req += 1;
                 let v = match &o {
-                    Order::Play => json!({ "type": "PLAY", "mediaSessionId": id, "requestId": req }),
-                    Order::Pause => json!({ "type": "PAUSE", "mediaSessionId": id, "requestId": req }),
-                    Order::Seek(s) => json!({ "type": "SEEK", "mediaSessionId": id, "currentTime": s, "requestId": req }),
+                    Order::Play => {
+                        playing = true;
+                        // paused for so long that nothing serves it any more
+                        if plays.stale().0 { again = Some(Why::Stale); break; }
+                        json!({ "type": "PLAY", "mediaSessionId": id, "requestId": req })
+                    }
+                    Order::Pause => { playing = false; json!({ "type": "PAUSE", "mediaSessionId": id, "requestId": req }) }
+                    Order::Seek(s) => {
+                        now().at = *s;
+                        if plays.stale().0 { again = Some(Why::Stale); break; }
+                        json!({ "type": "SEEK", "mediaSessionId": id, "currentTime": s, "requestId": req })
+                    }
+                    Order::Subtitles(s) => match plays.subtitles(*s)? {
+                        Some(m) => {
+                            media = m;
+                            (before, on, loaded) = (id, None, req);
+                            load(&media, now().at, playing, req)
+                        }
+                        None => {
+                            media.shown = s.text;
+                            json!({ "type": "EDIT_TRACKS_INFO", "mediaSessionId": id, "activeTrackIds": shown(s.text), "requestId": req })
+                        }
+                    },
                     Order::Stop => {
                         let _ = send(&mut stream, t, NS_MEDIA, json!({ "type": "STOP", "mediaSessionId": id, "requestId": req }));
                         let _ = send(&mut stream, "receiver-0", NS_RECEIVER, json!({ "type": "STOP", "requestId": req + 1 }));
@@ -305,9 +369,27 @@ pub fn cast_play(stream: Proven<impl Read + Write>, url: &str, mime: &str, from:
                     }
                 };
                 send(&mut stream, t, NS_MEDIA, v).map_err(io)?;
+                if on.is_none() { break; }
             }
-        } else if matches!(orders.try_recv(), Ok(Order::Stop)) {
-            return Ok(());
+            if plays.stale().1 { again = Some(Why::Stale); }
+        }
+        if let (Some(t), Some(why)) = (&transport, again.take()) {
+            let refused = "the TV could not play this";
+            // a TV that would not play it is given it converted, if it can be
+            let next = plays.again(why).unwrap_or_else(|e| { eprintln!("movies: nothing more to give the TV: {e}"); None });
+            let Some(m) = next else {
+                now().error = Some(refused.into());
+                return Err(refused.into());
+            };
+            media = m;
+            req += 1;
+            (before, on, loaded) = (on.unwrap_or(before), None, req);
+            send(&mut stream, t, NS_MEDIA, load(&media, now().at, playing, req)).map_err(io)?;
+        }
+        if let (Some(t), Some(id), true) = (&transport, on, asked.elapsed() > ASK) {
+            asked = Instant::now();
+            req += 1;
+            send(&mut stream, t, NS_MEDIA, json!({ "type": "GET_STATUS", "mediaSessionId": id, "requestId": req })).map_err(io)?;
         }
         let Msg { ns, src, text, .. } = match read_message(&mut stream) {
             Ok(m) => m,
@@ -328,24 +410,40 @@ pub fn cast_play(stream: Proven<impl Read + Write>, url: &str, mime: &str, from:
                 if let Some(t) = app.and_then(|a| a["transportId"].as_str()) {
                     let t = t.to_string();
                     send(&mut stream, &t, NS_CONNECTION, json!({ "type": "CONNECT" })).map_err(io)?;
-                    send(&mut stream, &t, NS_MEDIA, json!({ "type": "LOAD", "requestId": req, "autoplay": true, "currentTime": from,
-                        "media": { "contentId": url, "contentType": mime, "streamType": "BUFFERED" } })).map_err(io)?;
+                    loaded = req;
+                    send(&mut stream, &t, NS_MEDIA, load(&media, from, true, req)).map_err(io)?;
                     transport = Some(t);
                 }
             }
             (NS_MEDIA, "MEDIA_STATUS") => {
                 for s in v["status"].as_array().into_iter().flatten() {
-                    if let Some(id) = s["mediaSessionId"].as_i64() { media = Some(id); }
-                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(t) = s["currentTime"].as_f64() { st.at = t; }
-                    if let Some(p) = s["playerState"].as_str() { st.playing = p == "PLAYING" || p == "BUFFERING"; }
+                    let id = s["mediaSessionId"].as_i64();
+                    // the film loaded before this one, still saying how it went
+                    if id.is_some_and(|i| i <= before) { continue; }
+                    let gone = s["playerState"] == "IDLE";
+                    if s["idleReason"] == "ERROR" {
+                        // of a load the TV refuses it says so by its request too
+                        if on.is_some() && on == id { again = Some(if plays.stale().0 { Why::Stale } else { Why::Refused }); }
+                        continue;
+                    }
+                    if !gone && id.is_some() { on = id; }
+                    let mut st = now();
+                    if let Some(t) = s["currentTime"].as_f64().filter(|_| !gone) { st.at = t; }
+                    if let Some(p) = s["playerState"].as_str() {
+                        st.playing = p == "PLAYING" || p == "BUFFERING";
+                        // paused or played on from the TV's own remote
+                        if !gone { playing = p != "PAUSED"; }
+                    }
                     if s["idleReason"] == "FINISHED" { st.ended = true; }
-                    if s["idleReason"] == "ERROR" { st.error = Some("the TV could not play this".into()); }
+                    let stalled = s["playerState"] == "BUFFERING";
+                    drop(st);
+                    if stalled && plays.stale().0 { again = Some(Why::Stale); }
                 }
             }
-            (NS_MEDIA, "LOAD_FAILED") | (NS_RECEIVER, "LAUNCH_ERROR") => {
+            (NS_MEDIA, "LOAD_FAILED") if v["requestId"].as_i64().is_none_or(|r| r == loaded) => again = Some(if plays.stale().0 { Why::Stale } else { Why::Refused }),
+            (NS_RECEIVER, "LAUNCH_ERROR") => {
                 let why = "the TV would not play this".to_string();
-                state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(why.clone());
+                now().error = Some(why.clone());
                 return Err(why);
             }
             (NS_CONNECTION, "CLOSE") => return Ok(()),
@@ -412,20 +510,38 @@ pub fn airplay_play(tv: &mut airplay::Proven, session: &str, url: &str, from: f6
         .map_err(|e| format!("{e}: this TV may play only over AirPlay 2, which casting does not speak yet"))
 }
 
-/// The orders for a film playing on an AirPlay TV, until Stop.
-pub fn airplay_session(mut tv: airplay::Proven, session: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
-    state.lock().unwrap_or_else(|e| e.into_inner()).playing = true;
+/// The orders for a film playing on an AirPlay TV, until Stop. One served no
+/// more, or whose subtitles change, is begun anew where it stood.
+pub fn airplay_session(mut tv: airplay::Proven, session: &str, plays: &dyn Plays, from: f64, total_secs: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
+    let now = || state.lock().unwrap_or_else(|e| e.into_inner());
+    // AirPlay answers no status here: the time is kept from the orders
     let mut began = (Instant::now(), from);
+    now().playing = true;
     loop {
-        match orders.recv_timeout(Duration::from_millis(500)) {
-            Ok(Order::Play) => { airplay(&mut tv, session, "/rate?value=1.000000", "")?; began = (Instant::now(), state.lock().unwrap_or_else(|e| e.into_inner()).at); state.lock().unwrap_or_else(|e| e.into_inner()).playing = true; }
-            Ok(Order::Pause) => { airplay(&mut tv, session, "/rate?value=0.000000", "")?; state.lock().unwrap_or_else(|e| e.into_inner()).playing = false; }
-            Ok(Order::Seek(s)) => { airplay(&mut tv, session, &format!("/scrub?position={s:.3}"), "")?; began = (Instant::now(), s); state.lock().unwrap_or_else(|e| e.into_inner()).at = s; }
+        let order = orders.recv_timeout(Duration::from_millis(500));
+        let (at, playing) = { let st = now(); (st.at, st.playing) };
+        let (stale, at_once) = plays.stale();
+        let media = match order {
             Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => { let _ = airplay(&mut tv, session, "/stop", ""); return Ok(()); }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Order::Subtitles(s)) => plays.subtitles(s)?,
+            Ok(Order::Play) if stale => plays.again(Why::Stale)?,
+            Ok(Order::Play) => { airplay(&mut tv, session, "/rate?value=1.000000", "")?; began = (Instant::now(), at); now().playing = true; None }
+            Ok(Order::Pause) => { airplay(&mut tv, session, "/rate?value=0.000000", "")?; now().playing = false; None }
+            Ok(Order::Seek(s)) => {
+                now().at = s;
+                began = (Instant::now(), s);
+                if stale { plays.again(Why::Stale)? } else { airplay(&mut tv, session, &format!("/scrub?position={s:.3}"), "")?; None }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if at_once && playing => plays.again(Why::Stale)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+        };
+        if let Some(m) = media {
+            let at = now().at;
+            airplay_play(&mut tv, session, &m.url, at, total_secs)?;
+            began = (Instant::now(), at);
+            now().playing = true;
         }
-        // AirPlay answers no status here: the time is kept from the orders
-        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = now();
         if st.playing { st.at = began.1 + began.0.elapsed().as_secs_f64(); }
     }
 }
@@ -437,8 +553,11 @@ struct Casting {
     state: Arc<Mutex<State>>,
     receiver: Receiver,
     video: String,
-    // the film served to the receiver, stopped when this goes
-    _serving: commonty_movies_convert::serve::Session,
+    // the film served to the receiver, ended when this goes
+    showing: Arc<Showing>,
+}
+impl Drop for Casting {
+    fn drop(&mut self) { self.showing.end(); }
 }
 fn casting() -> &'static Mutex<Option<Casting>> {
     static C: OnceLock<Mutex<Option<Casting>>> = OnceLock::new();
@@ -586,6 +705,13 @@ fn lan_address(to: SocketAddr) -> Result<IpAddr, String> {
     Ok(s.local_addr().map_err(|e| e.to_string())?.ip())
 }
 
+/// The subtitles the window chose: a text one by its number, or a picture one.
+fn chosen(action: &Value) -> Subs {
+    let n = |k: &str| action[k].as_u64().filter(|n| *n < 1000);
+    let burn = n("burn").filter(|n| *n < 32).map(|n| n as u32);
+    Subs { text: if burn.is_some() { None } else { n("sub").map(|n| n as usize) }, burn }
+}
+
 /// What the receivers play as it is: MP4 with H.264 or HEVC and AAC.
 pub fn casts_direct(container: &str, mime: Option<&str>) -> bool {
     let Some(m) = mime else { return false };
@@ -599,6 +725,7 @@ pub trait MoviesCastExt {
     fn paired_tvs(&self) -> Result<std::collections::BTreeMap<String, airplay::Paired>, String>;
     fn keep_tvs(&self, tvs: &std::collections::BTreeMap<String, airplay::Paired>) -> Result<(), String>;
     fn airplay_proven(&self, receiver: &Receiver, action: &Value) -> Result<Result<airplay::Proven, Value>, String>;
+    fn movie_cast_film(&self, app: &tauri::AppHandle, video: &str) -> Result<Film, String>;
     fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
 }
 
@@ -645,6 +772,29 @@ impl MoviesCastExt for Device {
         airplay::pair_verify(airplay::Http::connect(receiver.addr)?, &paired).map(Ok)
     }
 
+    // a film to be cast: what it is, and how it is read and converted here
+    fn movie_cast_film(&self, app: &tauri::AppHandle, video: &str) -> Result<Film, String> {
+        let v = self.movie_cast_info(video)?;
+        let track = |kind: &str| v.tracks.iter().find(|t| t.kind == kind).map(|t| t.codec.clone());
+        let of = |app: &tauri::AppHandle| (app.clone(), video.to_string());
+        let ((a1, v1), (a2, v2), (a3, v3)) = (of(app), of(app), of(app));
+        Ok(Film {
+            size: v.size,
+            mime: commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
+            picture: track("video").unwrap_or_default(),
+            sound: track("audio"),
+            ms: v.duration_ms,
+            subs: v.subtitles.iter().map(|(lang, _)| lang.clone()).collect(),
+            read: Arc::new(move |at, len| tauri::Manager::state::<Device>(&a1).movie_range(&v1, at, len)),
+            subtitle: Arc::new(move |n| {
+                let got = tauri::Manager::state::<Device>(&a2).movies(&json!({ "do": "subtitle", "video": v2, "n": n }))?;
+                got["vtt"].as_str().map(str::to_string).ok_or_else(|| "no such subtitle".into())
+            }),
+            convert: Arc::new(move |from, copy, burn| tauri::Manager::state::<Device>(&a3).movie_convert_begin(&a3, &v3, from, Target::for_link(12_000), copy, burn).map(|c| (c.0, c.1))),
+            container: v.container,
+        })
+    }
+
     /// The window's cast requests: `castFind`, `castStart` (an AirPlay TV not
     /// paired yet answers `pin` and its `device` id, then takes `pin` and
     /// answers the key's `fingerprint`, then takes `approve`; one whose key
@@ -665,49 +815,51 @@ impl MoviesCastExt for Device {
                 let receiver = known(id).ok_or("that TV is not here now")?;
                 let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
                 let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
-                let (total, container, mime, secs) = self.movie_cast_info(&video)?;
-                if !casts_direct(&container, mime.as_deref()) {
-                    return Err("this film needs converting, which casting does not do yet; play it here".into());
-                }
+                let subs = chosen(action);
+                let film = self.movie_cast_film(app, &video)?;
+                let (itself, secs) = (casts_direct(&film.container, film.mime.as_deref()), film.ms as f64 / 1000.0);
+                let to = lan_address(receiver.addr)?;
                 stop();
+                // begun here, when it must be converted; nothing is served yet
+                let ready = |film| Showing::new(film, itself, to, receiver.kind == Kind::Cast, subs, from).map(Arc::new);
                 // the TV proves what it is before anything of the film is served or sent
-                let mut ready = match receiver.kind {
+                let (tv, showing) = match receiver.kind {
+                    // a Chromecast's connection does not wait for a conversion to begin
                     Kind::Cast => {
+                        let showing = ready(film)?;
                         let (s, cert) = tls_to(receiver.addr)?;
-                        Ready::Cast(Box::new(device_auth(s, &cert, auth::CAST_ROOTS)?))
+                        (Ready::Cast(Box::new(device_auth(s, &cert, auth::CAST_ROOTS)?)), showing)
                     }
                     Kind::AirPlay => match self.airplay_proven(&receiver, action) {
-                        Ok(Ok(tv)) => Ready::AirPlay(tv),
+                        Ok(Ok(tv)) => (Ready::AirPlay(tv), ready(film)?),
                         Ok(Err(ask)) => return Ok(ask),
                         Err(e) if e == airplay::KEY_CHANGED => return Ok(json!({ "changed": true })),
                         Err(e) => return Err(e),
                     },
                 };
+                let mut tv = tv;
                 // the film, decrypted here, served on this device's LAN address to the TV alone
-                let (h, v2) = (app.clone(), video.clone());
-                let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| tauri::Manager::state::<commonty_app_device::device::Device>(&h).movie_range(&v2, at, len));
-                let serving = commonty_movies_convert::serve::start(lan_address(receiver.addr)?, total, "video/mp4", read, commonty_movies_convert::serve::Peer::FirstAddress)
-                    .map_err(|e| e.to_string())?;
-                let url = serving.url.clone();
+                let media = showing.serve()?;
                 let (tx, rx) = mpsc::channel();
                 let state = Arc::new(Mutex::new(State { at: from, ..Default::default() }));
-                let (st, m) = (state.clone(), mime.unwrap_or_default());
+                let (st, plays) = (state.clone(), showing.clone());
                 let mut session = String::new();
-                if let Ready::AirPlay(tv) = &mut ready {
+                if let Ready::AirPlay(tv) = &mut tv {
                     session = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-                    airplay_play(tv, &session, &url, from, secs)?;
+                    airplay_play(tv, &session, &media.url, from, secs)?;
                 }
                 std::thread::spawn(move || {
-                    let res = match ready {
-                        Ready::Cast(s) => cast_play(*s, &url, m.split(';').next().unwrap_or("video/mp4"), from, rx, st.clone()),
-                        Ready::AirPlay(tv) => airplay_session(tv, &session, from, rx, st.clone()),
+                    let res = match tv {
+                        Ready::Cast(s) => cast_play(*s, media, &*plays, from, rx, st.clone()),
+                        Ready::AirPlay(tv) => airplay_session(tv, &session, &*plays, from, secs, rx, st.clone()),
                     };
+                    plays.end();
                     if let Err(e) = res { st.lock().unwrap_or_else(|e| e.into_inner()).error.get_or_insert(e); }
                 });
                 let mut on = casting().lock().unwrap_or_else(|e| e.into_inner());
                 // locked meanwhile: `locked` found none to stop, so this one is
-                if !sitting.now() { let _ = tx.send(Order::Stop); return Err("locked".into()); }
-                *on = Some(Casting { orders: tx, state, receiver, video, _serving: serving });
+                if !sitting.now() { showing.end(); let _ = tx.send(Order::Stop); return Err("locked".into()); }
+                *on = Some(Casting { orders: tx, state, receiver, video, showing });
                 Ok(json!({ "ok": true }))
             }
             "castControl" => {
@@ -715,6 +867,7 @@ impl MoviesCastExt for Device {
                     "play" => Order::Play,
                     "pause" => Order::Pause,
                     "seek" => Order::Seek(action["at"].as_f64().ok_or("say where")?.max(0.0)),
+                    "subtitles" => Order::Subtitles(chosen(action)),
                     _ => return Err("not a cast order".into()),
                 };
                 let c = casting().lock().unwrap_or_else(|e| e.into_inner());
@@ -830,6 +983,15 @@ mod tests {
     }
 
     const URL: &str = "http://192.168.1.2:5000/tok";
+
+    // a film as it is, with nothing else to give when the TV refuses it
+    fn itself(url: &str) -> Media { Media { url: url.into(), mime: "video/mp4".into(), pieces: false, subs: Vec::new(), shown: None } }
+    struct Once;
+    impl Plays for Once {
+        fn again(&self, _: Why) -> Result<Option<Media>, String> { Ok(None) }
+        fn subtitles(&self, _: Subs) -> Result<Option<Media>, String> { Ok(None) }
+        fn stale(&self) -> (bool, bool) { (false, false) }
+    }
 
     // a fake Chromecast over a plain socket: it answers device authentication
     // with `answer(nonce)`, then the launch, the load, pings and status; it
@@ -965,7 +1127,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::default()));
         let st = state.clone();
-        let sender = std::thread::spawn(move || cast_play(proven, URL, "video/mp4", 42.0, rx, st));
+        let sender = std::thread::spawn(move || cast_play(proven, itself(URL), &Once, 42.0, rx, st));
         let until = Instant::now() + Duration::from_secs(5);
         while !state.lock().unwrap().playing { assert!(Instant::now() < until, "never playing"); std::thread::sleep(Duration::from_millis(20)); }
         assert_eq!(state.lock().unwrap().at, 42.5);
@@ -977,6 +1139,152 @@ mod tests {
             format!("{NS_CONNECTION} CONNECT"), format!("{NS_MEDIA} LOAD +url"), format!("{NS_MEDIA} PAUSE"), format!("{NS_MEDIA} SEEK"),
             format!("{NS_MEDIA} STOP"), format!("{NS_RECEIVER} STOP"),
         ]);
+    }
+
+    // what a film gives when it is asked again: each time another address; and
+    // whether what is loaded is served no more
+    #[derive(Default)]
+    struct More { asked: Mutex<Vec<String>>, stale: std::sync::atomic::AtomicBool, left: std::sync::atomic::AtomicUsize }
+    impl More {
+        fn next(&self, what: String) -> Option<Media> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut a = self.asked.lock().unwrap();
+            a.push(what);
+            self.stale.store(false, SeqCst);
+            self.left.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).ok()?;
+            let subs = vec![("http://tv/t0.vtt".to_string(), "eng".to_string()), ("http://tv/t1.vtt".to_string(), String::new())];
+            Some(Media { url: format!("http://tv/{}/m.m3u8", a.len()), mime: "application/vnd.apple.mpegurl".into(), pieces: true, subs, shown: Some(1) })
+        }
+    }
+    impl Plays for More {
+        fn again(&self, why: Why) -> Result<Option<Media>, String> { Ok(self.next(format!("{why:?}"))) }
+        fn subtitles(&self, s: Subs) -> Result<Option<Media>, String> { Ok(if s.burn.is_some() { self.next("burn".into()) } else { None }) }
+        fn stale(&self) -> (bool, bool) { (self.stale.load(std::sync::atomic::Ordering::SeqCst), false) }
+    }
+
+    // a proven TV at the other end of a socket: it is told what it is sent,
+    // and says what the test says
+    struct Tv { s: TcpStream, orders: mpsc::Sender<Order>, state: Arc<Mutex<State>>, plays: Arc<More>, cast: std::thread::JoinHandle<Result<(), String>> }
+    impl Tv {
+        fn playing(left: usize) -> Tv {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let ours = connect(l.local_addr().unwrap());
+            let (s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let (orders, rx) = mpsc::channel();
+            let (state, plays) = (Arc::new(Mutex::new(State::default())), Arc::new(More { left: left.into(), ..Default::default() }));
+            let (st, p) = (state.clone(), plays.clone());
+            let cast = std::thread::spawn(move || cast_play(Proven(ours), itself(URL), &*p, 42.0, rx, st));
+            let mut tv = Tv { s, orders, state, plays, cast };
+            tv.told("LAUNCH");
+            tv.say(NS_RECEIVER, json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": DEFAULT_RECEIVER, "transportId": "web-7" }] } }));
+            tv
+        }
+        fn say(&mut self, ns: &str, v: Value) { self.s.write_all(&frame("web-7", "sender-0", ns, &v.to_string())).unwrap(); }
+        fn status(&mut self, id: i64, more: Value) {
+            let mut s = json!({ "mediaSessionId": id });
+            s.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            self.say(NS_MEDIA, json!({ "type": "MEDIA_STATUS", "requestId": 0, "status": [s] }));
+        }
+        // the next message of this kind
+        fn told(&mut self, kind: &str) -> Value {
+            loop {
+                let m = read_message(&mut self.s).unwrap_or_else(|e| panic!("never told {kind}: {e}"));
+                let v: Value = serde_json::from_str(&m.text).unwrap();
+                if v["type"] == kind { return v; }
+            }
+        }
+        fn order(&self, o: Order) { self.orders.send(o).unwrap(); }
+        fn asked(&self) -> Vec<String> { self.plays.asked.lock().unwrap().clone() }
+    }
+
+    // a TV that would not play the film is given it once more, where it was
+    // to begin; what it still says of the first is not of the second
+    #[test]
+    fn a_film_the_tv_refuses_is_loaded_converted() {
+        let mut tv = Tv::playing(1);
+        let first = tv.told("LOAD");
+        assert_eq!((first["media"]["contentId"].as_str(), first["media"]["hlsSegmentFormat"].as_str()), (Some(URL), None));
+        tv.say(NS_MEDIA, json!({ "type": "LOAD_FAILED", "requestId": first["requestId"] }));
+        tv.status(1, json!({ "playerState": "IDLE", "idleReason": "ERROR" }));
+        let second = tv.told("LOAD");
+        assert_eq!((second["media"]["contentId"].as_str(), second["media"]["hlsSegmentFormat"].as_str(), second["currentTime"].as_f64()), (Some("http://tv/1/m.m3u8"), Some("fmp4"), Some(42.0)));
+        tv.say(NS_MEDIA, json!({ "type": "LOAD_FAILED", "requestId": first["requestId"] }));
+        tv.status(2, json!({ "playerState": "PLAYING", "currentTime": 43.0 }));
+        tv.order(Order::Pause);
+        assert_eq!(tv.told("PAUSE")["mediaSessionId"], 2);
+        assert_eq!((tv.asked(), tv.state.lock().unwrap().error.clone()), (vec!["Refused".to_string()], None));
+        // and one it refuses too is the end, said
+        tv.status(2, json!({ "playerState": "IDLE", "idleReason": "ERROR" }));
+        assert_eq!(tv.cast.join().unwrap().unwrap_err(), "the TV could not play this");
+        assert_eq!(tv.state.lock().unwrap().error.as_deref(), Some("the TV could not play this"));
+    }
+
+    // paused until nothing serves it any more: played on, it is loaded anew
+    // where it stood, though it is not refused
+    #[test]
+    fn a_film_paused_for_long_goes_on_where_it_stood() {
+        let mut tv = Tv::playing(1);
+        tv.told("LOAD");
+        tv.status(1, json!({ "playerState": "PLAYING", "currentTime": 600.0 }));
+        tv.order(Order::Pause);
+        tv.told("PAUSE");
+        tv.status(1, json!({ "playerState": "PAUSED", "currentTime": 610.5 }));
+        while tv.state.lock().unwrap().at != 610.5 { std::thread::sleep(Duration::from_millis(5)); }
+        tv.plays.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+        tv.order(Order::Play);
+        let v = tv.told("LOAD");
+        assert_eq!((v["currentTime"].as_f64(), v["autoplay"].as_bool(), tv.asked()), (Some(610.5), Some(true), vec!["Stale".to_string()]));
+        drop(tv.s);
+    }
+
+    // text subtitles are beside the film: told to show others, or none; a
+    // picture one is burned in, and the film loaded anew, paused if it was
+    #[test]
+    fn subtitles_change_while_the_tv_plays() {
+        let mut tv = Tv::playing(1);
+        tv.told("LOAD");
+        tv.status(1, json!({ "playerState": "PLAYING", "currentTime": 10.0 }));
+        tv.order(Order::Subtitles(Subs { text: Some(0), burn: None }));
+        assert_eq!(tv.told("EDIT_TRACKS_INFO")["activeTrackIds"], json!([1]));
+        tv.order(Order::Subtitles(Subs::default()));
+        assert_eq!(tv.told("EDIT_TRACKS_INFO")["activeTrackIds"], json!([]));
+        tv.order(Order::Pause);
+        tv.order(Order::Subtitles(Subs { text: None, burn: Some(3) }));
+        let v = tv.told("LOAD");
+        assert_eq!((v["autoplay"].as_bool(), v["currentTime"].as_f64(), v["activeTrackIds"].clone()), (Some(false), Some(10.0), json!([2])));
+        let t = &v["media"]["tracks"];
+        assert_eq!((t[0]["trackContentId"].as_str(), t[0]["language"].as_str(), t[1]["language"].as_str(), t[1]["trackId"].as_i64()), (Some("http://tv/t0.vtt"), Some("eng"), Some("und"), Some(2)));
+        // told to stop before it has loaded, it stops
+        tv.order(Order::Stop);
+        tv.told("STOP");
+        assert_eq!(tv.cast.join().unwrap(), Ok(()));
+    }
+
+    // a TV says how far it is only when something changes: it is asked
+    #[test]
+    fn a_playing_tv_is_asked_how_far_it_is() {
+        let mut tv = Tv::playing(0);
+        tv.told("LOAD");
+        tv.status(1, json!({ "playerState": "PLAYING", "currentTime": 10.0 }));
+        tv.told("GET_STATUS");
+        tv.status(1, json!({ "playerState": "PLAYING", "currentTime": 12.0 }));
+        tv.order(Order::Stop);
+        tv.told("STOP");
+        assert_eq!((tv.cast.join().unwrap(), tv.state.lock().unwrap().at), (Ok(()), 12.0));
+    }
+
+    // an AirPlay TV is begun anew the same way, on the connection it proved itself on
+    #[test]
+    fn an_airplay_tv_is_begun_anew_where_it_stood() {
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "1234".into(), id: b"tv".to_vec(), key: [9; 32], watch: "Content-Location: http://tv/1/m.m3u8\nStart-Position: 0.300000".into() }.serve(l, 1);
+        let paired = airplay::Paired { tv: b"tv".to_vec(), tv_key: tv_key([9; 32]), me: b"ME".to_vec(), seed: [1; 32] };
+        let proven = airplay::pair_verify(airplay::Http::connect(addr).unwrap(), &paired).unwrap();
+        let (tx, rx) = mpsc::channel();
+        for o in [Order::Pause, Order::Seek(30.0), Order::Subtitles(Subs { text: None, burn: Some(0) }), Order::Stop] { tx.send(o).unwrap(); }
+        airplay_session(proven, "s1", &More { left: 1.into(), ..Default::default() }, 25.0, 100.0, rx, Default::default()).unwrap();
+        assert_eq!(tv.join().unwrap()[2..], ["POST /rate?value=0.000000 HTTP/1.1", "POST /scrub?position=30.000 HTTP/1.1", "POST /play HTTP/1.1 +url", "POST /stop HTTP/1.1"]);
     }
 
     // every way of failing the proof ends with the receiver told nothing but
@@ -1019,7 +1327,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::default()));
         for o in [Order::Pause, Order::Seek(30.0), Order::Stop] { tx.send(o).unwrap(); }
-        airplay_session(proven, "s1", 25.0, rx, state.clone()).unwrap();
+        airplay_session(proven, "s1", &Once, 25.0, 100.0, rx, state.clone()).unwrap();
         assert_eq!(tv.join().unwrap(), ["POST /pair-verify HTTP/1.1", "POST /pair-verify HTTP/1.1", "POST /play HTTP/1.1 +url",
             "POST /rate?value=0.000000 HTTP/1.1", "POST /scrub?position=30.000 HTTP/1.1", "POST /stop HTTP/1.1"]);
         assert_eq!(state.lock().unwrap().at, 30.0);

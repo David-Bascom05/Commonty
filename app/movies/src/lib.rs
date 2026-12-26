@@ -11,6 +11,7 @@ mod trash;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
+pub mod movies_cast_film;
 pub mod movies_cast_auth;
 pub mod movies_convert;
 

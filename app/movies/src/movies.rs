@@ -289,7 +289,7 @@ pub trait MoviesExt {
     fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>;
     fn movie_file(&self, video: &str) -> Result<(u64, String), String>;
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
-    fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
+    fn movie_cast_info(&self, video: &str) -> Result<library::Video, String>;
     fn movies_token(&self) -> Result<String, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
@@ -597,12 +597,11 @@ impl MoviesExt for Device {
         let o = opened(self, &space)?;
         Ok(range(&o, self.movies_reader(&space).as_ref(), video, at, len)?.0)
     }
-    /// A video's length in bytes, container, MediaSource type and seconds, for casting it.
-    fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String> {
+    /// A video as the library knows it, for casting it.
+    fn movie_cast_info(&self, video: &str) -> Result<library::Video, String> {
         let o = opened(self, &self.movies_space())?;
         let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        let v = m.library().videos.get(video).ok_or("no such video")?;
-        Ok((v.size, v.container.clone(), commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"), v.duration_ms as f64 / 1000.0))
+        m.library().videos.get(video).cloned().ok_or_else(|| "no such video".into())
     }
     fn movies_token(&self) -> Result<String, String> { Ok(opened(self, &self.movies_space())?.token) }
 
