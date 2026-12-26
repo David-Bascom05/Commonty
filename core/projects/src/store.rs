@@ -751,6 +751,8 @@ impl Team {
                     // create counts for it
                     "created" => c.value.get("nonce").and_then(|n| n.as_str()).is_some_and(|n| crate::rules::comment_id(&c.author, n) == c.key.id),
                     "deleted" => creator == Some(&c.author) || rung >= Rung::Manage,
+                    // a reaction is its own account's, by a device of it (above)
+                    f if f.starts_with(crate::rules::REACT) => f[crate::rules::REACT.len()..] == c.author,
                     _ => creator == Some(&c.author),
                 }
             }
@@ -1230,6 +1232,22 @@ impl Team {
         out
     }
 
+    fn reactions(&self, comment: &str) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        for (field, r) in self.fields(Entity::Comment, comment) {
+            let Some(who) = field.strip_prefix(crate::rules::REACT) else { continue };
+            for e in crate::rules::emojis(&r.value) {
+                match out.iter_mut().find(|(o, _)| *o == e) {
+                    Some((_, all)) => all.push(who.into()),
+                    None => out.push((e, vec![who.into()])),
+                }
+            }
+        }
+        // each in its place, whoever comes and goes
+        out.sort();
+        out
+    }
+
     pub fn comments(&self, issue: &str) -> Vec<Comment> {
         let mut out: Vec<Comment> = self
             .ids(Entity::Comment)
@@ -1247,11 +1265,30 @@ impl Team {
                     at: created.at,
                     edited: text.is_some(),
                     deleted: self.val(Entity::Comment, &id, "deleted").and_then(|v| v.as_bool()) == Some(true),
+                    to: created.value.get("to").and_then(|t| t.as_str()).map(String::from),
+                    reactions: self.reactions(&id),
                     id,
                 })
             })
             .collect();
         out.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        // an answer stands under the one that began the thread; one to a
+        // comment that is not here, or round in a ring, by itself (written, it
+        // names the first already)
+        let to: HashMap<String, Option<String>> = out.iter().map(|c| (c.id.clone(), c.to.clone())).collect();
+        for c in &mut out {
+            let mut at = c.to.take();
+            for _ in 0..8 {
+                match at.as_ref().map(|a| to.get(a)) {
+                    Some(Some(Some(up))) => at = Some(up.clone()),
+                    Some(Some(None)) => {
+                        c.to = at;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
         out
     }
 
