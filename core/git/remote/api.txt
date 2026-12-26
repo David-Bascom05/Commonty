@@ -1104,6 +1104,7 @@ crate::talk: pub fn decompress(packed: &[u8]) -> Option<Vec<u8>>
 crate::talk: pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate::repo::Fresh) -> Result<[u8; 16], String>
 crate::talk: pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String>
+crate::talk: pub fn for_move(area: &mut dyn Area) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::talk: pub fn load(area: &mut dyn Area, owner: &Key, rid: &[u8; 16], owner_signers: &Signers, served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn new_rid() -> Result<[u8; 16], String>
 crate::talk: pub fn numbered(counter: &dyn Counter, rid: &[u8; 16], author: &Key, kind: collab::Kind, title: &str, body: &str, head: Option<collab::Head>) -> Result<Open, String>
