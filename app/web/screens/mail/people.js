@@ -5,7 +5,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { open } from "../../kit/layer.js";
 
 const MOST = 6;
 
@@ -29,7 +28,8 @@ export function suggest(input, ask) {
   const show = async () => {
     const mine = ++turn, words = input.value.trim().toLowerCase();
     names ??= ask().catch(() => []); // a help only: the name can be typed whole
-    const all = await names;
+    // the layer only when there is something to show: the app's start reads none
+    const [all, { open }] = await Promise.all([names, import("../../kit/layer.js")]);
     if (mine !== turn || document.activeElement !== input) return;
     const found = words ? all.filter((n) => n.includes(words) && n !== words).sort((a, b) => b.startsWith(words) - a.startsWith(words)).slice(0, MOST) : [];
     if (!found.length) { away(); return; }
