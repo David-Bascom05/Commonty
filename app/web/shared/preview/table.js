@@ -12,6 +12,8 @@ const CELL = 1200; // cells on the page at most
 
 adopt("preview-table", `
 .pv-table { position: relative; overflow: auto; max-height: min(70vh, 760px); font-size: var(--t-sm); overscroll-behavior: contain; }
+.pv.change:has(.pv-table):not(:has(> .pv-plain)) { max-height: var(--pv-room); }
+.pv.change .pv-body:has(> .pv-table):not([hidden]) { display: flex; flex-direction: column; } .pv.change .pv-table { max-height: none; min-height: 0; } .pv.change .pv-notes { flex: none; }
 .pv-table:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-table .all { position: relative; min-width: 100%; }
 .pv-table .r { position: absolute; left: 0; height: ${HIGH}px; min-width: 100%; border-bottom: 1px solid var(--line-soft); }

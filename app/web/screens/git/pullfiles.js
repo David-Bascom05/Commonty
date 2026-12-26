@@ -18,6 +18,9 @@ export function conversations(t) {
     answers: on.filter((a) => a.line.reply === c.id) }));
 }
 
+// the address of the file just chosen in the list: brought to the top once it is drawn
+let chosen = null;
+
 // `t` the pull request, `d` its change; `comment` draws one comment, `act`
 // runs what is asked and reads the pull request again, `at` is the address
 // of one file alone, or of all without one
@@ -84,12 +87,15 @@ export function pullFiles({ p, host, t, d, comment, act, at, bytes }) {
   const all = { additions: sum("additions"), deletions: sum("deletions") };
   // comments on files the newest revision no longer changes
   const lost = talks.filter((c) => !d.files.some((f) => c.path === f.path || (c.old && c.path === f.oldPath)));
-  return el("div", { className: "pull-files" },
-    el("nav", { className: "card pull-list", ariaLabel: "Files" },
-      row(at(), !one, d.files.length === 1 ? "1 file" : `All ${d.files.length.toLocaleString("en-US")} files`, all),
-      ...d.files.map((f) => row(at(f.path), f === one, f.path, f))),
-    el("div", { className: "pull-changes" },
-      ...(one ? [one] : d.files).map(file),
+  const list = el("nav", { className: "card pull-list", ariaLabel: "Files" },
+    row(at(), !one, d.files.length === 1 ? "1 file" : `All ${d.files.length.toLocaleString("en-US")} files`, all),
+    ...d.files.map((f) => row(at(f.path), f === one, f.path, f)));
+  list.addEventListener("go", (e) => { chosen = e.detail; });
+  const shown = (one ? [one] : d.files).map(file);
+  if (one && chosen === at(one.path)) requestAnimationFrame(() => { const top = shown[0].firstElementChild; if (top.bring) top.bring(); else shown[0].scrollIntoView({ block: "start" }); });
+  chosen = null;
+  return el("div", { className: "pull-files" }, list,
+    el("div", { className: "pull-changes" }, ...shown,
       d.more ?? d.truncated ? el("c-notice", { text: "More changed than is shown here." }) : null,
       !one && lost.length ? el("div", { className: "card line-apart" }, ...lost.map((c) => el("div", {}, el("span", { className: "note", text: `${c.path}, line ${c.line} of revision ${c.rev}` }), conversation(c)))) : null));
 }
