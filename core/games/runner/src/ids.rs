@@ -17,16 +17,27 @@ const RECORD: &str = ".commonty/mod-ids.json";
 const MOST: usize = 500;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-struct Mod {
-    id: String,
-    title: String,
-    on: bool,
+pub(crate) struct Mod {
+    pub id: String,
+    pub title: String,
+    pub on: bool,
     /// the names it goes by in the game, as its page says them
     #[serde(default)]
     names: Vec<String>,
     /// those of its names turned off
     #[serde(default)]
     off: Vec<String>,
+    /// of one put in as a file: the version it says, and which type of pack
+    #[serde(skip)]
+    pub version: Value,
+    #[serde(skip)]
+    pub pack: String,
+}
+
+impl Mod {
+    pub fn named(id: String) -> Mod {
+        Mod { title: id.clone(), id, on: true, ..Mod::default() }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -75,7 +86,7 @@ pub fn add(server: &Folder, m: &ModIds, id: &str, title: &str, names: &[String])
     }
     let title: String = title.chars().filter(|c| !c.is_control()).take(128).collect();
     let names = names.iter().filter(|n| is_name(n)).take(50).cloned().collect();
-    k.mods.push(Mod { id: id.into(), title: title.trim().into(), on: true, names, off: vec![] });
+    k.mods.push(Mod { title: title.trim().into(), names, ..Mod::named(id.into()) });
     keep(server, &k)
 }
 
@@ -198,19 +209,65 @@ pub fn tell(server: &Folder, m: &ModIds, env: &Env) -> Vec<String> {
     said
 }
 
+/// A file that names mods, or what it starts as
+pub(crate) fn text_of(server: &Folder, path: &str, t: &Tell) -> std::io::Result<String> {
+    match t {
+        _ if server.exists(path) => String::from_utf8(server.read(path)?).map_err(|_| err("can't be read as text, so it was left as it is")),
+        Tell::Lines { make: Some(x), .. } | Tell::Key { make: Some(x), .. } | Tell::Json { make: Some(x), .. } => Ok(x.clone()),
+        _ => Err(err("the game has not made it yet, so its mods come at the start after this one")),
+    }
+}
+
+/// These mods into a file's text, and those written into it `before` out of
+/// it: the text, and the ids that are ours in it now
+pub(crate) fn into(text: &str, t: &Tell, before: &[String], mods: &[Mod]) -> Told {
+    let ids: Vec<String> = mods.iter().map(|x| x.id.clone()).collect();
+    match t {
+        Tell::Lines { line, under, empty, mark, .. } => in_lines(text, line, mark.as_deref().unwrap_or("{id}"), under.as_deref(), empty.as_ref(), before, mods),
+        Tell::Key { key, sep, .. } => Ok(in_key(text, key, sep, before, &ids, &|a, b| a == b)),
+        Tell::Set { line, under, key, .. } => Ok((if mods.is_empty() { text.into() } else { set(text, line, under, key.as_deref()) }, vec![])),
+        Tell::Json { at, named, entry, .. } => in_json(text, at, named.as_ref(), entry.as_ref(), before, mods),
+        Tell::Items { .. } => in_items(text, before, mods),
+        Tell::Var { .. } | Tell::Names { .. } => Err(err("not one of this game's files")),
+    }
+}
+
+fn set(text: &str, line: &str, under: &str, key: Option<&str>) -> String {
+    let end = if text.contains("\r\n") { "\r" } else { "" };
+    let mut all: Vec<String> = text.split('\n').map(String::from).collect();
+    if all.iter().any(|l| l.trim() == line) {
+        return text.into();
+    }
+    if let Some(old) = key.and_then(|k| all.iter_mut().find(|l| l.trim_start().starts_with(k))) {
+        *old = format!("{line}{end}");
+        return all.join("\n");
+    }
+    let at = section(&mut all, under, end).unwrap_or(all.len());
+    all.insert(at, format!("{line}{end}"));
+    all.join("\n")
+}
+
+// the place under the line `under`; a `[section]` not there is added at the end
+fn section(all: &mut Vec<String>, under: &str, end: &str) -> Option<usize> {
+    if let Some(i) = all.iter().position(|l| !is_note(l) && bare(l) == bare(under)) {
+        return Some(i + 1);
+    }
+    if !under.starts_with('[') {
+        return None;
+    }
+    if all.last().is_some_and(String::is_empty) {
+        all.pop();
+    }
+    all.push(format!("{under}{end}"));
+    all.push(String::new());
+    Some(all.len() - 1)
+}
+
 fn write(server: &Folder, path: &str, t: &Tell, m: &ModIds, k: &mut Kept, n: usize, before: Vec<String>) -> std::io::Result<()> {
-    let text = match t {
-        _ if server.exists(path) => String::from_utf8(server.read(path)?).map_err(|_| err("can't be read as text, so it was left as it is"))?,
-        Tell::Lines { make: Some(x), .. } | Tell::Key { make: Some(x), .. } | Tell::Json { make: Some(x), .. } => x.clone(),
-        _ => return Err(err("the game has not made it yet, so its mods come at the start after this one")),
-    };
+    let text = text_of(server, path, t)?;
     let mods: Vec<Mod> = k.mods.iter().filter(|x| x.on).cloned().collect();
     let (out, wrote) = match t {
         Tell::Var { .. } => return Ok(()),
-        Tell::Lines { line, under, empty, .. } => in_lines(&text, line, under.as_deref(), empty.as_ref(), &before, &mods)?,
-        Tell::Key { key, sep, .. } => in_key(&text, key, sep, &before, &on(k), &|a, b| a == b),
-        Tell::Json { at, named, .. } => in_json(&text, at, named.as_ref(), &before, &mods)?,
-        Tell::Items { .. } => in_items(&text, &before, &mods)?,
         Tell::Names { key, sep, log, .. } => {
             let deep = version(server, log).ok_or_else(|| err("which version of the game runs is not known yet, so its mods come at the start after this one"))? >= 42;
             let mut names: Vec<String> = vec![];
@@ -224,6 +281,7 @@ fn write(server: &Folder, path: &str, t: &Tell, m: &ModIds, k: &mut Kept, n: usi
             }
             in_key(&text, key, sep, &before, &names, &|a, b| a.trim_start_matches('\\') == b.trim_start_matches('\\'))
         }
+        _ => into(&text, t, &before, &mods)?,
     };
     // noted before it is written: a stop in between never leaves one behind
     // that is taken for the person's own
@@ -250,14 +308,15 @@ fn bare(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-type Told = std::io::Result<(String, Vec<String>)>;
+pub(crate) type Told = std::io::Result<(String, Vec<String>)>;
 
-fn in_lines(text: &str, line: &str, under: Option<&str>, empty: Option<&(String, String)>, before: &[String], mods: &[Mod]) -> Told {
+fn in_lines(text: &str, line: &str, mark: &str, under: Option<&str>, empty: Option<&(String, String)>, before: &[String], mods: &[Mod]) -> Told {
     let end = if text.contains("\r\n") { "\r" } else { "" };
+    let mark = |id: &str| mark.replace("{id}", id);
     let mut all: Vec<String> = text.split('\n').map(String::from).collect();
-    all.retain(|l| is_note(l) || !before.iter().any(|id| names(l, id)));
-    let new: Vec<&Mod> = mods.iter().filter(|x| !all.iter().any(|l| !is_note(l) && names(l, &x.id))).collect();
-    let lines = |pad: &str| new.iter().map(|x| format!("{pad}{}{end}", line.replace("{id}", &x.id))).collect::<Vec<_>>();
+    all.retain(|l| is_note(l) || !before.iter().any(|id| names(l, &mark(id))));
+    let new: Vec<&Mod> = mods.iter().filter(|x| !all.iter().any(|l| !is_note(l) && names(l, &mark(&x.id)))).collect();
+    let lines = |pad: &str| new.iter().map(|x| format!("{pad}{}{end}", line.replace("{version}", x.version.as_str().unwrap_or_default()).replace("{id}", &x.id))).collect::<Vec<_>>();
     let wrote = new.iter().map(|x| x.id.clone()).collect();
     let Some(under) = under else {
         // the last line may have no end
@@ -277,8 +336,8 @@ fn in_lines(text: &str, line: &str, under: Option<&str>, empty: Option<&(String,
             all.splice(i..=i, [format!("{under}{end}"), format!("{close}{end}")]);
         }
     }
-    let at = all.iter().position(|l| !is_note(l) && bare(l) == bare(under)).ok_or_else(|| err(format!("has no line {under}, so it was left as it is")))?;
-    all.splice(at + 1..at + 1, lines("  "));
+    let at = section(&mut all, under, end).ok_or_else(|| err(format!("has no line {under}, so it was left as it is")))?;
+    all.splice(at..at, lines(if under.starts_with('[') { "" } else { "  " }));
     Ok((all.join("\n"), wrote))
 }
 
@@ -302,24 +361,30 @@ fn in_key(text: &str, key: &str, sep: &str, before: &[String], now: &[String], s
     (all.join("\n"), new)
 }
 
-fn in_json(text: &str, at: &str, named: Option<&(String, String)>, before: &[String], mods: &[Mod]) -> Told {
+fn in_json(text: &str, at: &str, named: Option<&(String, String)>, entry: Option<&Value>, before: &[String], mods: &[Mod]) -> Told {
     let odd = || err("is not as the game writes it, so it was left as it is");
     let mut whole: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| odd())?;
     let mut v = &mut whole;
-    for key in at.split('.') {
+    for key in at.split('.').filter(|k| !k.is_empty()) {
         v = v.as_object_mut().ok_or_else(odd)?.entry(key).or_insert(Value::Null);
     }
     if v.is_null() {
         *v = json!([]);
     }
     let all = v.as_array_mut().ok_or_else(odd)?;
+    // where an entry has the id
+    let key = named.map(|n| n.0.as_str()).or_else(|| entry?.as_object()?.iter().find(|(_, v)| v.as_str().is_some_and(|v| v == "{id}" || v == "{number}")).map(|(k, _)| k.as_str()));
     let id_of = |x: &Value| {
-        let x = named.map_or(x, |(id, _)| &x[id.as_str()]);
+        let x = key.map_or(x, |k| &x[k]);
         x.as_str().map(String::from).or_else(|| x.as_u64().map(|n| n.to_string())).unwrap_or_default()
     };
     all.retain(|x| !before.contains(&id_of(x)));
     let new: Vec<&Mod> = mods.iter().filter(|m| !all.iter().any(|x| id_of(x).eq_ignore_ascii_case(&m.id))).collect();
     for m in &new {
+        if let Some(entry) = entry {
+            all.push(filled(entry, m).ok_or_else(odd)?);
+            continue;
+        }
         all.push(match named {
             Some((id, name)) => json!({ id: m.id, name: if m.title.is_empty() { &m.id } else { &m.title } }),
             None => json!(m.id.parse::<u64>().map_err(|_| odd())?),
@@ -327,6 +392,19 @@ fn in_json(text: &str, at: &str, named: Option<&(String, String)>, before: &[Str
     }
     let wrote = new.iter().map(|m| m.id.clone()).collect();
     Ok((serde_json::to_string_pretty(&whole)?, wrote))
+}
+
+fn filled(entry: &Value, m: &Mod) -> Option<Value> {
+    Some(match entry {
+        Value::String(s) => match s.as_str() {
+            "{id}" => json!(m.id),
+            "{number}" => json!(m.id.parse::<u64>().ok()?),
+            "{version}" => m.version.clone(),
+            other => json!(other),
+        },
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| Some((k.clone(), filled(v, m)?))).collect::<Option<_>>()?),
+        other => other.clone(),
+    })
 }
 
 // the game writes the file anew at each save, so its own spelling of an item

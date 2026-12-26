@@ -150,9 +150,52 @@ pub struct Mods {
     // the game loads only the mods this file names
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<ModList>,
+    // the game's own config names each mod: written before each start, for
+    // mods put in as files
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tell: Vec<Tell>,
+    // the order they are named in matters
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ordered: bool,
+    // what the config calls a mod, where that isn't its file's or folder's name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called: Option<Called>,
+    // where packs of what players see go; `folder` is for the others
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<String>,
+    // what must be there for the game to load mods at all
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Needs>,
     // the server fetches its mods itself, told which by id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<ModIds>,
+}
+
+/// Where a mod says its own name: a file in it, and the place in that file, a
+/// JSON pointer (`/0/name`) or the name of an XML element.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Called {
+    pub file: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// A mod loader, fetched by the server from its makers when the first mod is
+/// put in. All three are bash, run in the server's folder; `get` may call
+/// `asset` (runner/src/loader.rs).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Needs {
+    pub name: String,
+    pub get: String,
+    /// before each start with a mod on
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    /// once no mod is on: the game starts as if it had never been there
+    pub stop: String,
+    /// the game's environment while it is in use
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 /// Mods a game's server fetches itself, and how it is told which.
@@ -202,8 +245,9 @@ pub enum Tell {
     /// a variable of the startup line or the install script
     Var { var: String, sep: String },
     /// `line` for each, `{id}` in it: under the first line that begins with
-    /// `under`, or at the end. `empty` is that block as one line and what
-    /// closes it, for a block still empty
+    /// `under`, or at the end; a `[section]` that is not there is added.
+    /// `empty` is that block as one line and what closes it, for a block still
+    /// empty. `mark` is what a mod's line is known by, its id if there is none
     Lines {
         file: String,
         line: String,
@@ -211,6 +255,8 @@ pub enum Tell {
         under: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         empty: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         make: Option<String>,
     },
@@ -222,13 +268,28 @@ pub enum Tell {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         make: Option<String>,
     },
-    /// a JSON array at `at` (dots between keys): of numbers, or of objects
-    /// with the id and the mod's name under these two keys
+    /// one line that must stand in the file while there are mods, under the
+    /// line `under`, in place of one that begins with `key`. It stays after
+    Set {
+        file: String,
+        line: String,
+        under: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// a JSON array at `at` (dots between keys, or the whole file): of numbers,
+    /// of objects with the id and the mod's name under these two keys, or of
+    /// `entry`, in it `{id}`, `{version}` as the mod writes it, and `{number}`
+    /// for the id as a number. `pack`: only for packs of this type
     Json {
         file: String,
         at: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         named: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pack: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         make: Option<String>,
     },
@@ -243,7 +304,7 @@ impl Tell {
     pub fn file(&self) -> Option<&str> {
         match self {
             Tell::Var { .. } => None,
-            Tell::Lines { file, .. } | Tell::Key { file, .. } | Tell::Json { file, .. } | Tell::Items { file } | Tell::Names { file, .. } => Some(file),
+            Tell::Lines { file, .. } | Tell::Key { file, .. } | Tell::Set { file, .. } | Tell::Json { file, .. } | Tell::Items { file } | Tell::Names { file, .. } => Some(file),
         }
     }
 }
@@ -260,6 +321,9 @@ pub enum Lies {
     Files,
     /// each file as it came, archives too
     Whole,
+    /// Minecraft Bedrock's packs: each folder with a `manifest.json`, however
+    /// many of them an archive has, and archives in it
+    Packs,
 }
 
 /// The file in which a game names its mods.
@@ -461,21 +525,26 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
             return bad("the mods' files");
         }
         // a variable stands where a name would
-        let ids = |i: &ModIds| {
-            let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
-            !i.tell.is_empty()
-                && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}"))
-                && i.tell.iter().all(|t| t.file().is_none_or(path) && match t {
-                    Tell::Var { var, .. } => is_var(var),
-                    Tell::Lines { line, .. } => line.contains("{id}"),
-                    Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
-                    _ => true,
-                })
+        let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
+        let tells = |all: &[Tell]| {
+            all.iter().all(|t| t.file().is_none_or(path) && match t {
+                Tell::Var { var, .. } => is_var(var),
+                Tell::Lines { line, mark, .. } => line.contains("{id}") && mark.as_ref().is_none_or(|m| m.contains("{id}")),
+                Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
+                _ => true,
+            })
         };
+        let ids = |i: &ModIds| !i.tell.is_empty() && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}")) && tells(&i.tell);
         if (m.source == ModSource::Ids) != m.ids.is_some() || !m.ids.as_ref().is_none_or(ids) {
             return bad("the mods' ids");
         }
-        if (m.ids.is_none() && !is_inside(&m.folder)) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
+        if !tells(&m.tell) || (m.source != ModSource::Files && !m.tell.is_empty()) || m.called.as_ref().is_some_and(|c| !is_inside(&c.file)) {
+            return bad("what names the mods");
+        }
+        if m.needs.as_ref().is_some_and(|n| n.get.is_empty() || n.stop.is_empty() || !n.env.keys().all(|k| is_var(k))) {
+            return bad("the mods' loader");
+        }
+        if (m.ids.is_none() && !path(&m.folder)) || m.resources.as_ref().is_some_and(|r| !path(r)) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
             return bad("the mods folder");
         }
     }
