@@ -150,7 +150,7 @@ export const photoEdit = {
     };
     const revert = el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: () => { to(plain()); done(); } });
     const save = el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: keep });
-    const cancel = el("button", { type: "button", className: "ph-btn", text: "Cancel", onclick: leave });
+    const cancel = el("button", { type: "button", className: "ph-btn", text: "Cancel", onclick: leave }); // as Save beside it
     const back = iconButton("Back", "back", leave, { key: "Esc", className: "ph-edit-back" });
     // still until the saved edits are in; Back and Escape never are
     const panel = el("aside", { className: "ph-edit-panel", inert: true },
