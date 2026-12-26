@@ -119,7 +119,8 @@ not gone is sealed anew (`a_key_that_may_have_moved_is_never_used_unasked`,
 answer been lost. So before an ask or an answer to a link goes sealed anew, the boxes are asked what they hold from the key
 it is written with: one that has it already is enough, and is no refusal, though the box would call the link used and
 the ask changed. An ask taken back is taken back at every box that has
-it, since its stamp counts at one of them. A box says what it holds as hashes, to that key alone (`an_answer_a_box_has_already_ends_no_friendship_when_their_key_moves`,
+it, since its stamp counts at one of them. Where another device of the same person changed it first, a second change is over at once
+(`an_ask_taken_back_on_another_device_already_is_done_with`). A box says what it holds as hashes, to that key alone (`an_answer_a_box_has_already_ends_no_friendship_when_their_key_moves`,
 `an_ask_a_box_has_already_is_not_changed_when_their_key_moves`). For a friend who had taken one off before the first message, two
 under one new key, or one with the recovery key, whose asks are not counted anywhere, or who has replaced that key,
 with which the count begins again, that number is never reached and the users service goes on being asked. It can
