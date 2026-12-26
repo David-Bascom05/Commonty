@@ -486,3 +486,79 @@ fn read_by_a_new_device(lies: bool) -> Option<String> {
     new.refresh().unwrap();
     new.text(&T, song, A)
 }
+
+/// A member agrees to checkpoints without having looked. An honest device
+/// that read that shows what it confirmed and goes on writing
+#[test]
+fn a_member_who_agrees_blind_takes_no_ones_changes() {
+    let well = "a: before after song; b: after before later song; Ok(()) Ok(())";
+    let sorted = |s: String| s.split("; ").map(|p| { let mut w: Vec<&str> = p.split(' ').collect(); w[1..].sort_unstable(); w.join(" ") }).collect::<Vec<_>>().join("; ");
+    assert_eq!(sorted(after_an_agreement(false)), sorted(well.into()), "with every member honest");
+    assert_eq!(sorted(after_an_agreement(true)), sorted(well.into()), "with one that agrees blind");
+}
+
+fn after_an_agreement(blind: bool) -> String {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    // what a learns of who writes, these keys know too
+    let read = keys(11);
+    let mut a = Db::open(&d.path().join("a"), read.clone(), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    let (mut b, mut h) = (open(&d.path().join("b"), 12), open(&d.path().join("h"), 13));
+    add(&mut a, "song");
+    let gone = add(&mut a, "gone");
+    a.edit(&T, |e| e.delete(gone)).unwrap();
+    for _ in 0..2 {
+        for db in [&mut a, &mut b, &mut h] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    let keys = keys(13);
+    let (log, start, head, mut num) = {
+        let store = h.store().unwrap();
+        let log = store.log();
+        (log, store.chain().access.start(&log).to_vec(), store.replica.applied().get(&log).copied().unwrap_or_default(), store.replica.top() + 1000)
+    };
+    // from here it sends its batches by hand
+    let (mut n, mut last) = (head.count, head.last);
+    let mut agree = |to: &mut Db| {
+        let (id, seen) = {
+            let store = to.store().unwrap();
+            let own = store.log();
+            let id = store.replica.batches().filter(|x| x.0 == own).filter_map(|(l, n, s)| commonty_records::Batch::decode(&commonty_records::Seal::open(&read, &l, n, s)?)?.ack).last();
+            (id, store.replica.applied().iter().filter(|(l, _)| **l != log).map(|(l, h)| (*l, h.count)).collect::<Vec<_>>())
+        };
+        num += 1000;
+        let plain = commonty_records::Batch { log, n, num, prev: last, seen: if blind { start.clone() } else { seen }, ack: id, ops: Vec::new() }.encode();
+        let sealed = commonty_records::Seal::seal(&keys, &log, n, &plain);
+        place.put(&commonty_records_store::envelope::tagged(&keys.batch_name(&log, n), &sealed), &sealed).unwrap();
+        (n, last) = (n + 1, commonty_records::hash(&plain));
+        id.expect("nothing to agree to");
+    };
+    add(&mut b, "before");
+    let mut settled = None;
+    for _ in 0..2 {
+        a.checkpoint(&boxes).unwrap();
+        agree(&mut a);
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        settled = a.store().unwrap().replica.settled().cloned();
+    }
+    assert!(settled.is_some_and(|c| !c.floor.is_empty()), "nothing was forgotten");
+    let put = |db: &mut Db, text: &str| {
+        db.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, text);
+        })
+    };
+    let first = put(&mut b, "after");
+    for _ in 0..3 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    let then = put(&mut b, "later");
+    let shows = |db: &mut Db| db.list(&T, 100).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>().join(" ");
+    format!("a: {}; b: {}; {:?} {:?}", shows(&mut a), shows(&mut b), first.map_err(|e| e.to_string()), then.map_err(|e| e.to_string()))
+}
