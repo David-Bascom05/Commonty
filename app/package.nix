@@ -49,6 +49,9 @@ let
   rust = import ../core/rust.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
+  # what draws a STEP file, a program of its own (../core/shapes)
+  shapes = pkgs.callPackage ../core/shapes/package.nix { };
+
   # the workspace, what every app build takes (sources.nix), and the desktop
   # tests' own data
   src = rust.cargoSource (
@@ -178,6 +181,7 @@ let
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/
       done
+      cp ${shapes}/bin/commonty-shapes $out/lib/commonty/
     '';
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
