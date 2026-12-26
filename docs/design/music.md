@@ -856,6 +856,16 @@ lyrics with the line sung now, five more songs of its album, and more albums
 or records by who made it. A part nothing is known for is not there. The
 bar stays under it with its controls.
 
+The bar's controls are symbols of the kit, each with its name and a tooltip:
+shuffle, previous, play, next and repeat over the position, and at the right
+lyrics, queue, where it plays, volume and full screen. One that is on is amber
+with a dot under it, repeat one has a 1. The volume is this device's alone,
+kept in the page's own storage; it moves in steps too small to hear and is
+not shown while another speaker plays. In a window under 1000 px the volume
+is its mute button, and on a phone, which has its own buttons for it, it is
+not there, nor is full screen; there shuffle, repeat and the buttons at the
+right are in the open player.
+
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down
 go through the songs from the one in focus. What is typed in a field, a menu
@@ -1250,7 +1260,7 @@ Not yet, and what each waits for:
   sources, sharing a playlist as a list, the family library.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
-  picker beyond "This device", volume, Radio and Podcasts (part 2),
+  picker beyond "This device", Radio and Podcasts (part 2),
   casting and media controls (part 3). Their places on the screens are
   drawn and say "Soon" or are left out; nothing claims them.
 - **The walk's timing steps** (first paint under 100 ms, play under 200
