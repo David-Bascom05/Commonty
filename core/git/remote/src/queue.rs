@@ -92,6 +92,11 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
     let bare = local.bare(repo);
+    // a branch or tag that is gone has no workflow left to be wrong
+    let runs = crate::dispatch::Queue::at(&local.dir).runs();
+    for (gone, _, _) in pushed.iter().filter(|(_, _, after)| after == commonty_ci_workflow::event::ZERO) {
+        runs.looked(repo, gone, "", &[]);
+    }
     let mut events = crate::dispatch::push_events(&r, pushed, &bare, &local.username);
     for (dst, _, _, commit) in built {
         let on = Git::at(&bare).rev_parse(&format!("{commit}^1"))?;
@@ -109,10 +114,6 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
     let public = repo::locate(c, repo).1;
     let signers = c.signers();
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
-    // a branch or tag that is gone has no workflow left to be wrong
-    for (gone, _, _) in pushed.iter().filter(|(_, _, after)| after == commonty_ci_workflow::event::ZERO) {
-        queue.runs().looked(repo, gone, "", &[]);
-    }
     let mut queued = BTreeSet::new();
     for event in events {
         let files = crate::dispatch::workflow_files(bare, &event.sha, &settings.folder)?;
