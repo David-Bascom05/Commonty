@@ -158,6 +158,8 @@ async function property() {
   const dot = (c) => el("span", { style: `width:12px;height:12px;border-radius:50%;background:${c}` });
   p = put({ style: "position:fixed;left:20px;top:80px", compact: true, icon: "issue", key: "S", value: ["Todo", dot("red")] });
   check("compact: its mark alone, the words in the title", p.textContent === "" && !p.querySelector(".icon") && p.button.title === "Status: Todo (S)" && p.button.ariaLabel === "Status, Todo");
+  p.value = ["Urgent", el("span", { text: "!!!" })];
+  check("compact: a mark's letters are not said", p.button.title === "Status: Urgent (S)" && p.button.ariaLabel === "Status, Urgent");
   check("compact: as small as a symbol", p.getBoundingClientRect().width <= 44);
   p.value = [];
   check("compact: its icon for nothing", p.querySelector(".i-issue") && p.button.title === "Status: None (S)");

@@ -36,8 +36,9 @@ class Property extends Kit {
     const value = [this._value ?? []].flat().filter((v) => v !== "" && v !== null), marks = value.filter((v) => typeof v !== "string").slice(0, 3);
     for (const [c, on] of Object.entries({ bare, compact, mixed, set: value.length > 0 })) this.classList.toggle(c, on);
     const none = this.opt("none", bare ? label : "None"), ic = this.opt("icon") ? icon(this.opt("icon")) : null;
-    // what it is now, in words
-    const words = mixed ? "Mixed" : value.map((v) => (typeof v === "string" ? v : v.textContent)).join(" ").trim() || none;
+    // what it is now, in words: a symbol's mark (a face's letters) is none of them
+    const texts = value.filter((v) => typeof v === "string");
+    const words = mixed ? "Mixed" : (compact && texts.length ? texts : value.map((v) => (typeof v === "string" ? v : v.textContent))).join(" ").trim() || none;
     const shown = (compact ? (marks.length ? marks : [ic])
       : [ic, ...(mixed ? [...marks, "Mixed"] : value.length ? value : [el("span", { className: "prop-none", text: none })])]).filter(Boolean);
     const key = this.opt("key"), title = `${label}${compact ? `: ${words}` : ""}${key ? ` (${key})` : ""}`;
