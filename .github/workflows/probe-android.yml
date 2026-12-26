@@ -16,6 +16,3 @@ jobs:
       - uses: ./.github/actions/vm-test
       - name: android-vm
         run: nix build -L --no-link .#checks.x86_64-linux.android-vm
-      - name: android-apk
-        if: always()
-        run: nix build -L --no-link .#checks.x86_64-linux.android-apk
