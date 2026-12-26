@@ -54,7 +54,7 @@ crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, 
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure>
-crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
+crate: impl Viewer :: pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn signed(&self, cancel: &Cancel) -> bool
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
 crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>

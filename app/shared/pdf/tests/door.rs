@@ -97,6 +97,46 @@ fn the_text_of_a_page_with_where_it_is_and_a_search() {
     assert_eq!(h["hits"], json!([{ "page": 0, "line": 1, "text": "Revenue grew", "box": lines[1]["box"] }]));
     assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "nothing like it" })).unwrap()["hits"], json!([]));
     assert!(s.handle(&json!({ "do": "text", "session": id, "page": 9 })).is_err());
+    // from another page on: none, past the last too
+    for page in [1, 9] {
+        assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "revenue", "page": page })).unwrap(), json!({ "hits": [], "next": null }));
+    }
+}
+
+#[test]
+fn a_search_of_many_pages_goes_on_where_it_stopped_and_misses_none() {
+    // a page of 60 lines, 40 times: more matches than one go gives
+    let row = "(the rent) Tj 0 -10 Td ".repeat(60);
+    let text = format!("BT /F1 8 Tf 20 700 Td {row}ET");
+    let kids: String = (0..40).map(|i| format!("{} 0 R ", i + 5)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count 40 /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> >>"),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ];
+    objects.extend((0..40).map(|_| "<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>".to_string()));
+    let mut f = b"%PDF-1.4\n".to_vec();
+    let mut rows = String::new();
+    for (i, o) in objects.iter().enumerate() {
+        rows += &format!("{:010} 00000 n \n", f.len());
+        f.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let (at, n) = (f.len(), objects.len() + 1);
+    f.extend(format!("xref\n0 {n}\n0000000000 65535 f \n{rows}trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").bytes());
+    let s = Sessions::new();
+    let id = s.open(f, &Cancel::new()).unwrap();
+    let (mut page, mut found, mut goes) = (json!(3), vec![], 0);
+    while !page.is_null() {
+        let r = s.handle(&json!({ "do": "search", "session": id, "query": "RENT", "page": page })).unwrap();
+        assert!(r["hits"].as_array().unwrap().len() < 560);
+        found.extend(r["hits"].as_array().unwrap().iter().map(|h| (h["page"].as_u64().unwrap(), h["line"].as_u64().unwrap())));
+        assert!(r["next"].is_null() || r["next"].as_u64() > page.as_u64());
+        (page, goes) = (r["next"].clone(), goes + 1);
+    }
+    let all: Vec<(u64, u64)> = (3..40).flat_map(|p| (0..60).map(move |l| (p, l))).collect();
+    assert_eq!(found, all);
+    assert!(goes > 1);
 }
 
 #[test]

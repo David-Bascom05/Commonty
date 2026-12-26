@@ -118,8 +118,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const room = new ResizeObserver(() => {
     pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
     // what was at the top stays there
-    if (pages.clientWidth !== breadth && read && sizes.length && !pages.hidden) putBack(read);
+    const other = pages.clientWidth !== breadth;
     breadth = pages.clientWidth;
+    if (other && read && sizes.length && !pages.hidden) { putBack(read); shown(); }
     sharpen();
   });
   room.observe(pages);
@@ -175,7 +176,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   // which page is being read
   let here = 0;      // the page being read, as of the last scroll: looking it up lays out every page
   function shown() {
-    if (!sizes.length || pages.hidden) return;
+    // a window just made narrower has scrolled by itself: `room` puts back what was read
+    if (!sizes.length || pages.hidden || (breadth && pages.clientWidth !== breadth)) return;
     here = spot().i;
     if (!where.contains(document.activeElement)) where.value = String(here + 1);
     read = spot(0);
@@ -185,7 +187,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     more.disabled = is >= ZOOMS.at(-1) - 0.01;
   }
   let frame = 0;
-  pages.addEventListener("scroll", () => { frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  let moved = false;   // whether the pages were scrolled since they were laid out
+  pages.addEventListener("scroll", () => { moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
     const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
@@ -331,6 +334,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   // `across`: the page's width, for who has it already: asking for it lays out every page
   function load(box, i, across = box.getBoundingClientRect().width) {
+    box.classList.add("pdfv-near");
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
@@ -340,6 +344,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     let st = state.get(i);
     if (!st) {
       st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
+      // the number on a page flown past, until its picture is there
+      if (moved && !st.img) box.append(st.number = el("span", { className: "pdfv-flown", ariaHidden: "true", text: String(i + 1) }));
       box.append(st.text, st.links);
       widths.observe(box);
       state.set(i, st);
@@ -351,6 +357,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       queue(i, () => {
         const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
         img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
+        img.addEventListener("load", () => st.number?.remove());
         const last = st.img;
         st.img = img;
         // the one before stays until this one is there
@@ -395,6 +402,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   }
 
   function unload(box, i) {
+    box.classList.remove("pdfv-near");
     marks.unload(i);
     form.unload(i);
     redact.unload(i);
@@ -405,7 +413,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
     st.text.remove();
     st.links.remove();
+    st.number?.remove();
     widths.unobserve(box);
+    // left on hundreds of pages it makes each scroll slower than the one before
+    box.style.removeProperty("--pt");
     state.delete(i);
   }
 
@@ -437,31 +448,55 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function go(k) {
     if (!hits.length) return;
     at = (k + hits.length) % hits.length;
-    found.textContent = `${at + 1} of ${hits.length}`;
+    say();
     turnTo(hits[at].page, hits[at].box);
     // a page that is not near yet marks its own when its text comes
     mark();
   }
 
   let searching = 0;
+  let looking = false;   // whether there are pages not looked through yet
+  const KEPT = 20000;    // matches kept: the window's memory, not the file, says how many
+  const say = () => { found.textContent = looking ? `${hits.length} found…` : `${at + 1} of ${hits.length}${hits.length >= KEPT ? "+" : ""}`; };
   let words = /(?!)/;   // what is looked for, as it is split out of a line
+  // from the page being read to the end, then from the first page to there, a few pages a go: the first match shows
+  // while the rest is looked for
   async function search(q) {
-    const mine = ++searching;
+    const mine = ++searching, gone = () => closed || mine !== searching;
     hops.forEach((b) => { b.hidden = true; });
-    if (!q.trim()) { hits = []; at = -1; found.textContent = ""; mark(); return; }
+    hits = [];
+    at = -1;
+    mark();
+    if (!q.trim()) { found.textContent = ""; return; }
     found.textContent = "Searching…";
+    words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
+    looking = true;
+    const from = spot(0).i;
+    let before = 0;   // how many of the matches are on pages before `from`: they stand first
     try {
-      const r = await ask({ do: "search", query: q });
-      if (closed || mine !== searching) return;
-      hits = r.hits;
-      at = -1;
-      words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
-      if (!hits.length) { found.textContent = "No match"; mark(); return; }
-      hops.forEach((b) => { b.hidden = false; });
-      // from the page being read on
-      const from = spot(0).i;
-      go(Math.max(0, hits.findIndex((h) => h.page >= from)));
-    } catch (e) { if (!closed && mine === searching) found.textContent = "Could not search"; }
+      for (const [first, end] of [[from, sizes.length], [0, from]]) {
+        for (let page = first; page !== null && page < end && hits.length < KEPT;) {
+          const r = await ask({ do: "search", query: q, page });
+          if (gone()) return;
+          page = r.next;
+          const fresh = r.hits.filter((h) => h.page < end);
+          if (!fresh.length) continue;
+          const early = end === from;
+          hits.splice(early ? before : hits.length, 0, ...fresh);
+          if (early) before += fresh.length;
+          if (at < 0) {
+            hops.forEach((b) => { b.hidden = false; });
+            go(0);
+          } else {
+            if (early) at += fresh.length;
+            if (fresh.some((h) => state.has(h.page))) mark();
+            say();
+          }
+        }
+      }
+      looking = false;
+      if (hits.length) say(); else found.textContent = "No match";
+    } catch (e) { if (!gone()) { looking = false; found.textContent = "Could not search"; } }
   }
   find.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); rest(); return; }
