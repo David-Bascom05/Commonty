@@ -94,13 +94,36 @@ fn a_text_track_of_a_matroska_file_is_read_with_its_times() {
     assert_eq!(t[0].cues[0].end_ms, 3500);
 }
 
+fn zlib(b: &[u8]) -> Vec<u8> {
+    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::Write::write_all(&mut e, b).unwrap();
+    e.finish().unwrap()
+}
+
 #[test]
-fn a_zlib_compressed_text_track_says_so_and_shows_no_noise() {
+fn a_zlib_compressed_text_track_is_read() {
     // mkvmerge made these by default until 2013: each block's text deflated
-    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 1000, 2000, b"x\x9cK\xcc\x05\x00")])]);
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 1000, 2000, &zlib(b"Hello\nthere")), cue(2, 4000, 1000, &zlib(b"Again"))])]);
     let t = mkv_text(&Mem(file));
-    assert!(t[0].cues.is_empty(), "no cue made of compressed bytes");
-    assert_eq!(t[0].unread.as_deref(), Some("zlib compression"));
+    assert_eq!(words(&t[0]), [(1000, "Hello\nthere"), (4000, "Again")]);
+    assert_eq!(t[0].unread, None);
+}
+
+// a small file that unpacks to gigabytes: refused by the cue and by the track
+#[test]
+fn a_track_that_unpacks_to_more_than_a_films_words_is_refused() {
+    let bomb = zlib(&vec![b'a'; 50 << 20]);
+    assert!(bomb.len() < 64 << 10, "small as it stands in the file");
+    let packed = |blocks: Vec<Vec<u8>>| mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None))), track(3, "S_TEXT/UTF8", "ger", None)], &[(0, blocks)]);
+    let t = mkv_text(&Mem(packed(vec![cue(2, 0, 1000, &bomb), cue(3, 0, 1000, b"Hallo")])));
+    assert!(t[0].cues.is_empty());
+    assert_eq!(t[0].unread.as_deref(), Some("more text than a film has"));
+    assert_eq!(words(&t[1]), [(0, "Hallo")]);
+    // each cue as large as one may be, 20,000 of them: 1.2 GB
+    let full = cue(2, 0, 1000, &zlib(&vec![b'a'; 64 << 10]));
+    let t = mkv_text(&Mem(packed(vec![full; 20_000])));
+    assert!(t[0].cues.is_empty());
+    assert_eq!(t[0].unread.as_deref(), Some("more text than a film has"));
 }
 
 #[test]

@@ -608,7 +608,7 @@ function play(t, v, resume, convert = false, burn = null) {
     subsLine.dataset.text = text;
     subsLine.replaceChildren(...on.flatMap((t) => t.split("\n")).map((l) => el("span", { text: l })));
   };
-  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC", hidden: choices.length < 2 && !(v.unread || []).length });
+  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC" });
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
@@ -643,7 +643,8 @@ function play(t, v, resume, convert = false, burn = null) {
       } })));
     // what the file holds and this cannot read, said and never left out
     const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
-    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), ...unread, sizeRow);
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...(choices.length > 1 ? choices.map(item) : []), ...unread,
+      ...(choices.length > 1 ? [sizeRow] : unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();

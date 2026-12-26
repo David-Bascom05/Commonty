@@ -390,12 +390,15 @@ that made them).
 M7:
 
 - Embedded text tracks of a Matroska file (SRT, ASS and WebVTT; also the
-  ones its maker header-stripped) are read by the device at import and shown by the page as WebVTT
+  ones its maker compressed, zlib or header-stripped, as mkvmerge did until
+  2013) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
-  this cannot undo (zlib, as mkvmerge wrote until 2013, bzip2, lzo, encryption) and the text tracks of an MP4
+  this cannot undo (bzip2, lzo, encryption), one that unpacks to more than
+  64 KB a line or 16 MB in all and the text tracks of an MP4
   (mov_text, not read) are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
-  says so, it never shows nothing.
+  says so, it never shows nothing, and one without any says "No captions in
+  this film".
 - Each subtitle is kept on this device too, at import and at the first read
   of one that came from another device, and read from there: a read never
   waits on a sync or a slow box. One that cannot be loaded is said in the
