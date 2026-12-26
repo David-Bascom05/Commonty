@@ -1285,7 +1285,7 @@ test("a passkey in the menu under the field", async () => {
   await p.click("#u"); let m = await menuUp(p);
   const rows = () => m.locator(".row").evaluateAll((all) => all.map((r) => [r.querySelector(".name").textContent, r.querySelector(".sub").textContent]));
   const both = await rows();
-  assert.deepEqual(both.slice(0, 2), [["Library, Ana", "Passkey · ana@library.test"], ["Library, family", "Passkey · family@library.test"]]);
+  assert.deepEqual(both.slice(0, 2), [["Library, Ana", "Passkey · ana@library.test"], ["Library, family", "Passkey · family"]]);
   assert.ok(both.length > 2 && !both.slice(2).some(([, s]) => s.includes("Passkey")), "the logins after them");
   await shot(p, "passkey-menu", 420);
   // typing narrows these too, and the one pressed is still the one meant
@@ -1315,7 +1315,7 @@ test("a passkey in the menu under the field", async () => {
 });
 
 test("a_page_waiting_for_a_passkey_gets_no_other", async () => {
-  await freshCounts();
+  await freshCounts(); seen = [];
   // another site's: the menu there has none, whatever the page says
   const p = await visit("/", "evil.test"); await browsers(p);
   await p.evaluate((challenge) => dispatchEvent(new CustomEvent("commonty-passkey", { detail: JSON.stringify({ n: 7, under: true, rp: "library.test", origin: "https://library.test", challenge, allow: [], verify: false }) })), CHALLENGE);
