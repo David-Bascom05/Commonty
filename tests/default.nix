@@ -872,14 +872,11 @@ in
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
         # commonty.org: built from its pages, the docs and the app's fonts
-        mkdir -p site/workers/site site/docs site/app/web
+        mkdir -p site/workers/site site/docs site/app
         cp -r ${../workers/site}/. site/workers/site/
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
-        cp -r ${../app/web/fonts} site/app/web/fonts
-        mkdir -p site/app/web/screens/docs
-        cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
-        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
+        cp -r ${../app/web} site/app/web
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
