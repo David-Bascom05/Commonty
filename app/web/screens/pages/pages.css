@@ -213,6 +213,8 @@
 .pages-screen .filecard > video.fplay { display: block; max-width: 100%; max-height: 520px; border-radius: var(--r); background: var(--panel); }
 .pages-screen .filecard > .fplay { flex: 0 1 auto; min-width: 0; }
 .pages-screen .filecard > audio.fplay { width: 420px; }
+/* (a small one has room for its buttons, which would stand past the window's side) */
+.pages-screen .filecard.pic.seen { min-width: 128px; min-height: 48px; }
 .pages-screen .filecard.pic.seen > .dbx,
 .pages-screen .filecard.pic.seen > .fsave { position: absolute; top: 8px; right: 8px; border-radius: var(--r-sm); background: var(--paper); }
 .pages-screen .filecard.pic.seen > .fsave { right: 48px; padding: 4px 10px; }
