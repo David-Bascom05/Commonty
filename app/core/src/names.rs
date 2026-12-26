@@ -173,7 +173,7 @@ pub fn numbered(name: &str, n: usize) -> String {
 
 /// One folder's or file's name out of words a person typed or a file came
 /// with: no slash, nothing unprintable; None where nothing is left
-pub fn part(words: &str) -> Option<String> {
+pub fn one_name(words: &str) -> Option<String> {
     let name: String = words.chars().filter(|c| !c.is_control()).map(|c| if c == '/' || c == '\\' { '-' } else { c }).collect();
     let name = name.trim();
     (!name.trim_matches('.').is_empty()).then(|| name.to_string())
@@ -225,8 +225,8 @@ mod tests {
         assert_eq!(of(&["a/x.mp3", "a/X.mp3", "b/x.mp3", "a/x.mp3"]), ["a/x.mp3", "a/X (2).mp3", "b/x.mp3", "a/x (3).mp3"]);
         // one is called as another's number would be
         assert_eq!(of(&["x (2).mp3", "x.mp3", "x.mp3"]), ["x (2).mp3", "x.mp3", "x (3).mp3"]);
-        assert_eq!(part(" Face/Off\n").as_deref(), Some("Face-Off"));
-        assert_eq!([part(".."), part(" "), part("")], [None, None, None]);
+        assert_eq!(one_name(" Face/Off\n").as_deref(), Some("Face-Off"));
+        assert_eq!([one_name(".."), one_name(" "), one_name("")], [None, None, None]);
     }
 
     fn all(stored: &[&str]) -> Vec<Option<String>> {
