@@ -319,11 +319,30 @@ async function document_(p) {
     $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
     return found; })()`);
 }
+// How a list is shown is behind one symbol: Shift V opens it, what is set there
+// shows behind it while it stays open, and it is in the window on a phone too
+async function displayed(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(100);
+    no("the bar has a list of its own", !$(".pj-bar select"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true })); await wait(150);
+    const g = $('.pj-display-body select[aria-label="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
+    const r = $(".c-popover").getBoundingClientRect(); no("it is not in the window", r.left >= 0 && r.right <= innerWidth);
+    g.value = "assignee"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(150);
+    no("the group is not asked for", window.__sent.some((a) => a.do === "list" && a.group === "assignee"));
+    const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait(60);
+    no("what a row has does not change", $(".c-popover") && chip.ariaPressed === "false" && getComputedStyle($(".pj-row .prio")).visibility === "hidden");
+    chip.click(); g.value = "status"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(60);
+    $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
