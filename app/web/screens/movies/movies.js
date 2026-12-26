@@ -522,7 +522,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   };
   const toggle = () => setWant(want === "play" ? "pause" : "play");
   const playBtn = btn({ className: "mv-ic", ariaLabel: "Pause", onclick: toggle }, icon("pause"));
-  const bigPlay = btn({ className: "mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play"));
+  const bigPlay = btn({ className: "mv-btn white mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play", 20), "Play");
   // one seek at a time: one asked for while another is under way waits for
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
@@ -846,16 +846,27 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   const smallBtn = btn({ className: "mv-ic", ariaLabel: "Picture in picture", hidden: !small, onclick: toSmall }, icon("pip"));
   const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement === overlay ? "exit-full" : "full"));
   document.addEventListener("fullscreenchange", onFull);
+  // an episode's next one, once the library has said which
+  let after = null;
+  const goOn = () => { if (after) { stopPlaying(false); play(t, after, true); } };
+  const nextBtn = btn({ className: "mv-ic", ariaLabel: "Next episode", hidden: true, onclick: goOn }, icon("next"));
+  const nextWide = btn({ className: "mv-btn outline", hidden: true, onclick: goOn }, icon("next", 18), "Next episode");
+  if (t.kind === "show") ask({ do: "title", id: t.id }).then((r) => {
+    const at = r.videos.findIndex((x) => x.id === v.id);
+    after = (at >= 0 && r.videos[at + 1]) || null;
+    nextBtn.hidden = nextWide.hidden = !after;
+  }, () => {});
   const controls = el("div", { className: "mv-controls" }, track,
     el("div", { className: "mv-c-row" }, playBtn,
       btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
       btn({ className: "mv-ic", ariaLabel: "On 10 seconds", onclick: () => skip(10) }, icon("skip-fwd")),
+      nextBtn,
       el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
       subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
-  // what plays, over the bar: its name, what is known of it and what it is about, while
-  // it is paused
+  // what plays, over the bar: its name, what is known of it, what it is about and what
+  // to do, while it is paused
   const isShow = t.kind === "show";
   const facts = [t.year, isShow ? epLabel(v) : null, v.ms ? minutes(v.ms / 1000) : v.runtime ? `${v.runtime} m` : null, v.quality].filter(Boolean);
   const about = (isShow ? v.overview : t.overview) || "";
@@ -863,13 +874,16 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     el("h2", { text: t.name }),
     isShow && v.name ? el("p", { className: "ep", text: v.name }) : null,
     facts.length ? el("p", { className: "facts" }, ...facts.map((f) => el("span", { text: String(f) }))) : null,
-    about ? el("p", { className: "about", text: about }) : null);
+    about ? el("p", { className: "about", text: about }) : null,
+    el("div", { className: "acts" }, bigPlay,
+      btn({ className: "mv-btn outline", onclick: () => { if (cast) { cast.at = 0; order("seek", 0); } else seekTo(0); setWant("play"); } }, icon("undo", 18), "Start over"),
+      nextWide));
   controls.prepend(title);
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
     video, subsLine,
     el("div", { className: "mv-p-top" },
       btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
-    el("div", { className: "mv-center" }, bigPlay), note, controls);
+    note, controls);
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
   overlay.dataset.subsbg = lookNow();
   // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
@@ -903,7 +917,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   overlay.addEventListener("pointermove", awake);
   overlay.addEventListener("pointerdown", awake);
   // a click on the picture plays or pauses it; a double click is the whole screen
-  const onPicture = (e) => e.target === video || e.target === overlay || e.target.classList?.contains("mv-center") || e.target === subsLine || subsLine.contains(e.target);
+  const onPicture = (e) => e.target === video || e.target === overlay || e.target === subsLine || subsLine.contains(e.target);
   // a finger: a tap shows or hides the controls, two on a side jump ten seconds to it
   let touch = false, tapped = -Infinity;
   overlay.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; }, true);
@@ -953,7 +967,11 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     // (drawn anew only when it changes: this runs with every tick of the clock)
     if (playBtn.ariaLabel !== (paused ? "Play" : "Pause")) playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";
-    overlay.classList.toggle("paused", paused);
+    if (paused !== overlay.classList.contains("paused")) {
+      overlay.classList.toggle("paused", paused);
+      // the captions stand over the words, however many lines these take
+      if (paused) overlay.style.setProperty("--words", `${controls.offsetHeight - parseFloat(getComputedStyle(controls).paddingTop)}px`);
+    }
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
     if (cues.length) showCues();
     paintSpin();
@@ -991,7 +1009,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   seek.addEventListener("pointermove", (e) => {
     clearTimeout(leaveTimer);
     clearTimeout(hoverTimer);
-    const r = seek.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
+    const r = track.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
     hover.textContent = clock(t);
