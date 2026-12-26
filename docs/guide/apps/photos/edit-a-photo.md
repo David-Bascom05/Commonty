@@ -1,16 +1,19 @@
 ---
 title: Edit a photo
-description: Rotate, straighten, adjust the light and colour, and draw on a photo.
+description: Crop, turn, straighten, adjust the light and colour, and draw on a photo.
 ---
 
 Your original is never changed, so you can always go back to it.
 
-![The editor: the photo with rotate, adjust and markup controls](edit.png)
+![The editor: the photo with crop, adjust and markup controls](edit.png)
 
 ## Steps
 
 1. Open the photo and click **Edit**.
-2. Under **Rotate**, click **Turn left**, **Turn right** or **Flip**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
+2. Under **Crop**, drag a corner or a side of the frame. Drag the photo to move it under the frame, or scroll to zoom it.
+   - Pick a shape, such as **Square** or **16:9**, to keep the frame to it. **Turn the frame on its side** swaps wide and tall.
+   - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
+   - The numbers beside the shapes are the size in pixels.
 3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
 4. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.
