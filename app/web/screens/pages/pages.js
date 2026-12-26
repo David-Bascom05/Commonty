@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
+import "../../shared/kit/tones.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace, spaceList } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
@@ -20,6 +21,7 @@ import { exportPage } from "./export.js";
 import { filterBody, given, inForce } from "./filter.js";
 import { columnId, fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
+import { filling, goes, toneOf } from "./grid.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
@@ -30,7 +32,7 @@ import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
-import { asDatabase, lines } from "../../shared/editor/table.js";
+import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { depths } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
@@ -267,23 +269,37 @@ function cameBack({ lost = [] }) {
 const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
 const saveCell = () => cells.open?.();
 
-// a select's new option, named beside the cell it is for
-const NEW = "\n";
-async function newOption(anchor, page, col, done) {
-  const { popover } = await import("../../kit/popover.js");
-  const name = el("c-field", { label: "New option", maxlength: 80 });
-  const add = async () => {
-    const o = name.value.trim().replace(/,/g, " ");
-    if (!o) return;
-    const { id, ...def } = col;
-    const options = [...new Set([...(col.options ?? []), o])];
-    try { await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]); } catch { return; } // `dbEdit` said why
-    col.options = options;
-    p.close();
-    done(o);
-  };
-  const p = popover(anchor, { label: "New option", className: "pages-pop", body: el("div", { className: "dbfield", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } }, name, el("c-button", { label: "Add", onclick: add })) });
-  name.input.focus();
+// a select's value, in the colour of its place among the options
+const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col.options, v)}`, text: v });
+const linkedTo = (state, col, v) => (v ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean).map((o) => o.name || "Untitled");
+// a cell as it is seen where it is not written in; null where it has nothing
+function cellSeen(col, v, state) {
+  if (v == null || v === "") return null;
+  if (col.type === "select") return tag(col, v);
+  if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
+  if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
+  if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return Array.isArray(v) ? v.join(", ") || null : String(v);
+}
+
+// a select's new option
+async function addOption(page, col, o) {
+  const { id, ...def } = col, options = [...new Set([...(col.options ?? []), o])];
+  await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]);
+  col.options = options;
+}
+
+// a cell whose value is picked from a list. `seen(value)`: what stands in it
+function pickCell(col, row, seen, { items, many = false, take, onnew }) {
+  const b = el("button", { type: "button", className: "dbpick", ariaLabel: col.name, ariaHasPopup: "dialog", dataset: { cell: `${row.id} ${col.id}` }, onclick: async () => { // a cell of a table, which the kit has not
+    const { picker: list } = await import("../../kit/picker.js");
+    list(b, { label: col.name, items: items(), value: many ? row.cells[col.id] ?? [] : row.cells[col.id] ?? "", many, onnew, onpick: take,
+      // (the table may be drawn anew under the list)
+      find: () => (b.isConnected ? b : document.querySelector(`[data-cell="${CSS.escape(`${row.id} ${col.id}`)}"]`)) });
+  } });
+  b.draw = (v) => b.replaceChildren(...seen(v));
+  b.draw(row.cells[col.id]);
+  return b;
 }
 
 function cellInput(page, col, row, state) {
@@ -303,14 +319,16 @@ function cellInput(page, col, row, state) {
   if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
-    const s = el("select", { multiple: true, ariaLabel: col.name, className: "dbrel",
-      onchange: () => {
-        const on = [...s.selectedOptions];
-        save(on.map((o) => o.value), on.map((o) => o.text).join(", "));
-      } },
-    ...(state.options?.[col.id] ?? []).map((o) => el("option", { value: o.id, text: o.name || "Untitled", selected: (cell ?? []).includes(o.id) })));
-    put = (v) => { for (const o of s.options) o.selected = (v ?? []).includes(o.value); };
-    return s;
+    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map((n) => el("span", { className: "dbtag bg-grey", text: n })), { many: true,
+      items: () => (state.options?.[col.id] ?? []).map((o) => ({ value: o.id, label: o.name || "Untitled" })),
+      take: (id, on) => {
+        const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
+        save(v, linkedTo(state, col, v).join(", "));
+        b.draw(v);
+        b.dispatchEvent(new Event("change", { bubbles: true }));
+      } });
+    put = (v) => b.draw(v);
+    return b;
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {
@@ -319,16 +337,20 @@ function cellInput(page, col, row, state) {
     return c;
   }
   if (col.type === "select") {
-    const s = el("select", { ariaLabel: col.name, onchange: (e) => {
-      if (s.value !== NEW) { save(s.value || null, s.value); return; }
-      // (nothing is chosen yet: the cell stays as it is, for the panel beside it)
-      e.stopPropagation();
-      s.value = row.cells[col.id] ?? "";
-      newOption(s, page, col, (o) => { s.lastChild.before(el("option", { value: o, text: o })); s.value = o; s.dispatchEvent(new Event("change", { bubbles: true })); });
-    } }, el("option", { value: "", text: "" }), ...(col.options ?? []).map((o) => el("option", { value: o, text: o })), el("option", { value: NEW, text: "New option…" }));
-    put = (v) => { s.value = v ?? ""; };
-    put(cell);
-    return s;
+    const take = (v) => {
+      save(v || null, v);
+      b.draw(v);
+      b.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const b = pickCell(col, row, (v) => (v ? [tag(col, v)] : []), { take,
+      items: () => [...(row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...(col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col.options, o)}` }) }))],
+      onnew: async (text) => {
+        const o = text.replace(/,/g, " ").slice(0, 80);
+        try { await addOption(page, col, o); } catch { return; } // `dbEdit` said why
+        take(o);
+      } });
+    put = (v) => b.draw(v);
+    return b;
   }
   const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
   let had;
@@ -439,7 +461,7 @@ function databaseBox(page, inside = false) {
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
   let owed = false, reading = false;
-  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input, td select");
+  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input");
   // the button the person is on is made again too, and stays theirs
   const keepFocus = (f) => {
     const all = () => [...area.querySelectorAll("button")], i = all().indexOf(document.activeElement);
@@ -459,6 +481,44 @@ function databaseBox(page, inside = false) {
       }
     } catch (e) { fail(e); } finally { reading = false; }
   };
+  // the cells as they stand: a key goes from one to the next
+  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.columns.length).map((td) => td.querySelector("input, .dbpick")));
+  const placeOf = (x) => { const all = fields(); for (const [r, row] of all.entries()) { const c = row.indexOf(x); if (c >= 0) return { all, r, c }; } return null; };
+  area.addEventListener("keydown", (e) => {
+    const x = e.target;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || !x.matches("td input, td .dbpick")) return;
+    // (Enter opens the list of a cell that has one, and a date's arrows change the date)
+    if ((e.key === "Enter" && x.matches(".dbpick")) || (e.key.startsWith("Arrow") && x.type === "date")) return;
+    const at = placeOf(x), text = x.type === "text", held = x.type === "number";
+    if (!at) return;
+    const cursor = held ? {} : text ? { start: x.selectionStart === 0 && x.selectionEnd === 0, end: x.selectionStart === x.value.length } : { start: true, end: true };
+    // over what cannot be written in
+    let to = goes(e.key, at.r, at.c, at.all.length, state.columns.length, cursor);
+    while (to && !at.all[to[0]][to[1]]) to = goes(e.key, ...to, at.all.length, state.columns.length, { start: true, end: true });
+    if (to) {
+      e.preventDefault();
+      const next = at.all[to[0]][to[1]];
+      next.focus();
+      if (next.type === "text" || next.type === "number") next.select();
+    } else if (held && ["ArrowUp", "ArrowDown"].includes(e.key)) e.preventDefault(); // no arrow changes a number
+    else if (e.key === "Enter" && at.r === at.all.length - 1 && at.c === 0 && x.value && !state.find && !(state.more > 0)) { e.preventDefault(); saveCell(); x.blur(); addRow(); }
+  });
+  // cells copied from a spreadsheet, from this one on
+  area.addEventListener("paste", async (e) => {
+    const x = e.target, at = x.matches?.("td input") && placeOf(x);
+    const words = at && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), true);
+    if (!words) return;
+    e.preventDefault();
+    if (tooMuch(words)) { fail("That is too much for one table"); return; }
+    x.blur();
+    const { edits, back, made, left } = filling({ rows: state.rows, columns: state.columns, options: state.options }, at.r, at.c, words, newId);
+    const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
+    try { await cells.saved; await send(edits); } catch { draw(); return; } // `dbEdit` said why
+    state.made.push(...made);
+    await draw();
+    fields()[at.r]?.[at.c]?.focus();
+    toast(left ? `Pasted, but ${left} ${left === 1 ? "cell does" : "cells do"} not fit its column` : "Pasted", "", () => send(back).then(draw, () => null)); // `dbEdit` said why
+  });
   area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
   // what is worked out follows what is typed
   area.addEventListener("change", () => {
@@ -498,7 +558,8 @@ function databaseBox(page, inside = false) {
     const on = inForce(state.filters, d.columns).length;
     filter.label = on ? `Filter: ${on}` : "Filter";
     filter.classList.toggle("on", on > 0);
-    const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
+    state.rows = d.rows;
+    const more = state.more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
@@ -654,17 +715,19 @@ function rowFields({ db, id }) {
 // the list: one line a row, its Name and its other cells beside it
 function listView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name");
-  const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
   return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, r) },
-    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
+    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest" }, ...rest.map((c) => cellSeen(c, r.cells[c.id], d)).filter(Boolean).map((x) => el("span", {}, x))))));
 }
+
+// a card's first cells that have something in them, each under its column's name
+const firstCells = (d, r, but = "") => d.columns.filter((c) => c.id !== "name" && c.id !== but).map((c) => [c, cellSeen(c, r.cells[c.id], d)]).filter(([, x]) => x).slice(0, 3)
+  .map(([c, x]) => el("span", { className: "gline", title: c.name }, ["select", "checkbox"].includes(c.type) ? null : el("i", { text: c.name }), x));
 
 // the gallery: a card a row, its first few cells on it
 function galleryView(page, d, redraw) {
-  const rest = d.columns.filter((c) => c.id !== "name").slice(0, 3);
   return el("div", { className: "gallery" }, ...d.rows.map((r) => el("button", { type: "button", className: "gcard", onclick: () => openRow(page, r) },
     el("b", { text: r.cells.name || "Untitled" }),
-    ...rest.map((c) => el("span", { className: "gline" }, el("i", { text: c.name }), c.type === "date" ? dayOf(r.cells[c.id]) : String(r.cells[c.id] ?? ""))))));
+    ...firstCells(d, r))));
 }
 
 // the calendar: a month, each row on the day of its Date column
@@ -958,8 +1021,9 @@ async function pastEl(page, lines) {
 async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
-  for (const x of holder.querySelectorAll("td input, td select")) {
-    const text = x.matches("select") ? [...x.selectedOptions].map((o) => o.text).join(", ") : x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
+  for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
+  for (const x of holder.querySelectorAll("td input")) {
+    const text = x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
     x.replaceWith(el("span", { className: "dbval", text }));
   }
   return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);

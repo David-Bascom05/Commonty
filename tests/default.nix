@@ -1200,6 +1200,8 @@ in
         cp ${../app/web/screens/pages/filter.test.mjs} screens/pages/filter.test.mjs
         cp ${../app/web/screens/pages/history.test.mjs} screens/pages/history.test.mjs
         cp ${../app/web/screens/pages/cell.js} screens/pages/cell.js
+        cp ${../app/web/screens/pages/grid.js} screens/pages/grid.js
+        cp ${../app/web/screens/pages/grid.test.mjs} screens/pages/grid.test.mjs
         cp ${../app/web/screens/pages/cell.test.mjs} screens/pages/cell.test.mjs
         cp ${../app/web/screens/pages/links.js} screens/pages/links.js
         cp ${../app/web/screens/pages/links.test.mjs} screens/pages/links.test.mjs
