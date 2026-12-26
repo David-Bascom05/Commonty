@@ -1,5 +1,5 @@
-# The new box asks the 0.46 box for everything again once, sees the link
-# close at once (an older box), and asks no more: the link stays up
+# The new box asks the released one for everything again, ever more seldom,
+# and the link stays up
 import re
 import time
 
@@ -32,15 +32,15 @@ with subtest("the boxes of both releases link"):
     before = counts()
     print("before", before)
 
-with subtest("a record early for good: the 0.46 box is asked once, and the link stays up"):
+with subtest("a record early for good: the released box is asked ever more seldom, and the link stays up"):
     machine.succeed(f"{run} --unit early -- {new} tell-early /run/new-feed.sock")
     machine.wait_until_succeeds("journalctl -u new -o cat | grep -q 'asked again 1'", timeout=60)
-    # the one close, the link made again, then two minutes of the record told
-    # every 2 s: no more asking, no more links
+    # the record told every 2 s for two and a half minutes. Asked at 0, 5, 15,
+    # 35, 75 and 155 s (core/feed/src/hub.rs, AGAIN_EVERY)
     time.sleep(150)
     after = counts()
     print("after", after)
-    assert after[1] == 1, f"asked {after[1]} times"
-    assert after[0] - before[0] <= 1, f"links made {before[0]} then {after[0]}"
+    assert 2 <= after[1] <= 6, f"asked {after[1]} times"
+    assert after[0] == before[0], f"links made {before[0]} then {after[0]}"
     # the link is up: the old box's records reach the new one and back
     machine.succeed("journalctl -u old -o cat | grep -q 'box ready'")

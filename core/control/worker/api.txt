@@ -107,15 +107,22 @@ crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub capabilities
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub genuine: bool
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub id: u64
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub images: Vec<String>
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub jobs: Res
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub key: String
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub kvm: bool
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub name: String
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub ours: bool
+crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted
+crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub all: Res
+crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub boxes: BTreeSet<u64>
+crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub own: Res
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub allowances: BTreeMap<String, Counted>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub boxes: BTreeMap<String, BoxOrders>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub changed: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub closed_seen: BTreeMap<String, (u64, u64)>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub kept: BTreeMap<String, Kept>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub refused_resizes: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub waiting: Vec<Waiting>
@@ -176,6 +183,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: impl Ask
 crate::compute: impl Ask :: pub fn check(&self) -> Result<(), String>
 crate::compute: impl Ask :: pub fn os_word(&self) -> &str
+crate::compute: impl BoxOrders
 crate::compute: impl Candidate
 crate::compute: impl Candidate :: pub fn capacity(&self) -> Option<Res>
 crate::compute: impl Computers
@@ -185,6 +193,7 @@ crate::compute: impl Computers :: pub fn choose<'a>(&self, owner: &str, ask: &As
 crate::compute: impl Computers :: pub fn close_owner(&mut self, owner: &[u8; 32], index: u64, now: u64)
 crate::compute: impl Computers :: pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String>
 crate::compute: impl Computers :: pub fn forget(&mut self, now: u64)
+crate::compute: impl Computers :: pub fn may_change(&self, owner: &str, id: &str, what: &str, boxes: &[Candidate], policy: &Policy) -> Result<(), String>
 crate::compute: impl Computers :: pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
 crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String>
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
@@ -208,10 +217,13 @@ crate::compute: pub const MOST: usize
 crate::compute: pub const MOST_ANSWER: usize
 crate::compute: pub const MOST_DONE: usize
 crate::compute: pub const MOST_PER_MEMBER: usize
+crate::compute: pub const MOST_RESERVED: &str
 crate::compute: pub const MOST_WAITING: usize
+crate::compute: pub const NO_ROOM: &str
 crate::compute: pub const OPERATION: &str
 crate::compute: pub const OSES: &[&str]
 crate::compute: pub const OVERHEAD: u64
+crate::compute: pub const RESTORE_PAST_HALF: &str
 crate::compute: pub const RETRY: u64
 crate::compute: pub const SIGNED_FOR: u64
 crate::compute: pub const WAIT: u64
@@ -219,6 +231,10 @@ crate::compute: pub fn image_of(k: &Kept) -> String
 crate::compute: pub fn image_os(id: &str) -> Option<&'static str>
 crate::compute: pub fn label(s: &str) -> String
 crate::compute: pub fn member_network(account: &[u8; 32]) -> String
+crate::compute: pub fn past_any_box(b: &Candidate, cap: Res) -> String
+crate::compute: pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res>
+crate::compute: pub fn shares_room<'a>(capabilities: impl IntoIterator<Item = &'a String>) -> bool
+crate::compute: pub fn size_of(capabilities: &[String]) -> Option<Res>
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Ci
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: PublicGit
@@ -438,6 +454,7 @@ crate::engine: impl Engine :: pub fn tombstone(&mut self)
 crate::engine: impl Engine :: pub fn transaction<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String>
 crate::engine: impl Engine :: pub fn unacknowledged(&self) -> String
 crate::engine: impl Engine :: pub fn was_excluded(&self, id: u64, key: &str) -> bool
+crate::engine: pub const BOX_GRACE: u64
 crate::engine: pub const COARSE_SECONDS: u64
 crate::engine: pub const REPLY_SECONDS: u64
 crate::engine: pub const REPORTS_PER_MINUTE: u64
@@ -616,6 +633,7 @@ crate::games: impl Computers :: pub fn games_of<'a>(&'a self, owner: &'a str) ->
 crate::games: impl Computers :: pub fn given(&self, account: &str) -> Res
 crate::games: impl Computers :: pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool
 crate::games: impl Computers :: pub fn settle_resizes(&mut self, now: u64) -> bool
+crate::games: impl Full
 crate::games: impl GameAsk
 crate::games: impl GameAsk :: pub fn check(&self) -> Result<(), String>
 crate::games: impl GameAsk :: pub fn res(&self) -> Res
@@ -1181,6 +1199,7 @@ crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Sta
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub assignments: BTreeMap<u64, Assignment>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_revision: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_until: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub computers: BTreeMap<u64, crate::compute::Res>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub entitlements: BTreeMap<String, crate::entitlement::Entitlement>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub epoch: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub event: u64
@@ -1211,6 +1230,8 @@ crate::scheduler: impl State :: pub fn cancel_job(&mut self, id: &str) -> Result
 crate::scheduler: impl State :: pub fn check_invariants(&self) -> Result<(), String>
 crate::scheduler: impl State :: pub fn demand(&mut self, service: u64, demand: u64, now: u64) -> Result<(), String>
 crate::scheduler: impl State :: pub fn exclude(&mut self, box_id: u64, epoch: u64, revision: u64, lifecycle: Lifecycle) -> Result<(), String>
+crate::scheduler: impl State :: pub fn jobs_beside_computers(&self, box_id: u64) -> crate::compute::Res
+crate::scheduler: impl State :: pub fn jobs_on(&self, box_id: u64) -> crate::compute::Res
 crate::scheduler: impl State :: pub fn new(epoch: u64, now: u64) -> Result<Self, String>
 crate::scheduler: impl State :: pub fn observe(&mut self, box_id: u64, observed: crate::protocol::Observed) -> Result<(), String>
 crate::scheduler: impl State :: pub fn pressure(&mut self, box_id: u64, emergency: bool, alternatives_exhausted: bool, now: u64, lost_progress: u64) -> Result<(), String>

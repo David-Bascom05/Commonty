@@ -11,6 +11,7 @@
 # in nothing the job reads. GitHub's own record of the runs says so, nothing is
 # stored; a doubt, or an answer GitHub does not give, runs the job.
 # Tests: .github/tests/test_changes.py
+import contextlib
 import datetime
 import functools
 import json
@@ -31,6 +32,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
          ".github/actions/cargo-unify"]
+# what the app's jobs are, beside the units they test
+APP = SETUP + [".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"]
 NOTES = ["*.md", "docs", "proofs"]
 
 NAMES, DEPS = units.graph()
@@ -74,9 +77,10 @@ JOBS = {
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
 
 # what runs a VM test
-VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh", "tests/prebuilt.sh"]
+VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
-# the longest path that holds the file; a path that is not here starts all
+# the longest path that holds the file; a path that is not here starts all.
+# Of those, only the ones whose machines the change alters run (vm-plan.py)
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
@@ -88,15 +92,13 @@ AREAS = {
     "core/control": ["control"], "os/services/control": ["control"], "core/ci": ["ci"], "os/services/ci": ["ci"],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
     "core/vmm": ["ci", "compute", "games"], "core/photos": [], "core/pages": [], "core/passwords": [], "core/monty": [],
-    "core/projects": [], "core/loopback": [], "core/updates": ["updates"],
+    "core/projects": [], "core/loopback": [], "core/music": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
     "workers/alerts": ["alerts", "updates"], "workers/unlock": ["disks", "alerts", "updates"], "workers/site": [],
     "workers/status": [], "workers/budget": [], "workers/crash": [], "workers/assetlinks": [],
-    "tests/android": [], "tests/monty": [], "tests/photos": [], "tests/test-account": [], "tests/unlock": [], "tests/fixtures": [],
     "tests/ci/queue.sh": [], "tests/ci/queue-github.py": [], "tests/ci/plan-repository.sh": [],
-    "tests/docs-links.py": [], "tests/cookies.py": [], "tests/no-addresses.sh": [], "tests/firmware.sh": [],
 }
 # the full Ubuntu image, 50 minutes to build, and what it is made from: a
 # change to that starts its test, and nothing else does, a complete run
@@ -108,7 +110,6 @@ IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", 
 LONG = ["storage-mixed", "releases-restart", "releases-switch"]
 NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
         "storage-boxes"]
-
 # code for one desktop system: Windows and a Mac test a queued change that
 # touches a file with some, or what every system's build is made from. The
 # complete run tests every change on all of them
@@ -155,14 +156,26 @@ def tests(text=None):
     return out
 
 
+def redefined(base, head):
+    """The names whose definition in tests/default.nix a change alters; None: what they share"""
+    def parts(commit):
+        text = re.sub(r"(?m)^ *#.*\n", "", git("show", f"{commit}:tests/default.nix") or "")
+        shared, _, own = text.partition("\nin\n{\n")
+        own = dict(re.findall(r"(?ms)^  ([\w-]+) =(.*?)(?=^  [\w-]+ =|^  inherit |^}|\Z)", own))
+        return shared, own
+    (shared, old), (still, new) = parts(base), parts(head)
+    return {n for n in {*old, *new} if old.get(n) != new.get(n)} if new and shared == still else None
+
+
 class Run:
     """An earlier run of a workflow that tested something"""
 
-    def __init__(self, r):
+    def __init__(self, r, workflow):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
-        # started by hand for one test: it passes nothing
-        self.by_hand = " by hand " in r["display_title"]
+        # a run that counts is named for its workflow alone, or with the commit
+        # it is measured against; any other title is one by hand: it passes nothing
+        self.counts = re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -172,11 +185,13 @@ class Run:
 
     def said(self, job):
         """True, False, or None when it did not run: a matrix by its id, or one of its jobs by its name"""
-        ended = [j["conclusion"] for j in self.jobs if j["name"] == job or j["name"].startswith(f"{job} (")]
-        ended = [c for c in ended if c != "skipped"]
-        if "failure" in ended or "timed_out" in ended:
+        ran = [j for j in self.jobs if (j["name"] == job or j["name"].startswith(f"{job} (")) and j["conclusion"] != "skipped"]
+        ended = {j["conclusion"] for j in ran}
+        if ended & {"failure", "timed_out"}:
             return False
-        return True if ended and set(ended) == {"success"} else None
+        # a VM test left out for its machines ends well without its step
+        left_out = any(s["name"] == "The test" and s["conclusion"] == "skipped" for j in ran for s in j.get("steps") or [])
+        return True if ended == {"success"} and not left_out else None
 
 
 class History:
@@ -188,8 +203,8 @@ class History:
         since = datetime.date.today() - datetime.timedelta(days=DAYS)
         got = gh(f"actions/workflows/{self.workflow}.yml/runs?event=workflow_dispatch&created=%3E%3D{since}&per_page={RUNS}", "workflow_runs")
         # never a pull request's or a fork's
-        mine = [Run(r) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
-        return sorted((r for r in mine if not r.cache and not r.by_hand and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
+        mine = [Run(r, self.workflow) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
+        return sorted((r for r in mine if not r.cache and r.counts and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
     def last(self, job, reads, tested=lambda run: True):
         """The newest run that says how this job ends on what it reads now, and what it said"""
@@ -232,6 +247,14 @@ def platform_change(files, base, head):
     return False
 
 
+def desktop_units(plan):
+    """What Windows and the Macs test: the desktop units a change touches, or
+    all of them; units started only for their audits never stand in for those"""
+    audits = plan.get("audits", [])
+    some = [n for n in plan["units"] if n in DESKTOP and n not in audits] or list(DESKTOP)
+    return some + [n for n in audits if n in DESKTOP and n not in some]
+
+
 def app(base, head, mode, event):
     out = {}
     linux = sorted(set(NAMES.values()) - set(STORAGE))
@@ -250,17 +273,17 @@ def app(base, head, mode, event):
         return name in units_of(run.base, run.sha)[what]
 
     def left(job, names):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + SETUP, lambda run: held(run, "units", n))]
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, "units", n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux])
     # the window and the commands, which the app's and Git's tests run
     out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"])
     out["linux"] = " ".join(out["linux"])
-    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + SETUP
+    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
-    some = [n for n in plan["units"] if n in DESKTOP] or DESKTOP
+    some = desktop_units(plan)
     if files is not None:
         # the two Macs share their code: the Intel one tests a complete run
         systems = systems[:2] if platform_change(files, base, head) else []
@@ -289,12 +312,12 @@ def areas(files):
     names = {n for n in touched["units"]} - {n for n in touched["touched"]}
     out = set()
     for f in files + [f"{DIRS[n]}/src" for n in names]:
-        area = re.match(r"tests/([a-z]+)/", f)
         hit = max((p for p in AREAS if matches(f, p)), key=len, default=None)
         if hit is not None:
             out.update(AREAS[hit])
-        elif area and area.group(1) in tests().values():
-            out.add(area.group(1))
+        elif f.startswith("tests/") and not f.startswith("tests/lib/"):
+            # a folder of VM tests, or a check's own files
+            out.update({f.split("/")[1]} & {*tests().values()})
         else:
             return None
     return out
@@ -302,12 +325,13 @@ def areas(files):
 
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
+        return {"vm": json.dumps(jobs_of([{"check": os.environ["ONLY"], "same": []}], tests()))}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
-        some = areas(files)
-        own = {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
+        changed = redefined(base, head) if "tests/default.nix" in files else set()
+        some = None if changed is None else areas([f for f in files if f != "tests/default.nix"])
+        own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []
     first = [IMAGE] + LONG + NEXT
@@ -316,9 +340,23 @@ def vm(base, head):
         run, said = past.last(f"vm ({n})", VM_JOB)
         if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
             continue
-        # the build job compares the test's machines with that commit's (vm-plan.py)
-        out.append({"check": n, "base": run.sha if said else ""})
-    return {"vm": json.dumps(out)}
+        # not run where the test's machines are the same (vm-plan.py): before
+        # the change, and where it passed
+        same = [base] if base and not needs(files, VM_JOB) else []
+        out.append({"check": n, "same": same + ([run.sha] if said else [])})
+    return {"vm": json.dumps(jobs_of(out, all_tests))}
+
+
+def jobs_of(asked, folders):
+    """A job a test, or one a part where its .nix lists `parts`"""
+    out = []
+    for t in asked:
+        name, text = t["check"], ""
+        with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
+            text = f.read()
+        parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
+        out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
+    return out
 
 
 def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1"):

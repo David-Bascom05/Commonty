@@ -810,6 +810,7 @@ crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Pl
 crate::client::plan: impl Drop for Ctx
 crate::client::plan: impl Drop for FilePlan
 crate::client::plan: impl FilePlan
+crate::client::plan: impl FilePlan :: pub fn chunk_at(&self, offset: u64) -> Option<(u64, u64)>
 crate::client::plan: impl FilePlan :: pub fn is_empty(&self) -> bool
 crate::client::plan: impl FilePlan :: pub fn len(&self) -> u64
 crate::client::plan: impl FilePlan :: pub fn range(&self, offset: u64, len: u64) -> Result<Vec<u8>, Error>
@@ -1222,6 +1223,7 @@ crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub chain:[u8;32]
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub chunks:u64
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub id:[u8;32]
+crate::outbox: impl Drop for Lock
 crate::outbox: impl Staged
 crate::outbox: impl Staged :: pub fn keep(self)
 crate::outbox: impl Staged :: pub fn source(&self) -> &Source

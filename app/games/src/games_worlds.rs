@@ -515,7 +515,7 @@ impl Games {
             Err(e) => {
                 if self.fresh_box(src, &k.id)? == from {
                     self.set_move(src, &k.id, before)?;
-                    return Err(crate::games::plain(e));
+                    return Err(crate::games::said(e));
                 }
             }
         }
@@ -526,7 +526,7 @@ impl Games {
     // the box the controller has it on, asked now; an error when it cannot
     // be asked, so nothing is decided on an old list
     fn fresh_box(&self, src: &dyn Source, id: &str) -> Result<String, String> {
-        let list = src.controller("games", &Value::Null).map_err(crate::games::plain)?;
+        let list = src.controller("games", &Value::Null).map_err(crate::games::said)?;
         self.list_heard(src, Ok(list));
         self.save(src);
         let k = self.known(src, id)?;
