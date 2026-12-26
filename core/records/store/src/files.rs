@@ -4,7 +4,8 @@
 //!
 //! `log` names this device's log, `journal-<log>` holds its batches, `pages`
 //! the pages of its lists, `state` everything else the device alone knows,
-//! `access` who may write, `view` a copy that is made again, `lock` nothing.
+//! `access` who may write, `view` a copy that is made again, `lock` nothing,
+//! `synced` that no sync to the disk has failed since all were last written.
 use crate::seal::Keys;
 use crate::store::{journal_path, Error};
 use commonty_records::codec::{Reader, Writer};
@@ -17,6 +18,51 @@ use std::sync::Mutex;
 const STATE: &str = "state";
 /// set once the access links have been written
 pub(crate) const LINKED: &str = "linked";
+
+/// there while every sync of this folder's files has been answered with done
+const SYNCED: &str = "synced";
+
+/// A sync failed, or a name may not have reached the disk: the system can go on
+/// giving back from memory what the disk never got, and call the next sync
+/// done. All is written anew when the store is next opened
+pub(crate) fn doubt(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SYNCED));
+}
+
+/// `done`, and the folder in doubt where it failed. Not for want of space
+/// before a file took its place: then what was there is as it was
+pub(crate) fn sure<T>(dir: &Path, done: std::io::Result<T>) -> std::io::Result<T> {
+    if done.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::StorageFull) {
+        doubt(dir);
+    }
+    done
+}
+
+/// Writes every file of the store anew where a sync has failed, each whole
+/// beside the old one before it takes its place
+pub(crate) fn write_anew(dir: &Path) -> Result<(), Error> {
+    if dir.join(SYNCED).try_exists()? {
+        return Ok(());
+    }
+    for name in names(dir)? {
+        if ["log", STATE, "access", "pages"].contains(&name.as_str()) || name.strip_prefix("journal-").is_some_and(|hex| log_named(hex).is_some()) {
+            let next = dir.join(format!("{name}.anew"));
+            let mut new = std::fs::File::create(&next)?;
+            #[cfg(unix)]
+            new.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+            // through this program: a copy the system makes itself can share the
+            // very blocks that are in doubt
+            let mut old = std::fs::File::open(dir.join(&name))?;
+            std::io::copy(&mut old as &mut dyn std::io::Read, &mut new)?;
+            new.sync_all()?;
+            drop(new);
+            std::fs::rename(&next, dir.join(&name))?;
+        }
+    }
+    crate::journal::sync_names(dir)?;
+    std::fs::File::create(dir.join(SYNCED))?;
+    Ok(())
+}
 
 /// What the device alone knows, in one file written whole: none of it can be
 /// lacking without all of it being so
@@ -66,7 +112,8 @@ impl State {
             w.bytes(name.as_bytes());
             w.bytes(value);
         }
-        kept::write(&self.path, &self.keys.seal_local(&w.0))?;
+        let done = kept::write(&self.path, &self.keys.seal_local(&w.0));
+        sure(self.path.parent().unwrap_or(Path::new("")), done)?;
         Ok(())
     }
 }

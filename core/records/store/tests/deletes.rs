@@ -2,7 +2,7 @@
 //! may be the only copy.
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
-use commonty_records_store::Standing;
+use commonty_records_store::{Standing, Withheld};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
@@ -305,4 +305,89 @@ fn a_link_that_may_be_passed_over_stops_nobody() {
     }
     sync(&mut a, &boxes, days(1));
     assert_eq!([&a, &b].map(|db| (db.list(&T, 50).len(), db.store().unwrap().chain().length)), [(6, number + 2); 2]);
+}
+
+/// The read copy cannot be written, for a moment, when the store is opened:
+/// the one from before is not added to as if it were this one
+#[cfg(unix)]
+#[test]
+fn a_read_copy_that_could_not_be_replaced_is_not_gone_on_with() {
+    let d = tempfile::TempDir::new().unwrap();
+    let at = d.path().join("a");
+    let mut a = open(&at, 11);
+    add(&mut a, "one");
+    drop(a);
+    drop(open(&at, 11));
+    let older = fs::read(at.join("view")).unwrap();
+    let mut a = open(&at, 11);
+    add(&mut a, "two");
+    drop(a);
+    // as a stop before it was noted leaves it
+    fs::write(at.join("view"), older).unwrap();
+    // no file can be begun where whole ones are
+    fs::remove_dir_all(at.join("tmp")).unwrap();
+    fs::write(at.join("tmp"), b"").unwrap();
+    let mut a = open(&at, 11);
+    add(&mut a, "three");
+    drop(a);
+    fs::remove_file(at.join("tmp")).unwrap();
+    assert_eq!(open(&at, 11).list(&T, 10).len(), 3);
+}
+
+/// A box holds back what others built on: said after a day, not at once, for
+/// the other device may be sending it; and no longer once that device put it
+/// there again
+#[test]
+fn the_person_is_told_when_a_box_holds_changes_back() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    add(&mut a, "first");
+    sync(&mut a, &boxes, days(1));
+    sync(&mut b, &boxes, days(1));
+    add(&mut b, "after it");
+    sync(&mut b, &boxes, days(1));
+    let first = place.list(&keys(11).log_dir(&a.store().unwrap().log())).unwrap();
+    assert!(!first.is_empty());
+    first.iter().for_each(|name| place.delete(name).unwrap());
+    let at = d.path().join("c");
+    let mut c = open(&at, 13);
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 10).len(), c.withheld()), (0, None));
+    // counted from the first time, over a new start
+    drop(c);
+    let mut c = open(&at, 13);
+    sync(&mut c, &boxes, days(2));
+    assert_eq!(c.withheld(), Some(Withheld::Changes));
+    assert!(c.withheld().unwrap().to_string().contains("have not arrived"));
+    sync(&mut a, &boxes, days(2));
+    sync(&mut c, &boxes, days(2));
+    assert_eq!((c.list(&T, 10).len(), c.withheld(), a.withheld()), (2, None, None));
+}
+
+/// The box lacks a page of the settled checkpoint: a new device says so at
+/// once, and nothing once another put it there again
+#[test]
+fn the_person_is_told_when_a_box_holds_a_page_back() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    for i in 0..1500 {
+        add(&mut a, &format!("note number {i} with a longer name"));
+    }
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(1));
+    }
+    let pages = place.list(&keys(11).page_dir()).unwrap();
+    place.delete(&pages[0]).unwrap();
+    let mut c = open(&d.path().join("c"), 13);
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 5000).len(), c.withheld()), (0, Some(Withheld::Pages)));
+    sync(&mut a, &boxes, days(1));
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 5000).len(), c.withheld()), (1500, None));
 }

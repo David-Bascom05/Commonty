@@ -276,8 +276,67 @@ def may_switch (lower : Bool) (votes : Slice Vote) : Result Bool := do
   then may_switch_loop votes 0#usize
   else ok false
 
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Word}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 157:9-157:14
+    Visibility: public -/
+def Word.Insts.CoreCloneClone.clone (self : Word) : Result Word := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Word}]
+    Source: 'core/records/rules/src/lib.rs', lines 157:9-157:14 -/
+@[reducible]
+def Word.Insts.CoreCloneClone : core.clone.Clone Word := {
+  clone := Word.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Word}]
+    Source: 'core/records/rules/src/lib.rs', lines 157:16-157:20 -/
+@[reducible]
+def Word.Insts.CoreMarkerCopy : core.marker.Copy Word := {
+  cloneInst := Word.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::vouched]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-190:1
+    Visibility: public -/
+@[rust_loop]
+def vouched_loop
+  (writers : Slice Word) (stands : Bool) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len writers
+  if i < i1
+  then
+    let w ← Slice.index_usize writers i
+    if w.then
+    then
+      if w.agreed
+      then
+        let stands1 ← if w.now
+                        then ok true
+                        else ok stands
+        let i2 ← i + 1#usize
+        vouched_loop writers stands1 i2
+      else ok false
+    else
+      if w.now
+      then
+        if w.covered > 0#u64
+        then ok false
+        else let i2 ← i + 1#usize
+             vouched_loop writers stands i2
+      else let i2 ← i + 1#usize
+           vouched_loop writers stands i2
+  else ok stands
+partial_fixpoint
+
+/-- [commonty_records_rules::vouched]:
+    Source: 'core/records/rules/src/lib.rs', lines 173:0-190:1
+    Visibility: public -/
+@[reducible]
+def vouched (writers : Slice Word) : Result Bool := do
+  vouched_loop writers false 0#usize
+
 /-- [commonty_records_rules::add_seen]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 159:4-162:5 -/
+    Source: 'core/records/rules/src/lib.rs', lines 196:4-199:5 -/
 @[rust_loop]
 def add_seen_loop
   (seen : Slice Need) (total : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -293,13 +352,13 @@ def add_seen_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::add_seen]:
-    Source: 'core/records/rules/src/lib.rs', lines 156:0-164:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 193:0-201:1 -/
 @[reducible]
 def add_seen (total : Std.U64) (seen : Slice Need) : Result Std.U64 := do
   add_seen_loop seen total 0#usize
 
 /-- [commonty_records_rules::most_num]:
-    Source: 'core/records/rules/src/lib.rs', lines 173:0-183:1
+    Source: 'core/records/rules/src/lib.rs', lines 210:0-220:1
     Visibility: public -/
 def most_num
   (n : Std.U64) (seen : Slice Need) (closed : Std.U64) : Result Std.U64 := do

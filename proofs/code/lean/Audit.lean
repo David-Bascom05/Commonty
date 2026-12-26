@@ -371,3 +371,6 @@ open StorageCore
 #print axioms RecordsRules.a_reader_has_seen_more
 #print axioms RecordsRules.may_switch_spec
 #print axioms RecordsRules.never_two
+#print axioms RecordsRules.vouched_spec
+#print axioms RecordsRules.vouched_did_settle
+#print axioms RecordsRules.a_lie_names_no_writer_away

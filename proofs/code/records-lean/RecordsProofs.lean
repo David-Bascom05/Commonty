@@ -430,4 +430,99 @@ theorem never_two {W C : Type*} [LinearOrder C] (isOpen : W → Prop) (vote : W 
   obtain ⟨t, ht⟩ := ally w₀ some_open
   exact none_first t w₀ some_open ht
 
+/-- What a list of words must say for a vouched checkpoint to be taken -/
+def Stands (l : List Word) (stands : Bool) : Prop :=
+  (∀ w ∈ l, w.then = true → w.agreed = true) ∧
+  (∀ w ∈ l, w.then = false → w.now = true → w.covered.val = 0) ∧
+  (stands = true ∨ ∃ w ∈ l, w.then = true ∧ w.now = true)
+
+theorem stands_cons (w : Word) (l : List Word) (s : Bool) :
+    Stands (w :: l) s ↔ (w.then = true → w.agreed = true) ∧
+      (w.then = false → w.now = true → w.covered.val = 0) ∧ Stands l (s || (w.then && w.now)) := by
+  simp only [Stands, List.forall_mem_cons, List.exists_mem_cons_iff, Bool.or_eq_true, Bool.and_eq_true]
+  tauto
+
+theorem vouched_loop_spec (writers : Slice Word) (stands : Bool) (i : Usize) (_hi : i.val ≤ writers.val.length) :
+    vouched_loop writers stands i ⦃ r => r = true ↔ Stands (writers.val.drop i.val) stands ⦄ := by
+  unfold vouched_loop
+  simp only [Slice.len]
+  split_ifs with h
+  · have hl : i.val < writers.val.length := by scalar_tac
+    rw [List.drop_eq_getElem_cons hl]
+    step as ⟨w, hw⟩
+    have same : w = writers.val[i.val] := by simp_all
+    rw [← same]
+    simp only [stands_cons]
+    split_ifs with ht ha hn hn hc
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (vouched_loop_spec writers true j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]; simp [ht, ha, hn]
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (vouched_loop_spec writers stands j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]; simp [ht, ha, hn]
+    · simp [WP.spec_ok, ht, ha]
+    · have : w.covered.val ≠ 0 := by scalar_tac
+      simp [WP.spec_ok, ht, hn, this]
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (vouched_loop_spec writers stands j (by scalar_tac))
+      intro r hr
+      have : w.covered.val = 0 := by scalar_tac
+      rw [hr, hj]; simp [ht, this]
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (vouched_loop_spec writers stands j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]; simp [ht, hn]
+  · have : writers.val.length ≤ i.val := by scalar_tac
+    simp [WP.spec_ok, List.drop_eq_nil_of_le this, Stands]
+termination_by writers.val.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- What a device asks of a vouched checkpoint, exactly -/
+@[step]
+theorem vouched_spec (writers : Slice Word) :
+    vouched writers ⦃ r => r = true ↔ Stands writers.val false ⦄ := by
+  unfold vouched
+  simpa using vouched_loop_spec writers false 0#usize (by simp)
+
+/-- A vouched checkpoint that is taken did settle: each who could write when it was made
+signed for it. `couldWrite` and `signed` are what is true, `word w` what the device was told
+of `w`. Two things are assumed: a signature is its writer's own (`real`), and **the link names
+all who could write then** (`all_named`). The second is the word of the listed device that
+made the link, and nothing else can be asked in its place: the list it is about is lost. -/
+theorem vouched_did_settle {W : Type*} (writers : Slice Word) (word : W → Word) (couldWrite signed : W → Prop)
+    (told : ∀ w, couldWrite w → word w ∈ writers.val)
+    (real : ∀ w, (word w).agreed = true → signed w)
+    (all_named : ∀ w, couldWrite w → (word w).then = true)
+    (taken : vouched writers = ok true) : ∀ w, couldWrite w → signed w := by
+  have spec := vouched_spec writers
+  rw [taken] at spec
+  have all := (WP.spec_ok _ |>.mp spec).mp rfl
+  exact fun w can => real w (all.1 _ (told w can) (all_named w can))
+
+/-- Where the link leaves someone out all the same: whoever writes now and has anything
+under the checkpoint signed for it, and somebody who writes now did. So a lie about the list
+cannot have a device take a checkpoint that some writer it can still hear wrote into and
+never agreed to. -/
+theorem a_lie_names_no_writer_away {W : Type*} (writers : Slice Word) (word : W → Word) (signed : W → Prop)
+    (writes : W → Prop) (under : W → ℕ)
+    (told : ∀ w, writes w → word w ∈ writers.val ∧ (word w).now = true ∧ (word w).covered.val = under w)
+    (real : ∀ w, (word w).agreed = true → signed w)
+    (taken : vouched writers = ok true) :
+    (∀ w, writes w → under w ≠ 0 → signed w) ∧ ∃ x ∈ writers.val, x.agreed = true ∧ x.now = true := by
+  have spec := vouched_spec writers
+  rw [taken] at spec
+  obtain ⟨agreed, bare, one⟩ := (WP.spec_ok _ |>.mp spec).mp rfl
+  constructor
+  · intro w wr has
+    obtain ⟨here, now, cov⟩ := told w wr
+    apply real
+    cases named : (word w).then
+    · exact absurd (cov ▸ bare _ here named now) has
+    · exact agreed _ here named
+  · obtain h | ⟨x, here, named, now⟩ := one
+    · cases h
+    · exact ⟨x, here, agreed x here named, now⟩
+
 end RecordsRules

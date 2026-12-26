@@ -116,7 +116,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: false };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -169,6 +169,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Whether the journal failed to take something: reopen before writing
     pub fn broken(&self) -> bool {
         self.broken || self.failed.load(Ordering::Relaxed)
+    }
+
+    /// Nothing more is written, what is held can be read: the disk may lack
+    /// some of it and cannot be given it now
+    pub fn read_only(&mut self) {
+        self.broken = true;
     }
 
     /// All held here is on the disk when this returns; an error where any of
@@ -319,7 +325,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The same for one that settled under a list the first box lost: a listed
     /// device says who could write then, and each of those agreed by its own
-    /// hand. That it leaves nobody out is its word alone (records-safety.md, D6)
+    /// hand. That it leaves nobody out is its word alone (records-safety.md, G2)
     fn vouched(&self, base: &Base) -> bool {
         let Some(then) = base.id.and_then(|id| self.access.vouched(&id)) else { return false };
         let logs: BTreeSet<&LogId> = then.iter().chain(self.access.open()).collect();
@@ -599,6 +605,19 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// checkpoint forgets
     fn saw_under(&self, b: &Batch, checkpoint: &Checkpoint) -> bool {
         self.saw_all(b, checkpoint.frontier.iter().map(|(log, h)| (*log, h.count)))
+    }
+
+    /// Whether a batch held waits for another that is not here: one its writer
+    /// had seen, or one before it in its own log
+    pub fn waits(&self) -> bool {
+        let here = |log: &LogId, n: u64| n < count(&self.fold.applied, log) || self.held.contains_key(&(*log, n));
+        // a log may since have been cut below what is applied of it
+        let past = |log: LogId| self.held.range((log, count(&self.fold.applied, &log).min(self.upto(&log)))..(log, self.upto(&log)));
+        self.access.open().chain(self.access.removed().map(|(log, _)| log)).any(|log| {
+            past(*log).any(|((_, n), v)| {
+                *n > 0 && !here(log, n - 1) || v.iter().flat_map(|h| &h.batch.seen).any(|(of, c)| (*c).min(self.upto(of)).checked_sub(1).is_some_and(|last| !here(of, last)))
+            })
+        })
     }
 
     fn ready(&self, fold: &Fold, held: &Held) -> bool {

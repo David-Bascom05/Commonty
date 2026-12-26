@@ -63,11 +63,14 @@ that sync was to keep.**
 Exactly: from the first failed append, sync or rename, no write is confirmed until
 all that is held has been written again and synced. Opening again is not enough: a
 system may give back from memory what never reached the disk, and call the next
-sync done.
-Rests on *Disk*. Code: `replica.rs` `append`, `broken`, `open`; `pages.rs` `sync`.
-Today: tested for the first half (failing disks in the simulator), also that nothing
-is sent which the disk may not hold. Not shown: opening again writes nothing anew.
-**Was false**: 19.
+sync done. So a failure takes the file `synced` out of the folder, and a store opened
+without it writes every file anew before it is written to. Where that cannot be done
+(a full disk), it can be read and not written.
+Rests on *Disk*, and that the program is not killed between the failed sync and the
+next call, which removes the file. Code: `replica.rs` `append`, `broken`; `files.rs`
+`doubt`, `write_anew`. Today: tested with failing disks in the simulator, and with each
+sync of a history failing in turn and the power going at any moment after
+(`power.rs`). **Was false**: 19, 42.
 
 **A5. Moving to a new log is one step: everything is under the old log or
 everything is under the new one, and neither is thrown away while anything needs it.**
@@ -214,7 +217,8 @@ Rests on *Crypto*. Code: `store.rs` `publish`, `held_elsewhere`. Today: tested,
 with one member lying about the checkpoint and about its pages. Deleting what is not
 held elsewhere goes unnoticed. **Was false**: 11, 15.
 Once a day a device reads back the batches it holds above the checkpoint, and puts
-again those that went bad. **Was false**: 24.
+again those that went bad, and a share of the checkpoint's pages, so that all are read
+within a week. **Was false**: 24, 39.
 A box lets go of what it was told to drop 90 days later, by its own clock, which the
 asking device's own has to agree with (`net/src/records.rs`). **Was false**: 35, 36.
 
@@ -308,16 +312,28 @@ put back from an older copy (`hunt.rs`): its list stands, and each change of who
 write that only a device or another box has is made again after it. Another box's list
 is written over only once it says nothing more (`deletes.rs`); one that only a removed
 device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
-**Known and open**: where a checkpoint had settled under the part of the list the box
-lost, a device that joined meanwhile cannot take it, and does not read what is under it.
+Where a checkpoint had settled under the part of the list the box lost, a device that
+joined meanwhile takes it on the word of one that comes back: a link that names the
+checkpoint and all who could write then. It is taken only if each of them signed for it,
+one of them still writes, and whoever writes now and is not named has nothing under it.
+Proved on the code (`vouched_spec`, `vouched_did_settle`, `a_lie_names_no_writer_away`):
+such a checkpoint did settle, **if the link names all who could write then**. That is the
+word of the listed device that made the link, by *Members* and nothing else. If it leaves
+someone out, that one is neither writing now with anything under the checkpoint nor
+taken for having agreed; what a removed one wrote and this device shows also stops it
+(tested, not proved). Tested in `deletes.rs` and the simulator's `rules.rs`.
 
 **G3. A person is told when a box withholds, as far as a device can know.**
 Exactly: a device can know when a batch, link or checkpoint it holds names one the
 box does not give, or when a box no longer gives what it gave before. It cannot know
 that a box hides the end of a log nobody else has told it of; another box, or another
 device, shows that.
-Rests on *Crypto*. Code: none. Today: **not built**. Batches that wait for one not
-given wait in silence; only a list with two ends makes a sync fail.
+Rests on *Crypto*. Code: `Replica::waits`, `sync_at`, `withheld`. Today: tested
+(`deletes.rs`) for two: changes that others here build on and no box has given for a
+day, and a settled checkpoint without all its pages, said at once. It says that a box
+lost it or holds it back, for a device cannot tell which. **Not built**: that a box no
+longer gives what it gave before is put right and not said, for a box has no name here
+to remember it by. No app shows it yet.
 
 **G4. A box reads nothing and learns only sizes and times.**
 Exactly: it sees the scrambled name of the store and of each log, how many objects
@@ -355,7 +371,7 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **Was false**: 10. Where a page of the copy
+Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -437,6 +453,11 @@ Each was red before its mend.
 | 36 | D4 | Dropped twice under one name in one second, only the later copy was kept by the box |
 | 37 | E1, G2 | Where the first box was new, another box's list was written over, though only it said who had joined |
 | 38 | E1 | The other boxes heard of a change of who may write only at the device's next sync |
+| 39 | D4 | A page of a settled checkpoint that went bad on the box was never put right, and a new device showed nothing |
+| 40 | G2 | A first box that lost all twice beside a second one held links of two lists for good (mended with 37) |
+| 41 | C3, F4 | A member could write over what another had counted before it joined again |
+| 42 | A4 | Opened again after a failed sync, a store went on over what the disk never got |
+| 43 | I1 | A read copy that could not be replaced was added to, and then passed for the present one |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

@@ -35,6 +35,10 @@ enum Did {
     Cut(u64, u64),
     Sync(u64),
     SyncDir(String),
+    /// a sync failed: what was to reach the disk never will, though the system
+    /// goes on giving it back, and calls the next sync done
+    Lost(u64),
+    LostDir(String),
     Rename(String, String),
     Remove(String),
     /// a box took this, or (none) dropped it
@@ -54,6 +58,8 @@ struct Notes {
     open: BTreeMap<c_int, u64>,
     dirs: BTreeMap<c_int, String>,
     made: u64,
+    /// the sync that fails, counted down
+    fails: Option<u64>,
 }
 
 /// One history at a time: the notes are the whole program's
@@ -75,6 +81,7 @@ fn note(did: Did) {
 
 extern "C" {
     fn syscall(number: c_long, ...) -> c_long;
+    fn __errno_location() -> *mut c_int;
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -169,6 +176,18 @@ unsafe extern "C" fn write(fd: c_int, bytes: *const c_void, len: usize) -> isize
 
 fn synced(fd: c_int, number: i64) -> c_int {
     let mut held = notes();
+    if let Some(n) = held.as_mut() {
+        let lost = n.open.get(&fd).map(|f| Did::Lost(*f)).or_else(|| n.dirs.get(&fd).map(|d| Did::LostDir(d.clone())));
+        if let (Some(lost), Some(left)) = (lost, n.fails) {
+            n.fails = left.checked_sub(1);
+            if left == 0 {
+                n.did.push(lost);
+                // SAFETY: this thread's own error number: input or output failed
+                unsafe { *__errno_location() = 5 };
+                return -1;
+            }
+        }
+    }
     // SAFETY: a file descriptor and nothing else
     let done = unsafe { syscall(number, c_long::from(fd)) } as c_int;
     if let Some(n) = held.as_mut().filter(|_| done == 0) {
@@ -326,6 +345,8 @@ struct Disk {
     /// the names as synced, and what was done to them since
     names: BTreeMap<String, u64>,
     since: Vec<Did>,
+    /// the files and names as the running system gives them back
+    seen: (BTreeMap<u64, Vec<u8>>, BTreeMap<String, u64>),
     boxed: BTreeMap<String, Vec<u8>>,
     told: BTreeSet<String>,
     counted: u64,
@@ -335,6 +356,8 @@ struct Disk {
 #[derive(Clone)]
 enum Change {
     Write(Vec<u8>),
+    /// written and lost: so many bytes that are not what they should be
+    Gone(usize),
     Cut(u64),
 }
 
@@ -354,6 +377,7 @@ fn rename_in(names: &mut BTreeMap<String, u64>, did: &Did) {
 fn change(file: &mut Vec<u8>, change: &Change) {
     match change {
         Change::Write(bytes) => file.extend_from_slice(bytes),
+        Change::Gone(len) => file.resize(file.len() + len, 0),
         Change::Cut(len) => file.resize(*len as usize, 0),
     }
 }
@@ -364,7 +388,22 @@ fn dir_of(name: &str) -> &str {
 
 impl Disk {
     fn take(&mut self, did: &Did) {
+        rename_in(&mut self.seen.1, did);
         match did {
+            Did::Create(_, file) => drop(self.seen.0.insert(*file, Vec::new())),
+            Did::Write(file, bytes) => change(self.seen.0.entry(*file).or_default(), &Change::Write(bytes.clone())),
+            Did::Cut(file, len) => change(self.seen.0.entry(*file).or_default(), &Change::Cut(*len)),
+            _ => {}
+        }
+        match did {
+            Did::Lost(file) => {
+                for c in &mut self.files.entry(*file).or_default().1 {
+                    if let Change::Write(w) = c {
+                        *c = Change::Gone(w.len());
+                    }
+                }
+            }
+            Did::LostDir(dir) => self.since.retain(|d| !matches!(d, Did::Create(n, _) | Did::Remove(n) | Did::Rename(_, n) if dir_of(n) == dir)),
             Did::Create(_, file) => {
                 self.files.insert(*file, Default::default());
                 self.since.push(did.clone());
@@ -398,6 +437,9 @@ impl Disk {
     /// The folder's files as they may be found
     fn found(&self, left: Left) -> BTreeMap<String, Vec<u8>> {
         let mut rng = Rng(if let Left::Some(seed) = left { seed } else { 0 });
+        if left == Left::All {
+            return self.seen.1.iter().map(|(name, file)| (name.clone(), self.seen.0.get(file).cloned().unwrap_or_default())).collect();
+        }
         let mut names = self.names.clone();
         let kept = match left {
             Left::All => self.since.len(),
@@ -840,4 +882,80 @@ fn a_count_sent_and_then_a_recovery() {
 #[test]
 fn what_arrived_as_the_power_went_is_not_shown_alone() {
     short(true, &[Step::Write, Step::Write, Step::OtherWrite, Step::Recover, Step::OtherSync, Step::Sync]);
+}
+
+/// A sync to the disk fails, each one of a short history in turn, and the next
+/// one is called done though what the first was to keep never arrives. The
+/// device is opened again after it was told, and goes on; then the power goes.
+/// All that was confirmed is there, before the failure and after it
+#[test]
+fn a_sync_to_the_disk_fails_and_then_the_power_goes() {
+    let _one = one(false);
+    let home = if Path::new("/dev/shm").is_dir() { PathBuf::from("/dev/shm") } else { std::env::temp_dir() };
+    let dir = tempfile::TempDir::new_in(home).unwrap();
+    let mut wrong = BTreeMap::new();
+    let (mut told, mut failed) = (0, 0);
+    // each in turn is a long search: every so many here, and all by night
+    for fails in (env("SYNC_FROM", 3)..).step_by(env("SYNC_EVERY", 12).max(1) as usize) {
+        let at = dir.path().join("a");
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(at.join("tmp")).unwrap();
+        let place = Place::default();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        *notes() = Some(Notes { root: at.to_str().unwrap().into(), fails: Some(fails), ..Notes::default() });
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+        let mut a = None;
+        for step in 0..12 {
+            // as an app does that is opened again
+            let db = match a.take() {
+                Some(db) => a.insert(db),
+                None => match open(&at, 11).or_else(|_| open(&at, 11)) {
+                    Ok(db) => a.insert(db),
+                    Err(e) => panic!("sync {fails} failed: does not open again: {e}"),
+                },
+            };
+            let text = format!("a{step}");
+            note(Did::Asked(1));
+            let wrote = db.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, TEXT, &text);
+                e.put(id, BULK, "x".repeat(3000));
+                e.count(SONG, PLAYS, 1);
+            });
+            if wrote.is_ok() {
+                told += 1;
+                note(Did::Told(text, 0));
+                note(Did::Told(String::new(), 1));
+            }
+            let synced = match step {
+                5 => db.checkpoint(&boxes).is_ok(),
+                3 | 7 | 9 => db.syncer().unwrap().sync_at(&boxes, now).is_ok(),
+                _ => true,
+            };
+            if wrote.is_err() || !synced || step == 8 {
+                a = None;
+            }
+        }
+        drop(a);
+        let noted = notes().take().unwrap();
+        if noted.fails.is_some() {
+            break;
+        }
+        failed += 1;
+        let mut disk = Disk::default();
+        for (i, d) in noted.did.iter().enumerate() {
+            disk.take(d);
+            if !matches!(d, Did::Told(..) | Did::Sync(_) | Did::SyncDir(_)) || !disk.names.contains_key("log") {
+                continue;
+            }
+            for left in [Left::Synced, Left::All] {
+                if let Some(why) = judge(&disk, left, false, dir.path()).unwrap_or_else(Some) {
+                    let kind: String = why.chars().filter(|c| !c.is_ascii_digit()).take(40).collect();
+                    wrong.entry(kind).or_insert(format!("sync {fails} failed, moment {i} of {}, left {left:?}: {why}", noted.did.len()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(failed > 5 && told >= 10 * failed, "{failed} failed, {told} confirmed");
 }

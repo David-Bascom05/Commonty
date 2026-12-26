@@ -183,6 +183,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name:
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn read_only(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn replace_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
@@ -198,6 +199,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn waits(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused>

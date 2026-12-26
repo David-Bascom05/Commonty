@@ -2,6 +2,8 @@
 //! behind its length and name, synced before the journal names one. Pages are
 //! sealed as they come. A torn end is cut off; a page damaged since reads as
 //! not what its name says, and whoever asked finds that out.
+use crate::files::{doubt, sure};
+use crate::journal::{folder, sync_names};
 use commonty_records::{Hash, PageStore};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -111,7 +113,11 @@ impl PageStore for PageFile {
     }
 
     fn sync(&self) -> io::Result<()> {
-        self.with(|h| h.file.sync_data())
+        let done = self.with(|h| h.file.sync_data());
+        if done.is_err() {
+            doubt(folder(&self.path));
+        }
+        done
     }
 
     fn len(&self) -> u64 {
@@ -132,15 +138,11 @@ impl PageStore for PageFile {
             out.write_all(&name)?;
             out.write_all(&bytes)?;
         }
-        out.sync_all()?;
+        sure(folder(&self.path), out.sync_all())?;
         drop(out);
         // Windows does not rename over an open file
         *held = None;
-        fs::rename(&next, &self.path)?;
-        #[cfg(unix)]
-        if let Some(dir) = self.path.parent() {
-            File::open(dir)?.sync_all()?;
-        }
-        Ok(())
+        let done = fs::rename(&next, &self.path).and_then(|()| sync_names(folder(&self.path)));
+        sure(folder(&self.path), done)
     }
 }

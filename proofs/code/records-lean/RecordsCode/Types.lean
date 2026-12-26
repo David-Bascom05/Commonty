@@ -65,4 +65,13 @@ structure Vote where
   held : Bool
   other : Bool
 
+/-- [commonty_records_rules::Word]
+    Source: 'core/records/rules/src/lib.rs', lines 158:0-167:1
+    Visibility: public -/
+structure Word where
+  «then» : Bool
+  now : Bool
+  agreed : Bool
+  covered : Std.U64
+
 end RecordsRules

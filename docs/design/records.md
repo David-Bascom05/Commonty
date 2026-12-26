@@ -88,7 +88,7 @@ does not know a field still merges it and passes it on byte for byte.
 | both | a write replaces the values its writer saw; the rest are all kept | passwords |
 | newest | as *both*, shown by the writer's time, then stamp | watch position, "last used" |
 | member | a set member is its own cell; adding beats a removal that had not seen it | labels, collections |
-| counter | each writer keeps its own running total, and what it must add again after coming back with a new log stands beside that as a part of its own; the value is the sum of all | plays |
+| counter | each writer keeps its own running total, under a name that begins with its log's (any other is not counted), and what it must add again after coming back with a new log stands beside that as a part of its own; the value is the sum of all | plays |
 
 *newest* reads the writer's clock only to choose what to show among values
 written apart. A write that saw a value replaces it, so a clock years ahead
@@ -158,6 +158,13 @@ them. A removal names the log, the last batch that counts and its hash.
   may write until the order of the boxes is changed.
 - A device that does not understand an access link stops writing that store
   until it is updated: an unknown kind of removal must never be ignored.
+- **A link can grow.** It is `CRA2`, its number, the hash of the one before, whether
+  it must be understood, its kind, and what that kind says, with its length. A new kind
+  that need not be understood is passed over and counted by devices that do not know
+  it; one that must be stops them. So a kind is added without a new form.
+- **A checkpoint can be vouched for.** Where the first box lost the part of the list a
+  checkpoint settled under, a device that still has it adds a link with the
+  checkpoint's hash and all who could write then (records-safety.md, G2).
 
 **When the first box is gone for good** (not built). The control plane names a
 new first box; the others then go on. It takes:

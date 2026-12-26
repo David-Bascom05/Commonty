@@ -60,6 +60,25 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
+/// What the boxes did not give, though another device left word of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withheld {
+    /// changes that others here build on, for a day or longer
+    Changes,
+    /// part of the checkpoint a device begins with
+    Pages,
+}
+
+impl std::fmt::Display for Withheld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self {
+            Withheld::Changes => "Some changes made on other devices have not arrived for a day or longer.",
+            Withheld::Pages => "This device cannot read everything yet, so it shows less than there is.",
+        };
+        write!(f, "{what} A box lost part of it or is holding it back. Open the app on your other devices: they send what is missing again.")
+    }
+}
+
 /// Where a device stands in the owner's account (the space's members)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
@@ -117,6 +136,10 @@ pub struct Store {
     /// past every batch of each writer that a box was seen to hold, signed by
     /// it, whether this app can read it or not
     pub(crate) signed_to: BTreeMap<LogId, u64>,
+    /// what the last whole sync found to be held back
+    withheld: Option<Withheld>,
+    /// a settled checkpoint came without all its pages
+    short: bool,
     /// changes of who may write that another box than the first told of, and
     /// the list here lacks
     lacking: Vec<Change>,
@@ -147,7 +170,7 @@ pub(crate) fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>
 fn begin(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
     Journal::new(journal_path(dir, &log))?;
     State::load(dir, keys)?.save()?;
-    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
+    crate::files::sure(dir, commonty_storage::boxes::atomic_write(dir, "log", &log, None))?;
     Ok(())
 }
 
@@ -232,6 +255,8 @@ impl Store {
 
     /// [`Store::open`] once the caller holds [`lock`]
     pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
+        // where that cannot be done now, what is there can be read all the same
+        let anew = crate::files::write_anew(dir);
         let (chain, links) = read_links(dir, &keys)?;
         let links_file = dir.join("access");
         let log = match crate::files::check(dir, &keys)? {
@@ -245,9 +270,12 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
+        if anew.is_err() {
+            store.replica.read_only();
+        }
         store.finish_switch()?;
         // set aside before it was closed: it goes on until the next sync
         store.keep_writing();
@@ -299,13 +327,19 @@ impl Store {
         self.replica.write_again(ops).map(|_| ()).map_err(Error::Refused)
     }
 
+    /// What the boxes lost or held back, as the last whole sync found it: for
+    /// the person, in words of its own
+    pub fn withheld(&self) -> Option<Withheld> {
+        self.withheld
+    }
+
     fn save_links(&self) -> Result<(), Error> {
         let mut w = Writer::default();
         for plain in &self.links {
             w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
         }
         let dir = self.links_file.parent().ok_or(Error::Chain)?;
-        commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
+        crate::files::sure(dir, commonty_storage::boxes::atomic_write(dir, "access", &w.0, None))?;
         if self.state.get(crate::files::LINKED).is_empty() {
             self.state.put(crate::files::LINKED, &[1])?;
         }
@@ -590,6 +624,28 @@ impl Syncing<'_> {
     /// [`Store::sync`] with the device's clock read by the caller, in
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
+        self.short = false;
+        self.sync_with(boxes, now)?;
+        // not after a box failed: what it has could not be asked for
+        let mut since = None;
+        if self.replica.waits() {
+            since = self.read_local("waits").try_into().ok().map(u64::from_le_bytes);
+            if since.is_none() {
+                self.keep_local("waits", &now.to_le_bytes())?;
+            }
+        } else if !self.read_local("waits").is_empty() {
+            self.keep_local("waits", &[])?;
+        }
+        self.withheld = match since {
+            _ if self.short => Some(Withheld::Pages),
+            // not at once: another device may be sending it just now
+            Some(since) if now.abs_diff(since) >= CHECK_MS => Some(Withheld::Changes),
+            _ => None,
+        };
+        Ok(())
+    }
+
+    fn sync_with(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         // a box that fails is left out, and said at the end: the others go on
         let mut failed = None;
         let mut able: Vec<(usize, &dyn PieceStore)> = self.away(|| boxes.iter().copied().enumerate().filter(|(_, b)| b.takes_records().unwrap_or(false)).collect());
@@ -943,7 +999,8 @@ impl Syncing<'_> {
             if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
                 self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page)));
             }
-            if self.replica.start_from_head(&plain, page) {
+            self.short = !self.replica.start_from_head(&plain, page);
+            if !self.short {
                 break;
             }
         }
