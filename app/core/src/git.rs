@@ -46,6 +46,8 @@ pub enum Git {
         path: String,
         #[serde(default)]
         from: u64,
+        #[serde(default)]
+        shapes: bool,
     },
     Readme {
         repo: String,

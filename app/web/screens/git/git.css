@@ -570,6 +570,7 @@ c-repohead .forked a { color: var(--link); }
 .git .pull-file-row .dels { color: var(--del); font-weight: 600; }
 .git .pull-changes, .git .pull-file, .git .line-talk, .git .line-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .git .pull-changes { gap: 18px; }
+.git .pull-file { scroll-margin-top: 12px; }
 .git .line-talk .buttons, .git .line-form .buttons { display: flex; gap: 8px; }
 .git .line-form c-field { width: 100%; }
 .git .line-done summary { cursor: pointer; color: var(--ink-2); }
