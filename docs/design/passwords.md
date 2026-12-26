@@ -264,6 +264,7 @@ passwords/vault/                     (and the same in each shared folder)
   folders/<uuid>.json     a personal folder (name); vault only
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
+  trash/<uuid>.json       entries first seen in Trash, and when
   emergency/<grant>.json  a grant the member made (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
@@ -277,6 +278,20 @@ passwords/vault/                     (and the same in each shared folder)
 - Bitwarden's trash is the `deletedDate` field; purging (or 30 days in the
   trash) deletes the file, and storage keeps its history under its retention
   as for any deleted file.
+- The 30 days begin when a version that empties Trash first sees the entry
+  there, or when it was moved there, whichever is later, so an update never
+  deletes anything by itself. What is seen for the first time is noted with
+  its `revisionDate` in `trash/<uuid>.json`, a new file each time, so two
+  devices leave no conflict and all of them name the same day. Any change of
+  the entry, by an older version too, starts its days again. An entry that has
+  a conflict copy, and the copy itself, go only when a person deletes them.
+  Older versions ignore these files.
+- By itself nothing is noted and nothing goes unless the time is confirmed: the
+  users service has just told it, and this device's clock says the same within
+  the two minutes a box allows. Offline, or with a clock that is off, Trash
+  waits for a later look. A note from before the entry was made, or from the
+  future, counts for nothing and is made anew. A person's Delete forever asks
+  for no time.
 - Conflicts: two devices changing one record both keep their version, as
   storage keeps both versions of a file (storage.md, Devices; in a shared
   folder, the change that lost the head's compare-and-swap rebases and
@@ -621,6 +636,9 @@ Two ways in, both writing ordinary records:
   KeePassXC CSV, KeePass `.kdbx` (KDBX 3.1 and 4: AES-KDF and Argon2d/id,
   AES-256 and ChaCha20, the inner stream, attachments, and passkeys in
   KeePassXC's `KPEX_PASSKEY_*` fields), generic CSV with column mapping.
+  A `.1pux` item of a kind we have none for (a server, a passport, a licence)
+  becomes a note with every field of it; its files, tags and older passwords
+  come along, and what cannot is said in the preview.
   The `.kdbx` crypto uses the crates already in the tree (argon2, aes,
   chacha20, hmac, sha2, flate2); its XML is read with quick-xml (approved
   for Pages; no entity beyond the five built in is ever resolved, and a
@@ -667,6 +685,51 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   nothing is read. Turning it off on this device keeps the tile and the
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
+
+### An unfinished entry
+
+What is typed in the Passwords screen and not saved, a new entry or one being
+changed, is kept for the person, so that a lock that comes by itself (time,
+screen lock, sleep) does not take it. After the unlock the form opens again
+where it was, marked "Not saved yet".
+
+Mail's and Pages' drafts go through `saves` (layers.md): sealed to the
+account's inbox key and sent to the account's storage. That does not fit
+here: it opens with the account's unlock alone, without Passwords' PIN, and it
+would reach the account's other devices and the boxes, with the password in
+it. A draft here is sealed the way the entries are.
+
+The screen sends the entry as it stands at most once a second while it is
+typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+for each new entry). The draft is sealed as a whole: its JSON (the entry as
+typed, with its id, type, folder, dates and any field the code does not know,
+the draft's name and its time) is one value encrypted under a key made for
+drafts from the entries' own user key, padded to a multiple of 1 KiB, in a file
+whose name is a keyed hash of the draft's name (never the entry's id), mode
+0600, made whole on disk before it is put in place. On disk nothing shows but
+that a draft exists and its size to the next KiB. Sealing needs the key, so it
+happens on every change while Passwords is open, never at the lock. It is not
+a record in the member's storage: it never syncs, and the Bitwarden apps and
+`SyncVault` do not see it. Nothing readable is on disk, in a log or in the
+page's storage (a test reads the app's whole folder and every file name for a
+made-up entry, an unknown field included). A file cut short or left half
+written is removed when read; one sealed under another key is left alone.
+
+A draft is lost only by Save or Discard of that draft: a form drops only the
+draft it wrote or opened, so a blank New item and Cancel leave an older draft
+alone, and after Passwords closes by itself the form opens again by itself.
+
+Turning Passwords off on this device saves every draft first, as if Save were
+pressed on each. One that cannot be saved now (Passwords is closed, the entry was
+changed on another device since, its folder is gone) keeps Passwords on: the
+person is told how many would be lost, and only their own second answer loses
+them.
+
+It goes when the entry is saved, discarded or trashed, when Passwords has been
+turned off on this device, when its key no longer opens it, and after thirty days. A
+draft of an entry another device deleted is not lost: it comes back as a new
+entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+log or an error text. A version without this ignores the folder.
 
 ## Local HTTPS and the per-device secret
 
