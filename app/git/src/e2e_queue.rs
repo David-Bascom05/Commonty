@@ -294,6 +294,33 @@ fn a_run_is_read_stopped_and_run_again() {
     assert_eq!(page["jobs"][0]["legs"][0]["state"], "success", "{page}");
 }
 
+// a job a box has shows as running with its log so far; done, its record
+// takes the log's place, and what is left can be stopped
+#[test]
+fn a_running_job_is_followed_to_its_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    w.push_example("garden").unwrap();
+    let commit = w.push_run("garden").unwrap();
+    let of = |what: &str| json!({ "do": what, "repo": "garden", "commit": commit, "workflow": ".commonty/workflows/garden.yml" });
+    let state = |v: &Value, i: usize| -> String {
+        let j = &v["jobs"][i];
+        j["legs"][0]["state"].as_str().or(j["state"].as_str()).unwrap().into()
+    };
+    w.job_starts("garden", "docs").unwrap();
+    let page = ask(&w, of("runPage"));
+    assert_eq!(state(&page, 2), "running", "{page}");
+    w.job_done("garden", "docs", true, "").unwrap();
+    let page = ask(&w, of("runPage"));
+    assert_eq!(state(&page, 2), "success", "{page}");
+    ask(&w, of("runStop"));
+    let page = ask(&w, of("runPage"));
+    assert_eq!((page["going"].as_bool(), page["state"].as_str()), (Some(false), Some("failure")), "{page}");
+    assert_eq!([state(&page, 2), state(&page, 3)], ["success", "notRun"], "{page}");
+    assert_eq!(page["jobs"][1]["legs"][1]["state"], "cancelled", "{page}");
+}
+
 // the pass over pull requests finds them and queues their workflows
 #[test]
 fn an_open_pull_requests_workflows_are_queued() {
