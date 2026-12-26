@@ -20,7 +20,7 @@ async function read(kind, b, budget) {
   let whole;
   try { whole = await createImageBitmap(new Blob([bytes], { type })); } catch (e) { console.warn("preview:", e.message); throw new Bad("This picture can't be shown on this device, or is damaged."); }
   // the size that was counted, or on its side as a camera held it
-  if (!(whole.width === w && whole.height === h) && !(type === "image/jpeg" && whole.width === h && whole.height === w)) { whole.close(); throw new Bad("This picture is damaged, or can't be shown safely."); }
+  if (!(whole.width === w && whole.height === h) && !((type === "image/jpeg" || type === "image/avif") && whole.width === h && whole.height === w)) { whole.close(); throw new Bad("This picture is damaged, or can't be shown safely."); }
   const by = Math.sqrt(SMALL / (whole.width * whole.height));
   const small = by < 0.7 ? await createImageBitmap(whole, { resizeWidth: Math.max(1, Math.round(whole.width * by)), resizeHeight: Math.max(1, Math.round(whole.height * by)), resizeQuality: "medium" }) : null;
   return { w: whole.width, h: whole.height, whole, small };

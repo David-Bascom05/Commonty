@@ -1,13 +1,14 @@
 // A list to pick from, typed into to narrow it, opened beside what was
 // pressed (on a phone at the bottom of the window):
 //   picker(button, { label: "Status", items, value, onpick: (value) => ... });
-// An item: { value, label, icon, mark, hint, group, disabled } (`mark`: makes
-// what stands before the label where an icon is not enough; `group`: the
-// heading over it and those like it that follow).
+// An item: { value, label, icon, mark, hint, key, group, disabled } (`mark`:
+// makes what stands before the label where an icon is not enough; `group`: the
+// heading over it and those like it that follow; `key`: the digit that picks it
+// while nothing is typed, said at its end).
 // `items` can be a promise, or be asked for with what is typed: (text) => items.
 // `many`: `value` is a list, a pick turns one on or off and the list stays:
-// onpick(value, on). `some`: values that only some of several things have: a
-// dash stands at them, and a pick gives it to all. `onnew(text)`: offered when nothing is called that.
+// onpick(value, on). `some`: values part of what is changed has, shown with a
+// dash; a pick gives them to all. `onnew(text)`: offered when nothing is called that.
 // `find`: gives the anchor again when the page was drawn anew under the list.
 // Up, Down, Page Up, Page Down, Enter; Esc and Tab close it.
 // Only the rows in view are in the page: a thousand open as fast as ten
@@ -36,6 +37,7 @@ adopt("picker", `
 .c-picker .pick-line .pick-tick .icon { color: var(--accent); }
 .c-picker .pick-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-picker .pick-hint { flex: none; font-weight: 400; color: var(--ink-4); }
+.c-picker .pick-key { flex: none; min-width: 12px; font: 500 var(--t-xs) var(--mono); color: var(--ink-4); text-align: right; }
 .c-picker .pick-said { padding: 10px 16px; font: var(--t-sm) var(--sans); color: var(--ink-3); }
 @media (pointer: coarse) { .c-picker { --find: 50px; } .c-picker input { font-size: var(--t); } }
 @media (max-width: 600px) {
@@ -51,14 +53,14 @@ const REST = 150; // ms without a key before `items` is asked again
 const plain = (s) => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 let shown = null; // the one that is open
 
-export function picker(anchor, { label, items, value = null, some = [], many = false, none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
+export function picker(anchor, { label, items, value = null, many = false, some = [], none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
   // pressed again: closed, as a menu is
   const again = shown?.anchor() === anchor;
   shown?.close();
   if (again) return null;
 
   const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 36;
-  const chosen = new Set(many ? value : some.length ? [] : [value]), partly = new Set(some);
+  const chosen = new Set(many ? value : [value]), partly = new Set(some);
   const asks = typeof items === "function";
   let all = [], lines = [], options = [], at = 0, made = new Map(), turn = 0, timer = 0, wrong = null, waits = true;
 
@@ -78,14 +80,17 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
     const o = l.item, words = l.make ? `New: ${l.make}` : o.label;
     e.role = "option";
     e.ariaSelected = String(!l.make && chosen.has(o.value));
-    if (!l.make && partly.has(o.value)) e.ariaDescription = "Some of them";
+    const part = !l.make && partly.has(o.value);
+    if (part) e.ariaChecked = "mixed";
     e.ariaSetSize = String(options.length);
     e.ariaPosInSet = String(l.at + 1);
     if (o?.disabled) e.ariaDisabled = "true";
-    e.append(el("span", { className: "pick-tick" }, l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : partly.has(o.value) ? icon("minus") : null));
+    e.append(el("span", { className: "pick-tick" }, l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : part ? icon("minus") : null));
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
     e.append(el("span", { className: "pick-words", text: words, title: words }));
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
+    // on a touch screen there is no digit to press beside the list
+    if (o?.key && !touch && !input.value) e.append(el("span", { className: "pick-key", text: o.key, ariaHidden: "true" }));
     if (l.at === at) { e.classList.add("at"); told(e); }
     return e;
   };
@@ -150,7 +155,7 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
     list.ariaBusy = "false";
     fill(first());
   };
-  const first = () => (input.value ? 0 : Math.max(0, all.findIndex((o) => chosen.has(o.value) || partly.has(o.value))));
+  const first = () => (input.value ? 0 : Math.max(0, all.findIndex((o) => chosen.has(o.value))));
 
   const pick = (n) => {
     const l = lines[options[n]];
@@ -186,7 +191,9 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
     if (e.isComposing) return;
     const n = options.length, page = Math.max(1, Math.floor(list.clientHeight / high) - 1);
     const to = { ArrowDown: at + 1 >= n ? 0 : at + 1, ArrowUp: at ? at - 1 : n - 1, PageDown: Math.min(n - 1, at + page), PageUp: Math.max(0, at - page) }[e.key];
+    const by = input.value || e.ctrlKey || e.metaKey || e.altKey ? -1 : options.findIndex((i) => lines[i].item?.key === e.key);
     if (to !== undefined) { e.preventDefault(); if (n) go(to); }
+    else if (by >= 0) { e.preventDefault(); pick(by); }
     else if (e.key === "Enter" && e.target.closest?.(".c-iconbutton, c-iconbutton, c-notice") === null) { e.preventDefault(); pick(at); }
   });
 
@@ -194,9 +201,8 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
   if (now) { all = items.map((o) => ({ ...o })); waits = false; }
   size(now ? all.length + new Set(all.map((o) => o.group).filter(Boolean)).size : SHOWN);
   const on = { el: panel, anchor: () => (anchor?.isConnected ? anchor : (anchor = find?.() ?? anchor)) };
-  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; if ("expanded" in anchor) anchor.expanded = false; onclose?.(); } });
+  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; onclose?.(); } });
   on.close = close;
-  if ("expanded" in anchor) anchor.expanded = true;
   shown = on;
   fill(first());
   if (!now) ask("");
