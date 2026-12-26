@@ -4,6 +4,7 @@ crate: #[derive(Clone, Debug)] pub struct Gone :: pub at: i64
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub icon: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub inside: usize
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub kind: String
+crate: #[derive(Clone, Debug)] pub struct Gone :: pub own: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub page: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect
@@ -24,6 +25,7 @@ crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Pag
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub icon: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub id: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub own: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub page: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span
@@ -79,6 +81,7 @@ crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Ve
 crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize>
+crate: impl Doc :: pub fn place_row(&mut self, row: &str, after: Option<&str>) -> Result<(), Error>
 crate: impl Doc :: pub fn put_back(&mut self, page: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn put_back_row(&mut self, row: &str) -> Result<bool, Error>
 crate: impl Doc :: pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error>

@@ -6,11 +6,13 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
+import { carry } from "../../kit/carry.js";
 import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
+import "../../shared/kit/tones.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace, spaceList } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
@@ -20,8 +22,9 @@ import { exportPage } from "./export.js";
 import { filterBody, given, inForce } from "./filter.js";
 import { columnId, fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
+import { filling, goes, toneOf } from "./grid.js";
 import { iconButton } from "../../shared/emoji/picker.js";
-import { picture } from "../../shared/emoji/own.js";
+import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
@@ -30,7 +33,7 @@ import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
-import { asDatabase, lines } from "../../shared/editor/table.js";
+import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
 import { depths } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
@@ -78,7 +81,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -168,11 +171,11 @@ function drawTaken(v, data) {
   const { mirror, title, icon: field, ed } = v;
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
-  field.show(data.icon ?? "");
-  Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  field.show(data.icon ?? "", data.own ? signOf.image(data) : null);
+  Object.assign(mirror, { title: now, icon: data.icon, own: data.own, drawn: data.drawn });
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = ed.body.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -272,23 +275,37 @@ function cameBack({ lost = [] }) {
 const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
 const saveCell = () => cells.open?.();
 
-// a select's new option, named beside the cell it is for
-const NEW = "\n";
-async function newOption(anchor, page, col, done) {
-  const { popover } = await import("../../kit/popover.js");
-  const name = el("c-field", { label: "New option", maxlength: 80 });
-  const add = async () => {
-    const o = name.value.trim().replace(/,/g, " ");
-    if (!o) return;
-    const { id, ...def } = col;
-    const options = [...new Set([...(col.options ?? []), o])];
-    try { await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]); } catch { return; } // `dbEdit` said why
-    col.options = options;
-    p.close();
-    done(o);
-  };
-  const p = popover(anchor, { label: "New option", className: "pages-pop", body: el("div", { className: "dbfield", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } }, name, el("c-button", { label: "Add", onclick: add })) });
-  name.input.focus();
+// a select's value, in the colour of its place among the options
+const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col.options, v)}`, text: v });
+const linkedTo = (state, col, v) => (v ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean).map((o) => o.name || "Untitled");
+// a cell as it is seen where it is not written in; null where it has nothing
+function cellSeen(col, v, state) {
+  if (v == null || v === "") return null;
+  if (col.type === "select") return tag(col, v);
+  if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
+  if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
+  if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return Array.isArray(v) ? v.join(", ") || null : String(v);
+}
+
+// a select's new option
+async function addOption(page, col, o) {
+  const { id, ...def } = col, options = [...new Set([...(col.options ?? []), o])];
+  await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]);
+  col.options = options;
+}
+
+// a cell whose value is picked from a list. `seen(value)`: what stands in it
+function pickCell(col, row, seen, { items, many = false, take, onnew }) {
+  const b = el("button", { type: "button", className: "dbpick", ariaLabel: col.name, ariaHasPopup: "dialog", dataset: { cell: `${row.id} ${col.id}` }, onclick: async () => { // a cell of a table, which the kit has not
+    const { picker: list } = await import("../../kit/picker.js");
+    list(b, { label: col.name, items: items(), value: many ? row.cells[col.id] ?? [] : row.cells[col.id] ?? "", many, onnew, onpick: take,
+      // (the table may be drawn anew under the list)
+      find: () => (b.isConnected ? b : document.querySelector(`[data-cell="${CSS.escape(`${row.id} ${col.id}`)}"]`)) });
+  } });
+  b.draw = (v) => b.replaceChildren(...seen(v));
+  b.draw(row.cells[col.id]);
+  return b;
 }
 
 function cellInput(page, col, row, state) {
@@ -308,14 +325,16 @@ function cellInput(page, col, row, state) {
   if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
-    const s = el("select", { multiple: true, ariaLabel: col.name, className: "dbrel",
-      onchange: () => {
-        const on = [...s.selectedOptions];
-        save(on.map((o) => o.value), on.map((o) => o.text).join(", "));
-      } },
-    ...(state.options?.[col.id] ?? []).map((o) => el("option", { value: o.id, text: o.name || "Untitled", selected: (cell ?? []).includes(o.id) })));
-    put = (v) => { for (const o of s.options) o.selected = (v ?? []).includes(o.value); };
-    return s;
+    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map((n) => el("span", { className: "dbtag bg-grey", text: n })), { many: true,
+      items: () => (state.options?.[col.id] ?? []).map((o) => ({ value: o.id, label: o.name || "Untitled" })),
+      take: (id, on) => {
+        const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
+        save(v, linkedTo(state, col, v).join(", "));
+        b.draw(v);
+        b.dispatchEvent(new Event("change", { bubbles: true }));
+      } });
+    put = (v) => b.draw(v);
+    return b;
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {
@@ -324,16 +343,20 @@ function cellInput(page, col, row, state) {
     return c;
   }
   if (col.type === "select") {
-    const s = el("select", { ariaLabel: col.name, onchange: (e) => {
-      if (s.value !== NEW) { save(s.value || null, s.value); return; }
-      // (nothing is chosen yet: the cell stays as it is, for the panel beside it)
-      e.stopPropagation();
-      s.value = row.cells[col.id] ?? "";
-      newOption(s, page, col, (o) => { s.lastChild.before(el("option", { value: o, text: o })); s.value = o; s.dispatchEvent(new Event("change", { bubbles: true })); });
-    } }, el("option", { value: "", text: "" }), ...(col.options ?? []).map((o) => el("option", { value: o, text: o })), el("option", { value: NEW, text: "New option…" }));
-    put = (v) => { s.value = v ?? ""; };
-    put(cell);
-    return s;
+    const take = (v) => {
+      save(v || null, v);
+      b.draw(v);
+      b.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const b = pickCell(col, row, (v) => (v ? [tag(col, v)] : []), { take,
+      items: () => [...(row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...(col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col.options, o)}` }) }))],
+      onnew: async (text) => {
+        const o = text.replace(/,/g, " ").slice(0, 80);
+        try { await addOption(page, col, o); } catch { return; } // `dbEdit` said why
+        take(o);
+      } });
+    put = (v) => b.draw(v);
+    return b;
   }
   const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
   let had, pause;
@@ -446,7 +469,7 @@ function databaseBox(page, inside = false) {
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
   let owed = false, reading = false;
-  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input, td select");
+  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input");
   // the button the person is on is made again too, and stays theirs
   const keepFocus = (f) => {
     const all = () => [...area.querySelectorAll("button")], i = all().indexOf(document.activeElement);
@@ -466,6 +489,48 @@ function databaseBox(page, inside = false) {
       }
     } catch (e) { fail(e); } finally { reading = false; }
   };
+  // the cells as they stand: a key goes from one to the next
+  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.columns.length).map((td) => td.querySelector("input, .dbpick")));
+  const placeOf = (x) => { const all = fields(); for (const [r, row] of all.entries()) { const c = row.indexOf(x); if (c >= 0) return { all, r, c }; } return null; };
+  area.addEventListener("keydown", (e) => {
+    const x = e.target;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || !x.matches("td input, td .dbpick")) return;
+    // (Enter opens the list of a cell that has one, and a date's arrows change the date)
+    if ((e.key === "Enter" && x.matches(".dbpick")) || (e.key.startsWith("Arrow") && x.type === "date")) return;
+    const at = placeOf(x), text = x.type === "text", held = x.type === "number";
+    if (!at) return;
+    const cursor = held ? {} : text ? { start: x.selectionStart === 0 && x.selectionEnd === 0, end: x.selectionStart === x.value.length } : { start: true, end: true };
+    // over what cannot be written in
+    let to = goes(e.key, at.r, at.c, at.all.length, state.columns.length, cursor);
+    while (to && !at.all[to[0]][to[1]]) to = goes(e.key, ...to, at.all.length, state.columns.length, { start: true, end: true });
+    if (to) {
+      e.preventDefault();
+      const next = at.all[to[0]][to[1]];
+      next.focus();
+      if (next.type === "text" || next.type === "number") next.select();
+    } else if (held && ["ArrowUp", "ArrowDown"].includes(e.key)) e.preventDefault(); // no arrow changes a number
+    else if (e.key === "Enter" && at.r === at.all.length - 1 && at.c === 0 && x.value && !state.find && !(state.more > 0)) { e.preventDefault(); saveCell(); x.blur(); addRow(); }
+  });
+  // cells copied from a spreadsheet, from this one on
+  area.addEventListener("paste", async (e) => {
+    const x = e.target, at = x.matches?.("td input") && placeOf(x);
+    const words = at && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), true);
+    if (!words) return;
+    e.preventDefault();
+    if (tooMuch(words)) { fail("That is too much for one table"); return; }
+    x.blur();
+    const { edits, back, made, left } = filling({ rows: state.rows, columns: state.columns, options: state.options }, at.r, at.c, words, newId);
+    const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
+    try { await cells.saved; await send(edits); } catch { draw(); return; } // `dbEdit` said why
+    state.made.push(...made);
+    await draw();
+    fields()[at.r]?.[at.c]?.focus();
+    toast(left ? `Pasted, but ${left} ${left === 1 ? "cell does" : "cells do"} not fit its column` : "Pasted", "", () => send(back).then(() => {
+      // (the cursor is in a cell still, and what is there is not what was typed)
+      if (area.contains(document.activeElement)) document.activeElement.blur();
+      draw();
+    }, () => null)); // `dbEdit` said why
+  });
   area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
   // what is worked out follows what is typed
   area.addEventListener("change", () => {
@@ -474,8 +539,16 @@ function databaseBox(page, inside = false) {
   });
   // a new row, with the cursor in its name
   const addRow = async () => {
+    const has = given(state.filters, state.columns);
+    if (state.mode !== "table") {
+      // one in a calendar is on a day of the month that is seen
+      const today = new Date().toISOString().slice(0, 10), month = state.month ?? today.slice(0, 7);
+      const day = state.mode === "calendar" && !has.some((x) => x.prop === state.dateCol) ? [{ prop: state.dateCol, value: { date: Date.parse(today.startsWith(month) ? today : `${month}-01`) } }] : [];
+      await newRow(page, draw, [...has, ...day]);
+      return;
+    }
     const row = newId();
-    try { await dbEdit(page, [{ do: "add_row", row }, ...given(state.filters, state.columns).map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+    try { await dbEdit(page, [{ do: "add_row", row }, ...has.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
     state.made.push(row);
     await draw();
     area.querySelector(`tr[data-row="${row}"] input`)?.focus();
@@ -487,6 +560,22 @@ function databaseBox(page, inside = false) {
   const keep = async (set, view = state.view) => {
     try { await dbEdit(page, [{ do: "set_view", view, set }]); } catch { return; } // `dbEdit` said why
     draw();
+  };
+  // the handle of a row: drawn, it takes it to another place; pressed, what can be done with it
+  const gripOf = (r, i, rows, sorted) => {
+    const place = async (after) => { try { await dbEdit(page, [{ do: "move_row", row: r.id, after }]); } catch { return; } draw(); }; // `dbEdit` said why
+    const no = () => toast("These rows are sorted. Take the sort away to move them");
+    const b = el("c-iconbutton", { icon: "grip", size: "small", className: "dbgrip", label: `Row ${r.cells.name || "Untitled"}`, popup: "menu", onclick: () => openMenu(b, [
+      { label: "Open", icon: "full", onpick: () => openRow(page, r) },
+      ...(!sorted && i > 0 ? [{ label: "Move up", onpick: () => place(rows[i - 2]?.id ?? null) }] : []), ...(!sorted && i < rows.length - 1 ? [{ label: "Move down", onpick: () => place(rows[i + 1].id) }] : []),
+      { label: "Delete", icon: "trash", danger: true, onpick: () => dropRow(page, r, draw) }], { label: r.cells.name || "Untitled" }) });
+    // onto a row: before it from below, behind it from above
+    carry(b, { over: (x, y) => { const tr = document.elementFromPoint(x, y)?.closest("tr[data-row]"); return tr && area.contains(tr) && tr.dataset.row !== r.id ? tr : null; }, drop: (tr) => {
+      if (sorted) { no(); return; }
+      const to = rows.findIndex((x) => x.id === tr.dataset.row);
+      place(to > i ? rows[to].id : rows[to - 1]?.id ?? null);
+    } });
+    return b;
   };
   const tabs = viewTabs({ page, state, keep, draw });
   const show = (d) => {
@@ -505,7 +594,8 @@ function databaseBox(page, inside = false) {
     const on = inForce(state.filters, d.columns).length;
     filter.label = on ? `Filter: ${on}` : "Filter";
     filter.classList.toggle("on", on > 0);
-    const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
+    state.rows = d.rows;
+    const more = state.more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
@@ -514,8 +604,8 @@ function databaseBox(page, inside = false) {
         onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const body = d.rows.map((r) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
-      el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
+    const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
+      el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const board = state.mode === "board" ? boardView(page, d, state, draw)
       : state.mode === "list" ? listView(page, d, draw)
@@ -572,8 +662,9 @@ async function databaseView(page, wrap) {
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
-    oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } } });
-  return el("article", { className: "pbody pwide" }, iconPicker(page, d.icon ?? "", sendOf(page)), title, holder);
+    oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } },
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input")?.focus(); } } });
+  return el("article", { className: "pbody pwide" }, iconPicker(page, d, sendOf(page)), title, holder);
 }
 
 // a row is a page: its fields stand under its title, and below them what is written
@@ -624,7 +715,7 @@ function shutBeside(cursor = true) {
   // what was typed there stands in the table too
   flush().then(() => drawTables(v.of));
   // (a press on a button does not give it the focus everywhere)
-  if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbname c-iconbutton button`) ?? v.from)?.focus({ preventScroll: true });
+  if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbopen button`) ?? v.from)?.focus({ preventScroll: true });
 }
 // the table `db`, wherever it stands on the screen
 function drawTables(db) {
@@ -661,17 +752,19 @@ function rowFields({ db, id }) {
 // the list: one line a row, its Name and its other cells beside it
 function listView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name");
-  const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
   return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, r) },
-    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
+    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest" }, ...rest.map((c) => cellSeen(c, r.cells[c.id], d)).filter(Boolean).map((x) => el("span", {}, x))))));
 }
+
+// a card's first cells that have something in them, each under its column's name
+const firstCells = (d, r, but = "") => d.columns.filter((c) => c.id !== "name" && c.id !== but).map((c) => [c, cellSeen(c, r.cells[c.id], d)]).filter(([, x]) => x).slice(0, 3)
+  .map(([c, x]) => el("span", { className: "gline", title: c.name }, ["select", "checkbox"].includes(c.type) ? null : el("i", { text: c.name }), x));
 
 // the gallery: a card a row, its first few cells on it
 function galleryView(page, d, redraw) {
-  const rest = d.columns.filter((c) => c.id !== "name").slice(0, 3);
   return el("div", { className: "gallery" }, ...d.rows.map((r) => el("button", { type: "button", className: "gcard", onclick: () => openRow(page, r) },
     el("b", { text: r.cells.name || "Untitled" }),
-    ...rest.map((c) => el("span", { className: "gline" }, el("i", { text: c.name }), c.type === "date" ? dayOf(r.cells[c.id]) : String(r.cells[c.id] ?? ""))))));
+    ...firstCells(d, r))));
 }
 
 // the calendar: a month, each row on the day of its Date column
@@ -688,6 +781,17 @@ function calendarView(page, d, state, redraw) {
   // whole weeks: the last one is filled too
   const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1), ...Array((7 - (lead + days) % 7) % 7).fill(null)];
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const add = (day) => newRow(page, redraw, [{ prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
+  // drawn to another day, it is on that one
+  const entry = (r) => {
+    const b = el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) });
+    carry(b, { over: (x, y) => document.elementFromPoint(x, y)?.closest(".calday[data-day]") ?? null, drop: async (to) => {
+      if (to.parentElement !== b.closest(".calgrid") || to === b.parentElement) return;
+      try { await dbEdit(page, [{ do: "set_cell", row: r.id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, Number(to.dataset.day)) } }]); } catch { return; } // `dbEdit` said why
+      redraw();
+    } });
+    return b;
+  };
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
@@ -695,16 +799,11 @@ function calendarView(page, d, state, redraw) {
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
       ...names.map((n) => el("div", { className: "calh", text: n })),
-      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
-        el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
-          onclick: async () => {
-            const id = newId();
-            await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
-            redraw();
-          } }),
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday", dataset: { day: String(day) }, onclick: (e) => { if (e.target === e.currentTarget) add(day); } },
+        el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day), onclick: () => add(day) }),
         // on a phone, where the month is a list
         el("span", { className: "calwd", ariaHidden: "true", text: names[(lead + day - 1) % 7] }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }))))));
+        ...on(day).map(entry)))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -734,28 +833,41 @@ function timelineView(page, d, redraw) {
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
-// the board: a column for each value of the Select column, a card for each row; a card moves by its own menu
+// a new row where no table has its name to type in: it is opened to be named. `cells`: what it has from the start
+async function newRow(page, redraw, cells) {
+  const row = newId();
+  try { await dbEdit(page, [{ do: "add_row", row }, ...cells.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+  await redraw();
+  openRow(page, { id: row, cells: {} });
+}
+
+// the board: a lane for each value of the Select column, a card for each row. A card is
+// drawn to another lane, or goes there by its menu
 function boardView(page, d, state, redraw) {
   const col = d.columns.find((c) => c.id === state.group);
   const byId = new Map(d.rows.map((r) => [r.id, r]));
   const keys = [...(col.options ?? []), null];
   const lanes = keys.map((k) => ({ key: k, rows: (d.groups.find((g) => (g.key ?? null) === k)?.rows ?? []) }));
-  const move = async (row, value) => { await dbEdit(page, [{ do: "set_cell", row, prop: col.id, value }]); redraw(); };
+  const move = async (r, value) => {
+    if ((r.cells[col.id] || null) === value) return;
+    try { await dbEdit(page, [{ do: "set_cell", row: r.id, prop: col.id, value }]); } catch { return; } // `dbEdit` said why
+    redraw();
+  };
+  const card = (r, key) => {
+    const more = el("c-iconbutton", { icon: "more", size: "small", label: `More for ${r.cells.name || "Untitled"}`, popup: "menu", onclick: () => openMenu(more, [
+      { label: "Open", icon: "full", onpick: () => openRow(page, r) }, "-", { heading: "Move to" },
+      ...keys.map((k) => ({ label: k ?? "No value", checked: k === key, onpick: () => move(r, k) })), "-",
+      { label: "Delete", icon: "trash", danger: true, onpick: () => dropRow(page, r, redraw) }], { label: r.cells.name || "Untitled" }) });
+    const c = el("div", { className: "card-b", dataset: { row: r.id } }, el("div", { className: "cardhead" }, el("button", { type: "button", className: "cardname", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }), more),
+      ...firstCells(d, r, col.id));
+    carry(c, { over: (x, y) => document.elementFromPoint(x, y)?.closest(".lane") ?? null, drop: (lane) => { if (lane.parentElement === c.closest(".lanes")) move(r, keys[Number(lane.dataset.lane)]); } });
+    return c;
+  };
   return el("div", { className: "board" },
-    el("div", { className: "lanes" }, ...lanes.map((l) => el("section", { className: "lane", ariaLabel: l.key ?? "No value" },
-      el("h3", { text: l.key ?? "No value" }),
-      ...l.rows.map((id) => {
-        const r = byId.get(id);
-        const s = el("select", { ariaLabel: "Move card", onchange: () => move(id, s.value || null) }, el("option", { value: "", text: "No value" }),
-          ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
-        s.value = r.cells[col.id] ?? "";
-        return el("div", { className: "card-b" }, el("button", { type: "button", className: "cardname", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }), s);
-      }),
-      el("button", { type: "button", className: "plain-btn", onclick: async () => {
-        const id = newId();
-        await dbEdit(page, [{ do: "add_row", row: id }, ...(l.key ? [{ do: "set_cell", row: id, prop: col.id, value: l.key }] : [])]);
-        redraw();
-      } }, icon("plus", 14), "New")))));
+    el("div", { className: "lanes" }, ...lanes.map((l, i) => el("section", { className: "lane", ariaLabel: l.key ?? "No value", dataset: { lane: String(i) } },
+      el("h3", {}, l.key === null ? "No value" : tag(col, l.key), el("span", { className: "many", text: String(l.rows.length) })),
+      ...l.rows.map((id) => card(byId.get(id), l.key)),
+      el("button", { type: "button", className: "plain-btn", onclick: () => newRow(page, redraw, l.key ? [{ prop: col.id, value: l.key }] : []) }, icon("plus", 14), "New")))));
 }
 
 const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
@@ -780,7 +892,7 @@ function childrenOf(parent, section) {
 
 // a section's pages, each with those inside it
 function sideTree(section, title, page) {
-  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: n.icon, icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
+  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
   return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: ".pghead",
     pick: (e) => go("pages", { page: e.path }),
     acts: (e) => el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14)),
@@ -794,11 +906,10 @@ function sideTree(section, title, page) {
 const inSide = (page, now) => { for (const t of document.querySelectorAll(".pages-side c-tree")) t.change(page, now); };
 
 // inside another page, or to the top of its section
-const placeIcon = (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16));
 // a line, with what goes along, to the end of another page
 async function moveOut(b, mirror) {
   const v = mirror.v, lines = v.ed.whole(b, mirror), page = mirror.id;
-  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: placeIcon, lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
+  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: (n) => pageIcon(n), lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
     p.close();
     const i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
     try {
@@ -816,7 +927,7 @@ async function moveOut(b, mirror) {
 // a template's lines at the cursor's: ready-made, or copied from a page
 async function template(b, mirror) {
   const { READY } = await import("./templates.js");
-  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: placeIcon, lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
+  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: (n) => pageIcon(n), lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
     p.close();
     try {
       await flush();
@@ -832,7 +943,7 @@ async function movePage(id, parent, page) {
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
-    icon: placeIcon, pick: (to) => { p.close(); movePage(page, to, page); } }) });
+    icon: (n) => pageIcon(n), pick: (to) => { p.close(); movePage(page, to, page); } }) });
 }
 
 async function newPage(parent, section) {
@@ -893,15 +1004,26 @@ async function copyPage(page) {
 }
 
 // the page's icon, kept with the page
-function iconPicker(page, current, send) {
-  return iconButton({ current, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
+function iconPicker(page, now, send) {
+  // the page and its rows as they are from here on
+  const set = (v, own) => {
+    for (const x of [tree.find((n) => n.id === page), mirrors.get(page)]) if (x) Object.assign(x, { icon: v, own });
+    inSide(page, { mark: markOf({ icon: v, own }) });
+  };
+  const at = () => tree.find((n) => n.id === page) ?? mirrors.get(page) ?? now;
+  const field = iconButton({ current: now.icon ?? "", sign: now.own ? signOf.image(now) : null, own: async (e) => {
+    try {
+      const own = (await ask({ do: "emoji_use", page, id: e.id })).file, icon = at().icon ?? "";
+      send({ do: "set_icon", own });
+      set(icon, own);
+      field.show(icon, signOf.image({ icon, own }));
+    } catch (x) { fail(x); }
+  }, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
     if (v) used(v);
-    const n = tree.find((x) => x.id === page);
-    if (n) n.icon = v;
-    if (mirrors.has(page)) mirrors.get(page).icon = v;
     send({ do: "set_icon", icon: v });
-    inSide(page, { mark: v });
+    set(v, null);
   } });
+  return field;
 }
 
 // the page's past, in a bar beside it: { panel, shut, past } while it is open
@@ -944,9 +1066,9 @@ async function pastEl(page, lines) {
     body.addEventListener(type, (e) => { if (!e.target.closest("video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
   }
   // (in its own size, so that the title stays where it is)
-  const head = iconButton({ current: n?.icon ?? "", used: () => [], choose: () => null });
+  const head = iconButton({ current: n?.icon ?? "", sign: n?.own ? signOf.image(n) : null, used: () => [], choose: () => null });
   head.inert = true;
-  if (!n?.icon) head.classList.add("pthenbare");
+  if (!n?.icon && !n?.own) head.classList.add("pthenbare");
   return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
 }
 
@@ -955,8 +1077,9 @@ async function pastEl(page, lines) {
 async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
-  for (const x of holder.querySelectorAll("td input, td select")) {
-    const text = x.matches("select") ? [...x.selectedOptions].map((o) => o.text).join(", ") : x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
+  for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
+  for (const x of holder.querySelectorAll("td input")) {
+    const text = x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
     x.replaceWith(el("span", { className: "dbval", text }));
   }
   return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);
@@ -1023,7 +1146,7 @@ async function deletedPages(section) {
   try {
     const { pages: list } = await ask({ do: "deleted", section });
     goneList("Deleted pages", list.map((g) => ({ title: g.title,
-      icon: g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
+      icon: pageIcon(g),
       more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
       back: async () => { cameBack(await ask({ do: "put_back", page: g.id })); go("pages", { page: g.id }); } })));
   } catch (e) { fail(e); }
@@ -1082,7 +1205,9 @@ function importMenu(section, anchor) {
 
 // ---- the page's blocks ----
 
-const pageIcon = (n, size = 16) => (n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", size));
+const signOf = signs((a) => ask(a)), pageIcon = signOf.sign;
+// in the sidebar's tree
+const markOf = (n) => (n.own ? () => signOf.image(n) : n.icon);
 
 // ---- pages inside a page ----
 
@@ -1103,7 +1228,8 @@ function stepBack() {
 window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
 
 // "/page" and "/database": made first, so that a refusal leaves the line as it
-// was. A page is stepped into, a table stands where it was asked for
+// was. A page is stepped into, and a database asked for on a page of its own;
+// any other stands where it was asked for
 async function pageInside(b, mirror, kind, form = "table") {
   let id;
   try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
@@ -1115,8 +1241,9 @@ async function pageInside(b, mirror, kind, form = "table") {
   // the line the command was typed in goes on under it when there is none
   if (next) mirror.v.send({ do: "delete_block", block: b.id });
   else { mirror.v.ed.sendText(b, ""); mirror.v.send({ do: "set_type", block: b.id, type: "text" }); mirror.v.send({ do: "move_block", block: b.id, after: `page:${id}` }); }
+  const own = form === "page";
   if (kind === "database") {
-    mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+    if (own) form = "table"; else mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
     // three rows to write in at once: a board's in its first lane, and none where a row without a date is not seen
     const col = needed(form, []), rows = NEEDS[form]?.[0] === "date" ? [] : [newId(), newId(), newId()];
     await dbEdit(id, [...col, ...(form === "table" ? [] : [{ do: "set_view", view: "first", set: { type: form } }]),
@@ -1124,7 +1251,7 @@ async function pageInside(b, mirror, kind, form = "table") {
   }
   await flush();
   open.add(mirror.id);
-  if (kind === "database") {
+  if (kind === "database" && !own) {
     await pages.changed(["pages"]);
     await takeIn();
     if (onScreen(mirror)) mirror.v.ed.focusAt(`page:${id}`, 0);
@@ -1195,8 +1322,8 @@ async function linkedFrom(page, into) {
 function pathOf(page) {
   const up = [];
   for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
-  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [
-    el("c-button", { variant: "quiet", icon: n.icon ? "" : n.kind === "database" ? "all" : "file", label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
+  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [n.own ? signOf.image(n) : "",
+    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
 }
 
 // ---- a table that stands in a page (its line has `inline`) ----
@@ -1221,7 +1348,7 @@ function insetEl(b, mirror) {
     onkeydown: (e) => {
       const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (to) { e.preventDefault(); go(to); }
-      if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input, td select")?.focus(); }
+      if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input")?.focus(); }
     } });
   const more = el("c-iconbutton", { icon: "more", size: "small", label: "Table", popup: "menu", onclick: () => openMenu(more, [
     { label: "Open as a page", icon: "full", onpick: () => stepInto(now.page, on.id, now.id) },
@@ -1388,6 +1515,12 @@ function linkEl(sp, words, v) {
       if (sp.gone) return;
       stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id);
     } }, el("span", {}, words));
+  // (nothing may stand in it but its text: the picture is behind it)
+  if (sp.own && !sp.gone) pictureOf(ask, sp.own).then((src) => {
+    a.dataset.now = sp.title || "Untitled";
+    a.style.backgroundImage = `url(${src})`;
+    a.classList.add("signed");
+  }, () => { /* the icon is seen */ });
   return a;
 }
 function used(v) {
@@ -1481,7 +1614,7 @@ const hostOf = (v, aside) => ({
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
     const only = v.who === q.from;
     const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))];
+    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
     // (nothing is called so: the words may go on, and a command stand in them)
     return hits.length ? { query: q.query, hits } : null;
   },
@@ -1491,9 +1624,7 @@ const hostOf = (v, aside) => ({
     const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
     return has ? { name: has.text.split(":")[1], file: has.emoji } : ask({ do: "emoji_use", page: mirror.id, id });
   },
-  // the person's own is here already; the page's copy, where it is another's or gone from the list
-  picture: async (file) => await picture(file.split("/").at(-1).replace(".png", "")).catch(() => null) // the page's is asked for next
-    ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`),
+  picture: (file) => pictureOf(ask, file),
   become: becomeDatabase,
   previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
@@ -1540,7 +1671,7 @@ async function readWhole(page, still) {
 }
 // (`aside`: beside the page looked at)
 function pageView(page, data, aside = false) {
-  const mirror = { id: page, title: data.title ?? "", icon: data.icon, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
+  const mirror = { id: page, title: data.title ?? "", icon: data.icon, own: data.own, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
   const others = sheets().map((v) => v.mirror.id);
   for (const id of mirrors.keys()) if (!edits.waits(id) && !others.includes(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
@@ -1552,7 +1683,7 @@ function pageView(page, data, aside = false) {
       const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; if (page === shown) sideName(mirror.title); }
       if (v.of) { clearTimeout(v.t); v.t = setTimeout(() => flush().then(() => drawTables(v.of)), 400); } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
-  const field = iconPicker(page, data.icon ?? "", send);
+  const field = iconPicker(page, data, send);
   Object.assign(v, { title, icon: field });
   const ed = v.ed = editor(hostOf(v, aside)), { body } = ed;
   ed.redraw(mirror);

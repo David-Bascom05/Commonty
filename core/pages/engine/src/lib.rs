@@ -67,6 +67,7 @@ pub struct Gone {
     pub page: String,
     pub title: String,
     pub icon: String,
+    pub own: String,
     pub kind: String,
     pub at: i64,
     pub inside: usize,
@@ -79,6 +80,9 @@ pub struct PageNode {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// The picture shown for the icon: one of the person's own emoji
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub own: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<PageNode>,
@@ -717,12 +721,15 @@ impl Doc {
         Ok(())
     }
 
+    /// `own`: the picture for the icon, beside the icon the page has. An app that does
+    /// not know it shows that one; once another icon is chosen there, that one holds
     pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error> {
-        if !["title", "icon"].contains(&key) {
+        if !["title", "icon", "own"].contains(&key) {
             return Err(Error::Refused(key.into()));
         }
-        let t = self.pages_tree();
-        t.get_meta(tree_id(id)?).map_err(corrupt)?.insert(key, value).map_err(corrupt)?;
+        let m = self.pages_tree().get_meta(tree_id(id)?).map_err(corrupt)?;
+        let value = if key == "own" && !value.is_empty() { serde_json::json!([value, meta_str(&m, "icon")]).to_string() } else { value.into() };
+        m.insert(key, value).map_err(corrupt)?;
         self.commit();
         Ok(())
     }
@@ -744,7 +751,7 @@ impl Doc {
             while let Some(TreeParentId::Node(p)) = t.parent(top) { top = p; }
             let Ok(m) = t.get_meta(top) else { continue };
             let at = || t.get_last_move_id(&top).and_then(|i| self.doc.get_change(i)).map_or(0, |c| c.timestamp);
-            let g = out.entry(top).or_insert_with(|| Gone { page: meta_str(&m, "page"), title: meta_str(&m, "title"), icon: meta_str(&m, "icon"), kind: meta_str(&m, "kind"), at: at(), inside: 0 });
+            let g = out.entry(top).or_insert_with(|| Gone { page: meta_str(&m, "page"), title: meta_str(&m, "title"), icon: meta_str(&m, "icon"), own: own_icon(&m), kind: meta_str(&m, "kind"), at: at(), inside: 0 });
             if top != n { g.inside += 1; }
         }
         out.into_values().collect()
@@ -843,6 +850,16 @@ impl Doc {
         order.mov(from, to).map_err(corrupt)?;
         self.commit();
         Ok(())
+    }
+
+    /// A row to right behind another, or before all of them. Nothing where one is not there
+    pub fn place_row(&mut self, row: &str, after: Option<&str>) -> Result<(), Error> {
+        let order = self.doc.get_movable_list("order");
+        let at = |id: &str| (0..order.len()).find(|i| self.order_at(&order, *i).as_deref() == Some(id));
+        let Some(from) = at(row) else { return Ok(()) };
+        let to = match after { None => 0, Some(a) => match at(a) { Some(i) if i < from => i + 1, Some(i) => i, None => return Ok(()) } };
+        if from == to { return Ok(()); }
+        self.move_row(from, to)
     }
 
     /// Takes a row off the table: its cells stay, so it can be put back
@@ -1136,6 +1153,11 @@ fn children_blocks(t: &LoroTree, p: TreeParentId) -> Vec<Block> {
         .collect()
 }
 
+// the picture that stands for the icon, while that is the one it was put beside
+fn own_icon(m: &LoroMap) -> String {
+    serde_json::from_str::<(String, String)>(&meta_str(m, "own")).ok().filter(|(_, icon)| *icon == meta_str(m, "icon")).map(|(own, _)| own).unwrap_or_default()
+}
+
 fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
     let Some(kids) = t.children(p) else { return vec![] };
     kids.into_iter()
@@ -1147,6 +1169,7 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
                 page: meta_str(&m, "page"),
                 title: meta_str(&m, "title"),
                 icon: meta_str(&m, "icon"),
+                own: own_icon(&m),
                 kind: meta_str(&m, "kind"),
                 children: children_pages(t, TreeParentId::Node(k)),
             }

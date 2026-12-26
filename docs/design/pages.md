@@ -496,6 +496,12 @@ keeps Owner.
   leave the map as it is: files that 0.14 and a later one saved are among the
   tests. A form not known here is drawn as a table, and a part or a condition
   not known here is left out and kept.
+- A Select value has the colour of its place among the options; none is stored.
+- Cells copied from a spreadsheet go in from the cell on (`screens/pages/grid.js`):
+  rows and options that are not there are made, what does not fit its column is
+  counted and left out, and one Undo takes it back.
+- A card, a calendar's entry and a row are drawn with `kit/carry.js`; `move_row`
+  puts a row behind another in the order the table keeps.
 - `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` put a database
   into the page with that view first, and with the column it stands on.
 - Which view was open last is remembered on the device.
@@ -818,6 +824,11 @@ the document model in JavaScript).
 - The list, the search and the picker are `app/web/shared/emoji`, for every
   app: `iconButton` for the icon of a thing, `pickEmoji` beside a cursor,
   `emojiFor` for a word. The list is read when it is first needed.
+- One of the person's own can be a page's icon: `own` in the page's entry of the
+  sidebar, `["the page's copy", "the icon it was put beside"]`. The icon stays as it
+  is, and an app that does not know `own` shows that one and keeps both, as files that
+  0.14 and a later one saved show in the tests. An icon chosen anywhere later
+  holds, since `own` names another one then.
 - ":" and a word in a text offers the emoji of that name; `/emoji` opens the
   picker where the cursor is. One chosen is a letter of the text, so every
   version of the app shows it, and it stands first in the picker next time.
@@ -968,6 +979,9 @@ the document model in JavaScript).
   - "Saved", with the file's name, Open and Show in folder (Open alone on a
     phone, whose dialog tells no folder). What went wrong is said in the
     window, and the choice stays.
+  - A PDF's tables have their lines, the first row a light ground, and a row is
+    not parted between two pages unless it is longer than one. More than ten
+    columns are too narrow to read: there a row's cells stand behind each other.
   - A PDF's words are in Helvetica, which every reader has and which knows
     Western European letters alone. What it lacks, emoji, other scripts and
     the person's own emoji, the window draws with the system's fonts, a small
