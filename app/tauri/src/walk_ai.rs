@@ -202,7 +202,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
-            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
+            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
             "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "on": w.box_on, "getting": getting, "error": null,
                 "model": if !w.box_on { Value::Null } else { json!({ "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": BOX, "got": got, "ready": *got == BOX }) } })).collect::<Vec<_>>(),
@@ -244,7 +244,12 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.chatgpt = "left";
             Ok(json!({ "ok": true }))
         }
-        Some("chatgptCancel") | Some("chatgptSeen") => {
+        // given up, it is as if OpenAI had answered something nobody knows
+        Some("chatgptCancel") => {
+            w.chatgpt = "odd";
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptSeen") => {
             w.chatgpt = "";
             Ok(json!({ "ok": true }))
         }

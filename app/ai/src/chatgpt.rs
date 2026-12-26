@@ -6,7 +6,7 @@
 //! an error or a log.
 use crate::{ai, copies, held, keys, names, purge, tell, this_device, Brief, Https, APP};
 use commonty_ai::chat::new_id;
-use commonty_ai::chatgpt::{self as api, reach, Came, Fail, No, SignIn, Tokens, ID, NAME};
+use commonty_ai::chatgpt::{self as api, reach, Came, Fail, No, SignIn, Tokens, Why, ID, NAME};
 use commonty_ai::provider::Key;
 use commonty_ai::runtime::backend::{Done, Event, Flow, Job};
 use commonty_app_device::device::{now, Device};
@@ -84,6 +84,8 @@ struct Now {
     waiting: Option<Arc<AtomicBool>>,
     /// why the last sign-in did not work
     said: Option<String>,
+    /// the last answer that was not known here: its line, and what the person can copy. Kept nowhere else
+    unknown: Option<(String, String)>,
 }
 
 impl OfSitting for Now {
@@ -127,13 +129,23 @@ fn signed_in(d: &Device) -> bool {
     own(d).and_then(|n| read(d, &n)).is_ok_and(|(k, _)| k.key.is_some() && k.accepted)
 }
 
+/// The line for the person; what they can copy of it stays for this sitting
+fn told(d: &Device, why: Why) -> String {
+    if let (Some(details), Some(s)) = (why.details, d.this_sitting()) {
+        s.memory(|n: &mut Now| n.unknown = Some((why.words.clone(), details)));
+        tell(&json!({ "local": true }));
+    }
+    why.words
+}
+
 /// As the page may see it
 pub fn state(d: &Device) -> Value {
     let kept = own(d).and_then(|n| read(d, &n)).map(|(k, _)| k).unwrap_or_default();
-    let (waiting, said) = d.this_sitting().and_then(|s| s.memory(|n: &mut Now| (n.waiting.is_some(), n.said.clone()))).unwrap_or_default();
+    let (waiting, said, unknown) = d.this_sitting().and_then(|s| s.memory(|n: &mut Now| (n.waiting.is_some(), n.said.clone(), n.unknown.clone()))).unwrap_or_default();
     let there = kept.key.is_some();
     json!({
         "signedIn": there && kept.accepted, "confirm": there && !kept.accepted, "email": kept.key.and(kept.email), "waiting": waiting, "said": said,
+        "unknown": unknown.map(|(line, details)| json!({ "line": line, "details": details })),
         "unconfirmed": kept.ending.iter().any(|e| e.tried), "removed": kept.removed.iter().any(|r| !r.seen),
     })
 }
@@ -153,6 +165,7 @@ pub fn sign_in(d: &Device) -> Result<String, String> {
     // pressed again: the one before is given up, and its port is free
     let before = s.memory(|n: &mut Now| {
         n.said = None;
+        n.unknown = None;
         n.waiting.replace(stop.clone())
     });
     if let Some(before) = before.ok_or("locked")? {
@@ -255,10 +268,9 @@ fn wait(s: &Sitting, l: TcpListener, port: u16, one: &SignIn, stop: &Arc<AtomicB
                 }
                 return;
             }
-            Err(No::Refused) => Err("OpenAI refused the sign-in".into()),
-            Err(No::Now(why)) => Err(why),
+            Err(No::Refused(why) | No::Now(why)) => Err(told(s.device(), why)),
         },
-        Came::Refused(why) => Err(why),
+        Came::Refused(why) => Err(told(s.device(), why)),
         Came::Other => return,
     };
     if done(s, stop, result.as_ref().err().cloned()) {
@@ -361,7 +373,7 @@ fn forget(d: &Device) -> Result<(), String> {
 /// Signed out on this device, at once and with no network; at OpenAI behind, tried until it is confirmed
 pub fn sign_out(d: &Device) -> Result<Value, String> {
     if let Some(s) = d.this_sitting() {
-        s.memory(|n: &mut Now| n.access = None);
+        s.memory(|n: &mut Now| (n.access, n.unknown) = (None, None));
     }
     change(d, Kept::end)?;
     d.behind(APP, |s| end_over(s.device()));
@@ -403,9 +415,10 @@ fn access(d: &Device, spent: Option<&str>) -> Result<Arc<Zeroizing<String>>, Str
     let sealing = keys::sealing_of(d, &sealed)?;
     let t = match api::refresh(&Https, &reach(), &client, &key.secret) {
         Ok(t) => t,
-        Err(No::Now(why)) => return Err(why),
-        Err(No::Refused) => {
+        Err(No::Now(why)) => return Err(told(d, why)),
+        Err(No::Refused(why)) => {
             forget(d)?;
+            told(d, Why { words: AGAIN.into(), ..why });
             tell(&json!({ "local": true }));
             return Err(AGAIN.into());
         }
@@ -437,11 +450,10 @@ fn with_token<T>(d: &Device, mut f: impl FnMut(&str) -> Result<T, Fail>) -> Resu
     let t = access(d, None)?;
     match f(&t) {
         Ok(v) => Ok(v),
-        Err(Fail::Said(why)) => Err(why),
-        Err(Fail::Token) => match f(&access(d, Some(&t))?) {
+        Err(Fail::Said(why)) => Err(told(d, why)),
+        Err(Fail::Token(_)) => match f(&access(d, Some(&t))?) {
             Ok(v) => Ok(v),
-            Err(Fail::Said(why)) => Err(why),
-            Err(Fail::Token) => Err("ChatGPT refused the sign-in".into()),
+            Err(Fail::Said(why) | Fail::Token(why)) => Err(told(d, why)),
         },
     }
 }
