@@ -55,7 +55,7 @@ fn ordered(owner: &[u8; 32]) {
 static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
 static COPIES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::sync::Arc<Client>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-struct Lent {
+pub(crate) struct Lent {
     c: Client,
     at: PathBuf,
     _lent: std::sync::RwLockWriteGuard<'static, ()>,
@@ -241,7 +241,7 @@ impl World {
 
     /// The client, once whoever has it gives it back; reads meanwhile have a
     /// copy of it as it is now
-    fn lend(&self) -> Result<Lent, String> {
+    pub(crate) fn lend(&self) -> Result<Lent, String> {
         let lent = CLIENT.write().unwrap_or_else(|e| e.into_inner());
         let c = self.open()?;
         let copy = std::sync::Arc::new(c.read_copy());
@@ -268,11 +268,13 @@ impl World {
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
         ordered(&c.owner());
         // each box as far away as the walk says (`BOX_MS`)
+        let far = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         for b in c.cat.boxes.clone() {
             if let Some(s) = c.store(b.place).cloned() {
-                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s)));
+                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s, far.clone())));
             }
         }
+        far.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(c)
     }
 
@@ -601,12 +603,14 @@ impl Gate {
     }
 }
 
-struct Far(std::sync::Arc<dyn PieceStore>);
+/// Far once it is attached: the app attaches its boxes once, as it starts,
+/// and this world each time it opens
+struct Far(std::sync::Arc<dyn PieceStore>, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Far {
-    fn wait() {
+    fn wait(&self) {
         let ms = BOX_MS.load(std::sync::atomic::Ordering::Relaxed);
-        if ms > 0 {
+        if ms > 0 && self.1.load(std::sync::atomic::Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
     }
@@ -631,27 +635,27 @@ impl Far {
 
 impl PieceStore for Far {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-        Far::wait();
+        self.wait();
         self.0.put(name, bytes)
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
-        Far::wait();
+        self.wait();
         self.0.get(name).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
-        Far::wait();
+        self.wait();
         self.0.get_range(name, offset, len).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
-        Far::wait();
+        self.wait();
         self.0.exists(name)
     }
     fn delete(&self, name: &str) -> std::io::Result<()> {
-        Far::wait();
+        self.wait();
         self.0.delete(name)
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
-        Far::wait();
+        self.wait();
         self.0.list(prefix)
     }
     fn free(&self) -> std::io::Result<u64> {
@@ -743,20 +747,4 @@ impl commonty_git::talk::Counter for Counter {
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
     }
-}
-
-/// While a change or a sync has the client, a read answers from the copy
-#[cfg(test)]
-#[test]
-fn a_read_never_waits_for_who_has_the_client() {
-    let tmp = tempfile::tempdir().unwrap();
-    let w = World::at(tmp.path(), "david").unwrap();
-    w.run(serde_json::from_value(serde_json::json!({ "do": "create", "repo": "garden" })).unwrap()).unwrap();
-    let lent = w.lend().unwrap();
-    let (tell, told) = std::sync::mpsc::channel();
-    let there = World { root: w.root.clone(), username: w.username.clone() };
-    std::thread::spawn(move || tell.send(there.run(serde_json::from_value(serde_json::json!({ "do": "repos" })).unwrap())));
-    let repos = told.recv_timeout(std::time::Duration::from_secs(30)).expect("the read waited for the client").unwrap();
-    assert_eq!(repos[0]["name"], "garden");
-    drop(lent);
 }
