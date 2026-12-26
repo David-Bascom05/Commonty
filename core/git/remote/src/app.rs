@@ -1726,6 +1726,10 @@ impl Local {
                 use commonty_git_core::collab::Field;
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, number == 0)?.ok_or("no such issue or pull request")?;
+                if field == "base" {
+                    crate::collabapp::move_base(c, self, &h, &repo, number, &value)?;
+                    return Ok(Value::Null);
+                }
                 let me = c.owner();
                 let (f, k, v) = match field.as_str() {
                     "state" => (Field::State, vec![], vec![match value.as_str() { "open" => 0, "done" => 1, "notPlanned" => 2, "duplicate" => 3, _ => return Err("a state is open, done, notPlanned or duplicate".into()) }]),

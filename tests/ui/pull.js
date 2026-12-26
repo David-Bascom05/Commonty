@@ -42,6 +42,22 @@ const stands = (id = head) => ({ branches: [{ name: "main", commit: { id: from }
 const offered = () => all(".tside").some((s) => s.getClientRects().length && s.textContent.includes("Delete branch"));
 
 const TESTS = {
+  async "a pull request goes into another branch, picked where its title is edited"() {
+    const at = to.pull("ann", "garden", 2);
+    const answers = { branches: ["main", "wet", "stable"].map((name) => ({ name, commit: { id: from } })) };
+    const p = await page(at, { answers });
+    press("button", "Edit", box.querySelector(".thead")); await settle(80);
+    const pick = box.querySelector(".retitle-form select");
+    must([...pick.options].map((o) => o.value).join() === "main,stable" && pick.value === "main", [...pick.options].map((o) => o.value).join());
+    pick.value = "stable"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    press(".retitle-form button", "Save"); await settle(80);
+    must(JSON.stringify(p.asked("setIssue")) === JSON.stringify([["setIssue", "ann", "garden", 2, "base", "stable"]]), JSON.stringify(p.asked("setIssue")));
+    for (const more of [{ headRepo: "bob/garden" }, { state: "closed" }, { canManage: false }]) {
+      await page(at, { answers, pull: more });
+      press("button", "Edit", box.querySelector(".thead")); await settle();
+      must(!box.querySelector(".retitle-form select"), `offered with ${JSON.stringify(more)}`);
+    }
+  },
   async "the ways to merge are those the branch's rules take, each saying what it bypasses"() {
     const at = to.pull("ann", "garden", 2), says = () => all(".tside.merge .why").map((w) => w.textContent).join();
     const names = () => all(".tside.merge option").map((o) => o.value).join();
