@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cancel;
+mod bands;
 mod cff;
 pub mod cmap;
 pub mod content;

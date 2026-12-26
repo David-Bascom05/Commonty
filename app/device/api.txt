@@ -14,11 +14,14 @@ crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
+crate: pub mod downloads
 crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
+crate: pub mod files_open
 crate: pub mod guest_words
 crate: pub mod hooks
+crate: pub mod kept
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
@@ -232,6 +235,7 @@ crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
+crate::device: impl Asked
 crate::device: impl By<'_>
 crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
@@ -258,6 +262,7 @@ crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, I
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
 crate::device: impl Device :: pub fn lock(&self, why: Why)
+crate::device: impl Device :: pub fn lock_after(&self, sitting: u64, why: Why, handed: impl Fn() -> bool)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn place(&self, c: &Client, name: &str) -> Result<String, String>
@@ -366,9 +371,19 @@ crate::devkey: pub const KEY_GONE: &str
 crate::devkey: pub const PIN_LENGTH: usize
 crate::devkey: pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String>
 crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
-crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
+crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key, what: &str) -> Result<(), String>
 crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
 crate::devkey: pub struct HeldKey(FileDeviceKey)
+crate::downloads: impl Device
+crate::downloads: impl Device :: pub fn download_as(&self, name: &str, to: PathBuf) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn download_into(&self, names: &[String], into: &Path) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads(&self) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads_retry(&self) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads_stop(&self) -> Result<Value, String>
+crate::downloads: impl Drop for Part
+crate::downloads: impl OfSitting for Out
+crate::downloads: impl Part
+crate::downloads: pub fn file_name(name: &str) -> String
 crate::emoji: impl Device
 crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
 crate::emoji: impl Device :: pub fn emoji_picture(&self, id: &str) -> Result<(String, Vec<u8>), String>
@@ -406,7 +421,11 @@ crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub version: String
 crate::files: #[derive(Deserialize)] pub enum Action
 crate::files: #[derive(Deserialize)] pub enum Action :: Answer { id: Option<u64>, how: crate::uploads::How }
+crate::files: #[derive(Deserialize)] pub enum Action :: Copy { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Delete { names: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Download { names: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: DownloadRetry {}
+crate::files: #[derive(Deserialize)] pub enum Action :: DownloadStop {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
@@ -416,14 +435,23 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gone>, folders: Vec<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Restore { name: String, version: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
+crate::files: #[derive(Deserialize)] pub enum Action :: Versions { name: String }
 crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files_open: impl Device
+crate::files_open: impl Device :: pub fn file_beside(&self, name: &str, most: u64) -> Result<Option<Vec<u8>>, String>
+crate::files_open: impl Device :: pub fn file_part(&self, name: &str, start: u64, len: u64) -> Result<Played, String>
+crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64) -> Result<Vec<u8>, String>
+crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
+crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
+crate::files_open: impl OfSitting for Opening
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
@@ -444,6 +472,7 @@ crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
 crate::hooks: pub fn client_synced(device: &Device)
+crate::hooks: pub fn closing(device: &Device)
 crate::hooks: pub fn ended_for(dir: &Path) -> Vec<String>
 crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
@@ -468,6 +497,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: 
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])
 crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
+crate::hooks: pub trait Service: Sync + Send :: fn closing(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
@@ -501,6 +531,28 @@ crate::instance::process: pub struct Handle(*mut c_void)
 crate::instance::process: pub struct Handle(libc::pid_t)
 crate::instance::process: unsafe impl Send for Handle
 crate::instance::process: unsafe impl Sync for Handle
+crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
+crate::kept: impl Kept
+crate::kept: impl KeptFiles
+crate::kept: impl KeptFiles :: #[cfg(any(test, feature = "testing"))] pub fn give(&self, client: &mut Client) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn at(&self, path: &str) -> Option<PathBuf>
+crate::kept: impl KeptFiles :: pub fn give_now(&self, d: &Device)
+crate::kept: impl KeptFiles :: pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String>
+crate::kept: impl KeptFiles :: pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn list(&self) -> Result<Vec<PathBuf>, Error>
+crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
+crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
+crate::kept: impl KeptFiles :: pub fn tidy(&self)
+crate::kept: impl Read for Kept
+crate::kept: pub struct KeptFiles
+crate::kept: pub struct KeptFiles :: pub app: &'static str
+crate::kept: pub struct KeptFiles :: pub dir: PathBuf
+crate::kept: pub struct KeptFiles :: pub id: Id
+crate::kept: pub type Id = fn(&str) -> Option<&str>
+crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
+crate::kept::meanwhile: pub fn done() -> bool
+crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
@@ -685,7 +737,9 @@ crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
 crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
+crate::saves: impl Saves :: pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
@@ -814,12 +868,15 @@ crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: Silent
 crate::testing: #[derive(Default)] pub struct Slow
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl Slow
+crate::testing: impl Slow :: pub fn asked(&self) -> usize
 crate::testing: impl Slow :: pub fn each(&self, ms: u64)
+crate::testing: impl Slow :: pub fn halve(&self, on: bool)
 crate::testing: impl Slow :: pub fn hold(&self)
 crate::testing: impl Slow :: pub fn names(&self, prefix: &str) -> Vec<String>
 crate::testing: impl Slow :: pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static)
 crate::testing: impl Slow :: pub fn refuse(&self, prefix: Option<&str>)
 crate::testing: impl Slow :: pub fn release(&self)
+crate::testing: impl Slow :: pub fn stopped(&self) -> usize
 crate::testing: impl Slow :: pub fn take(&self, name: &str)
 crate::testing: impl Slow :: pub fn waiting(&self) -> usize
 crate::testing: impl World
@@ -839,6 +896,7 @@ crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: 
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
+crate::testing: pub fn in_memory() -> tempfile::TempDir
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client

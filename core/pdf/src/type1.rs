@@ -14,6 +14,13 @@ pub struct Type1 {
     pub encoding: HashMap<u8, String>,
 }
 
+impl Type1 {
+    /// How many bytes its charstrings take
+    pub(crate) fn held(&self) -> usize {
+        self.chars.values().chain(&self.subrs).map(|c| c.len() + 64).sum()
+    }
+}
+
 fn decrypt(data: &[u8], mut r: u16, skip: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for &c in data {

@@ -13,8 +13,8 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
-import { photoMap } from "./map.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
@@ -33,11 +33,17 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
-export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
+// Which edits a photo shows with (`edit` in what the device says of it): with
+// others it is another picture, so another address
+const edits = new Map();
+export function noted(entries) { for (const e of entries) if (e.edit) edits.set(e.id, e.edit); else edits.delete(e.id); return entries; }
+export const editOf = (id) => edits.get(id);
+const named = (id) => (edits.has(id) ? `${id}.${edits.get(id)}` : id);
+export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${named(id)}`;
 // a screen of tiles as one small picture (commonty-photos-render, sheet):
 // each SHEET_CELL pixels square, SHEET_ACROSS to a row
 const sheetUrl = (ids) => `${base}gs/${ids.join("-")}`;
@@ -52,7 +58,8 @@ function glanceOf(rgba) {
 const SHEET_CELL = 96, SHEET_ACROSS = 8, SHEET_MOST = 160;
 export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
-export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
+// with its edits, those named; as it was taken for the editor
+export const deepUrl = (id, level, c, r, edit) => `${base}d/${level}/${c}-${r}/${id}${edit ? `.${edit}` : ""}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -83,7 +90,7 @@ function stageBox() {
   const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) || 0;
   return [Math.max(1, Math.round(innerWidth * devicePixelRatio)), Math.max(1, Math.round((innerHeight - header) * devicePixelRatio))];
 }
-export const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
+export const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${named(id)}`; };
 // the device fits these to the viewer next, on its own threads, before
 // anything asked earlier (photos_fit.rs)
 export function fitAhead(ids) {
@@ -286,7 +293,7 @@ export function month(view, m, count) {
   const key = `${view}/${m}`;
   const had = months.get(key);
   if (had && (count === undefined || had.count === count)) return had.p;
-  const p = invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } });
+  const p = invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } }).then(noted);
   // a month that could not be read is asked again next time
   const kept = { count, p: p.catch((e) => { if (months.get(key) === kept) months.delete(key); throw e; }) };
   months.set(key, kept);
@@ -302,6 +309,7 @@ const SLOW_OPEN = 1500;
 // Home readies the timeline's first screen of tiles, decoded, so Photos
 // opens drawn from pictures already here (at most once a minute)
 let warmedAt = -Infinity;
+let mapIn = 0;
 export function warm() {
   if (performance.now() - warmedAt < 60_000) return;
   warmedAt = performance.now();
@@ -310,7 +318,7 @@ export function warm() {
     const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
     const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
-    const first = (o.first?.entries ?? []).slice(0, cols * rows);
+    const first = noted(o.first?.entries ?? []).slice(0, cols * rows);
     for (const e of first) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
     // and what the first opening would otherwise load on the page's own
     // thread, from disk: the words for dates (a month's heading) and the
@@ -406,6 +414,9 @@ export function side(at) {
   });
   // on a phone the menu is a row wider than the window
   requestAnimationFrame(() => { const b = nav.querySelector('[aria-selected="true"]'); if (b) nav.scrollLeft = b.offsetLeft - nav.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2; });
+  // a page with a grid gets the map ready once its photos are (photos.render)
+  if (["albums", "import", "settings"].includes(at)) { clearTimeout(mapIn); mapIn = setTimeout(readyMap, 1000); }
+  if (at !== "map") for (const on of ["pointerover", "focusin"]) nav.addEventListener(on, (e) => { if (e.target.closest("button")?.textContent.trim() === "Map") mapSoon(); });
   return nav;
 }
 
@@ -451,6 +462,7 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     let left = false; // another screen is shown
+    let goTo = p.at ?? 0;
     const began = performance.now();
     // readying: screen pictures still to decode; aheadAt, scrolledAt and
     // resizedAt say whether the grid has asked for them since it last moved
@@ -506,6 +518,9 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
+      // back where it was left, once the grid is on the page: before that a
+      // place given to it is forgotten
+      if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
       for (const r of rows.values()) r.remove();
@@ -559,7 +574,7 @@ export const photos = {
         b.ariaLabel = `Photo, ${when(e.taken, false)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
-        b.onclick = () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() });
+        b.onclick = () => go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() });
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -727,7 +742,9 @@ export const photos = {
     }
     const onScreen = () => {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
-      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
+      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now();
+        // then the map's own parts, once the photos are ready
+        clearTimeout(mapIn); mapIn = setTimeout(readyMap, 1000); });
     };
     // stopped: the screens either side too, when only this one was drawn
     const settled = () => { if (far) drawSoon(); onScreen(); };
@@ -764,7 +781,7 @@ export const photos = {
       shown = key;
       if (o.first) {
         const c = o.summary.find((m) => m.month === o.first.month)?.count;
-        months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(o.first.entries) });
+        months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(noted(o.first.entries)) });
       }
       if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
       summary = o.summary;
@@ -776,7 +793,6 @@ export const photos = {
       ro.observe(scroller);
       build();
       if (!first) readGlances(0);
-      if (first && p.at) scroller.scrollTop = p.at;
     };
     const kept = opens.get(view);
     if (kept) show(kept);
@@ -834,7 +850,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -918,6 +934,7 @@ export const photoAlbums = {
       if (!list.length) { grid.append(el("div", { className: "empty", text: "No albums yet" })); return; }
       for (const a of list) {
         const cover = el("span", { className: "ph-cover" });
+        if (a.cover) noted([{ id: a.cover, edit: a.edit }]);
         if (a.cover) decoded(tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
         grid.append(el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })));
       }
@@ -962,7 +979,14 @@ export const photoShared = {
     };
     const send = async (what, extra) => {
       try {
-        v = await invoke("photos", { action: { do: what, album, ...extra } });
+        const said = await invoke("photos", { action: { do: what, album, ...extra } });
+        // nothing was added: the members would see what is blurred here
+        if (said.blurred) {
+          tools.replaceChildren(el("p", { className: "ph-whole", role: "alert", text: said.blurred === 1 ? "One of these photos has a blur. The album would show the whole photo, without the blur." : `${said.blurred} of these photos have a blur. The album would show the whole photos, without the blur.` }),
+            act("Add without the blur", () => send(what, { ...extra, whole: true })), act("Cancel", () => { mode = "grid"; draw(); }, true));
+          return;
+        }
+        v = said;
         saidUnkept(v);
         sharedViews.set(album, v);
         sharedList = null;
