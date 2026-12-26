@@ -10,7 +10,7 @@ adopt("slider", `
 c-slider { display: block; width: 100%; min-width: 0; }
 c-slider label { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: var(--t-sm); }
 c-slider .label { font-weight: 600; }
-c-slider output { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+c-slider output { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 c-slider input, c-colour .bar input { grid-column: 1 / -1; -webkit-appearance: none; appearance: none; width: 100%; height: 24px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; }
 c-slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
   background: linear-gradient(to right, var(--edge) var(--lo, 0%), var(--accent) var(--lo, 0%), var(--accent) var(--hi, 0%), var(--edge) var(--hi, 0%)); }

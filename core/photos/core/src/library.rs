@@ -62,6 +62,7 @@ pub struct Item {
     // when it went to Trash
     #[serde(default)]
     pub trashed: Option<i64>,
+    // without its marks' opacities, which the store keeps beside the entry
     #[serde(default)]
     pub edits: Option<Recipe>,
     // where it came from: a device's folder, an import
@@ -188,7 +189,7 @@ impl Library {
     }
     pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String> {
         if let Some(r) = &recipe { r.check()?; }
-        self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()))
+        self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()).map(Recipe::solid))
     }
     pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
     pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }

@@ -141,6 +141,8 @@ const HEARD_MOST: usize = 32;
 pub struct Status {
     pub track: Option<TrackRef>,
     pub at: usize,
+    /// the person put it in the queue by hand: it is not of the list that plays
+    pub by_hand: bool,
     pub position_ms: u64,
     pub length_ms: Option<u64>,
     pub playing: bool,
@@ -361,6 +363,8 @@ struct Inner {
     order: Vec<usize>,
     at: usize,
     playing: bool,
+    /// the last song has played out: what is added next goes on from here
+    over: bool,
     shuffle: bool,
     repeat: Repeat,
     seed: u64,
@@ -404,14 +408,28 @@ impl Inner {
         self.start_ms + self.played * 1000 / u64::from(self.out.rate.max(1))
     }
 
+    /// The stream opened ahead, when it is of place `at`. One that failed
+    /// before any sound of it came is not taken: it is opened again, for what
+    /// was away then may be back.
+    fn opened(&mut self, at: usize) -> Option<Stream> {
+        let next = self.next.take();
+        if next.as_ref().is_some_and(|s| s.index == at && !(s.finishing.load(Ordering::Acquire) && s.queued_frames() == 0)) {
+            return next;
+        }
+        self.dead.extend(next);
+        None
+    }
+
     /// Start the track at `at` from `ms`, dropping what was playing.
     fn go(&mut self, at: usize, ms: u64) {
         self.drop_current();
+        let ahead = if ms == 0 { self.opened(at) } else { None };
         self.drop_next();
+        self.over = false;
         self.at = at;
         self.start_ms = ms;
         self.played = 0;
-        self.current = self.spawn(at, ms);
+        self.current = ahead.or_else(|| self.spawn(at, ms));
     }
 
     /// Where play goes when a track ends by itself.
@@ -453,17 +471,12 @@ impl Inner {
         match self.after(self.at) {
             Some(n) => {
                 self.at = n;
-                self.current = match self.next.take() {
-                    Some(s) if s.index == n => Some(s),
-                    other => {
-                        self.dead.extend(other);
-                        self.spawn(n, 0)
-                    }
-                };
+                self.current = self.opened(n).or_else(|| self.spawn(n, 0));
             }
             None => {
                 self.drop_next();
                 self.playing = false;
+                self.over = true;
                 // locked, the queue played out: nothing of it is kept, its keys go
                 if self.locked {
                     self.clear();
@@ -472,15 +485,17 @@ impl Inner {
         }
     }
 
-    /// Open the next track once the current one is decoded to its end, or
-    /// is near it by the entry's length (a slow read must not leave a gap).
+    /// Open the next track once the current one plays with enough decoded
+    /// behind it, so that Next sounds at once; paused, only once the current
+    /// one is decoded to its end or is near it by the entry's length.
     fn prefetch(&mut self) {
         let Some(c) = &self.current else { return };
         if self.next.is_some() {
             return;
         }
         let left = self.item(self.at).and_then(|i| i.track.length_ms).map(|l| l.saturating_sub(self.position_ms()));
-        if !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
+        let ample = self.playing && c.queued_frames() * 1000 >= AHEAD_MS / 2 * u64::from(self.out.rate);
+        if !ample && !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
             return;
         }
         if let Some(n) = self.after(self.at) {
@@ -545,6 +560,55 @@ impl Inner {
         self.dead.extend(self.next.take());
     }
 
+    fn jump(&mut self, i: usize) -> Result<(), Refused> {
+        let at = self.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
+        self.go(at, 0);
+        self.playing = true;
+        self.waits = Some((false, Instant::now()));
+        Ok(())
+    }
+
+    fn stop_at_end(&mut self) {
+        self.drop_current();
+        self.drop_next();
+        self.playing = false;
+        self.over = true;
+        self.waits = None;
+        self.start_ms = 0;
+        self.played = 0;
+    }
+
+    /// The play order changed under what plays: `to` says where each place is
+    /// now, none for one that is gone. What plays goes on, and what was opened
+    /// ahead stays if it still follows.
+    fn moved(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        self.at = to(self.at).unwrap_or(self.at);
+        if let Some(c) = &mut self.current {
+            c.index = to(c.index).unwrap_or(c.index);
+        }
+        let next = self.next.as_ref().and_then(|n| to(n.index));
+        if next.is_some() && next == self.after(self.at) {
+            if let (Some(n), Some(i)) = (&mut self.next, next) {
+                n.index = i;
+            }
+        } else {
+            self.drop_next();
+        }
+        // in order, the queue is the order: shuffled and back, the change stays
+        if !self.shuffle {
+            if let Some(q) = &mut self.queue {
+                q.arrange(&self.order);
+            }
+            self.order = (0..self.order.len()).collect();
+        }
+    }
+
+    /// Where song `r` is, at `at` or as near to it as can be.
+    fn find(&self, at: usize, r: &TrackRef) -> Option<usize> {
+        let q = self.queue.as_ref()?;
+        (0..self.order.len()).filter(|&n| q.item(self.order[n]).is_some_and(|i| &i.track_ref == r)).min_by_key(|n| n.abs_diff(at))
+    }
+
     fn clear(&mut self) {
         self.alive.end();
         self.drop_current();
@@ -553,6 +617,7 @@ impl Inner {
         self.order.clear();
         self.at = 0;
         self.playing = false;
+        self.over = false;
         self.waits = None;
         self.start_ms = 0;
         self.played = 0;
@@ -633,6 +698,7 @@ impl Player {
             order: Vec::new(),
             at: 0,
             playing: false,
+            over: false,
             shuffle: false,
             repeat: Repeat::Off,
             seed,
@@ -721,6 +787,83 @@ impl Player {
             }
         }
         Ok(true)
+    }
+
+    /// Songs the person puts in: after the one that plays (`next`), or after the
+    /// last. A queue that had played out goes on with them.
+    pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let (n, k, at) = (g.order.len(), more.len(), g.at);
+        if n == 0 {
+            return Err(Refused::Empty);
+        }
+        let (place, i) = if next { (at + 1, g.order[at] + 1) } else { (n, n) };
+        if let Some(q) = g.queue.as_mut() {
+            q.insert(i, more);
+        }
+        for o in g.order.iter_mut().filter(|o| **o >= i) {
+            *o += k;
+        }
+        g.order.splice(place..place, i..i + k);
+        g.moved(|x| Some(if x < place { x } else { x + k }));
+        if g.over && k > 0 {
+            g.go(place, 0);
+            g.playing = true;
+            g.waits = Some((false, Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Take the song `r` at `at` of the play order out. The one that plays gives
+    /// way to the next; one that is gone already is no error.
+    pub fn take_out(&self, at: usize, r: &TrackRef) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let Some(place) = g.find(at, r) else { return Ok(()) };
+        if g.order.len() == 1 {
+            g.clear();
+            return Ok(());
+        }
+        let i = g.order.remove(place);
+        if let Some(q) = g.queue.as_mut() {
+            q.remove(i);
+        }
+        for o in g.order.iter_mut().filter(|o| **o > i) {
+            *o -= 1;
+        }
+        let (now, playing) = (place == g.at && !g.over, g.playing);
+        if place == g.at {
+            g.drop_current();
+        }
+        g.moved(|x| match x.cmp(&place) {
+            std::cmp::Ordering::Less => Some(x),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(x - 1),
+        });
+        let n = g.order.len();
+        if now {
+            let to = if place < n { place } else { 0 };
+            if place < n || g.repeat != Repeat::Off {
+                g.go(to, 0);
+                g.playing = playing;
+                g.waits = playing.then(|| (false, Instant::now()));
+            } else {
+                g.at = n - 1;
+                g.stop_at_end();
+            }
+        }
+        g.at = g.at.min(n - 1);
+        Ok(())
+    }
+
+    /// Move the song `r` at `from` of the play order to `to`; what plays goes on.
+    pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let Some(from) = g.find(from, r) else { return Ok(()) };
+        let to = to.min(g.order.len() - 1);
+        let i = g.order.remove(from);
+        g.order.insert(to, i);
+        g.moved(|x| Some(if x == from { to } else if from < x && x <= to { x - 1 } else if to <= x && x < from { x + 1 } else { x }));
+        Ok(())
     }
 
     /// The waits that ended since this was last asked, each once.
@@ -816,12 +959,7 @@ impl Player {
         } else if g.repeat != Repeat::Off {
             g.go(0, 0);
         } else {
-            g.drop_current();
-            g.drop_next();
-            g.playing = false;
-            g.waits = None;
-            g.start_ms = 0;
-            g.played = 0;
+            g.stop_at_end();
         }
         Ok(())
     }
@@ -872,11 +1010,12 @@ impl Player {
     pub fn play_ref(&self, r: &TrackRef) -> Result<(), Refused> {
         let mut g = self.inner();
         let i = g.queue.as_ref().ok_or(Refused::Empty)?.index_of(r).ok_or(Refused::NotInQueue)?;
-        let at = g.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
-        g.go(at, 0);
-        g.playing = true;
-        g.waits = Some((false, Instant::now()));
-        Ok(())
+        g.jump(i)
+    }
+
+    /// The same by its place among the queue's songs, where one may stand twice.
+    pub fn play_item(&self, i: usize) -> Result<(), Refused> {
+        self.inner().jump(i)
     }
 
     pub fn set_shuffle(&self, on: bool) -> Result<(), Refused> {
@@ -942,6 +1081,7 @@ impl Player {
         Status {
             track: item.as_ref().map(|i| i.track_ref.clone()),
             at: g.at,
+            by_hand: g.order.get(g.at).is_some_and(|&i| g.queue.as_ref().is_some_and(|q| q.by_hand(i))),
             position_ms: g.position_ms(),
             length_ms: item.and_then(|i| i.track.length_ms),
             playing: g.playing,
