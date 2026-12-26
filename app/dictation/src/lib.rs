@@ -78,8 +78,9 @@ struct Live {
     meeting: Option<String>,
     /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
     said: u64,
-    /// the last recording spoken into another app's message: the recorder's bar leaves it to that message
-    talk: Option<u64>,
+    /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
+    /// leaves it to that message
+    talk: Option<(u64, std::time::Instant)>,
 }
 
 impl OfSitting for Live {
@@ -473,6 +474,8 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     device.behind(APP, move |sitting| {
         while working(sitting) {
             match watched.upgrade() {
+                // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
+                Some(r) if left_alone(sitting, run) || (r.is_full(run) && is_talk(sitting, run)) => return r.cancel_run(run),
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
                 Some(r) if r.goes_on(run) => {}
                 _ => return,
@@ -481,6 +484,17 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
         }
     });
     Ok(run)
+}
+
+/// How long the page of a recording spoken into a message may be silent about it: it asks twice a second
+const LEFT_ALONE: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn is_talk(sitting: &Sitting, run: u64) -> bool {
+    sitting.memory(|l: &mut Live| l.talk.is_some_and(|t| t.0 == run)).unwrap_or(false)
+}
+
+fn left_alone(sitting: &Sitting, run: u64) -> bool {
+    sitting.memory(|l: &mut Live| l.talk.is_some_and(|t| t.0 == run && t.1.elapsed() > LEFT_ALONE)).unwrap_or(false)
 }
 
 /// A recording nobody ended, at the point where nothing more of it is kept: the microphone is closed, the text is kept
@@ -817,7 +831,7 @@ impl DictationExt for Device {
             Some("talk") => {
                 can_hear(self)?;
                 let run = begin_recording(self, &api, Kind::Dictation, api.current().1.microphone.as_deref())?;
-                sitting(self)?.memory(|l: &mut Live| l.talk = Some(run))?;
+                sitting(self)?.memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now())))?;
                 Ok(json!({ "run": run }))
             }
             Some("talked") => {
@@ -868,8 +882,11 @@ impl DictationExt for Device {
             }
             Some("level") => {
                 let r = recorder(self)?;
-                let (run, talk) = (r.run(), sitting(self)?.memory(|l: &mut Live| l.talk).flatten());
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": run.is_some() && run == talk, "heard": r.heard() }))
+                let run = r.run();
+                let talk = sitting(self)?.memory(|l: &mut Live| {
+                    l.talk.as_mut().filter(|t| Some(t.0) == run).map(|t| t.1 = std::time::Instant::now()).is_some()
+                }).unwrap_or(false);
+                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard() }))
             }
             _ => api.run(action),
         }

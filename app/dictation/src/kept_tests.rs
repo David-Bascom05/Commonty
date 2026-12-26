@@ -469,7 +469,7 @@ fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
     let level = || ask(&d, json!({ "do": "level" })).unwrap();
     let begin = || {
         let run = begin_as(&d, Kind::Dictation);
-        sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some(run)).unwrap();
+        sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now()))).unwrap();
         run
     };
     let run = begin();
@@ -482,6 +482,10 @@ fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
     assert_eq!((&level()["recording"], &level()["talk"]), (&Value::Null, &json!(false)));
     assert_eq!(ask(&d, json!({ "do": "history", "query": "" })).unwrap()["records"], json!([]));
     assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["said"], 0);
+    // its page is gone, and never said so
+    let run = begin();
+    sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now() - LEFT_ALONE))).unwrap();
+    until("nobody asked after it: dropped", || sitting(&d).unwrap().memory(|l: &mut Live| l.recorder.as_ref().unwrap().run()).unwrap().is_none());
     // a dictation of its own is not one
     begin_as(&d, Kind::Dictation);
     assert_eq!(level()["talk"], json!(false));

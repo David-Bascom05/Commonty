@@ -20,28 +20,35 @@ export async function canTalk() {
   } catch { return false; }
 }
 
-// Listens until `stop` or `cancel`. `heard`: the words so far; `done`: all of them; `failed`: what to say
-export async function talk({ heard, done, failed }) {
+// Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
+// of them; `failed`: what to say. After `cancel` none of them is called
+export async function talk({ heard, done, failed, here = () => true }) {
   const { run } = await ask({ do: "talk" });
-  let on = true;
+  let on = true, dropped = false;
+  const end = () => { on = false; clearInterval(timer); };
+  const cancel = () => {
+    dropped = true;
+    if (!on) return;
+    end();
+    ask({ do: "talked", run, drop: true }).catch(() => { /* locked meanwhile: the recording went with it */ });
+  };
   const timer = setInterval(async () => {
+    if (!here()) return cancel();
     try {
       const l = await ask({ do: "level" });
       if (!on) return;
       if (l.run !== run) { end(); failed("The recording ended"); } else if (l.heard) heard(l.heard);
-    } catch { /* asked again in a moment; at a lock the page goes */ }
+    } catch (e) { if (on) { end(); failed(e); } }
   }, 500);
-  const end = () => { on = false; clearInterval(timer); };
   return {
+    cancel,
     async stop() {
       if (!on) return;
       end();
-      try { done((await ask({ do: "talked", run })).text); } catch (e) { failed(e); }
-    },
-    cancel() {
-      if (!on) return;
-      end();
-      ask({ do: "talked", run, drop: true }).catch(() => { /* locked meanwhile: the recording went with it */ });
+      try {
+        const { text } = await ask({ do: "talked", run });
+        if (!dropped) done(text);
+      } catch (e) { if (!dropped) failed(e); }
     },
   };
 }
@@ -52,8 +59,9 @@ export function talkButton(field, { size } = {}) {
   const b = el("c-iconbutton", { icon: "mic", label: "Speak", className: "talk", size, hidden: true });
   const paint = () => { b.update({ label: going ? "Stop speaking" : "Speak" }); b.classList.toggle("live", !!going); };
   const over = () => { going = null; paint(); };
+  const here = () => field.isConnected;
   const place = (words) => {
-    if (!field.isConnected || !put(words)) { going?.cancel(); over(); }
+    if (!here() || !put(words)) { going?.cancel(); over(); }
   };
   b.onclick = async () => {
     b.disabled = true;
@@ -61,12 +69,12 @@ export function talkButton(field, { size } = {}) {
       if (going) await going.stop();
       else {
         put = placer(field);
-        going = await talk({ heard: place, done: (t) => { if (t) place(t); over(); }, failed: (e) => { over(); fail(e); } });
+        going = await talk({ here, heard: place, done: (t) => { if (t) place(t); over(); }, failed: (e) => { over(); if (here()) fail(e); } });
         paint();
       }
     } catch (e) { over(); fail(e); }
     b.disabled = false;
-    if (field.isConnected) field.focus();
+    if (here()) field.focus();
   };
   // Enter ends the speaking; the next one sends
   field.addEventListener("keydown", (e) => {
