@@ -335,7 +335,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
     // what she wrote is no spam: refused, and her filter learns nothing of it
-    let learnt = || ann.with_client(|c| crate::lists::filter_of(c)).unwrap();
+    let learnt = || ann.with_client(crate::lists::filter_of).unwrap();
     let before = learnt();
     let mark = Mail::Mark { id: copy["id"].as_str().unwrap().into(), read: None, spam: Some(true) };
     assert!(ann.mail(&mark).is_err_and(|e| e.contains("you sent")));
