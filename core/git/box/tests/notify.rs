@@ -160,4 +160,29 @@ fn members_hear_of_what_concerns_them() {
     assert!(heard(&ann_app, &mut open("ann")).1.is_empty());
     level(&ann_app, Some("all"));
     assert!(!heard(&ann_app, &mut open("ann")).1.is_empty());
+
+    // ann blocks bob, by name: he is told, carl still posts, and what bob
+    // wrote before stays. Then no one but her posts; then everyone again
+    let posting = |everyone: Option<bool>, member: Option<&str>, blocked: bool| {
+        ann_app.run(&mut open("ann"), Action::Posting { repo: "Garden".into(), everyone, member: member.map(String::from), blocked }).unwrap()
+    };
+    let says = |a: &Local, who: &str| a.run(&mut open(who), Action::Comment { owner: ann_s(), repo: "Garden".into(), number: 1, text: "And peas?".into() });
+    let sees = |a: &Local, who: &str| a.run(&mut open(who), Action::Issue { owner: ann_s(), repo: "Garden".into(), number: 1 }).unwrap();
+    assert_eq!(posting(None, None, false), serde_json::json!({ "everyone": true, "blocked": [] }));
+    assert_eq!(posting(None, Some("bob"), true)["blocked"], serde_json::json!([{ "key": commonty_git::record::hex(&bob), "name": "bob" }]));
+    assert!(ann_app.run(&mut open("ann"), Action::Posting { repo: "Garden".into(), everyone: None, member: Some("ann".into()), blocked: true }).is_err());
+    s.scan();
+    assert!(says(&bob_app, "bob").unwrap_err().contains("takes no posts from you"));
+    let v = sees(&bob_app, "bob");
+    assert_eq!((&v["mayPost"], v["comments"].as_array().unwrap().len()), (&serde_json::json!(false), 2), "{v}");
+    says(&carl_app, "carl").unwrap();
+    posting(Some(false), None, false);
+    s.scan();
+    assert!(says(&carl_app, "carl").is_err());
+    ann_app.run(&mut open("ann"), Action::Comment { owner: None, repo: "Garden".into(), number: 1, text: "Closed for winter".into() }).unwrap();
+    posting(Some(true), None, false);
+    assert_eq!(posting(None, Some(&commonty_git::record::hex(&bob)), false), serde_json::json!({ "everyone": true, "blocked": [] }));
+    s.scan();
+    says(&bob_app, "bob").unwrap();
+    says(&carl_app, "carl").unwrap();
 }

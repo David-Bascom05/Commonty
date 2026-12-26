@@ -471,6 +471,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Pack
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: PackageSave { repo: String, kind: String, name: String, version: String, file: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Packages { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Paths { repo: String, at: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Posting { repo: String, everyone: Option<bool>, member: Option<String>, blocked: bool}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Public { path: String, query: BTreeMap<String, String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: PublicSave { owner: String, repo: String, oid: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: PullDiff { repo: String, number: u64 }
@@ -502,6 +503,8 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Secr
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>, environment: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Secrets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Star { owner: Option<String>, repo: String, on: Option<bool>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tags { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tree { repo: String, at: Option<String>, path: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Visibility { repo: String, public: bool }
