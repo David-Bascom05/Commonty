@@ -251,7 +251,7 @@ pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, tim
     }
     // the list is not taken at its word either: what the volumes name is in it
     let ids = snap.read_chunk_list(store)?;
-    if let Some(c) = snap.volumes.iter().flat_map(|v| named(v)).find(|c| !ids.contains(c)) {
+    if let Some(c) = snap.volumes.iter().flat_map(named).find(|c| !ids.contains(c)) {
         return no(format!("the backup's list does not name chunk {}", &crate::hex(&c)[..12]));
     }
     for d in disks {
