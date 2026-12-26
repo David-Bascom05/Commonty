@@ -125,6 +125,10 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+    // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
+    let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
+    if let Some(off) = value["gamesOff"].as_bool() { craft(!off, false); }
+    if value["gamesAsleep"] == true { craft(false, true); }
 }
 
 fn shown(s: &Server) -> Value {
@@ -234,7 +238,7 @@ impl Source for Stand {
             "stop" => json!({ "status": { "status": "stopped" } }),
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
-            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
+            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
             "mods" => json!({ "mods": s.mods }),
@@ -425,6 +429,11 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             let mut w = world();
             w.invites += 1;
             Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
+        }
+        Some("server") => {
+            let status = Stand.ask(&HOME, &json!({ "node": "craft.sam", "req": { "do": "status" } }), Duration::ZERO).ok();
+            Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": [], "mods": [],
+                "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
         }
         Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
         _ => Err("not a guest step".into()),

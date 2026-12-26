@@ -785,6 +785,12 @@ impl Games {
     }
 }
 
+/// A server's state as its box tells a guest: the same words as on a member's page
+pub fn guests_state(status: Option<&Value>) -> Value {
+    let h = Heard { status: status.cloned().unwrap_or(Value::Null), ..Heard::default() };
+    state(None, Some(&h), false)
+}
+
 /// A server's page from what is known of it
 fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<String, String>, players: &[(String, String, bool)]) -> Value {
     let game = if k.game.is_empty() { h.status["game"].as_str().unwrap_or_default().to_string() } else { k.game.clone() };
@@ -820,6 +826,16 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         None => format!("{}.internal", k.node),
     };
     let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
+    let can = json!({
+        "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
+        "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
+        "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
+        "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
+        "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
+        // a packet wakes an asleep one, and nothing else: one that was stopped is started
+        "join": may(p, Action::Join), "up": h.status["vm"] == true,
+    });
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
@@ -851,15 +867,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
         "why": h.error,
-        "can": {
-            "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
-            "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
-            "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
-            "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
-            "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            "join": may(p, Action::Join),
-        },
+        "can": can,
     })
 }
 
@@ -1933,6 +1941,17 @@ mod tests {
         for words in [one, PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
             assert_ne!(said(format!("refused not-changed: {words}")), words);
         }
+    }
+
+    // the box's word as it comes (commonty-games-box), not a made-up shape
+    #[test]
+    fn a_guest_sees_the_state_a_member_does() {
+        let says = |v: Value| guests_state(Some(&v))["state"].as_str().unwrap().to_string();
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false })), "running");
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "starting" }, "want_running": true, "asleep": false })), "starting");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
+        assert_eq!(guests_state(None)["state"], "unknown");
     }
 
     #[test]
