@@ -982,10 +982,10 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
     { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
       const n = el("div", { className: "mu-actions" },
         bigPlay(() => ofList(n.__here.here, to)(), () => play(n.__here.here, 0, here_()), !rows.length),
+        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null,
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
-        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
-        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null);
+        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null);
       return n;
     }, again: press },
     tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
@@ -1216,7 +1216,7 @@ function artistView() {
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
 function songsView() {
-  return listing((l) => ({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
+  return listing((l) => ({ kind: "Library", title: "Songs", art_: artOf(l, l.songs.map((s) => s.id)), ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.
