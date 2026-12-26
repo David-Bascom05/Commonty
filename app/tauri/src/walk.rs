@@ -3648,6 +3648,9 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDraftFolderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
         s("PasswordsDraftFolderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
         s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        // the Bitwarden apps' server and certificate: said first, and nothing done after a no
+        s("PasswordsAppsAsk", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Bitwarden apps').querySelector('.act').click()", "=__w.popped('Set up the Bitwarden apps?') && document.querySelector('.c-popup-text').textContent.includes('certificate')"),
+        s("PasswordsAppsNo", "[...document.querySelectorAll('.c-popup-foot button')].find((b) => b.textContent === 'Cancel').click()", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Bitwarden apps')?.querySelector('.act').textContent === 'Set up'"),
         // an export asks where in the system's own dialog (walk_dialog.rs is the hand in it), is on the disk
         // there and says so; the dialog closed says nothing and keeps the password typed
         s("PasswordsExportPage", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click()", "=!!document.querySelector('#export-password input')"),
