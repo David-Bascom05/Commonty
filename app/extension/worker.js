@@ -59,15 +59,34 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const first = make ? made(true) : fits(site, code);
     menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first });
     first.then((v) => {
-      const up = v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed";
+      const up = m.asked === true || (v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed");
       if (!up) menus.delete(m.token);
       answer(up);
     });
     return true;
   } else if (m.do === "sent") {
-    if (origin(from.origin) && from.origin === origin(from.tab.url)) login(from.tab.id, from.origin, String(m.user), String(m.password));
+    if (origin(from.origin) && from.origin === origin(from.tab.url)) login(from.tab.id, from.origin, String(m.user), String(m.password), m.asked === true);
   } else if (m.do === "closed") menus.delete(m.token);
   else if (m.do === "key") menus.get(m.token)?.port?.postMessage({ key: m.key });
+});
+
+// ---- the browser's right-click menu, on a field ----
+const CLICKS = { login: "Fill a login", new: "New password", save: "Save this login" };
+chrome.runtime.onInstalled.addListener(() => chrome.contextMenus.removeAll(() => {
+  for (const [id, title] of Object.entries(CLICKS)) chrome.contextMenus.create({ id, title, contexts: ["editable"], documentUrlPatterns: ["http://*/*", "https://*/*"] });
+}));
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (!CLICKS[info.menuItemId] || !tab?.id) return;
+  const save = info.menuItemId === "save";
+  let did = false;
+  try {
+    const [f] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [info.frameId ?? 0] }, files: FILES });
+    did = await chrome.tabs.sendMessage(tab.id, save ? { do: "save" } : { do: "offer", as: info.menuItemId }, { documentId: f.documentId });
+  } catch { /* a page that no extension may touch: as a field that is not one */ }
+  if (did === true) return;
+  // a frame of another site, or no field to fill: said, not passed over
+  if (save) { if (origin(tab.url)) login(tab.id, origin(tab.url), "", "", true); }
+  else chrome.action.openPopup?.().catch(() => { /* its window is not in front any more */ });
 });
 
 // the extension's own pages: the menu, and the popup
@@ -184,18 +203,21 @@ const forget = (tab) => {
   if (!sent.size) chrome.tabs.onUpdated.removeListener(loaded);
 };
 
-async function login(tab, site, user, password) {
+// `asked`: by a person's right-click, who is answered whatever comes of it
+async function login(tab, site, user, password, asked = false) {
   // the first step of two: its user name is the second's
-  if (!password) return void names.set(tab, { site, user });
+  if (!password && !asked) return void names.set(tab, { site, user });
   const first = names.get(tab);
   names.delete(tab);
   if (!user && first?.site === site) user = first.user;
-  if (sent.get(tab)?.password === password) return; // sent twice over
+  const old = sent.get(tab);
+  if (old?.password === password && (!asked || old.port)) return; // sent twice over
+  if (old?.port) chrome.tabs.sendMessage(tab, { do: "close", token: old.token }, { documentId: old.document }).catch(() => {});
   forget(tab);
-  const s = { site, user, password, token: crypto.randomUUID(), end: setTimeout(() => forget(tab), 180_000) };
+  const s = { site, user, password, asked, token: crypto.randomUUID(), end: setTimeout(() => forget(tab), 180_000) };
   sent.set(tab, s);
-  s.first = await known(s);
-  const asks = s.first.ok ? s.first.ok.state !== "same" : s.first.why === "locked" || s.first.why === "closed";
+  s.first = password ? await known(s) : { error: "No password is typed in here" };
+  const asks = asked || (s.first.ok ? s.first.ok.state !== "same" : s.first.why === "locked" || s.first.why === "closed");
   if (sent.get(tab) !== s) return;
   if (!asks) return forget(tab);
   // on the page as it is, and again on the one the sign-in leads to
@@ -222,9 +244,10 @@ function keep(p, token) {
   s.port = p;
   const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
   p.onDisconnect.addListener(() => { if (s.port === p) s.port = null; });
-  const say = (v) => { s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
+  // nothing left to ask: gone by itself
+  const say = (v) => { if (v.ok?.state === "same") setTimeout(() => { if (sent.get(tab) === s) end(); }, 1800); s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
   const end = () => { forget(tab); page({ do: "close" }); };
-  const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same") end(); else say(v); };
+  const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same" && !s.asked) end(); else say(v); };
   p.onMessage.addListener(async (m) => {
     if (m.do === "size") page({ do: "size", height: m.height });
     else if (m.do === "no") end();

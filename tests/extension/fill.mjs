@@ -54,6 +54,7 @@ const PAGES = {
   "/script": page(`<div id="w"><input id="u" name="username"><input id="p" type="password"><button id="b" onclick="setTimeout(() => w.remove(), 100)">Sign in</button></div>`),
   "/one": page(`<form action="/two"><label>User name <input id="u" name="username" autocomplete="username"></label><button>Next</button></form>`),
   "/two": page(`<form action="/none"><label>Password <input id="p" type="password" autocomplete="current-password"></label><button>Sign in</button></form>`),
+  "/odd": page(`<div><label>Reference <input id="u" name="q1"></label><label>Security code <input id="p" type="password" name="q2" autocomplete="cc-csc"></label><button>Go</button></div>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
@@ -544,6 +545,86 @@ test("a new password from the popup", async () => {
   assert.equal(await other.locator("#pw").textContent(), "");
   await say("unlock");
   await other.close();
+});
+
+// a right-click's menu is the browser's own window, out of a test's reach:
+// the choice is told to the worker as the browser tells it
+const choose = async (p, field, id, frame) => {
+  await (frame ?? p).locator(field).click({ button: "right" });
+  await p.keyboard.press("Escape");
+  await ctx.serviceWorkers()[0].evaluate(async ([id, frames]) => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => window === top });
+    chrome.contextMenus.onClicked.dispatch({ menuItemId: id, editable: true, frameId: frames ? all.find((f) => !f.result).frameId : 0 }, tab);
+  }, [id, Boolean(frame)]);
+};
+test("the right-click menu", async () => {
+  const w = ctx.serviceWorkers()[0];
+  for (const id of ["login", "new", "save"]) await w.evaluate((id) => chrome.contextMenus.update(id, {}), id); // there, or this fails
+  // a form the finder misses: nothing by itself, a login by hand
+  const p = await visit("/odd");
+  await p.click("#p"); await noMenu(p);
+  seen = [];
+  await choose(p, "#p", "login");
+  let m = await menuUp(p); await wait(300);
+  assert.deepEqual(await values(p), ["", ""], "nothing before a press");
+  await shot(p, "right-click");
+  await m.locator(".row", { hasText: "Library, Ana" }).click();
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
+  // known as it is: said, and gone by itself
+  await choose(p, "#p", "save");
+  await until(async () => /Already saved/.test(await barOf(p)?.locator(".note").textContent({ timeout: 500 }).catch(() => "") ?? ""), "already saved, said");
+  await until(() => !barOf(p), "the note gone");
+  // from the user name's field too, and only after a press
+  await type(p, "ria", "made-up-ria");
+  seen = [];
+  await choose(p, "#u", "save");
+  let b = await barUp(p);
+  assert.ok(!(await b.content()).includes("made-up"), "the question never has the password");
+  assert.deepEqual(kept(), []);
+  await b.locator(".go").click();
+  await until(() => kept().length);
+  assert.equal(kept()[0], 'keep https://library.test ria made-up-ria "library.test" None');
+  await until(() => !barOf(p));
+  // nothing typed
+  await p.reload(); await wait(300);
+  await choose(p, "#u", "save");
+  b = await barUp(p);
+  assert.match(await b.locator("#list").textContent(), /Not saved.*No password is typed in here/);
+  await b.locator(".quiet").click(); await until(() => !barOf(p));
+  // a new password in the field chosen, and nowhere else
+  await choose(p, "#p", "new");
+  m = await menuUp(p); await wait(300);
+  const made = await m.locator(".made").textContent();
+  await m.locator(".row").click();
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["", made]);
+  // a login in a field that takes a new password by itself
+  const j = await visit("/join");
+  await choose(j, "#p", "login");
+  m = await menuUp(j); await wait(300);
+  await m.locator(".row", { hasText: "Library, Ana" }).click();
+  await until(async () => (await values(j))[1], "filled");
+  assert.deepEqual([...await values(j), await j.locator("#q").inputValue()], ["ana.moreno", "made-up-ana", ""]);
+});
+
+test("a_right_click_opens_no_other_site", async () => {
+  const p = await visit("/odd", "evil.test");
+  seen = [];
+  await choose(p, "#p", "login");
+  const m = await menuUp(p);
+  assert.equal(await m.locator("#list").textContent(), "No login saved for this site");
+  assert.deepEqual(await values(p), ["", ""]);
+  // in a frame of another site: neither filled nor read
+  const q = await visit("/foreign", "evil.test"), f = q.frameLocator("#f");
+  await f.locator("#u").fill("una"); await f.locator("#p").fill("made-up-una");
+  seen = [];
+  await choose(q, "#p", "login", f); await noMenu(q);
+  await choose(q, "#p", "save", f);
+  const b = await barUp(q);
+  assert.match(await b.locator("#list").textContent(), /No password is typed in here/);
+  assert.ok(!seen.some((l) => /^(fill|known|keep)/.test(l)), JSON.stringify(seen));
 });
 
 test("a site without encryption is pressed twice", async () => {

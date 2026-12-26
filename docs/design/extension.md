@@ -4,7 +4,8 @@ Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
 for saving, a changed password for updating; one-time codes are filled in
 fields that ask for one; a field for a new password is offered a strong one;
-the popup looks through all logins. For Chrome, Chromium, Edge
+the popup looks through all logins; a right-click on a field fills or saves a
+login where the finder saw none. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
@@ -69,6 +70,7 @@ Each has a test of that name before the part ships: in
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
+| A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | The popup's search reads every name | It answers with eight at most, by name, user name and website alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
 | Something is written among the passwords made | From a browser only one made for it since Passwords was opened, once it is used | `a_browser_keeps_only_a_password_that_was_made_for_it` |
 | A bad update | Below | `package_is_the_source` |
@@ -97,7 +99,7 @@ so anyone can compare them.
 **Permissions**: reading and changing pages on all sites (to find fields;
 the browser words it frighteningly, so the first start explains it before);
 `nativeMessaging` (the app); `scripting` (the finder only where there is a
-field); `storage` (options, no item); `contextMenus`. Asked only when wanted:
+field); `storage` (options, no item); `contextMenus` (a right-click on a field). Asked only when wanted:
 `privacy`, to turn off the browser's own saving. Not history, tabs or traffic.
 
 ## Browsers
