@@ -146,9 +146,27 @@ object Phone {
             ?: return failure("not saved")
         return try {
             context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: return failure("could not write there")
+            saved = uri to mime
             ok()
         } catch (e: Exception) {
             failure(e.message)
+        }
+    }
+
+    // the file written last, and what it is
+    @Volatile
+    private var saved: Pair<Uri, String>? = null
+
+    // It, in the app the person opens such files with
+    @JvmStatic
+    fun openSaved(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val (uri, mime) = saved ?: return failure("Nothing was saved yet")
+        val activity = MainActivity.activity() ?: return failure("no window to open it from")
+        return try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            ok()
+        } catch (_: android.content.ActivityNotFoundException) {
+            failure("No app on this phone opens this kind of file")
         }
     }
 

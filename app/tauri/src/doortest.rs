@@ -165,6 +165,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let mut all = vec![
         ("status", json!({})),
         ("explain", json!({ "text": "x" })),
+        ("emoji", json!({ "action": { "do": "list" } })),
+        ("emoji", json!({ "action": { "do": "pictures", "ids": [id] } })),
+        ("emoji", json!({ "action": { "do": "add", "name": "party", "base64": "" } })),
+        ("emoji", json!({ "action": { "do": "rename", "id": id, "name": "party" } })),
+        ("emoji", json!({ "action": { "do": "remove", "id": id } })),
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),
@@ -179,6 +184,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "key", "name": "x", "repos": ["x"], "write": false, "force": false, "delete": false } })),
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
+        ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -317,11 +323,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "add_page", "edit", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
-            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
+            "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
+            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page", "move_lines",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
-            "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
-            "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save",
+            "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
+            "add_table", "add_col", "open_row", "copy_blocks", "fill", "move_row", "move_col",
+            "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
         ]),
         ("pdf", &["info", "text", "links", "contents", "openLink", "search", "marks", "words", "lay", "fields", "typed", "retype", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "add", "copy", "close"]),
         ("passwords", &[
@@ -457,6 +464,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"libraryChange","name":"a","change":{}}"#,
             r#"{"do":"libraryDefinition","id":"bo/a","version":1}"#,
             r#"{"do":"public","path":"search/repos"}"#,
+            r#"{"do":"publicSave","owner":"bo","repo":"x","oid":"abababababababababababababababababababababababababababababababab","name":"a.pdf"}"#,
         ]
         .map(String::from),
     );
