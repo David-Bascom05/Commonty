@@ -222,6 +222,17 @@ const TESTS = {
     const r = labelled("Each run waits for your approval").querySelector("input").getBoundingClientRect();
     must(r.width < 24 && r.height < 24, `${r.width} by ${r.height}`);
   },
+  async "what is heard of a repository is saved as chosen, and a refusal puts it back"() {
+    let level = "participating";
+    const p = await page("notifications", { watch: (o, r, to) => { if (to === "ignore") fails(); level = to ?? level; return { level }; } });
+    const pick = box.querySelector(".setting c-select");
+    must(pick.value === "participating", `shows ${pick.value}`);
+    const choose = async (v) => { const s = pick.querySelector("select"); s.value = v; s.dispatchEvent(new Event("change", { bubbles: true })); await settle(60); };
+    await choose("all");
+    must(p.asked("watch").at(-1).join() === "watch,ann,garden,all" && level === "all", "not saved");
+    await choose("ignore");
+    must(pick.value === "all", `shows ${pick.value} though it was refused`);
+  },
 };
 
 const lines = [];

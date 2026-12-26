@@ -80,18 +80,25 @@ export function rows(host, items, make) {
 
   const blocks = [];
   for (let i = 0; i < items.length; i += BLOCK) blocks.push({ from: i, to: Math.min(i + BLOCK, items.length), box: el("rows-block") });
-  const fill = (b) => { b.box.append(...items.slice(b.from, b.to).map(make)); b.box.style.minHeight = ""; };
+  const fill = (b) => {
+    b.box.append(...items.slice(b.from, b.to).map(make));
+    b.box.style.minHeight = "";
+    room(b.box, sample, heading);
+  };
   // the last row of the first, always laid out, tells how high a row is (never
   // a heading): the rest take their room before they are made
+  let sample, heading;
   blocks[0].box.style.contentVisibility = "visible";
   fill(blocks[0]);
   host.replaceChildren(blocks[0].box);
-  const sample = [...blocks[0].box.children].findLast((r) => r.dataset.id !== undefined) ?? blocks[0].box.lastElementChild;
+  sample = [...blocks[0].box.children].findLast((r) => r.dataset.id !== undefined) ?? blocks[0].box.lastElementChild;
+  heading = headingIn(blocks[0].box);
   const guess = (high) => {
     for (const b of blocks) {
       const px = `${Math.round((b.to - b.from) * high)}px`;
+      if (b.box.childElementCount) { room(b.box, sample, heading); continue; }
       b.box.style.containIntrinsicBlockSize = `auto ${px}`;
-      if (b !== blocks[0] && !b.box.childElementCount) b.box.style.minHeight = px;
+      b.box.style.minHeight = px;
     }
   };
   let high = sample.getBoundingClientRect().height;
@@ -155,17 +162,27 @@ export function rows(host, items, make) {
   afterFrame(turn);
 }
 
+// a heading (a row without an id) is lower than a row: a part that is made but
+// not laid out yet takes the room of both, or the list moves once it is seen
+const headingIn = (box) => [...box.querySelectorAll(".rows-block > :not([data-id])")].at(-1) ?? [...box.children].findLast((r) => !r.matches("[data-id], .rows-block"));
+function room(box, row, heading) {
+  if (!row) return;
+  const rows = box.querySelectorAll(":scope > [data-id]").length;
+  const high = row.getBoundingClientRect().height, low = heading ? heading.getBoundingClientRect().height : high; // 0 where a phone hides it
+  box.style.containIntrinsicBlockSize = `auto ${Math.round(rows * high + (box.childElementCount - rows) * low)}px`;
+}
+
 /** `items` added under the rows of `host`, which stay as they are: the next
  *  page of the list `rows` drew. False, and nothing done, where that list is
  *  not drawn yet (not shown): drawn whole again then. */
 export function moreRows(host, items, make) {
   const above = host.querySelector("[data-id]");
   if (!above || !host.getClientRects().length) return false;
-  const high = above.getBoundingClientRect().height;
+  const heading = headingIn(host);
   for (let i = 0; i < items.length; i += BLOCK) {
     const box = el("rows-block");
     box.append(...items.slice(i, i + BLOCK).map(make));
-    box.style.containIntrinsicBlockSize = `auto ${Math.round(box.childElementCount * high)}px`;
+    room(box, above, heading);
     host.append(box);
   }
   return true;

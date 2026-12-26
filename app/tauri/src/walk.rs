@@ -1246,6 +1246,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitTaller"].as_str() {
+            walk_git()?.push_taller(repo, "taller")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
         }
@@ -1297,7 +1301,25 @@ fn step_seen(name: &str, most: Duration) -> bool {
 /// this thread asks it every 10 s, so a page that stopped answering is said
 /// at once, whatever its process is doing. Ends the walk when done (2).
 fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
-    let js = format!(
+    // `WALK_BACK_SEEKS=n`: the short path instead: a seek whose stream begins
+    // while a long piece is being appended, then the bar on and back before
+    // the next stream has begun (PlayerSeekWhileAppending, then
+    // PlayerSeekBackWhileStarting)
+    let js = if std::env::var_os("WALK_BACK_SEEKS").is_some() { format!(
+        "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
+           const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
+           const landed = async (to) => {{ const t0 = performance.now(); while (v.seeking || v.readyState < 3 || Math.abs(v.currentTime - to) > 12) {{ if (performance.now() - t0 > 20000) return -1; await pause(20); }} return performance.now() - t0; }}; \
+           const away = () => {{ const b = v.buffered, gaps = []; let from = 0; for (let i = 0; i < b.length; i++) {{ gaps.push([from, b.start(i)]); from = b.end(i); }} gaps.push([from, v.duration]); const g = gaps.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0]; return (g[0] + g[1]) / 2; }}; \
+           for (let i = 0; i < {n}; i++) {{ const sb = window.__sb; if (v.paused) await v.play().catch(() => {{}}); \
+             await __w.world({{ convertHold: true }}); const to = away(); v.currentTime = to; await pause(300); while (sb.updating) await pause(1); \
+             const piece = window.__piece, times = Math.max(2, Math.min(60, Math.floor(24e6 / piece.byteLength))), big = new Uint8Array(piece.byteLength * times); for (let k = 0; k < times; k++) big.set(new Uint8Array(piece), k * piece.byteLength); window.__append.call(sb, big); \
+             await __w.world({{ convertHold: false }}); const a = await landed(to); await pause(200 + (i * 137) % 900); \
+             await __w.world({{ convertHold: true }}); const back = v.currentTime; v.currentTime = away(); await pause(300); v.currentTime = back; await pause((i * 97) % 700); await __w.world({{ convertHold: false }}); const c = await landed(back); await pause(150); \
+             st.i = i + 1; for (const ms of [a, c]) {{ if (ms < 0) st.stuck++; else {{ if (ms > 3000) st.slow++; st.max = Math.max(st.max, ms); }} }} \
+             if (a < 0 || c < 0) await note(`round ${{i + 1}} did not land in 20 s (${{Math.round(a)}}, ${{Math.round(c)}}; seeking ${{v.seeking}}, ready ${{v.readyState}}): ${{(window.__movies.trace ?? []).slice(-14).join(' | ')}}`); \
+             if ((i + 1) % 10 === 0) await note(`back seeks ${{i + 1}} of {n}: ${{st.stuck}} stuck, ${{st.slow}} over 3 s, slowest ${{Math.round(st.max)}} ms`); }} \
+           st.done = true; }})().catch((e) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: `back seeks threw ${{e}}` }}))"
+    ) } else { format!(
         "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
            const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
            const landed = (to) => new Promise((res) => {{ const t0 = performance.now(); const tick = () => {{ if (!v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - to) < 12) res(performance.now() - t0); else if (performance.now() - t0 > 20000) res(-1); else setTimeout(tick, 20); }}; tick(); }}); \
@@ -1312,7 +1334,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
              if (i % 3 === 2) {{ v.pause(); await pause(30 + (i * 11) % 50); }} \
              if (v.paused) await v.play().catch(() => {{}}); }} \
            st.done = true; }})()"
-    );
+    ) };
     let _ = win.eval(js);
     let start = std::time::Instant::now();
     loop {
@@ -1371,6 +1393,9 @@ const HELPERS: &str = "window.__w = {\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
+  /* a text of the shared editor: what was typed in it comes in as from the keyboard */\
+  words(sel) { return document.querySelector(sel)?.text?.me.value; },\
+  write(sel, v) { const t = document.querySelector(sel)?.text?.me; if (!t) { window.__errors.push('walk: no text ' + sel); return; } t.value = v.slice(0, -1); t.focus(); document.execCommand('insertText', false, v.slice(-1)); },\
   cpu() { const r = new XMLHttpRequest(); r.open('GET', (/Android/.test(navigator.userAgent) ? 'http://photo.localhost' : 'photo://localhost') + '/walk/g/cpu', false); r.send(); return JSON.parse(r.responseText)?.main ?? 0; },\
   work(f) { document.body.offsetHeight; const from = this.cpu(); const t = performance.now(); const ok = f(); const wall = performance.now() - t; const cpu = (this.cpu() - from) / 1e6;\
     window.__work = `${wall.toFixed(1)} on the clock`; return ok ? (cpu > 0 ? Math.min(wall, cpu) : wall) : -1; },\
@@ -1405,6 +1430,17 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // tileStats), how often anything asked the page where an element of Photos
 // is (each such read lays the page out again if it changed), the web
 // process's main-thread CPU time a frame (walkCpu) and the frames' gaps
+// What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
+// the walk's device runs, resting the pointer on the bar, jumping, opening the film again
+const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
+  ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
+  counts() { return this.ask({ do: 'convertCounts' }); },\
+  bar: () => document.querySelector('.mv-player .mv-seek'),\
+  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10 && Math.abs(t - not) > 20) ?? 170; },\
+  rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
+  go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
+  async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\
+  async reopen() { document.querySelector('.mv-player .mv-p-top button')?.click(); await this.wait(700); __mv.card('.mv-shelf').click(); await this.wait(900); [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(); await this.wait(3000); } };";
 const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
   reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
     const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
@@ -1802,6 +1838,8 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-title .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
+        // a video without subtitles says so in the Subtitles menu
+        s("MoviesNoCaptions", "document.querySelector('.mv-player [aria-label=Subtitles]').click()", "=(window.__note = document.querySelector('.mv-player .mv-menu')?.textContent) === 'No captions in this episode'"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
         // closed while a seek's bytes are still on their way: the window's
         // player is let go at once (2026-12-12: closed players kept their
@@ -1839,6 +1877,13 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
+        // a film removed comes back with Undo, and from Trash in Movies' settings
+        s("MoviesRemoved", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click(); setTimeout(() => __w.click('.mv-title button', 'Remove from library'), 500)", "=!document.querySelector('.mv-title') && document.querySelectorAll('.mv-card').length > 6 && ![...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Charade moved to Trash') && t.textContent.includes('Undo'))"),
+        s("MoviesRemoveUndone", "__w.click('.c-toast button', 'Undo')", "=Boolean([...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade'))"),
+        s("MoviesRemovedAgain", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click(); setTimeout(() => __w.click('.mv-title button', 'Remove from library'), 500)", "=!document.querySelector('.mv-title') && document.querySelectorAll('.mv-card').length > 6 && ![...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade')"),
+        s("MoviesTrash", "import('./app.js').then((a) => a.go('settings', { tab: 'movies' }))", "=[...document.querySelectorAll('.movies-trash c-row')].length === 1 && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Charade (1963)') && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Removed') && [...document.querySelectorAll('.movies-trash c-row')][0].scrollWidth <= [...document.querySelectorAll('.movies-trash c-row')][0].clientWidth"),
+        s("MoviesTrashRestored", "__w.click('.movies-trash c-button button', 'Restore')", "=[...document.querySelectorAll('.movies-trash c-row')].length === 1 && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Trash is empty')"),
+        s("MoviesRestored", "import('./app.js').then((a) => a.go('movies'))", "=Boolean([...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade'))"),
         // The player, on a film as films come (WALK_MOVIE, Matroska with
         // AC-3, chapters and subtitles), rewrapped by ffmpeg here as the app
         // does it: what is here ahead shows on the bar, the controls and the
@@ -1851,7 +1896,7 @@ fn desktop() -> Vec<Step> {
             r#"=(window.__note = `film starts ${Math.round(window.__movies.play)} ms (${JSON.stringify(window.__movies.stages ?? {})}), ${__mv.v()?.videoWidth}x${__mv.v()?.videoHeight} ${document.querySelector('.mv-player .mv-note')?.textContent ?? ''}${window.__movies.play < 0 || window.__movies.play > 1000 ? ' waited: ' + (window.__mvOpenLog ?? []).join(' ') : ''}`) && __mv.v()?.currentTime > 2 && !__mv.v().paused && __mv.v().videoWidth > 0 && __mv.b('Play on a TV').hidden && !document.querySelector('.mv-player .mv-note').textContent"#),
         s("PlayerBuffered", "", r#"=(() => { const w = (c) => parseFloat(document.querySelector(`.mv-bar .${c}`).style.width); window.__note = `played ${w('played').toFixed(1)}%, here ${w('buffered').toFixed(1)}%`; return w('buffered') > w('played') + 0.3; })()"#),
         // the bar at the top holds the way out, at the right, and no name: the film's is on its own pages
-        s("PlayerBarHasNoName", "", r#"=(() => { const bar = document.querySelector('.mv-player .mv-p-top'), close = bar?.querySelector('button'), p = __mv.p().getBoundingClientRect(), c = close?.getBoundingClientRect(); window.__note = `bar says "${bar?.textContent.trim()}", button at ${Math.round(c?.left ?? -1)} of ${Math.round(p.width)}`; return !!bar && bar.textContent.trim() === 'Close' && !bar.querySelector('b') && !!c && c.left > p.width / 2 && p.right - c.right < 60; })()"#),
+        s("PlayerBarHasNoName", "", r#"=(() => { const bar = document.querySelector('.mv-player .mv-p-top'), close = bar?.querySelector('button'), p = __mv.p().getBoundingClientRect(), c = close?.getBoundingClientRect(); window.__note = `bar says "${bar?.textContent.trim()}", button ${close?.getAttribute('aria-label')} at ${Math.round(c?.left ?? -1)} of ${Math.round(p.width)}`; return !!bar && bar.textContent.trim() === '' && close?.getAttribute('aria-label') === 'Close' && !bar.querySelector('b') && !!c && c.left > p.width / 2 && p.right - c.right < 60; })()"#),
         s("PlayerIdle", "", r#"=__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '0' && getComputedStyle(__mv.p()).cursor === 'none' && !__mv.v().paused"#),
         s("PlayerWake", r#"__mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 }))"#,
             r#"=!__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1'"#),
@@ -1892,9 +1937,45 @@ fn desktop() -> Vec<Step> {
         // The note says which frame matched best: the window shows the
         // frame two before the one at the time it reports (83 ms; the
         // rewrap's fragments are timed from their first picture, not their
-        // first decoding), so the best of the frames around it is judged
-        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
+        // first decoding), so the best of the frames around it is judged.
+        // A window with its compositor gives a paused film's new picture up
+        // to 0.3 s after it says the seek has landed (450 paused seeks,
+        // three windows at once, none without one): read once it is given,
+        // three seconds at most, and judged the same
+        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); for (const t0 = performance.now(); !g.getImageData(w >> 1, h >> 1, 1, 1).data[3] && performance.now() - t0 < 3000; ) { await pause(20); g.drawImage(v, 0, 0, w, h); } mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
             r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)}, best ${r.frame} frames off (${r.tried})` : 'none'; window.__note = c && `${c.evicted ? `all of it here, ${c.evicted} let go; ` : ''}${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
+        // jumps timed from the key or the bar to the new picture (the frame the window draws after it landed), five
+        // of each, all said; judged are the ones the page holds to: a far jump after the pointer rested, 300 ms, and
+        // a jump back inside what is loaded, 150 (the goals are 100 and 300; a far jump the pointer did not rest
+        // for pays the conversion's start, and is said)
+        s("PlayerJumpTimes", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__jumpLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__farStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -1909,6 +1990,20 @@ fn desktop() -> Vec<Step> {
         // played on with them: the picture goes on, the sound as it was
         s("PlayerSubtitlesPlay", "document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.b('Play').click()",
             r#"=!__mv.v().paused && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1]"#),
+        // what the file holds and this cannot read is in the menu, said, and not a choice
+        s("PlayerCaptionsUnread", r#"(async () => { __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const u = document.querySelector('.mv-menu .item.unread'); window.__mvUnread = [u?.textContent, u?.getAttribute('aria-disabled'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent]; u?.click(); await new Promise((r) => setTimeout(r, 200)); window.__mvUnread.push(!!document.querySelector('.mv-menu'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent); __mv.b('Subtitles').click(); })()"#,
+            r#"=(window.__note = `unread ${JSON.stringify(window.__mvUnread)}`) && /French.*bzip2 compression/.test(window.__mvUnread?.[0] ?? '') && window.__mvUnread[1] === 'true' && window.__mvUnread[2] === 'English' && window.__mvUnread[3] === true && window.__mvUnread[4] === 'English' && !document.querySelector('.mv-menu')"#),
+        // a jump while it plays: the line of where it lands, soon after
+        s("PlayerCaptionsJump", r#"(() => { window.__capAt = performance.now(); __mv.v().currentTime = 100.4; })()"#,
+            r#"=(() => { const v = __mv.v(), want = (t) => { const n = Math.floor(t / 2); return n >= 1 && n <= 89 && t - 2 * n < 1.8 ? `eng line ${n}` : ''; }; const got = document.querySelector('.mv-subs')?.textContent ?? ''; window.__note = `at ${v.currentTime.toFixed(2)} shows "${got}"`; return performance.now() - window.__capAt > 1200 && v.currentTime > 100 && v.currentTime < 108 && got !== '' && [0, 0.3, 0.5].some((d) => got === want(v.currentTime - d)); })()"#),
+        // a subtitle read that answers slowly never holds the player: the controls
+        // answer at once, and the lines come when it does
+        s("PlayerCaptionsSlow", r#"(async () => { await __w.world({ subtitleLag: 3000 }); window.__capSlow = { t0: performance.now() }; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'German').click(); const t = performance.now(); __mv.b('Pause').click(); window.__capSlow.paused = await new Promise((r) => { const tick = () => (__mv.v().paused ? r(performance.now() - t) : performance.now() - t > 1500 ? r(-1) : requestAnimationFrame(tick)); tick(); }); __mv.b('Play').click(); window.__capSlow.at = performance.now(); })()"#,
+            r#"=(window.__note = `pause answered in ${Math.round(window.__capSlow?.paused)} ms; shows "${document.querySelector('.mv-subs')?.textContent}" ${Math.round(performance.now() - (window.__capSlow?.at ?? 0))} ms after`) && window.__capSlow?.paused >= 0 && window.__capSlow.paused < 400 && /^ger line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // refused (storage busy): said plainly in the player, playback goes on
+        // untouched, and the next choice reads again
+        s("PlayerCaptionsRefused", r#"(async () => { await __w.world({ subtitleLag: 0, subtitleRefused: true }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); await new Promise((r) => setTimeout(r, 600)); window.__capRefused = { said: document.querySelector('.mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error, line: document.querySelector('.mv-subs')?.textContent }; await __w.world({ subtitleRefused: false }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); })()"#,
+            r#"=(window.__note = `refused: ${JSON.stringify(window.__capRefused)}; then "${document.querySelector('.mv-subs')?.textContent}"`) && /could not be loaded/.test(window.__capRefused?.said ?? '') && window.__capRefused.playing && window.__capRefused.line === '' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '') && !document.querySelector('.mv-menu')"#),
         // a seek past what is here, its stream begun while a piece is still
         // being appended (a 1080p film's pieces append slowly): it lands and
         // plays. The stream's start is held until a long append is under
@@ -1936,6 +2031,52 @@ fn desktop() -> Vec<Step> {
         // resumed from the title, with a TV now on the network; the sound as left
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // the choice stays chosen: English was the last, and the film opened
+        // again has English on, with no one asking
+        s("PlayerCaptionsRemembered", "",
+            r#"=(window.__note = `opened again, shows "${document.querySelector('.mv-subs')?.textContent}", button ${__mv.b('Subtitles').ariaPressed}`) && __mv.b('Subtitles').ariaPressed === 'true' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // the controls are one set of icons: no text button, each named for those who hear it
+        s("PlayerIconButtons", "", r#"=(() => { const bs = [...document.querySelectorAll('.mv-player .mv-c-row button, .mv-player .mv-p-top button')]; window.__note = bs.map((b) => `${b.getAttribute('aria-label')}${b.querySelector('.icon') ? '' : ' (no icon)'}${b.textContent.trim() ? ` "${b.textContent.trim()}"` : ''}`).join(', '); return bs.length >= 8 && bs.every((b) => b.querySelector('.icon') && b.textContent.trim() === '' && b.getAttribute('aria-label')) && ['Back 10 seconds', 'On 10 seconds', 'Subtitles', 'Speed', 'Whole screen', 'Close'].every((n) => bs.some((b) => b.getAttribute('aria-label') === n)); })()"#),
+        // the keys of the players people know: j and l ten seconds, 0 to 9 a tenth of the film each,
+        // < and > the speed, the arrows up and down the sound, c the captions, and the comma and the
+        // full stop a frame at a time while it is paused
+        s("PlayerKeys", r#"(async () => { try { const p = __mv.p(), v = __mv.v(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })), cc = () => __mv.b('Subtitles').ariaPressed; const r = {};
+            if (v.paused) { __mv.b('Play').click(); await wait(400); }
+            let t = v.currentTime; key('l'); await wait(1000); r.l = v.currentTime - t;
+            t = v.currentTime; key('j'); await wait(1000); r.j = v.currentTime - t;
+            key('5'); await wait(1500); r.five = v.currentTime / v.duration;
+            key('2'); await wait(1500); r.two = v.currentTime / v.duration;
+            const vol = v.volume; key('ArrowUp'); r.up = v.volume - vol; key('ArrowDown'); r.down = v.volume - vol;
+            key('>'); r.fast = v.playbackRate; key('<'); r.slow = v.playbackRate;
+            const on = cc(); key('c'); await wait(300); r.off = cc(); key('c'); await wait(300); r.on = cc(); r.was = on;
+            key(' '); await wait(500); t = v.currentTime; key('.'); await wait(400); r.frame = v.currentTime - t; t = v.currentTime; key(','); await wait(400); r.frameBack = v.currentTime - t;
+            key(' '); await wait(300); window.__keys = r; } catch (e) { window.__keys = { error: String(e) }; } })()"#,
+            r#"=(() => { const r = window.__keys; if (!r) return false; window.__note = JSON.stringify(r); return !r.error && r.l > 8.5 && r.l < 12 && r.j < -7.5 && r.j > -11.5 && Math.abs(r.five - 0.5) < 0.04 && Math.abs(r.two - 0.2) < 0.04 && Math.abs(r.up - 0.05) < 0.011 && Math.abs(r.down) < 0.011 && r.fast === 1.25 && r.slow === 1 && r.was === 'true' && r.off === 'false' && r.on === 'true' && r.frame > 0.02 && r.frame < 0.15 && r.frameBack < -0.02 && r.frameBack > -0.15 && !__mv.v().paused; })()"#),
+        // paused, the picture steps back behind the film's name, what is known of it and what it is
+        // about; playing again with the pointer still, only the picture is left
+        s("PlayerTitlePaused", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), look = () => { const n = document.querySelector('.mv-player .mv-now'), h = n?.querySelector('h2'), a = n?.querySelector('.about'), b = h?.getBoundingClientRect(); return { shown: !!n && getComputedStyle(n).display !== 'none', name: h?.textContent, size: h ? parseFloat(getComputedStyle(h).fontSize) : 0, facts: [...(n?.querySelectorAll('.facts span') ?? [])].map((x) => x.textContent), about: !!a && getComputedStyle(a).display !== 'none' && a.textContent.length > 0, seen: getComputedStyle(document.querySelector('.mv-controls')).opacity === '1', low: !!b && b.top > innerHeight / 2 && b.left < innerWidth / 4 }; }; __mv.b('Pause').click(); await wait(600); const paused = look(); __mv.b('Play').click(); await wait(300); const playing = look(); for (let i = 0; i < 60 && !__mv.p().classList.contains('idle'); i++) await wait(100); await wait(500); window.__now = { paused, playing, still: getComputedStyle(document.querySelector('.mv-controls')).opacity + getComputedStyle(document.querySelector('.mv-p-top')).opacity }; __mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })); })()"#,
+            r#"=(() => { const n = window.__now; if (!n) return false; window.__note = JSON.stringify(n); return n.paused.name?.length > 2 && n.paused.size >= 26 && n.paused.facts.length >= 2 && /^\d{4}$/.test(n.paused.facts[0]) && n.paused.about && n.paused.seen && n.paused.low && !n.playing.shown && n.still === '00'; })()"#),
+        // a finger: a tap shows and hides the controls and never pauses; two on a side jump ten seconds
+        s("PlayerTouch", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), v = __mv.v(), tap = (x) => { const at = { bubbles: true, clientX: innerWidth * x, clientY: innerHeight * 0.3 }; v.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); v.dispatchEvent(new MouseEvent('click', at)); }; const r = {}; tap(0.5); await wait(400); r.hidden = p.classList.contains('idle'); tap(0.5); await wait(400); r.shown = !p.classList.contains('idle'); r.plays = !v.paused; let t = v.currentTime; tap(0.85); await wait(80); tap(0.85); await wait(1000); r.on = v.currentTime - t; t = v.currentTime; tap(0.15); await wait(80); tap(0.15); await wait(1000); r.back = v.currentTime - t; r.stillPlays = !v.paused; v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })); window.__touch = r; })()"#,
+            r#"=(() => { const r = window.__touch; if (!r) return false; window.__note = JSON.stringify(r); return r.hidden && r.shown && r.plays && r.stillPlays && r.on > 8.5 && r.on < 12.5 && r.back < -7 && r.back > -11.5; })()"#),
+        // the pointer over the bar says the time it is over
+        s("PlayerHoverTime", r#"(async () => { const bar = document.querySelector('.mv-player .mv-seek'), v = __mv.v(), r = bar.getBoundingClientRect(), x = r.left + r.width * 0.6; bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: r.top + 4 })); await new Promise((d) => setTimeout(d, 150)); const h = document.querySelector('.mv-player .mv-hover'); const b = h?.getBoundingClientRect(); window.__hover = { text: h?.textContent, shown: !!h && getComputedStyle(h).opacity !== '0' && !h.hidden, left: b ? b.left + b.width / 2 : -1, x, want: v.duration * 0.6 }; bar.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true })); await new Promise((d) => setTimeout(d, 200)); window.__hover.gone = !h || getComputedStyle(h).opacity === '0' || h.hidden; })()"#,
+            r#"=(() => { const h = window.__hover; if (!h) return false; window.__note = JSON.stringify(h); const m = (h.text ?? '').match(/^(?:(\d+):)?(\d+):(\d+)$/); const secs = m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) : -1; return h.shown && Math.abs(secs - h.want) < 2 && Math.abs(h.left - h.x) < 40 && h.gone; })()"#),
+        // a skip is shown: a mark by the side it goes to, for a moment
+        s("PlayerSkipMark", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); __mv.b('On 10 seconds').click(); await wait(150); const m = document.querySelector('.mv-player .mv-mark'); window.__mark = { shown: !!m && getComputedStyle(m).opacity !== '0', right: !!m && m.classList.contains('fwd') && m.getBoundingClientRect().left > innerWidth / 2, text: m?.querySelector('.icon') ? 'icon' : m?.textContent.trim(), hidden: m?.getAttribute('aria-hidden') }; await wait(1300); const g = document.querySelector('.mv-player .mv-mark'); window.__mark.gone = !g; })()"#,
+            r#"=(() => { const m = window.__mark; if (!m) return false; window.__note = JSON.stringify(m); return m.shown && m.right && m.text === 'icon' && m.hidden === 'true' && m.gone; })()"#),
+        // the wheel over the picture is the sound, and says how loud
+        s("PlayerWheelVolume", r#"(async () => { const p = __mv.p(), v = __mv.v(), wait = (ms) => new Promise((r) => setTimeout(r, ms)); const before = v.volume; p.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await wait(150); const h = document.querySelector('.mv-player .mv-hud'); window.__wheel = { gain: v.volume - before, said: h?.textContent.trim(), shown: !!h && getComputedStyle(h).opacity !== '0' }; p.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })); await wait(1800); window.__wheel.back = Math.abs(v.volume - before) < 0.011; window.__wheel.gone = !document.querySelector('.mv-player .mv-hud'); })()"#,
+            r#"=(() => { const w = window.__wheel; if (!w) return false; window.__note = JSON.stringify(w); return Math.abs(w.gain - 0.05) < 0.011 && /^\d+%$/.test(w.said ?? '') && w.shown && w.back && w.gone; })()"#),
+        // the speed: a menu of the usual ones
+        s("PlayerSpeedMenu", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(); __mv.b('Speed').click(); await wait(250); const items = [...document.querySelectorAll('.mv-menu .item')].map((i) => i.textContent); const on = document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent; [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === '1.5×')?.click(); await wait(250); window.__speed = { items, on, rate: v.playbackRate, closed: !document.querySelector('.mv-menu') }; __mv.b('Speed').click(); await wait(250); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === '1×')?.click(); await wait(250); window.__speed.after = v.playbackRate; })()"#,
+            r#"=(() => { const s = window.__speed; if (!s) return false; window.__note = JSON.stringify(s); return ['0.5×', '0.75×', '1×', '1.25×', '1.5×', '2×'].every((x, i) => s.items[i] === x) && s.on === '1×' && s.rate === 1.5 && s.closed && s.after === 1; })()"#),
+        // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
+        s("PlayerSpinnerLate", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), spin = () => { const s = document.querySelector('.mv-player .mv-spin'); return !!s && getComputedStyle(s).opacity !== '0'; }; await __w.world({ convertHold: true }); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; const to = [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10) ?? 170; bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); await wait(150); const early = spin(); await wait(1100); const late = spin(); await __w.world({ convertHold: false }); for (let i = 0; i < 100 && (v.seeking || v.readyState < 3); i++) await wait(100); await wait(300); window.__spinner = { early, late, after: spin(), landed: !v.seeking }; })()"#,
+            r#"=(() => { const s = window.__spinner; if (!s) return false; window.__note = JSON.stringify(s); return !s.early && s.late && !s.after && s.landed; })()"#),
+        // the captions' look: the box behind the words, or an edge round them, or neither
+        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); }; const css = () => { const sp = document.querySelector('.mv-subs span'); const c = sp && getComputedStyle(sp); return { bg: c?.backgroundColor, shadow: c?.textShadow }; }; const r = {}; await pick('Edge'); r.edge = [p.dataset.subsbg, css()]; await pick('None'); r.none = [p.dataset.subsbg, css()]; await pick('Box'); r.box = [p.dataset.subsbg, css()]; window.__style = r; })()"#,
+            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's
@@ -1953,6 +2094,25 @@ fn desktop() -> Vec<Step> {
         // black player waiting (its exit status in the note, its words in the log)
         s("PlayerConvertDies", r#"__w.world({ convertDies: true }).then(() => { __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(), 800); })"#,
             r#"=(window.__note = document.querySelector('.mv-player .mv-note')?.textContent) && /the conversion stopped: ffmpeg stopped before its first picture \(exit status: \d+\)/.test(window.__note)"#),
+        // a conversion asked for ahead (the pointer resting on the bar) that fails after the click took it never fails the jump: asked again the ordinary way
+        s("PlayerPreparedReopen", r#"(async () => { await __w.world({ convertDies: false, convertFails: 0, tv: true }); await __prep.reopen(); })()"#,
+            r#"=!!document.querySelector('.mv-player') && !__mv.v().paused && !document.querySelector('.mv-player .mv-note')?.textContent"#),
+        s("PlayerPreparedFails", r#"(async () => { const p = __prep; await __w.world({ convertFails: 1, moviesRtt: 500 }); const to = p.away(); p.rest(to); await p.wait(650); p.go(to); const ms = await p.landed(to); await __w.world({ convertFails: 0, moviesRtt: 0 }); window.__pf = { ms: Math.round(ms), said: document.querySelector('.mv-player .mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error }; })()"#,
+            r#"=(() => { const f = window.__pf; if (!f) return false; window.__note = JSON.stringify(f); return f.ms >= 0 && f.ms < 4000 && !f.said && f.playing; })()"#),
+        // a box converts for others too: the pointer moving slowly along the bar starts no conversion after another
+        s("PlayerPreparedPace", r#"(async () => { const p = __prep, c0 = await p.counts(); let most = 0; for (let i = 1; i <= 10; i++) { p.rest(i * 17); await p.wait(330); most = Math.max(most, (await p.counts()).running); } await p.wait(1500); const c1 = await p.counts(); window.__pace = { asked: c1.asked - c0.asked, most: most - c0.running, after: c1.running - c0.running }; })()"#,
+            r#"=(() => { const x = window.__pace; if (!x) return false; window.__note = JSON.stringify(x); return x.asked <= 2 && x.most <= 1 && x.after <= 1; })()"#),
+        // an error lets the one asked for ahead go at once
+        s("PlayerPreparedGoesError", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; await __w.world({ convertFails: 1 }); p.go(p.away(to)); await p.wait(1000); window.__pg = { base, resting, after: (await p.counts()).running, said: document.querySelector('.mv-player .mv-note')?.textContent }; await __w.world({ convertFails: 0 }); })()"#,
+            r#"=(() => { const g = window.__pg; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base && !!g.said; })()"#),
+        // casting lets it go at once
+        s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
+            r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // closing the player, and next the lock (which ends the player), let it go at once
+        s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
+        s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
@@ -2174,6 +2334,7 @@ fn desktop() -> Vec<Step> {
         s("GitPushed", "__w.world({ gitSlow: 0, gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .cmsg').textContent === 'Beans, and watering'"),
         s("GitLastCommits", "", "=[...document.querySelectorAll('.frow a.cmsg')].map((m) => m.textContent).join() === 'First planting,Beans, and watering,First planting'"),
         s("GitClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=!document.querySelector('.clone-pop').hidden && document.querySelector('.clone-pop').textContent.includes('commonty://david/garden') && !document.querySelector('.clone-pop').textContent.includes('https://')"),
+        s("GitDownload", "__w.click('.clone-pop c-button button', 'Download zip')", "=[...document.querySelectorAll('.c-toast')].some((t) => /Saved to .*garden-main.*[.]zip/.test(t.textContent))"),
         s("GitBranchPicker", "__w.click('.tools .pop-wrap > .gbtn')", "=!document.querySelector('.branches-pop').hidden && document.querySelector('.branches-pop .item[aria-checked=true]')?.textContent === 'main'"),
         s("GitFolder", "__w.click('.frow .fname', 'src')", "=document.querySelector('.crumbs .here')?.textContent === 'src' && [...document.querySelectorAll('.frow .fname')].some((f) => f.textContent === 'main.rs')"),
         s("GitFile", "__w.click('.frow .fname', 'main.rs')", "=document.querySelectorAll('c-code .line').length === 5 && document.querySelector('c-code .lines').textContent.includes('println!(\"water\");') && document.querySelector('c-tree .leaf.on')?.textContent === 'main.rs'"),
@@ -2187,11 +2348,14 @@ fn desktop() -> Vec<Step> {
         s("GitBranchDeleted", "__w.click('.brow .gbtn.danger', 'Delete')", "=document.querySelectorAll('.brow').length === 1"),
         // tabs on a slow network: each drawn within 50 ms from what was read before or read behind
         s("GitTabSlow", "__w.world({ gitSlow: 800 })", ".brow"),
-        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.setting input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.setting input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabPackages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Packages'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Packages' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabActivity", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Activity'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Activity' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabImages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Images'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Images' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         s("GitTabFast", "__w.world({ gitSlow: 0 })", ".git"),
         s("GitIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.states .state[aria-current=page]')?.textContent === '0 Open'"),
         s("GitNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
@@ -2208,6 +2372,8 @@ fn desktop() -> Vec<Step> {
         s("GitPullLine", "document.querySelector('c-diff button.n').click(); setTimeout(() => { __w.type('.line-form textarea', 'How far apart?'); __w.click('.line-form c-button button', 'Comment'); }, 300)", "=document.querySelector('c-diff .under .line-talk')?.textContent.includes('How far apart?') && !document.querySelector('.line-form')"),
         s("GitPullBack", "__w.click('.thread-main c-tabs a', 'Conversation')", "=document.querySelector('.tcomment a.where')?.textContent.endsWith('revision 1') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
         s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
+        s("GitMergedBranch", "0", "=[...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch' && c.textContent.includes('beans'))"),
+        s("GitMergedBranchGone", "__w.click('.tside c-button button', 'Delete branch'); setTimeout(() => __w.click('.c-popup button', 'Delete branch'), 300)", "=![...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch') && !document.querySelector('.c-popup')"),
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
@@ -2234,6 +2400,8 @@ fn desktop() -> Vec<Step> {
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
+        s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
@@ -2264,9 +2432,28 @@ fn desktop() -> Vec<Step> {
         s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
         s("GitDrawing", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'mark.svg')"),
         s("GitDrawingDrawn", "__w.click('.frow .fname', 'mark.svg')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '120 × 80'"),
+        // a ForgeCAD document, built from itself and the file it names; where
+        // the app has no program for that, one line says so over the code
+        s("GitForge", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'stand.fg')"),
+        s("GitForgeDrawn", "__w.click('.frow .fname', 'stand.fg')", "=((p) => (window.__note = `${p?.dataset.state} in ${Math.round(p?.took)} ms: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 24 mm' && p.textContent.includes('lid') : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent === 'This kind of file can\\'t be drawn on this computer yet.' && p.textContent.includes('assembly')))(document.querySelector('c-preview'))"),
+        // one that can't be drawn, here or anywhere: why, and its text
+        s("GitDamaged", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'damaged.step')"),
+        s("GitDamagedText", "__w.click('.frow .fname', 'damaged.step')", "=document.querySelector('c-preview')?.dataset.state === 'plain' && (window.__note = document.querySelector('c-preview .pv-said')?.textContent) && document.querySelector('c-preview').textContent.includes('ISO-10303-21')"),
         s("GitPartCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=[...document.querySelectorAll('.crow .cmsg')].filter((m) => m.textContent === 'part.stl').length === 2"),
         s("GitPartChanged", "__w.click('.crow .cmsg', 'part.stl')", "=document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...document.querySelectorAll('c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
+        // its header pressed: all of it is seen
+        s("GitPartWhole", "document.querySelector('c-preview .pv-path').click()", "=((r) => (window.__note = `${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
         s("GitPartOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        // the same in a pull request's files: a part of a STEP file and a
+        // board, before and after and as one
+        s("GitPartPulls", "__w.world({ gitTaller: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitPartNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'taller' && document.querySelector('#pull-base')?.value === 'main'"),
+        s("GitPartPullOpened", "__w.type('#pull-title', 'A taller bracket'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead h1, .thead')?.textContent.includes('A taller bracket') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
+        s("GitPartPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=[...document.querySelectorAll('.pull-file-row .name')].map((n) => n.textContent).join() === 'All 2 files,board.kicad_pcb,bracket.step'"),
+        s("GitPartPullBoard", "__w.click('.pull-file-row .name', 'board.kicad_pcb')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && p.dataset.state === 'done' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After')(document.querySelector('.pull-file c-preview')) && ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
+        s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
+        s("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
@@ -2515,17 +2702,20 @@ fn desktop() -> Vec<Step> {
         s("ProjectsRowDragGroup", "(() => { const id = __w.rows(__w.g)[0]; __w.to = [...document.querySelectorAll('.pj-group')].find((x) => x.dataset.g !== __w.g).dataset.g; __w.id = id; __w.drag(document.querySelector(`.pj-row[data-id=\"${id}\"]`), document.querySelector(`.pj-group[data-g=\"${__w.to}\"]`), false); __w.painted = __w.rows(__w.to)[0] === id; })()", "=__w.painted && __w.rows(__w.to)[0] === __w.id && !__w.rows(__w.g).includes(__w.id)"),
         s("ProjectsRowUndone", "(() => { const z = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); z(); setTimeout(z, 500); })()", "=__w.rows(__w.g).join() === __w.was.join()"),
         s("ProjectsRowStep", "(() => { const key = (key, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...more })); const at = () => document.querySelector('.pj-row.cursor').dataset.id; for (let i = 0; i < 900 && at() !== __w.was[0]; i++) key(i < 450 ? 'k' : 'j'); key('ArrowDown', { altKey: true, shiftKey: true }); __w.painted = __w.rows(__w.g).slice(0, 2).join() === [__w.was[1], __w.was[0]].join() && at() === __w.was[0]; setTimeout(() => key('ArrowUp', { altKey: true, shiftKey: true }), 500); })()", "=__w.painted && __w.rows(__w.g).join() === __w.was.join()"),
-        s("ProjectsIssue", "__w.click('.pj-seg button', 'List'); setTimeout(() => __w.click('.pj-row .title', 'Gate refuses expired tickets'), 300)", "=document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelectorAll('.pj-props .pj-prop').length === 9 && document.querySelector('.pj-branch button')?.ariaLabel.startsWith('Copy branch name eng-') && document.querySelector('.pj-issue-desc')?.value.startsWith('A ticket older')"),
+        s("ProjectsIssue", "__w.click('.pj-seg button', 'List'); setTimeout(() => __w.click('.pj-row .title', 'Gate refuses expired tickets'), 300)", "=document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelectorAll('.pj-props .pj-prop').length === 9 && document.querySelector('.pj-branch button')?.ariaLabel.startsWith('Copy branch name eng-') && __w.words('.pj-desc')?.startsWith('A ticket older')"),
         // Esc closes a list to pick from and nothing else; what a click sets,
         // adds or takes away is on the page before the app is asked, and half
         // a comment stays through it
         s("ProjectsIssueEsc", "window.__open = false; __w.chain('s', () => { window.__open = !!document.querySelector('.c-picker'); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__open && !document.querySelector('.c-picker') && document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelector('.pj-issue-head .back-link')"),
-        s("ProjectsIssuePainted", "window.__added = window.__taken = false; __w.type('.pj-comment-in', 'Half a'); __w.chain('l', () => { const label = () => [...document.querySelectorAll('.pj-props .pj-label')].map((x) => x.textContent); const had = label().length; const all = () => [...document.querySelectorAll('.c-picker [role=option]')]; const o = all().find((x) => !label().includes(x.textContent)); o.click(); window.__added = label().length === had + 1; all().find((x) => x.textContent === o.textContent).click(); window.__taken = label().length === had; document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__added && window.__taken && document.querySelector('.pj-comment-in')?.value === 'Half a'"),
-        s("ProjectsComment", "(() => { __w.type('.pj-comment-in', 'Looked at it; the clock was off.'); __w.click('.pj-comment-box c-button button'); })()", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'Looked at it; the clock was off.')"),
+        s("ProjectsIssuePainted", "window.__added = window.__taken = false; __w.write('.pj-comment-in', 'Half a'); __w.chain('l', () => { const label = () => [...document.querySelectorAll('.pj-props .pj-label')].map((x) => x.textContent); const had = label().length; const all = () => [...document.querySelectorAll('.c-picker [role=option]')]; const o = all().find((x) => !label().includes(x.textContent)); o.click(); window.__added = label().length === had + 1; all().find((x) => x.textContent === o.textContent).click(); window.__taken = label().length === had; document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__added && window.__taken && __w.words('.pj-comment-in') === 'Half a'"),
+        s("ProjectsComment", "(() => { __w.write('.pj-comment-in', 'Looked at it; the clock was off.'); __w.click('.pj-comment-box c-button button'); })()", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'Looked at it; the clock was off.')"),
         // what is typed is drawn: a press opens the text, leaving it saves, a
         // checklist is ticked where it is read, and a link never takes this window
-        s("ProjectsWritten", "(() => { document.querySelector('.pj-desc .pj-written').click(); const d = document.querySelector('.pj-issue-desc'); window.__opened = !d.hidden && document.activeElement === d; d.value = 'The clock is **two minutes** fast\\nSee https://example.org/ntp, not <Clock>\\n\\n- [ ] Set it\\n- [x] Look at the log\\n  - [ ] Ask Sam'; d.blur(); })()", "=window.__opened && document.querySelector('.pj-issue-desc').hidden && document.querySelector('.pj-desc strong')?.textContent === 'two minutes' && document.querySelectorAll('.pj-desc li.task').length === 3 && document.querySelector('.pj-desc br') && document.querySelector('.pj-desc .pj-written').textContent.includes('<Clock>')"),
-        s("ProjectsWrittenTick", "(() => { const at = location.href; document.querySelectorAll('.pj-desc li.task input')[2].click(); document.querySelector('.pj-desc a').click(); window.__stayed = location.href === at; })()", "=window.__stayed && document.querySelector('.pj-issue-desc').hidden && document.querySelector('.pj-issue-desc').value.endsWith('- [ ] Set it\\n- [x] Look at the log\\n  - [x] Ask Sam') && document.querySelectorAll('.pj-desc li.task input:checked').length === 2"),
+        s("ProjectsWritten", "(() => { __w.write('.pj-desc', 'The clock is **two minutes** fast\\nSee https://example.org/ntp, not <Clock>\\n\\n- [ ] Set it\\n- [x] Look at the log\\n  - [ ] Ask Sam'); window.__opened = document.querySelector('.pj-desc').contains(document.activeElement); document.activeElement.blur(); })()", "=window.__opened && document.querySelector('.pj-desc b')?.textContent === 'two minutes' && document.querySelectorAll('.pj-desc .blk.todo').length === 3 && document.querySelector('.pj-desc a')?.textContent === 'https://example.org/ntp' && document.querySelector('.pj-desc').textContent.includes('<Clock>')"),
+        s("ProjectsWrittenTick", "(() => { const at = location.href; document.querySelectorAll('.pj-desc .tick input')[2].click(); document.querySelector('.pj-desc a').click(); window.__stayed = location.href === at; })()", "=window.__stayed && __w.words('.pj-desc').endsWith('- [ ] Set it\\n- [x] Look at the log\\n  - [x] Ask Sam') && document.querySelectorAll('.pj-desc .tick input:checked').length === 2"),
+        // the "/" menu of the shared editor, in a window that would cut it off
+        s("ProjectsSlash", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => __w.write('.pj-in-desc', '/'), 600)", "=(() => { const m = document.querySelector('.pj-create .slash')?.getBoundingClientRect(), b = document.querySelector('.pj-create .c-popup-body')?.getBoundingClientRect(); return m && m.top >= b.top - 1 && m.bottom <= b.bottom + 1; })()"),
+        s("ProjectsSlashPicked", "(() => { __w.write('.pj-in-desc', '/check'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); setTimeout(() => { window.__box = Boolean(document.querySelector('.pj-in-desc .blk.todo')); __w.write('.pj-in-desc', ''); __w.click('.pj-create .c-popup-head button'); }, 200); })()", "=window.__box && !document.querySelector('.pj-create')"),
         s("ProjectsTriage", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); setTimeout(() => document.querySelector('.pj-team + .pj-nav-item').click(), 300)", "=document.querySelector('.pj-title')?.textContent === 'Eng · Triage' && document.querySelectorAll('.pj-row').length === 1 && document.querySelector('.pj-row .title')?.textContent.startsWith('The invite link says expired')"),
         s("ProjectsAccept", "__w.click('.pj-row .accept button'); setTimeout(() => __w.click('.pj-opt', 'Todo'), 200)", "=document.querySelector('.pj-none')?.textContent === 'Nothing to triage'"),
         s("ProjectsCreate", "(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => { __w.type('.pj-in-title', 'Show the number block left'); document.querySelector('.pj-in-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); window.__gone = !document.querySelector('.c-veil'); }, 200); })()", "=window.__gone && document.querySelector('.c-toast:last-child')?.textContent === 'ENG-302 made' && !document.querySelector('.c-veil')"),
@@ -2580,13 +2770,15 @@ fn desktop() -> Vec<Step> {
         // custom field; a recurring issue; a comment edited
         s("ProjectsCalendar", "__w.click('.pj-nav-item', 'Issues'); setTimeout(() => { __w.click('.pj-seg button', 'Calendar'); setTimeout(() => { document.querySelector('.pj-day-cell.today .pj-add').click(); setTimeout(() => { __w.type('.pj-in-title', 'Order the gate hinge'); document.querySelector('.pj-in-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); window.__made = document.querySelector('.pj-day-cell.today .pj-day-issue .t')?.textContent; }, 200); }, 300); }, 300)", "=window.__made === 'Order the gate hinge' && document.querySelectorAll('.pj-day-cell').length % 7 === 0 && document.querySelector('.pj-day-cell.today .pj-day-issue .t')?.textContent === 'Order the gate hinge' && !document.querySelector('.c-veil')"),
         s("ProjectsCalendarDrag", "(() => { const d = new DataTransfer(); const at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true })); at(document.querySelector('.pj-day-cell.today .pj-day-issue'), 'dragstart'); window.__day = [...document.querySelectorAll('.pj-day-cell:not(.out):not(.today)')][9].dataset.day; const to = document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"]`); at(to, 'dragover'); at(to, 'drop'); })()", "=document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"] .pj-day-issue .t`)?.textContent === 'Order the gate hinge' && !document.querySelector('.pj-day-cell.today .pj-day-issue')"),
+        // how the list is shown was kept as it was chosen, by the app itself
+        s("ProjectsShapeKept", "window.__shape = null; import('./app.js').then((m) => m.invoke('projects', { action: { do: 'home' } })).then((h) => { window.__shape = Object.entries(h.shapes).filter(([k, v]) => k.startsWith('list ') && v[1].layout === 'calendar').length; })", "=window.__shape === 1"),
         s("ProjectsViewMine", "__w.chain(['.pj-display button'], ['.pj-display-body c-button button', 'Save view'], () => { __w.type('.c-veil input', 'My month'); __w.click('.c-veil c-button button', 'For me'); })", "=document.querySelector('.c-toast:last-child')?.textContent === 'Saved for you' && [...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month')) && !document.querySelector('.c-veil')"),
         s("ProjectsViewShared", "__w.chain(['.pj-nav-item', 'My month'], ['.pj-display button'], ['.pj-display-body c-button button', 'Share with the team'])", "=document.querySelector('.c-toast:last-child')?.textContent === 'Saved for the team' && document.querySelector('.pj-cal') && !document.querySelector('.pj-display-body')"),
         s("ProjectsViewGone", "__w.chain(['.pj-display button'], () => { window.__shared = ![...document.querySelectorAll('.pj-display-body c-button button')].some((b) => b.textContent === 'Share with the team'); __w.click('.pj-display-body c-button button', 'Delete view'); })", "=window.__shared && document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelector('.pj-team')?.offsetHeight > 10 && ![...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month'))"),
         s("ProjectsShown", "__w.chain(['.pj-seg button', 'List'], ['.pj-display button'], ['.pj-shown button', 'Priority'])", "=document.querySelector('.pj-shown button')?.getAttribute('aria-pressed') === 'false' && getComputedStyle(document.querySelector('.pj-row .prio')).visibility === 'hidden' && getComputedStyle(document.querySelector('.pj-row .title')).visibility === 'visible'"),
         s("ProjectsFieldBoard", "__w.chain(['.pj-seg button', 'Board'], () => { if (!document.querySelector('.pj-display-body')) __w.click('.pj-display button'); }, () => { const g = document.querySelector('.pj-display-body select[aria-label=\"Group\"]'); g.value = [...g.options].find((o) => o.textContent === 'Area').value; g.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.pj-display button').click(); })", "=(() => { const c = [...document.querySelectorAll('.pj-colhead .name')].map((n) => n.textContent); return ['Gate', 'App', 'Docs'].every((o) => c.includes(o)); })()"),
         s("ProjectsRecurring", "__w.click('.pj-nav-item', 'Settings'); setTimeout(() => { __w.type('.pj-settings .pj-rec input', 'Water the plants'); document.querySelector('.pj-settings .pj-rec').parentElement.querySelector('c-button button').click(); }, 600)", "=[...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Water the plants') && r.textContent.includes('Every Monday'))"),
-        s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.type('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
+        s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.write('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
         // every popup open at every size, for the layout check (2026-12-25:
         // New issue was wider than its popup and no step ended with it open)
         s("ProjectsPopDue", "__w.chain('D', ['.c-picker [role=option]', 'Another day'])", "=__w.popped('Due date')"),
@@ -2602,7 +2794,7 @@ fn desktop() -> Vec<Step> {
         s("ProjectsPopHours", "__w.chain(['.pj-tabs button', 'Workload'], ['.pj-load-who'])", "=__w.popped('Ann Li') || !!document.querySelector('.c-veil .c-popup textarea')"),
         s("ProjectsPopProject", "__w.chain(['.pj-nav-item', 'Projects'], ['.pj-bar c-button button', 'New project'])", "=__w.popped('New project')"),
         s("ProjectsPopMilestone", "__w.chain(['.pj-project-row', 'Gate service'], ['.pj-addline button', 'Add milestone'])", "=__w.popped('New milestone')"),
-        s("ProjectsPopUpdate", "__w.chain(() => { __w.type('.pj-update-new textarea', 'Doors are in'); document.querySelector('.pj-update-new [data-prop=Health]').click(); }, ['.c-picker [role=option]', 'At risk'], ['.pj-update-new c-button button', 'Post'])", "=document.querySelector('.pj-update .pj-written')?.textContent.trim() === 'Doors are in' && document.querySelector('.pj-update .pj-health')?.textContent === 'At risk' && !document.querySelector('.pj-update-new textarea').value"),
+        s("ProjectsPopUpdate", "__w.chain(() => { __w.write('.pj-update-new .etext', 'Doors are in'); document.querySelector('.pj-update-new [data-prop=Health]').click(); }, ['.c-picker [role=option]', 'At risk'], ['.pj-update-new c-button button', 'Post'])", "=document.querySelector('.pj-update .pj-written')?.textContent.trim() === 'Doors are in' && document.querySelector('.pj-update .pj-health')?.textContent === 'At risk' && !__w.words('.pj-update-new .etext')"),
         // a milestone made, an issue of the project put in it from the right
         // click, and the project's issues grouped by milestone
         s("ProjectsMilestone", "__w.chain(['.pj-addline button', 'Add milestone'], () => { __w.type('.c-popup input', 'Doors open'); __w.click('.c-popup-foot button', 'Add'); }, () => document.querySelector('.pj-project-issues .pj-row').dispatchEvent(new MouseEvent('contextmenu', { button: 2, clientX: 500, clientY: 400, bubbles: true, cancelable: true })), ['.c-menu button', 'Milestone'], ['.c-picker [role=option]', 'Doors open'], ['.pj-display button'], () => { const s = document.querySelector('.pj-display-body select[aria-label=Group]'); s.value = 'milestone'; s.dispatchEvent(new Event('change')); document.querySelector('.pj-display button').click(); })", "=document.querySelector('.pj-project-issues .pj-group')?.textContent.startsWith('Doors open') && [...document.querySelectorAll('.pj-mile')].some((x) => x.textContent.startsWith('Doors open') && x.querySelector('.pj-progress').title === '0 of 1 done')"),
@@ -2625,9 +2817,11 @@ fn desktop() -> Vec<Step> {
         s("ProjectsNewInView", "__w.chain(['.pj-nav-item', 'Issues'], () => __w.filter('project:\"Gate service\" label:bug'), 'c')", "=__w.popped('New issue') && document.querySelector('.pj-create [data-prop=Project]').ariaLabel === 'Project: Gate service' && document.querySelector('.pj-create [data-prop=Labels]').ariaLabel === 'Labels: Bug'"),
         // a project's icon, lead, members and description
         s("ProjectsProjectIcon", "__w.chain(['.pj-nav-item', 'Projects'], ['.pj-project-row', 'Gate service'], ['.pj-project-icon'])", "=__w.popped('Icon') && document.querySelectorAll('.pj-icons button').length > 20"),
-        s("ProjectsProjectPeople", "document.querySelector('.pj-icons [aria-label=box]').click(); setTimeout(() => { document.querySelector('.pj-doc-syms [data-prop=Members]').click(); setTimeout(() => { const o = document.querySelector('.c-picker [role=option][aria-selected=false]'); __w.member = o.querySelector('.pick-words').textContent; o.click(); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); const d = document.querySelector('.pj-project-desc'); d.focus(); d.value = 'Lets the right people in'; d.blur(); }, 400); }, 300)", "=document.querySelector('.pj-project-icon .i-box') && document.querySelector('.pj-doc-syms [data-prop=Members]').ariaLabel.includes(__w.member) && document.querySelector('.pj-project-desc').value === 'Lets the right people in'"),
-        // the page as a document: named where it stands
-        s("ProjectsProjectWords", "(() => { const say = (t) => { const e = document.querySelector('.pj-doc h1'); e.focus(); e.textContent = t; e.blur(); }; const now = () => document.querySelector('.pj-doc h1').textContent; __w.names = [now()]; say('Gate service 2'); setTimeout(() => { __w.names.push(now()); say('Gate service'); }, 400); })()", "=__w.names.length === 2 && __w.names[0] === 'Gate service' && __w.names[1] === 'Gate service 2' && document.querySelector('.pj-doc h1').textContent === 'Gate service'"),
+        s("ProjectsProjectPeople", "document.querySelector('.pj-icons [aria-label=box]').click(); setTimeout(() => { document.querySelector('.pj-doc-syms [data-prop=Members]').click(); setTimeout(() => { const o = document.querySelector('.c-picker [role=option][aria-selected=false]'); __w.member = o.querySelector('.pick-words').textContent; o.click(); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); __w.write('.pj-project-desc', 'Lets the right people in'); document.activeElement.blur(); }, 400); }, 300)", "=document.querySelector('.pj-project-icon .i-box') && document.querySelector('.pj-doc-syms [data-prop=Members]').ariaLabel.includes(__w.member) && __w.words('.pj-project-desc') === 'Lets the right people in'"),
+        // the page as a document: named and summed up where it stands, and a
+        // web page kept with it by its title
+        s("ProjectsProjectWords", "(() => { const say = (q, t) => { const e = document.querySelector(q); e.focus(); e.textContent = t; e.blur(); }; say('.pj-summary', 'Tickets checked at the gate'); __w.chain(['.pj-resources .pj-addline button', 'Link'], ['.pj-opt', 'Web page'], () => { const [u, t] = document.querySelectorAll('.c-popup input'); u.value = 'example.com/plan'; t.value = 'The plan'; [...document.querySelectorAll('.c-popup-foot button')].pop().click(); }); })()", "=document.querySelector('.pj-summary').textContent === 'Tickets checked at the gate' && [...document.querySelectorAll('.pj-linkchip[data-kind=web] .title')].some((x) => x.textContent === 'The plan' && x.closest('button')) && document.querySelector('.pj-linkchip[data-kind=web]').title === 'https://example.com/plan' && !document.querySelector('.c-veil')"),
+        s("ProjectsProjectName", "(() => { const say = (t) => { const e = document.querySelector('.pj-doc h1'); e.focus(); e.textContent = t; e.blur(); }; const now = () => document.querySelector('.pj-doc h1').textContent; __w.names = [now()]; say('Gate service 2'); setTimeout(() => { __w.names.push(now()); say('Gate service'); }, 400); })()", "=__w.names.length === 2 && __w.names[0] === 'Gate service' && __w.names[1] === 'Gate service 2' && document.querySelector('.pj-doc h1').textContent === 'Gate service'"),
         s("ProjectsProjectDeleted", "(() => { __w.name = document.querySelector('.pj-title').textContent; __w.chain(['.pj-project-more button'], ['.c-menu button', 'Delete project']); })()", "=!document.querySelector('.pj-project') && document.querySelector('.pj-title')?.textContent.includes('Projects') && ![...document.querySelectorAll('.pj-project-row')].some((r) => r.textContent.includes(__w.name)) && document.querySelector('.c-toast:last-child')?.textContent.startsWith(`${__w.name} deleted`)"),
         s("ProjectsProjectBack", "document.querySelector('.c-toast:last-child button').click()", "=[...document.querySelectorAll('.pj-project-row')].some((r) => r.textContent.includes(__w.name))"),
         // read on from a row far down the list, and back to where it was
@@ -3034,20 +3228,56 @@ fn desktop() -> Vec<Step> {
         // leaves the tile and the next use is a first one again
         s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsFirstUse", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords') && !!document.querySelector('.locked.over form c-button')"),
-        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank' && !document.querySelector('.locked.over')"),
+        // the first use holds nothing: the first screen with its three actions, the sidebar with All picked and no
+        // Items, Sends or Emergency; a login is added from it, the list and its detail follow, search that
+        // finds nothing says so, "/" goes to the search, and the settings page holds Emergency access
+        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=document.querySelector('.pw-first h1')?.textContent === 'Your passwords start here' && document.querySelectorAll('.pw-act').length === 3 && new Set([...document.querySelectorAll('.pw-act')].map((c) => Math.round(c.getBoundingClientRect().top))).size === 1 && getComputedStyle(document.querySelector('.pw-listcol')).display === 'none' && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !/\\b(Items|Sends|Emergency)\\b/.test(document.querySelector('.pw').innerText) && !document.querySelector('.locked.over')"),
+        s("PasswordsAddLogin", "__w.click('.pw-act c-button', 'Add a login')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
+        s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
+        s("PasswordsSearchClear", "__w.click('c-empty c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('c-empty')"),
+        // edit in place, the generator beside the password: its panel holds a generated password, Use this
+        // puts it in the field (20 characters), and Cancel leaves the item as it was
+        s("PasswordsPick", "__w.click('c-listitem')", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.pw-genpanel')"),
+        s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.pw-genpanel .pw-gen')?.textContent.length === 20 && !!document.querySelector('.pw-genpanel c-slider') && !!document.querySelector('.pw-genpanel c-meter')"),
+        s("PasswordsUse", "__w.click('.pw-genpanel c-button', 'Use this')", "=!document.querySelector('.pw-genpanel') && document.querySelector('.pw-pwrow c-field').value.length === 20 && !document.querySelector('.pw-unsaved').hidden"),
+        // the password was changed by Use this, so Cancel asks; Discard leaves the item as it was
+        s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsCancelDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
+        // saving an edit: Edit, Save puts the item back to its detail with a "Saved" said
+        s("PasswordsEditSave", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-form')"),
+        s("PasswordsSaveDone", "__w.click('.pw-ihead c-button', 'Save')", "=!document.querySelector('.pw-form') && !!document.querySelector('c-copyfield') && /Saved/.test(document.body.innerText)"),
+        s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
+        s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
+        s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // c and u copy the picked item's password and username: the walk's page may refuse the clipboard, so
+        // either answer proves the key reached copy(), and the toast names what was copied
+        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }))", "=/Password (copied|could not be copied)/.test(document.body.innerText)"),
+        s("PasswordsKeyU", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }))", "=/Username (copied|could not be copied)/.test(document.body.innerText)"),
+        // the arrows: the walk's world holds one item, so ArrowDown and ArrowUp keep it picked (they stop at the ends)
+        s("PasswordsArrows", "document.activeElement?.blur(); for (const k of ['ArrowDown', 'ArrowDown', 'ArrowUp']) document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelectorAll('c-listitem').length === 1"),
+        // two logins (Cafe is asked for): ArrowDown moves to the next, ArrowUp back, and they stop at the ends
+        s("PasswordsMore", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'more' } }).then(() => m.go('home')))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsTwoItems", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelectorAll('c-listitem').length === 2"),
+        s("PasswordsArrowDown", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Cafe'"),
+        s("PasswordsArrowUp", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
+        s("PasswordsPickBank", "__w.click('c-listitem', 'Bank')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         // an item's file goes where the person says
-        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw-value')].find((v) => v.textContent.startsWith('key.txt')).closest('.pw-field').querySelector('.pw-pill').click()", "=window.__kept?.text === 'the spare key'"),
+        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw c-row')].find((r) => r.querySelector('.title').textContent === 'key.txt').querySelectorAll('.act').forEach((b) => { if (b.textContent === 'Save') b.click(); })", "=window.__kept?.text === 'the spare key'"),
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsCleanCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsCancelAsks", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && ['Save', 'Discard', 'Keep editing'].every((t) => [...document.querySelectorAll('.c-popup c-button')].some((b) => b.textContent.trim() === t)) && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeep", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
-        s("PasswordsNewAsks", "__w.click('.pw-head c-button', 'New item')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
+        s("PasswordsNewAsks", "__w.click('.pw-top c-button', 'New')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeepNew", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
-        s("PasswordsTabAsks", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && !!document.querySelector('.pw-tab.on') && document.querySelector('.pw-tab.on').textContent === 'Items'"),
-        s("PasswordsKeepTab", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
+        s("PasswordsTabAsks", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsKeepTab", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All')"),
         s("PasswordsLockAsks", "import('./app.js').then((m) => m.lock())", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsKeepLock", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && !!document.querySelector('.pw-name-input')"),
         s("PasswordsCloseAsks", "window.dispatchEvent(new CustomEvent('commonty-leaving', { detail: 'close' }))", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
@@ -3058,29 +3288,29 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         s("PasswordsTypedAgain", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 3'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSaveIt", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && /Saved/.test(document.body.innerText)"),
-        s("PasswordsSendTyped", "__w.click('.pw-tab', 'Sends')", "=!!document.querySelector('.pw-head c-button')"),
-        s("PasswordsSendNew", "__w.click('.pw-head c-button', 'New Send')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSendTyped", "__w.click('c-sidenav button', 'Shared links')", "=!!document.querySelector('#pw-list c-empty c-button')"),
+        s("PasswordsSendNew", "__w.click('#pw-list c-empty c-button')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSendTypedText", "__w.type('.pw-name-input', 'Note'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this Send?' && !!document.querySelector('.pw-name-input')"),
         s("PasswordsSendDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
-        s("PasswordsItemsTab", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsItemsTab", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         // a save that worked counts as saved though the list cannot be read again; two questions are one; typed during
         // a slow save stays (a new entry's second save carries the id the first one got); Save pressed twice saves once
         s("PasswordsEditForFail", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 7'); import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'breakItems' } }))", "=document.querySelector('.pw-name-input')?.value === 'Bank 7'"),
-        s("PasswordsTabAsksAgain", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
-        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-tab.on')?.textContent === 'Sends'"),
-        s("PasswordsBackToItems", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsTabAsksAgain", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('Logins')"),
+        s("PasswordsBackToItems", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsOneQuestion", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 8'); for (let i = 0; i < 3; i++) window.dispatchEvent(new CustomEvent('commonty-leaving', { detail: 'lock' }))", "=document.querySelectorAll('.c-popup').length === 1 && document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsOneAnswer", "__w.click('.c-popup c-button', 'Keep editing')", "=document.querySelectorAll('.c-popup').length === 0 && document.querySelector('.pw-name-input')?.value === 'Bank 8'"),
         s("PasswordsDiscardEight", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsDiscardEightDone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowOn", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: true } }))", "=true"),
-        s("PasswordsNewForSlow", "__w.click('.pw-head c-button', 'New item')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsNewForSlow", "__w.click('.pw-top c-button', 'New')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSlowSave", "__w.type('.pw-name-input', 'N1'); __w.click('.pw-ihead c-button', 'Save'); __w.click('.pw-ihead c-button', 'Save'); __w.type('.pw-name-input', 'N1!')", "=/Saved/.test(document.body.innerText) && document.querySelector('.pw-name-input')?.value === 'N1!'"),
         s("PasswordsSlowCounts", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '' && Number(document.body.dataset.saves) >= 1"),
         s("PasswordsSlowStillDirty", "document.body.dataset.before = document.body.dataset.saves; __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSlowSaveAgain", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowCountsAgain", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '44444444-4444-4444-8444-444444444444' && Number(document.body.dataset.saves) === Number(document.body.dataset.before) + 1"),
-        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('.pw-row', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('c-listitem', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
         // the lock pressed with another app on screen (here() is none): Save from the question really stores the
         // entry and the lock goes on; a save that fails leaves the app unlocked with the text still there
         s("PasswordsHomeTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 6')", "=document.querySelector('.pw-name-input')?.value === 'Bank 6'"),
@@ -3099,16 +3329,56 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFailOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'failSave', on: false } })).then(() => __w.click('.pw-ihead c-button', 'Cancel'))", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsFailDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsClosedDrops", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 4'); window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
-        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.pw') && !document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
+        // closed by itself while typing: what was typed is kept sealed, and the form opens again where it was
+        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Bank 4' && !document.querySelector('.pw-unsaved').hidden && !document.querySelector('.c-popup')"),
+        s("PasswordsReopenCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsReopenDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         // Close now (in Passwords' own settings, pressed by hand) asks too
+        s("PasswordsPickAgain", "__w.click('c-listitem:not(.pw-unfinished)', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsTypedForClose", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 5')", "=document.querySelector('.pw-name-input')?.value === 'Bank 5'"),
         s("PasswordsToSettings", "import('./app.js').then((m) => m.go('passwordsSettings'))", "=!!document.querySelector('.pw-set-head')"),
         s("PasswordsCloseNowAsks", "__w.click('.pw-set c-row .act', 'Close')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
-        s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-head') && !document.querySelector('.locked.over')"),
-        s("PasswordsSettings", "__w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
+        // the entry discarded at Close now is gone, not back as an unfinished one
+        s("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')"),
+        // what is typed and not saved is kept as it is typed (draft.rs) and is there again after a lock: the form
+        // opens where it was, "Not saved yet", nothing of it in the page's storage; Discard drops it
+        s("PasswordsDraftNew", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftType", "__w.type('.pw-name-input', 'Half done')", "=document.querySelector('.pw-name-input')?.value === 'Half done' && document.querySelector('.pw-unsaved') && !document.querySelector('.pw-unsaved').hidden"),
+        s("PasswordsDraftWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftLock", "import('./app.js').then(async (a) => { await a.invoke('lock'); await a.refresh(); })", ".locked c-pin#pin"),
+        s("PasswordsDraftHome", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", ".home-page .apps"),
+        s("PasswordsDraftBack", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Half done' && !document.querySelector('.pw-unsaved').hidden && ![...Object.values(localStorage), ...Object.values(sessionStorage)].some((v) => String(v).includes('Half done'))"),
+        s("PasswordsDraftCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        // a draft is lost only by Save or Discard of that draft: Passwords closing by itself while a NEW entry is typed
+        // opens it again by itself; New item and Cancel without typing leave an older draft alone
+        s("PasswordsDraftSeed", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'seedDraft', name: 'older-1', item: { type: 1, name: 'Older one', login: { username: 'x', password: 'seeded-pass' } } } }))", "=true"),
+        s("PasswordsDraftNewer", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftNewerType", "__w.type('.pw-name-input', 'Newer one')", "=document.querySelector('.pw-name-input')?.value === 'Newer one'"),
+        s("PasswordsDraftNewerWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftClosedByItself", "window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
+        s("PasswordsDraftReopen", "__w.click('.apps .app[data-key=passwords]'); new Promise((r) => setTimeout(r, 600))", "=document.querySelector('.pw-name-input')?.value === 'Newer one' && !document.querySelector('.pw-unsaved').hidden && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftNewerCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftNewerDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftBlankNew", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftBlankCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup') && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftStillKept", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.kept = r.drafts.map((d) => d.name).join(','); })", "=document.body.dataset.kept === 'older-1'"),
+        s("PasswordsDraftOpenOlder", "__w.click('.pw-unfinished')", "=document.querySelector('.pw-name-input')?.value === 'Older one'"),
+        s("PasswordsDraftOlderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftOlderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        s("PasswordsDraftNoneLeft", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.kept = String(r.drafts.length); })", "=document.body.dataset.kept === '0'"),
+        // another folder alone is a change like what is typed: marked, and kept
+        s("PasswordsDraftFolderEdit", "__w.click('c-listitem', 'Bank')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
+        s("PasswordsDraftFolder", "__w.click('.pw-ihead c-button', 'Edit'); { const f = document.querySelector('.pw-form c-select select'); f.value = 'f1'; f.dispatchEvent(new Event('change', { bubbles: true })); }", "=document.querySelector('.pw-unsaved') && !document.querySelector('.pw-unsaved').hidden"),
+        s("PasswordsDraftFolderWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftFolderKept", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.folder = String(r.drafts[0]?.item.folderId); })", "=document.body.dataset.folder === 'f1'"),
+        s("PasswordsDraftFolderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftFolderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         // an export asks where in the system's own dialog (walk_dialog.rs is the hand in it), is on the disk
         // there and says so; the dialog closed says nothing and keeps the password typed
         s("PasswordsExportPage", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click()", "=!!document.querySelector('#export-password input')"),
@@ -3191,6 +3461,16 @@ fn phone() -> Vec<Step> {
         s("PhoneMusicAlbums", "[...document.querySelectorAll('.mu-main .mu-chip')].find((b) => b.textContent === 'Albums').click()", "=[...document.querySelectorAll('.mu-main .mu-item small')].some((b) => b.textContent.startsWith('Album'))"),
         s("PhoneMusicTabs", "document.querySelectorAll('.mu-tabs button')[1].click(); window.__sought = document.querySelector('c-header').classList.contains('searching'); document.querySelectorAll('.mu-tabs button')[0].click()", "=window.__sought && document.querySelector('.mu-home') && document.querySelector('.mu-tabs .on').textContent === 'Home'"),
         s("PhoneMusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Passwords with nothing in it: the first screen is what a phone shows first, and the picked section stands out
+        s("PhonePasswords", "import('./app.js').then((m) => m.go('passwords'))", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
+        s("PhonePasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=(() => { const h = document.querySelector('.pw-first h1')?.getBoundingClientRect(), on = document.querySelector('.pw-side [aria-selected=true]'), off = document.querySelector('.pw-side [aria-selected=false]'); return !document.querySelector('.locked.over') && h?.height > 0 && h.bottom < innerHeight / 2 && on.textContent.includes('All') && getComputedStyle(on).backgroundColor !== getComputedStyle(off).backgroundColor; })()"),
+        s("PhonePasswordsLogins", "__w.click('.pw-side c-sidenav button', 'Logins')", "=(() => { const e = document.querySelector('.pw-list'), on = document.querySelector('.pw-side [aria-selected=true]'), off = document.querySelector('.pw-side [aria-selected=false]'); return e?.getBoundingClientRect().height > 0 && e.textContent.includes('No logins yet') && on.textContent.includes('Logins') && getComputedStyle(on).backgroundColor !== getComputedStyle(off).backgroundColor; })()"),
+        // an entry stands in the list's place, and Back leads to the list (the walk's made-up app answers a save with its Bank)
+        s("PhonePasswordsAdd", "__w.click('.pw-list c-button', 'Add a login')", ".pw-name-input"),
+        s("PhonePasswordsName", "__w.type('.pw-name-input', 'Phone one')", "=document.querySelector('.pw-name-input')?.value === 'Phone one'"),
+        s("PhonePasswordsSaved", "__w.click('.pw-ihead c-button', 'Save')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank' && !document.querySelector('#pw-list c-listitem')?.checkVisibility()"),
+        s("PhonePasswordsBack", "__w.click('.pw-view c-button', 'Back')", "=document.querySelector('#pw-list c-listitem')?.checkVisibility() && document.querySelector('#pw-list').textContent.includes('Bank') && !document.querySelector('.pw-it h1')?.checkVisibility()"),
+        s("PhonePasswordsLeft", "window.__TAURI__.core.invoke('passwords', { action: { do: 'turn', on: false } }).then(() => import('./app.js')).then((m) => m.go('home'))", ".home-page .apps"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
@@ -3262,12 +3542,12 @@ fn with_hands(steps: Vec<Step>) -> Vec<Step> {
 
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
+    player_part(in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
 }
 
 #[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
-    in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE)
+    player_part(in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE), &walk_player())
 }
 
 /// Photos as David used it (2026-12-25), by the X server's own pointer and
@@ -3339,6 +3619,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
     ("PhoneMusicSearch", "music"),
+    ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
     ("PhoneLocked", "shell"),
@@ -3381,6 +3662,33 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
             chosen.as_ref().is_none_or(|c| c.contains(&here))
         })
         .collect()
+}
+
+/// The film player's steps, which seek in a playing film, may be walked in a
+/// window of their own (check-native-ui.sh; docs/design/app.md, "A playing
+/// film hangs the window"): `WALK_PLAYER=apart` leaves them out, `only` walks
+/// them, with the shell and Movies opened before them. Both together are the
+/// whole walk; unset, one window walks it.
+#[cfg(not(target_os = "android"))]
+fn walk_player() -> String {
+    std::env::var("WALK_PLAYER").unwrap_or_default()
+}
+
+#[cfg(not(target_os = "android"))]
+fn player_part(steps: Vec<Step>, part: &str) -> Vec<Step> {
+    let players = |st: &Step| st.name.starts_with("Player");
+    match part {
+        "" => steps,
+        "apart" => steps.into_iter().filter(|st| !players(st)).collect(),
+        "only" => {
+            let end = steps.iter().rposition(players).map_or(0, |i| i + 1);
+            steps.into_iter().take(end).filter(|st| st.name == "Movies" || !st.name.starts_with("Movies")).collect()
+        }
+        other => {
+            eprintln!("walk: WALK_PLAYER is \"apart\" or \"only\", not {other:?}");
+            crate::testexit::end(1);
+        }
+    }
 }
 
 /// How many steps a whole walk reports
@@ -3513,14 +3821,17 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
+        // WALK_RTT_MS: the link to wherever the film is converted takes this long to answer
+        // (a home network about 5 ms, a relay about 120): PlayerJumpTimes says what jumps cost then
+        let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
-            "window.__errors = []; window.__steps = [];\
+            "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
              window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
-             {HELPERS}{SCROLL_KIT}{LAYOUT}{HANDS}", home = HOME
+             {HELPERS}{SCROLL_KIT}{PREP_KIT}{LAYOUT}{HANDS}", home = HOME
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -3610,8 +3921,9 @@ pub fn run(app: tauri::AppHandle) {
                 if sizes.last().is_some_and(|&last| last != home) {
                     layout_at(&w, st.name, home.0, home.1, false);
                 }
-                if st.name == "PlayerSeekBackWhileStarting" {
-                    if let Some(n) = std::env::var("WALK_FAR_SEEKS").ok().and_then(|v| v.parse().ok()) {
+                let loops = match st.name { "PlayerOpen" => "WALK_BACK_SEEKS", "PlayerSeekBackWhileStarting" => "WALK_FAR_SEEKS", _ => "" };
+                if !loops.is_empty() {
+                    if let Some(n) = std::env::var(loops).ok().and_then(|v| v.parse().ok()) {
                         far_seeks(&w, n);
                     }
                 }
@@ -4186,7 +4498,19 @@ mod sections {
         for s in SECTIONS {
             assert!(seen.contains(s), "{s} has no steps");
         }
+        // the player's window and the other one together too
+        let names = |steps: Vec<Step>| steps.iter().map(|st| st.name).collect::<Vec<_>>();
+        let whole = || with_orgs(with_hands(super::desktop()), "Locked", crate::walk_org::DESKTOP);
+        let (apart, only) = (names(player_part(whole(), "apart")), names(player_part(whole(), "only")));
+        for st in &desktop {
+            assert!(apart.contains(&st.name) != only.contains(&st.name) || !st.name.starts_with("Player"), "{} is walked in one of the two", st.name);
+            assert!(apart.contains(&st.name) || only.contains(&st.name), "{} is walked", st.name);
+        }
+        assert!(only.contains(&"Movies") && only.last().is_some_and(|n| n.starts_with("Player")));
+        assert_eq!(names(player_part(whole(), "")).len(), desktop.len());
+        assert!(player_part(super::phone(), "only").is_empty() && !super::phone().iter().any(|st| st.name.starts_with("Player")));
         // unset, nothing is left out
+        assert!(std::env::var("WALK_PLAYER").is_err());
         assert!(std::env::var("WALK_SECTIONS").is_err());
         assert_eq!(desktop_all().len(), desktop.len());
         assert_eq!(phone_all().len(), phone.len());

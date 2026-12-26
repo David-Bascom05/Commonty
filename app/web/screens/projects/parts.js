@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { writingIn } from "./written.js";
 
 // a small action in a row or a bar
 export function act(label, onclick, { variant = "secondary", ic, cls = "", title } = {}) {
@@ -61,12 +62,18 @@ export const note = (text) => el("c-notice", { className: "pj-note bad", tone: "
 // draws now, or once the person has left the field they are typing in
 const waiting = new WeakMap(); // root -> the field it waits for
 export function drawIdle(root, draw) {
+  // a moment later: the press that left the field finds its button still there
+  const later = () => setTimeout(() => { waiting.delete(root); if (root.isConnected) drawIdle(root, draw); }, 300);
+  const text = writingIn(root);
+  if (text) {
+    if (waiting.get(root) !== text) { waiting.set(root, text); text.left.push(later); }
+    return;
+  }
   const at = document.activeElement;
   if (!root.contains(at) || !at.matches("[contenteditable], textarea, input:not([type=checkbox], [type=radio], [type=search])")) { draw(); return; }
   if (waiting.get(root) === at) return;
   waiting.set(root, at);
-  // a moment later: the press that left the field finds its button still there
-  at.addEventListener("blur", () => setTimeout(() => { waiting.delete(root); if (root.isConnected) drawIdle(root, draw); }, 300), { once: true });
+  at.addEventListener("blur", later, { once: true });
 }
 
 // a list row whose action does `run`: the kit's row takes it as a property,

@@ -177,11 +177,22 @@ async function pages() {
   for (let i = 0; i < 5; i++) await frame();
   check(`Mail${on}: more than a page asked for before anyone scrolled`, all(".msg").length === 100);
   const box = document.querySelector(".items"), first = all(".msg")[0];
+  for (const d of all(".rows-block > .day")) {
+    const on = d.previousElementSibling?.getBoundingClientRect().bottom ?? -Infinity, under = d.nextElementSibling?.getBoundingClientRect().top ?? Infinity, r = d.getBoundingClientRect();
+    check(`Mail${phone.matches ? " on a phone" : ""}: a heading lies over a row`, !r.height || (r.top >= on - 1 && r.bottom <= under + 1));
+  }
   for (const n of [200, 300, 400]) {
     box.scrollTop = box.scrollHeight;
-    const at = box.scrollTop;
+    // by the message at the top of the view and not the scroll's number: that
+    // one changes with every guessed height above it that is put right
+    const edge = box.getBoundingClientRect().top;
+    const seen = all(".msg").find((r) => r.getBoundingClientRect().bottom > edge), at = seen.getBoundingClientRect().top;
     await until(`Mail${on}: ${n} rows`, () => all(".msg").length === n);
-    check(`Mail${on}: the next page moved the view, ${at} to ${box.scrollTop}`, Math.abs(box.scrollTop - at) < 2);
+    for (const now of [0, 1, 2]) {
+      const moved = seen.getBoundingClientRect().top - at;
+      check(`Mail${on}: the next page moved the view by ${moved} at ${n} rows, frame ${now}`, seen.isConnected && Math.abs(moved) < 2);
+      await frame();
+    }
     check(`Mail${on}: the next page drew the rows above again`, first.isConnected);
   }
   const ids = all(".msg").map((r) => r.dataset.id);
