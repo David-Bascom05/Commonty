@@ -16,7 +16,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes("archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" }],
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
   // what is written to is remembered: the labels, and what was asked for
@@ -214,6 +214,15 @@ await look({
         await open1();
         await answer();
       }
+      // what a message quotes is folded away; an answer quotes it when asked to
+      const quoted = `document.querySelector(".text-body .quoted")`;
+      if (!await p.run(`!${quoted}.checkVisibility() && ${quoted}.textContent.includes("> The boiler is loud") && ![...document.querySelectorAll(".text-body > div:first-child")].some((d) => d.textContent.includes("wrote:"))`)) found.push("what a message quotes is not folded away");
+      await p.run(`document.querySelector(".text-body c-iconbutton button").click()`);
+      if (!await p.run(`${quoted}.checkVisibility()`)) found.push("what a message quotes does not open");
+      if (await p.run(`(() => { const r = document.querySelector(".reader-in"); return r.scrollWidth > r.clientWidth; })()`)) found.push("an answer is wider than its message");
+      await writes("yes");
+      await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Quote").click()`);
+      if (!await p.run(`/^yes\\n\\nOn [^\\n]*20\\d\\d[^\\n]*, bob wrote:\\n> Hello Ann, and more\\.\\n>\\n> Bob$/.test(document.querySelector(".reply textarea").value)`)) found.push("Quote does not put the message into the answer");
       await writes("half an answer");
       await see(saved("half an answer"), "a reply is not saved as it is typed");
       if (width >= 720) {

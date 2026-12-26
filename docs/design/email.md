@@ -151,7 +151,9 @@ is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
 list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
-place. A reply is written under the message it answers; opening another message
+place. A reply is written under the message it answers, and
+**Quote** puts that message's text into it; what a message quotes at its end is
+folded away; opening another message
 leaves it under Drafts. Sending or discarding removes it on every device; a discarded one is
 removed 10 seconds later or at the lock, so that its Undo brings back all of
 it.

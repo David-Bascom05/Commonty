@@ -96,6 +96,8 @@
 .text-body .link { font: inherit; font-weight: 500; }
 .html-body { flex: 1; min-height: 360px; display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: var(--r-md); overflow: hidden; }
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
+.text-body c-iconbutton { margin: 10px 0; }
+.text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
 .quiet { font-size: 13px; color: var(--ink-2); }
 .reader .none { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink-off); }
 .reader .none .icon { width: 48px; height: 48px; }
@@ -141,7 +143,7 @@
 .reply textarea { min-height: 120px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; font: var(--t)/1.65 var(--sans); color: var(--ink); background: transparent; }
 .reply .attached { display: flex; flex-wrap: wrap; gap: 8px; }
 .reply .attached:empty, .reply .others:empty { display: none; }
-.reply-acts { display: flex; align-items: center; gap: 8px; }
+.reply-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reply-to .grow, .reply-acts .grow { flex: 1; }
 
 /* the list of keys */

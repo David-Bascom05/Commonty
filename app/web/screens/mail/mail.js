@@ -531,6 +531,44 @@ function linked(m, parts = m.parts) {
     : el("button", { type: "button", className: "link", text: m.links[p.link], title: m.links[p.link], onclick: () => askOpen(p.link, m) })));
 }
 
+// Where the text a message quotes at its end begins ("On ..., bob wrote:" and
+// lines with ">"), or -1
+function quotedAt(text) {
+  const lines = text.split("\n");
+  let n = lines.length;
+  while (n && (!lines[n - 1].trim() || lines[n - 1].startsWith(">"))) n--;
+  if (!lines.slice(n).some((l) => l.startsWith(">"))) return -1;
+  // the line naming whose they are, which may be over two
+  if (n && /:\s*$/.test(lines[n - 1])) n -= n > 1 && !/^On\b/.test(lines[n - 1]) && /^On\b/.test(lines[n - 2]) ? 2 : 1;
+  const at = lines.slice(0, n).join("\n");
+  // nothing but a quote: shown
+  return at.trim() ? at.length : -1;
+}
+
+// A text message, what it quotes folded away
+function textOf(m) {
+  const said = (p) => (p.link === null || p.link === undefined || !m.links[p.link] ? p.text ?? "" : m.links[p.link]);
+  const at = quotedAt(m.parts.map(said).join(""));
+  const body = el("div", { className: "text-body" });
+  if (at < 0) { body.append(...linked(m)); return body; }
+  const own = [], quoted = [];
+  let n = 0;
+  for (const p of m.parts) {
+    const t = said(p), end = n + t.length;
+    if (end <= at) own.push(p);
+    else if (n >= at) quoted.push(p);
+    else { own.push({ text: t.slice(0, at - n) }); quoted.push({ text: t.slice(at - n) }); }
+    n = end;
+  }
+  const rest = el("div", { className: "quoted", hidden: true }, ...linked(m, quoted));
+  const fold = el("c-iconbutton", { icon: "more", label: "Show quoted text", variant: "edge", size: "small", pressed: false, onclick: () => { rest.hidden = !rest.hidden; fold.pressed = !rest.hidden; } });
+  body.append(el("div", {}, ...linked(m, own)), fold, rest);
+  return body;
+}
+
+// a message's text as an answer quotes it
+const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
+
 // a message's files
 function filesOf(m) {
   return el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
@@ -567,7 +605,7 @@ function turn(m, t) {
     const it = turned.get(e.id);
     if (!it) return;
     it.on = on;
-    if (on && !body.firstChild) body.append(...(it.of.attachments.length ? [filesOf(it.of)] : []), el("div", { className: "text-body" }, ...linked(it.of)));
+    if (on && !body.firstChild) body.append(...(it.of.attachments.length ? [filesOf(it.of)] : []), textOf(it.of));
     head.ariaExpanded = String(on);
     body.hidden = !on;
     if (on) { sawIt(m, e); box.classList.remove("unread"); }
@@ -636,7 +674,7 @@ function drawMessage() {
   if (m.html !== null) {
     parts.push(el("div", { className: "html-body" }));
   } else {
-    parts.push(el("div", { className: "text-body" }, ...linked(m)));
+    parts.push(textOf(m));
   }
   const notes = [];
   if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
@@ -857,7 +895,7 @@ function reply() {
       if (mine.answer?.w === w) mine.answer = null;
       if (writing === w) writing = null;
       openAgain();
-    }, true);
+    }, mine.message);
     mine.answer = { id: e.id, w };
     mine.reader.querySelector(".reader-in").append(w.el);
   }
@@ -932,10 +970,10 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 
-// What a mail is written in: a screen of its own, or (`under`) a part below
-// the message it answers. `over`: what follows once it is sent, closed or
+// What a mail is written in: a screen of its own, or a part below
+// `under`, the message it answers. `over`: what follows once it is sent, closed or
 // discarded
-function writer(p, over, under = false) {
+function writer(p, over, under = null) {
     let id = p.draft ?? newId();
     const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
@@ -1064,7 +1102,7 @@ function writer(p, over, under = false) {
       problem.hidden = true;
       confirm.hidden = true;
       // a slow line: it says that it is sending, and what is being sent stands
-      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; };
+      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; quoting.disabled = on || quoted; };
       still(true);
       try {
         await atOnce();
@@ -1105,6 +1143,16 @@ function writer(p, over, under = false) {
         keeper.now();
       } catch (e) { fail(e); }
     }, { icon: "clip" });
+    // what is quoted stands in the text, so that it can be seen and cut
+    let quoted = false;
+    const quoting = btn("Quote", () => {
+      const at = body.selectionStart;
+      body.value = `${body.value.trimEnd()}\n\n${quote(under)}`;
+      quoted = quoting.disabled = true;
+      body.focus();
+      body.setSelectionRange(at, at);
+      changed();
+    });
     const discard = btn("Discard", async () => {
       const was = text();
       mine.closed = true;
@@ -1155,7 +1203,7 @@ function writer(p, over, under = false) {
         el("div", { className: "reply-to" }, icon("reply", 16), el("span", { text: p.to }), el("span", { className: "grow" }),
           btn("Full page", whole)),
         body, attached, problem, confirm, others,
-        el("div", { className: "reply-acts" }, send, attach, el("span", { className: "grow" }), discard));
+        el("div", { className: "reply-acts" }, send, attach, quoting, el("span", { className: "grow" }), discard));
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
     }
