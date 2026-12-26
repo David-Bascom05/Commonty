@@ -140,6 +140,14 @@ const tests = {
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
   },
+  async "New opens its menu though the page is drawn again meanwhile"() {
+    await fresh(["a.txt"]);
+    const { files } = await import("/screens/files/files.js");
+    document.querySelector(".fs c-sidebar c-button button").click();
+    files.look({ details: false });
+    await until("the menu", () => document.querySelector(".c-menu"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);
     const go = hold();

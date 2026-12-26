@@ -417,7 +417,7 @@ export const files = {
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
