@@ -384,7 +384,8 @@ in
   # links that show (tests/ui/crawl.js), and a repository's settings used with a
   # box that answers late or not at all (tests/ui/settings.js), and its front page
   # over runs run again and a count still going (tests/ui/front.js), and a pull
-  # request's files with comments on their lines (tests/ui/pull.js)
+  # request's files with comments on their lines (tests/ui/pull.js), and each tab
+  # of a repository pressed for the first time (tests/ui/tabs.js)
   ui-crawl =
     pkgs.runCommand "ui-crawl"
       {
@@ -403,6 +404,8 @@ in
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front ${../app/site} >> log || { cat log; exit 1; }
         rm -rf served home
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium pull ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium tabs ${../app/site} >> log || { cat log; exit 1; }
         cat log
         mv log $out
       '';
@@ -435,6 +438,21 @@ in
       ''
         bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
         cat log
+        mv log $out
+      '';
+
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker =
+    pkgs.runCommand "kit-picker"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./kit/picker.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log || { cat log; exit 1; }
         mv log $out
       '';
 
@@ -1098,6 +1116,12 @@ in
         cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
         cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        cp ${./web/preview/boards.mjs} web/preview/boards.mjs
+        cp ${./web/preview/robots.mjs} web/preview/robots.mjs
+        cp ${./web/preview/dwgs.mjs} web/preview/dwgs.mjs
+        cp ${./web/preview/objs.mjs} web/preview/objs.mjs
+        cp ${./web/preview/avif.mjs} web/preview/avif.mjs
+        cp ${./web/preview/cshp.mjs} web/preview/cshp.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
@@ -1163,12 +1187,16 @@ in
         cp ${../app/web/shared/editor/take.js} shared/editor/take.js
         cp ${../app/web/shared/editor/marks.js} shared/editor/marks.js
         cp ${../app/web/kit/monty.js} kit/monty.js
+        cp ${../app/web/kit/mdparts.js} kit/mdparts.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/photos/glances.js} screens/glances.js
+        cp ${../app/web/screens/photos/glances.test.mjs} screens/glances.test.mjs
+        HOME=$TMPDIR node --test screens/glances.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
         cp ${../app/web/screens/pages/edits.js} screens/pages/edits.js
@@ -1191,15 +1219,27 @@ in
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/facts.js} screens/facts.js
+        cp ${../app/web/screens/photos/facts.test.mjs} screens/facts.test.mjs
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
+        cp ${../app/web/screens/passwords/draft.js} screens/draft.js
+        cp ${../app/web/screens/passwords/draft.test.mjs} screens/draft.test.mjs
+        cp ${../app/web/screens/passwords/codes.js} screens/codes.js
+        cp ${../app/web/screens/passwords/codes.test.mjs} screens/codes.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
         cp ${../app/web/screens/photos/frame.js} screens/frame.js
         cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
+        cp ${../app/web/kit/strength.js} screens/strength.js
+        cp ${../app/web/kit/strength.test.mjs} screens/strength.test.mjs
+        cp ${../app/web/screens/passwords/views.js} screens/views.js
+        cp ${../app/web/screens/passwords/views.test.mjs} screens/views.test.mjs
+        cp ${../app/web/kit/kit.css} screens/kit.css
+        cp ${../app/web/kit/sidenav.test.mjs} screens/sidenav.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs screens/strength.test.mjs screens/sidenav.test.mjs screens/views.test.mjs screens/draft.test.mjs screens/codes.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
@@ -1211,6 +1251,8 @@ in
         # with no system font at all Chromium loads no font a style names, and
         # what is in the app's monospaced one (an address) is not drawn
         FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # the script in a message's frame, for Mail's states
+        MESSAGE_RS = ../app/core/src/message.rs;
       }
       ''
         for app in ${./window}/states/*.mjs; do

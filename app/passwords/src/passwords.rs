@@ -289,6 +289,19 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     }
 }
 
+// Trash is looked through behind the window, which waits for none of it: what
+// is new there is noted, what was there for its 30 days goes. By a confirmed
+// time alone: offline or with a clock that is off, neither, until the next look
+fn look_through_trash(device: &Device) {
+    let dir = device.dir.clone();
+    device.behind("passwords", move |s| {
+        let Some(api) = server(&dir).api().filter(|a| a.has_trash()) else { return };
+        if let Some(now) = s.device().confirmed_now() {
+            api.empty_trash(i64::try_from(now * 1000).unwrap_or(0));
+        }
+    });
+}
+
 /// What Passwords adds to the device: its settings and screen actions, its unlock
 pub trait PasswordsExt {
     /// Settings, Passwords (docs/design/passwords.md): what this device's
@@ -319,7 +332,9 @@ impl PasswordsExt for Device {
             minutes,
             || self.passwords_check(pin),
             |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        )?;
+        look_through_trash(self);
+        Ok(())
     }
 
     fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String> {
@@ -351,11 +366,26 @@ impl PasswordsExt for Device {
             Some("status") => view(p, self.settings().passwords),
             Some("turn") => {
                 let on = action["on"].as_bool().ok_or("on or off")?;
+                // unfinished entries are saved first. With some that cannot be, it stays on and says how
+                // many, until the person agrees to lose that many (`lose`)
+                if !on {
+                    let left = match p.api() {
+                        Some(a) => a.save_unfinished(&self.dir)?,
+                        None => commonty_passwords::draft::held(&self.dir)?,
+                    };
+                    if left as u64 > action["lose"].as_u64().unwrap_or(0) {
+                        let mut v = view(p, self.settings().passwords)?;
+                        v["unsaved"] = left.into();
+                        return Ok(v);
+                    }
+                }
                 self.change_settings(|s| s.passwords = on)?;
                 if on {
                     p.start_if_set_up();
                 } else {
                     p.stop();
+                    // unfinished entries are not kept for a Passwords that is off
+                    commonty_passwords::draft::drop_all(&self.dir);
                 }
                 follow(p);
                 view(p, on)
@@ -442,6 +472,12 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
+            Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
+            Some("trash") => {
+                let done = p.api().ok_or("the app is still starting")?.screen(action)?;
+                look_through_trash(self);
+                Ok(done)
+            }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
     }
@@ -802,6 +838,227 @@ mod tests {
         a.sync();
         assert_eq!(screen.purge(&a, &first), Err(VaultError::Changed));
         assert_eq!(shown(&a), ["laptop", "phone two"]);
+    }
+
+    // Passwords opened by the person looks through Trash: what is there for 100
+    // days stays, and goes 30 days after that first look; so does what is moved
+    // there now, noted at once
+    #[cfg(unix)]
+    #[test]
+    fn opening_passwords_looks_through_trash() {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::{alone, told_the_time, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        drop(alone(tmp.path()));
+        let service = Arc::new(std::sync::Mutex::new(Some(0)));
+        let d = told_the_time(tmp.path(), service.clone());
+        d.unlock(Some(PIN)).unwrap();
+        let shell = Arc::new(One(d.clone()));
+        super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
+        super::unlocked(&d.dir); // what the device's hook does
+        let s = super::DeviceStore(shell);
+        turning_off_loses_nothing_unasked(&d, &s);
+        let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
+        let id = "00000001-0000-4000-8000-000000000000";
+        s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": "old", "revisionDate": ago(100), "deletedDate": ago(100) }).to_string().as_bytes()).unwrap();
+        let wait = |what: &str, is: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !is() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        d.passwords_unlock(Some(PIN)).unwrap();
+        wait("noted", &|| notes(&s) == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.len(), 1);
+        let new = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "new" } })).unwrap()["id"].clone();
+        d.passwords(&json!({ "do": "trash", "id": new })).unwrap();
+        wait("the new one noted", &|| notes(&s) == 2);
+        notes_age(&s, 31);
+        // the service does not answer; the clock is 40 days ahead, six years
+        // behind, five minutes off: the old one is still there, nothing noted
+        let more = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "more" } })).unwrap()["id"].clone();
+        *service.lock().unwrap() = None;
+        d.passwords(&json!({ "do": "trash", "id": more })).unwrap();
+        for ahead in [None, Some(-40 * 86_400), Some(6 * 365 * 86_400), Some(300)] {
+            *service.lock().unwrap() = ahead;
+            assert_eq!(d.confirmed_now(), None);
+            super::synced(&d.dir);
+            d.passwords_unlock(Some(PIN)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!((Vault::load(&s).unwrap().items.len(), notes(&s)), (3, 2), "{ahead:?}");
+        }
+        d.passwords(&json!({ "do": "purge", "id": more })).unwrap();
+        *service.lock().unwrap() = Some(2);
+        super::synced(&d.dir);
+        d.passwords_unlock(Some(PIN)).unwrap();
+        wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
+    }
+
+    // turned off with unfinished entries: saved first; what cannot be is
+    // counted, and stays, until the person agrees to lose it. Part of the test
+    // above: the process has one Passwords, on one device
+    #[cfg(unix)]
+    fn turning_off_loses_nothing_unasked(d: &commonty_app_device::device::Device, s: &dyn Store) {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::PIN;
+        let ask = |a: Value| d.passwords(&a).unwrap();
+        ask(json!({ "do": "start", "pin": PIN }));
+        let bank = ask(json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "made-up-1" } } }));
+        let mut typed = bank.clone();
+        typed["login"]["password"] = "made-up-2".into();
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        ask(json!({ "do": "draftKeep", "name": "new-1", "item": { "type": 2, "name": "", "notes": "typed, never named" } }));
+        // closed: they cannot be saved now, nor are they lost
+        ask(json!({ "do": "close" }));
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (Some(2), Some(true), true));
+        // fewer agreed to than there are: the same
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["unsaved"], 2);
+        // open: saved, then off
+        d.passwords_unlock(Some(PIN)).unwrap();
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (None, Some(false), false));
+        let kept = Vault::load(s).unwrap().items;
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["login"]["password"], "made-up-2");
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["passwordHistory"][0]["password"], "made-up-1");
+        assert!(kept.values().any(|r| r["name"] == "New item" && r["notes"] == "typed, never named"));
+        // one that cannot be saved, for the entry was changed since: said, and
+        // gone only once the person agrees
+        ask(json!({ "do": "start", "pin": PIN }));
+        assert!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().is_empty());
+        typed["revisionDate"] = "2020-01-01T00:00:00.000Z".into();
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        assert_eq!(ask(json!({ "do": "turn", "on": false }))["unsaved"], 1);
+        assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
+        assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
+        d.passwords_unlock(Some(PIN)).unwrap();
+        for id in kept.keys() {
+            ask(json!({ "do": "purge", "id": id }));
+        }
+        ask(json!({ "do": "close" }));
+    }
+
+    const DAY: i64 = 86_400_000;
+    use commonty_passwords::vault::now_ms as now;
+
+    fn notes(s: &dyn Store) -> usize {
+        s.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")).count()
+    }
+
+    // as if `days` had passed since what is in Trash was first seen
+    fn notes_age(s: &dyn Store, days: i64) {
+        for f in s.load().unwrap().iter().filter(|f| f.name.starts_with("trash/")) {
+            let mut v: Value = serde_json::from_slice(&f.bytes).unwrap();
+            for n in v["seen"].as_array_mut().unwrap() {
+                n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+            }
+            s.put(&f.name, v.to_string().as_bytes()).unwrap();
+        }
+    }
+
+    // Two devices look at once: no conflict, and both name the same day. A
+    // device with an older version, which writes the entry but no note, does
+    // not make it go sooner
+    #[test]
+    fn two_devices_name_one_day_and_an_older_one_never_hurries_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        let name = format!("items/{id}.json");
+        let mut r: Value = serde_json::from_slice(&a.get(&name).unwrap()).unwrap();
+        for f in ["creationDate", "revisionDate", "deletedDate"] {
+            r[f] = commonty_passwords::vault::iso(now() - 100 * DAY).into();
+        }
+        a.put(&name, r.to_string().as_bytes()).unwrap();
+        let both = || for d in [&a, &b, &a, &b] { d.sync(); };
+        both();
+        for d in [&a, &b] {
+            let mut v = Vault::load(d).unwrap();
+            v.note_trash(d, now()).unwrap();
+            assert!(v.long_in_trash(now()).is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        both();
+        let day = |d: &Mine| Vault::load(d).unwrap().goes_at(&id).unwrap();
+        assert_eq!(day(&a), day(&b));
+        assert!(a.load().unwrap().iter().chain(&b.load().unwrap()).all(|s| s.conflict.is_none()));
+        notes_age(&a, 29);
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash(now()).is_empty());
+        notes_age(&a, 2);
+        both();
+        assert_eq!(Vault::load(&b).unwrap().long_in_trash(now()), std::slice::from_ref(&id));
+        // the older version takes it out and in again on the phone: new days
+        for on in [false, true] {
+            Vault::load(&b).unwrap().trash(&b, &id, on).unwrap();
+        }
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash(now()).is_empty());
+        assert!(day(&a) > now() + 29 * DAY);
+    }
+
+    // Two versions of one entry, both long in Trash: neither goes by itself.
+    // The person deletes one; the days of the other begin then
+    #[test]
+    fn a_conflict_copy_goes_only_by_a_persons_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        // noted by both before the two changes meet
+        for (d, password) in [(&a, "laptop"), (&b, "phone")] {
+            let mut v = Vault::load(d).unwrap();
+            let mut r = v.items[&id].clone();
+            r["login"]["password"] = password.into();
+            v.update(d, &id, r, None).unwrap();
+            v.note_trash(d, now()).unwrap();
+        }
+        for d in [&a, &b, &a, &b] { d.sync(); }
+        notes_age(&a, 40);
+        let v = Vault::load(&a).unwrap();
+        assert_eq!((v.items.len(), v.copies.len()), (1, 1));
+        assert!(v.goes_at(&id).is_none() && v.long_in_trash(now()).is_empty());
+        Vault::load(&a).unwrap().note_trash(&a, now()).unwrap();
+        for mine in [true, false] {
+            let mut v = Vault::load(&a).unwrap();
+            let which = if mine { v.copies.keys().next().unwrap().clone() } else { id.clone() };
+            v.purge(&a, &which).unwrap();
+            let mut left = Vault::load(&a).unwrap();
+            assert_eq!(left.all_items().len(), usize::from(mine));
+            left.note_trash(&a, now()).unwrap();
+            assert!(left.long_in_trash(now()).is_empty(), "noted anew, its own date is of today");
+        }
+    }
+
+    // An entry long in Trash that the phone took out again, while this device
+    // was away and empties its Trash: it stays, on both
+    #[test]
+    fn an_entry_taken_out_of_trash_elsewhere_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        Vault::load(&b).unwrap().trash(&b, &id, false).unwrap();
+        b.sync();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        for d in [&a, &b, &a, &b] {
+            d.sync();
+        }
+        for d in [&a, &b] {
+            let left = Vault::load(d).unwrap().all_items();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].0["login"]["password"], "first");
+            assert!(left[0].0["deletedDate"].is_null());
+        }
     }
 
     // An edit made on what was read, after the phone's came in: both are there

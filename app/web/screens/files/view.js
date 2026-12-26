@@ -16,7 +16,7 @@ export const file = {
   monty: "files.search",
   onSearch(q) { go("files", q ? { view: "search", query: q } : {}); },
   render(p) {
-    const among = p.among ?? [{ name: p.name, namespace: p.namespace, size: p.size }];
+    const among = p.among ?? [{ name: p.name, namespace: p.namespace, size: p.size, page: p.page }];
     let at = Math.max(0, among.findIndex((t) => t.name === p.name && (t.namespace ?? null) === (p.namespace ?? null)));
     const folder = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : "";
     // a file of a page goes back to the page
@@ -25,9 +25,15 @@ export const file = {
     const count = el("span", { className: "count" });
     const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
     const act = (label, ic, f, size) => el("c-iconbutton", { className: "fv-act", icon: ic, label, size, onclick: f });
-    const step = (d) => { if (among[at + d]) { at += d; show(); } };
+    const step = (d) => {
+      const t = among[at + d];
+      // with changes not saved the app asks first
+      if (t && this.unsaved()) go("file", { ...p, among, name: t.name, namespace: t.namespace });
+      else if (t) { at += d; show(); }
+    };
     const prev = act("Previous", "back", () => step(-1), "large"), next = act("Next", "back", () => step(1), "large");
     prev.classList.add("prev", "c-dark"); next.classList.add("next", "c-dark");
+    const mid = el("div", { className: "fv-mid" }, stage);
     // saved to this computer, where the system's dialog says: how far it is, and
     // why it is not. A page's or a space's file, and an app's, is not to save here
     let unsaid = null;
@@ -55,6 +61,7 @@ export const file = {
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
     const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
     let stop = null, turn = 0;
+    this.unsaved = () => Boolean(stop?.holds?.());
     const end = () => { turn++; stop?.(); stop = null; unsaid?.(); unsaid = null; };
     const letGo = new AbortController();
     this.leave = () => { end(); letGo.abort(); };
@@ -65,6 +72,8 @@ export const file = {
       count.textContent = among.length > 1 ? `${at + 1} of ${among.length}` : "";
       prev.hidden = at <= 0; next.hidden = at >= among.length - 1;
       stage.dataset.kind = kindOf(t.name); // no style name: `mail` and `other` are Mail's own
+      // over a PDF's pages they would cover what is read or marked there
+      if (kindOf(t.name) === "pdf") count.after(prev, next); else mid.append(prev, next);
       stage.replaceChildren();
       // what the app itself answered is said, and asked again; an Error is the
       // viewer's own: this file is not one it shows
@@ -76,7 +85,7 @@ export const file = {
       stage.replaceChildren(box);
       view().then((f) => f(box, t, cannot)).then((over) => { if (mine === turn) stop = over; else over?.(); }, cannot);
     };
-    const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); remove([t]); up(); };
+    const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); this.leave(); remove([t]); up(); };
     this.up = up;
     // a letter in the search: the list of what is found, and the field, made
     // anew with the screen, goes on where it was. Not within a word an input
@@ -87,6 +96,7 @@ export const file = {
       if (!q || e.isComposing || !was.matches("input[type=search]")) return;
       const text = was.value, at = was.selectionStart, open = header.classList.contains("searching");
       go("files", { view: "search", query: q });
+      if (page.isConnected) return; // changes not saved here: the app asks first
       header.classList.toggle("searching", open);
       const field = header.querySelector("input[type=search]");
       field.value = text;
@@ -95,11 +105,13 @@ export const file = {
     };
     for (const kind of ["input", "compositionend"]) header.addEventListener(kind, search, { signal: letGo.signal });
     const page = el("div", { className: "fv", onkeydown: (e) => {
+      // in a PDF every key is its viewer's: Delete there takes a page or a mark, never the file
+      if (stop && kindOf(among[at].name) === "pdf") return;
       if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape") up();
       else if (e.key === "Delete" && mayDrop) drop();
     } },
       el("div", { className: "fv-bar c-dark" }, act("Back", "back", up), title, count, el("span", { className: "grow" }), !mayDrop ? null : act("Delete", "trash", drop)),
-      el("div", { className: "fv-mid" }, stage, prev, next));
+      mid);
     show();
     return page;
   },

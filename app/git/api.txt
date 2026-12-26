@@ -42,6 +42,7 @@ crate::ci: pub trait CiExt :: fn stop_private_job(&self, job: &str) -> Result<()
 crate::git: impl GitExt for Device
 crate::git: impl NamesLog
 crate::git: impl OfSitting for Counting
+crate::git: impl OfSitting for Fetching
 crate::git: impl OfSitting for Tidied
 crate::git: impl Ordering
 crate::git: impl commonty_accounts::Speaker for Way<'_>
@@ -76,7 +77,9 @@ crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
+crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
 crate::gitworld: impl commonty_git::talk::Counter for Counter
@@ -99,6 +102,7 @@ crate::local: impl Pieces for InSitting
 crate::local: pub fn counted(device: &Device, local: Local) -> Local
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces>
+crate::local: pub fn shapes(device: &Device) -> impl Fn(&str, Vec<u8>, commonty_git::app::Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static
 crate::local: pub fn site() -> String
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt

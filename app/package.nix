@@ -49,6 +49,9 @@ let
   rust = import ../core/rust.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
+  # what draws a STEP file, a program of its own (../core/shapes)
+  shapes = pkgs.callPackage ../core/shapes/package.nix { };
+
   # the workspace, what every app build takes (sources.nix), and the desktop
   # tests' own data
   src = rust.cargoSource (
@@ -56,6 +59,8 @@ let
     ++ [
       # used folders as releases left them, which a photos test opens
       ./photos/tests/data
+      # pages and databases as earlier versions left them, which Pages' tests open
+      ./pages/tests
       # data folders of the last releases, which the app's upgrade test opens
       ./device/tests/data
       # the Ente fixtures the Photos import's end-to-end test reads
@@ -178,6 +183,7 @@ let
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/
       done
+      cp ${shapes}/bin/commonty-shapes $out/lib/commonty/
     '';
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
@@ -280,6 +286,8 @@ if runTests then
         export WALK_MOVIE=$PWD/walk-film.mkv PATH=${ffmpeg-headless}/bin:$PATH
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
+        # Photos' buttons, keys and scroll bar by the X server's own pointer
+        export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool GDK_CORE_DEVICE_EVENTS=1
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }

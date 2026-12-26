@@ -122,9 +122,11 @@ const tests = {
     const menu = () => [...(all(".c-menu").pop()?.querySelectorAll("button") ?? [])].map((b) => b.textContent); // the newest
     try {
       window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
-      await frame(); await frame();
-      click("b.txt"); key("F2");
+      const store = await import("/screens/files/store.js");
+      await until("the device's new list", () => store.list()?.arranges === false);
       await frame();
+      click("b.txt"); key("F2");
+      await until("the file is chosen", () => document.querySelector(".fs-top [aria-label=Delete]"));
       const there = [".fs-name", ".fs-top [aria-label=Move]", ".fs-top [aria-label=Delete]"].map((q) => Boolean(document.querySelector(q)));
       check("a name's field, Move and Delete", there.join() === "false,false,true", there);
       check("the top's words", !document.querySelector(".fs-top").textContent.includes("null"), document.querySelector(".fs-top").textContent);

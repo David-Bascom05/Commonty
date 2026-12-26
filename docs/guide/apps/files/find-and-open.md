@@ -17,13 +17,13 @@ Type part of a name in **Search files**, at the top. Files and folders with it i
 
 ## Open
 
-Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too.
+Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too. A PDF shows its pages, and you can [mark and change it](pdf.md).
 
 ![A Markdown file open in Files](open.png)
 
 Any other file shows its name, what kind it is and its size. To use it, click **Download** there, or see [Save files on this computer](download.md).
 
-The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder.
+The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF these keys are its own: use the buttons in the top bar.
 
 ## See its details
 

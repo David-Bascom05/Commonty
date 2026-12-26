@@ -15,8 +15,11 @@ mod headless;
 mod leaving;
 mod livecheck;
 mod oslock;
+mod pdf;
 mod services;
 mod webprocess;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod smoke;
 mod tell;
 mod testexit;
@@ -34,6 +37,7 @@ mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
 mod walk_pages;
+mod walk_pdf;
 mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
@@ -85,6 +89,8 @@ fn handler() -> Handler {
         commands::status,
         commands::list_things,
         commands::open_thing,
+        commands::open_pdf,
+        commands::open_mail_pdf,
         commands::unlock,
         commands::lock,
         commands::leave,
@@ -113,6 +119,7 @@ fn handler() -> Handler {
         commands::movies,
         commands::music,
         commands::pages,
+        commands::pdf,
         commands::apps,
         commands::emoji,
         commands::agent,
@@ -341,6 +348,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
+        .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
+            }
+            pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
+        })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -411,7 +426,7 @@ pub fn run() {
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -465,6 +480,9 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a touchpad's pinch is the page's, never the whole window's
+            #[cfg(target_os = "linux")]
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
