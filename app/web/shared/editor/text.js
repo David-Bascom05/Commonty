@@ -95,14 +95,16 @@ function shape(blocks, e) {
 //   attach(only, files)    a file is to go in: from the "/" menu (`only`: "image", "video",
 //                          "audio", "pdf" or nothing) or `files` pasted. Gives (a promise of)
 //                          [{ name, url, image }]; without it no command for files is there
+//   takes                  those of the above that can go in, where not all can
 //   image(url)             (a promise of) the address a picture is shown from, or null.
 //                          With both, the person's own emoji are offered: one that is used goes
 //                          in as a small picture named `:its_name:`, for whoever reads the text
-//   offers(text, at), choose(hit, put)  what "@" offers, as editor.js has it; put(words, link)
+//   offers(text, at), choose(hit, put)  what "@" offers, as editor.js has it; put(words, link),
+//                          without a link for words alone
 //   kinds                  the kinds of line it offers, fewer than all
 // A key it has no use for goes on to the element around it: Ctrl+Enter, Esc when
 // nothing of its own is open, Tab outside a list
-export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, image, offers, choose, kinds = KINDS }) {
+export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, takes = null, image, offers, choose, kinds = KINDS }) {
   let page = { blocks: [] }, before = "", said = value, inside = false;
   let undo = [], redo = [], last = null, apart = true, when = 0, telling = false;
 
@@ -185,7 +187,7 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
 
   const ed = editor({
     label, hint: hint ?? "Type / for commands", marks: MARKS, fail,
-    kinds: (k) => kinds.includes(k.type) || (k.type === "attach" && Boolean(attach)) || (k.type === "link" && Boolean(offers)),
+    kinds: (k) => kinds.includes(k.type) || (k.type === "attach" && Boolean(attach) && (!takes || takes.includes(k.only))),
     // (only lists stand inside each other in Markdown)
     nests: (b, over) => LISTS.includes(b.type) && LISTS.includes(over.type),
     sides: false,
@@ -202,8 +204,8 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
     shortcuts: () => true,
     recent: () => [], used: () => {},
     picture: (url) => image?.(url) ?? null,
-    useOwn: attach && image && own,
-    offers, choose: choose && ((hit, b) => choose(hit, (words, link) => ed.putLink(b, hit.from, hit.to, words, link))),
+    useOwn: attach && image && (!takes || takes.includes("image")) && own,
+    offers, choose: choose && ((hit, b) => choose(hit, (words, link) => ed.putLink(b, hit.from, hit.to, words, link ?? ""))),
     row(b) {
       if (b.type !== "image") return null;
       const holder = el("span", { className: "epic" }, el("span", { className: "ealt" }, icon("photos", 16), b.alt || "Picture"));
