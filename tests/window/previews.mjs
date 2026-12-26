@@ -11,6 +11,7 @@ import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import * as kicad from "../web/preview/kicad.mjs";
 import * as boards from "../web/preview/boards.mjs";
 import * as avif from "../web/preview/avif.mjs";
+import * as objs from "../web/preview/objs.mjs";
 import * as robots from "../web/preview/robots.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
@@ -69,6 +70,7 @@ const made = {
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
   "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
   "urdf/arm.urdf": robots.robot(), "urdf/arm2.urdf": robots.robot({ elbow: "0 0 0.26" }), "gone.urdf": Buffer.from('<robot><link name="a"><visual><geometry><mesh filename="nowhere.stl"/></geometry></visual></link></robot>'),
+  "cad/nut.obj": objs.model(), "cad/nut2.obj": objs.model({ tall: 9 }), "cad/paint.mtl": objs.paint(), "odd.obj": Buffer.from("L\u0001\u0002"),
   "arm_parts/meshes/arm.stl": robots.arm(), "meshes/hand.dae": robots.hand(),
   "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(), "plate.dxf": boards.plate(), "plate2.dxf": boards.plate(boards.pairs(0, "CIRCLE", 8, "OUTLINE", 10, 28, 20, 30, 40, 8)), "cut.dxf": boards.plate().subarray(0, 40),
   "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
@@ -308,6 +310,15 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`notes-${width}`);
   await p.show("empty.gbr");
   hold(await p.run("p.innerText") === "There is nothing drawn in this file.\nthe text of empty.gbr", `an empty layer says so ${at}: ${await p.run("p.innerText")}`);
+  // an OBJ model in the colours of the materials file beside it
+  await p.show("cad/nut.obj");
+  hold(await p.run("p.querySelector('.size').textContent") === "60 × 40 × 16" && await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "plate,nut", `an OBJ model's size and parts ${at}: ${await p.run("p.innerText")}`);
+  const inColour = await p.keep(`obj-${width}`);
+  hold(share(inColour, (r, g, bl) => bl > 90 && bl > r * 1.8) > 0.01 && share(inColour, (r, g, bl) => r > 110 && r > bl * 2) > 0.004, `an OBJ model in its colours ${at}`);
+  await p.show("cad/nut.obj", "cad/nut2.obj");
+  await p.keep(`obj-change-${width}`);
+  await p.show("odd.obj");
+  hold(await p.run("p.innerText") === "This is not an OBJ model.\nthe text of odd.obj", `another kind of .obj gives way ${at}: ${await p.run("p.innerText")}`);
   // a robot, of meshes beside it
   await p.show("urdf/arm.urdf");
   hold(await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "foot,upper,lower,hand", `a robot's links ${at}`);

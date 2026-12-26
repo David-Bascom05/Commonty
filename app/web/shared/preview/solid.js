@@ -23,6 +23,8 @@ adopt("preview-3d", `
 `);
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
+  // an OBJ file has no units
+  const unit = of.kind === "obj" ? "" : "mm";
   let eye;
   // the first of these in a browser takes it a moment: made while the file is read
   try { eye = view3d({ gone: plainly }); } catch (e) { throw e instanceof NoPicture ? Object.assign(e, { said: "This device can't draw 3D here." }) : e; }
@@ -45,7 +47,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       tools.replaceChildren(keys, views, edges, el("c-iconbutton", { icon: "full", label: "Fit", size: "small", onclick: () => eye.fit() }), parts = el("span"));
       root.view = eye;
     }
-    size.textContent = sizes(model);
+    size.textContent = sizes(model, unit);
   }
   return {
     get asks() { return !!by.list.childElementCount; },
@@ -75,14 +77,14 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         models.old = data.old;
         models.now = data.now;
         drawn(data.now);
-        const a = sizes(data.old), b = sizes(data.now);
+        const a = sizes(data.old, unit), b = sizes(data.now, unit);
         size.textContent = a === b ? b : `${a} → ${b}`;
         offer([["beside", "Side by side"]]);
         return true;
       }
       if (data.over) {
         models.over = data.over;
-        words.textContent = told(data.said);
+        words.textContent = told(data.said, unit);
         words.hidden = !words.textContent;
         for (const m of marks) m.hidden = !data.said.changed;
         said = !data.said.changed;
