@@ -228,8 +228,56 @@ def may_forget
     Visibility: public -/
 @[global_simps, irreducible] def MOST_STEP : Result Std.U64 := 1#u64 <<< 20#i32
 
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Vote}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 128:9-128:14
+    Visibility: public -/
+def Vote.Insts.CoreCloneClone.clone (self : Vote) : Result Vote := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Vote}]
+    Source: 'core/records/rules/src/lib.rs', lines 128:9-128:14 -/
+@[reducible]
+def Vote.Insts.CoreCloneClone : core.clone.Clone Vote := {
+  clone := Vote.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Vote}]
+    Source: 'core/records/rules/src/lib.rs', lines 128:16-128:20 -/
+@[reducible]
+def Vote.Insts.CoreMarkerCopy : core.marker.Copy Vote := {
+  cloneInst := Vote.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::may_switch]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-153:1
+    Visibility: public -/
+@[rust_loop]
+def may_switch_loop (votes : Slice Vote) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len votes
+  if i < i1
+  then
+    let v ← Slice.index_usize votes i
+    if v.other
+    then
+      if v.held
+      then let i2 ← i + 1#usize
+           may_switch_loop votes i2
+      else ok true
+    else let i2 ← i + 1#usize
+         may_switch_loop votes i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_records_rules::may_switch]:
+    Source: 'core/records/rules/src/lib.rs', lines 141:0-153:1
+    Visibility: public -/
+def may_switch (lower : Bool) (votes : Slice Vote) : Result Bool := do
+  if lower
+  then may_switch_loop votes 0#usize
+  else ok false
+
 /-- [commonty_records_rules::add_seen]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 131:4-134:5 -/
+    Source: 'core/records/rules/src/lib.rs', lines 159:4-162:5 -/
 @[rust_loop]
 def add_seen_loop
   (seen : Slice Need) (total : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -245,13 +293,13 @@ def add_seen_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::add_seen]:
-    Source: 'core/records/rules/src/lib.rs', lines 128:0-136:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 156:0-164:1 -/
 @[reducible]
 def add_seen (total : Std.U64) (seen : Slice Need) : Result Std.U64 := do
   add_seen_loop seen total 0#usize
 
 /-- [commonty_records_rules::most_num]:
-    Source: 'core/records/rules/src/lib.rs', lines 145:0-155:1
+    Source: 'core/records/rules/src/lib.rs', lines 173:0-183:1
     Visibility: public -/
 def most_num
   (n : Std.U64) (seen : Slice Need) (closed : Std.U64) : Result Std.U64 := do

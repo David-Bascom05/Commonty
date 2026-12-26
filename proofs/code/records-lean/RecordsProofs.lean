@@ -360,4 +360,74 @@ theorem a_reader_has_seen_more {W : Type*} [Fintype W] [DecidableEq W] (l r : W)
     exact rest x hx.1 hx.2
   omega
 
+theorem may_switch_loop_spec (votes : Slice Vote) (i : Usize) (_hi : i.val ≤ votes.val.length) :
+    may_switch_loop votes i ⦃ r => r = true ↔ ∃ v ∈ votes.val.drop i.val, v.other = true ∧ v.held = false ⦄ := by
+  unfold may_switch_loop
+  simp only [Slice.len]
+  split_ifs with h
+  · have hl : i.val < votes.val.length := by scalar_tac
+    have ex : (∃ v ∈ votes.val.drop i.val, v.other = true ∧ v.held = false) ↔
+        (votes.val[i.val].other = true ∧ votes.val[i.val].held = false) ∨
+        ∃ v ∈ votes.val.drop (i.val + 1), v.other = true ∧ v.held = false := by
+      rw [List.drop_eq_getElem_cons hl]; simp only [List.mem_cons, exists_eq_or_imp]
+    step as ⟨v, hv⟩
+    have same : v = votes.val[i.val] := by simp_all
+    rw [ex, ← same]
+    split_ifs with ho hh
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (may_switch_loop_spec votes j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]
+      simp [hh]
+    · simp only [WP.spec_ok]
+      simp_all
+    · step as ⟨j, hj⟩
+      apply WP.spec_mono (may_switch_loop_spec votes j (by scalar_tac))
+      intro r hr
+      rw [hr, hj]
+      simp [ho]
+  · have : votes.val.length ≤ i.val := by scalar_tac
+    simp [WP.spec_ok, List.drop_eq_nil_of_le this]
+termination_by votes.val.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem may_switch_spec (lower : Bool) (votes : Slice Vote) :
+    may_switch lower votes ⦃ r => r = true ↔
+      lower = true ∧ ∃ v ∈ votes.val, v.other = true ∧ v.held = false ⦄ := by
+  unfold may_switch
+  split_ifs with h
+  · apply WP.spec_mono (may_switch_loop_spec votes 0#usize (by simp))
+    intro r hr
+    simpa [h] using hr
+  · simp [WP.spec_ok, h]
+
+/-- Two checkpoints are never both agreed by every open writer. `vote w t` is what `w`
+agreed to at moment `t`, if it did. `switch` is what the code asks of an agreement after an
+earlier one (`may_switch`): it goes to a lower one, which some open writer had agreed to
+before, and not to the first. That a writer asks this of itself, and sees agreements only
+after they were made, is what the hypothesis takes from the code around the rule. -/
+theorem never_two {W C : Type*} [LinearOrder C] (isOpen : W → Prop) (vote : W → ℕ → Option C)
+    (switch : ∀ w s t x y, isOpen w → s < t → vote w s = some x → vote w t = some y →
+      y < x ∧ ∃ v, isOpen v ∧ (∃ t', t' < t ∧ vote v t' = some y) ∧ ∀ t', t' < t → vote v t' ≠ some x)
+    (x y : C) (apart : y < x) (w₀ : W) (some_open : isOpen w₀)
+    (allx : ∀ w, isOpen w → ∃ t, vote w t = some x) (ally : ∀ w, isOpen w → ∃ t, vote w t = some y) : False := by
+  -- each writer went from x to y; the first to do so had seen one that agreed to y before x
+  have order : ∀ w, isOpen w → ∀ s t, vote w s = some x → vote w t = some y → s < t := by
+    intro w ow s t hs ht
+    rcases lt_trichotomy s t with h | h | h
+    · exact h
+    · subst h; rw [hs] at ht; exact absurd (Option.some.inj ht) (ne_of_gt apart)
+    · exact absurd (switch w t s y x ow h ht hs).1 (not_lt.2 (le_of_lt apart))
+  have none_first : ∀ t, ∀ w, isOpen w → vote w t ≠ some y := by
+    intro t
+    induction t using Nat.strong_induction_on with
+    | _ t ih =>
+      intro w ow ht
+      obtain ⟨s, hs⟩ := allx w ow
+      obtain ⟨_, v, ov, ⟨t', lt, hv⟩, _⟩ := switch w s t x y ow (order w ow s t hs ht) hs ht
+      exact ih t' lt v ov hv
+  obtain ⟨t, ht⟩ := ally w₀ some_open
+  exact none_first t w₀ some_open ht
+
 end RecordsRules

@@ -498,6 +498,11 @@ fn nobody_writes_another_ones_count() {
 /// settle one of them, and no device ever the other
 #[test]
 fn two_checkpoints_agreed_apart_settle_as_one() {
+    /// the batches alone, not what is settled
+    fn hand(from: &Device, to: &mut Device) {
+        let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
+        batches.iter().for_each(|(l, n, b)| drop(to.receive(*l, *n, b)));
+    }
     let mut firsts = std::collections::BTreeSet::new();
     for more in 0..8 {
         let acc = access(&[A, B, C]);
@@ -508,19 +513,31 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
         let of_b = b.make_checkpoint().unwrap();
         a.write(Vec::new(), 0).unwrap();
         b.write(Vec::new(), 0).unwrap();
-        // a third that hears of either first
-        give(if more % 2 == 0 { &a } else { &b }, &mut c);
-        for cp in [&of_a, &of_b] {
-            if !c.owes_ack() {
-                c.verify(cp);
+        // a third hears of both, in either order
+        let mut both = [&of_a, &of_b];
+        both.rotate_left(more % 2);
+        hand(&a, &mut c);
+        hand(&b, &mut c);
+        for cp in both {
+            if c.verify(cp) {
+                c.write(Vec::new(), 0).unwrap();
             }
         }
-        c.write(Vec::new(), 0).unwrap();
+        // each hears of the other's agreement before either goes over
+        hand(&a, &mut b);
+        hand(&b, &mut a);
+        for (d, cp) in [(&mut a, &of_b), (&mut b, &of_a)] {
+            if d.verify(cp) {
+                d.write(Vec::new(), 0).unwrap();
+            }
+        }
         let mut settled = std::collections::BTreeSet::new();
         for _ in 0..6 {
-            exchange(&mut a, &mut b);
-            exchange(&mut b, &mut c);
-            exchange(&mut a, &mut c);
+            // all hear of all at once, before any hands on what it settled
+            let said: Vec<_> = [&a, &b, &c].iter().flat_map(|d| d.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect::<Vec<_>>()).collect();
+            for d in [&mut a, &mut b, &mut c] {
+                said.iter().for_each(|(l, n, b)| drop(d.receive(*l, *n, b)));
+            }
             for d in [&mut a, &mut b, &mut c] {
                 settled.extend(d.settled().map(|c| c.id()));
                 for cp in [&of_a, &of_b] {

@@ -58,4 +58,11 @@ structure Agreed where
   covered : Std.U64
   ack : Std.U64
 
+/-- [commonty_records_rules::Vote]
+    Source: 'core/records/rules/src/lib.rs', lines 129:0-134:1
+    Visibility: public -/
+structure Vote where
+  held : Bool
+  other : Bool
+
 end RecordsRules

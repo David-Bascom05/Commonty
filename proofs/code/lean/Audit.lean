@@ -369,3 +369,5 @@ open StorageCore
 #print axioms RecordsRules.made_again_never_left
 #print axioms RecordsRules.a_reader_goes_on
 #print axioms RecordsRules.a_reader_has_seen_more
+#print axioms RecordsRules.may_switch_spec
+#print axioms RecordsRules.never_two
