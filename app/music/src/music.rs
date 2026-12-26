@@ -174,11 +174,17 @@ fn no_output(detail: &str) -> String {
     format!("Music could not open a sound output on this computer, so nothing can play.{how} ({detail})")
 }
 
+/// How loud the person has it, in hundredths, for a player opened later too.
+static VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+/// The samples' part for a slider's place: an ear hears the half of it as about half.
+fn loudness(hundredths: u8) -> f32 { (f32::from(hundredths.min(100)) / 100.0).powi(2) }
+
 fn player() -> Result<Arc<Player>, String> {
     let mut slot = player_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_ref() { return Ok(p.clone()); }
     let out = commonty_music_play::CpalOutput::open_default().map_err(|e| no_output(&e.to_string()))?;
     let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| no_output(&e.to_string()))?);
+    p.set_volume(loudness(VOLUME.load(std::sync::atomic::Ordering::Relaxed)));
     *slot = Some(p.clone());
     Ok(p)
 }
@@ -851,6 +857,13 @@ impl MusicExt for Device {
                 // for the mix; one that cannot be written does not stop the song
                 if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
                 Ok(status_json(&p, Some(&sitting)))
+            }
+            // opens no output: the page says it before anything plays
+            Some("control") if action["op"] == "volume" => {
+                let to = action["to"].as_u64().ok_or("no volume")?.min(100) as u8;
+                VOLUME.store(to, std::sync::atomic::Ordering::Relaxed);
+                if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.set_volume(loudness(to)); }
+                Ok(json!({ "ok": true }))
             }
             Some("control") => {
                 let p = player()?;

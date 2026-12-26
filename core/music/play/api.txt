@@ -168,6 +168,7 @@ crate::player: impl Player :: pub fn set_queue(&self, queue: LockedQueue, start:
 crate::player: impl Player :: pub fn set_queue_since(&self, queue: LockedQueue, start: usize, since: Instant) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>
