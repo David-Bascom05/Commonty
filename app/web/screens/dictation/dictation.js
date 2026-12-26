@@ -1,10 +1,9 @@
 // Dictation (docs/design/dictation.md, The app): an app of its own with a
-// left sidebar: Record, Meetings, Notes and Settings. Record is the main
-// page (record first, then what was said); Meetings and Notes are the
-// library, a small file system of saved texts, sorted and searched at once.
-// Settings is a tab in Commonty Settings (screens/settings/dictation.js)
-// that comes back here with Back. Everything is text: no audio is shown,
-// kept or played here. The record bar takes modes by name, so another
+// left sidebar: Record, Meetings and Notes. Record is the main page (record
+// first, then what was said); Meetings and Notes are the library, a small file
+// system of saved texts, sorted and searched at once. Its settings are its own
+// page (settings.js), opened from the person menu. Everything is text: no audio
+// is shown, kept or played here. The record bar takes modes by name, so another
 // feature (the Live Translator) adds its own with `addMode`.
 "use strict";
 
@@ -43,9 +42,7 @@ const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast("Co
 
 function sidebar(here) {
   return el("nav", { className: "dic-side", ariaLabel: "Dictation" },
-    ...SIDE.map(([screen, label, ic]) => place(`dic-nav${screen === here ? " on" : ""}`, () => go(screen), icon(ic, 18), label)),
-    el("span", { className: "grow" }),
-    place("dic-nav", () => go("settings", { tab: "dictation" }), icon("gear", 18), "Settings"));
+    ...SIDE.map(([screen, label, ic]) => place(`dic-nav${screen === here ? " on" : ""}`, () => go(screen), icon(ic, 18), label)));
 }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -260,6 +257,7 @@ const nothing = (title) => el("c-empty", { quiet: true, title });
 export const dictation = {
   frame: "app",
   service: "Dictation",
+  settings: "dictationSettings",
   search: false,
   render() {
     const list = el("div", { className: "dic-list" });
@@ -325,6 +323,7 @@ function library(here, title, kinds, empty) {
   return {
     frame: "app",
     service: "Dictation",
+    settings: "dictationSettings",
     search: false,
     render() {
       let folder = "", sort = "newest", asked = 0;

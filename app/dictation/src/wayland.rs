@@ -81,8 +81,8 @@ pub const APP_ID: &str = "org.commonty.app";
 pub fn shortcut_refused(e: &PortalError, chord: &str) -> String {
     match e {
         PortalError::NoPortal => format!("Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so {chord} is not available. Dictate with the Record button in Dictation."),
-        PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Settings, Dictation to be asked again; until then use the Record button.".to_string(),
-        PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Settings, Dictation to be asked again.".to_string(),
+        PortalError::Declined => "You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.".to_string(),
+        PortalError::NotBound => "Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.".to_string(),
         PortalError::Failed(why) => format!("Your desktop would not set Dictation's shortcut: {why}. Use the Record button."),
     }
 }
@@ -196,7 +196,7 @@ mod tests {
         for e in [Error::NoPortal, Error::Declined, Error::NotBound, Error::Failed("the bus is gone".into())] {
             let m = shortcut_refused(&e, chord);
             // what happened, and a way on: the Record button, or Settings to be asked again
-            assert!(m.contains("Record button") || m.contains("Settings, Dictation"), "{m}");
+            assert!(m.contains("Record button") || m.contains("Dictation settings"), "{m}");
             assert!(!m.contains("Error") && !m.contains("zbus") && !m.contains("D-Bus"), "{m}");
         }
         assert!(shortcut_refused(&Error::NoPortal, chord).contains("GNOME needs version 48"));

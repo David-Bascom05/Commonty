@@ -296,7 +296,7 @@ the second pull request starts by measuring it on David's phone.
 
 ### Using it
 
-- One hotkey, set in Settings, Dictation. Hold to talk (release ends it)
+- One hotkey, set in Dictation settings. Hold to talk (release ends it)
   or press to start and again to stop; a tap shorter than 300 ms means
   toggle, so one key does both, as Handy does. Default: Ctrl+Alt+Space on
   Windows and Linux, Fn (or Ctrl+Option+Space where Fn cannot be read) on
@@ -449,7 +449,7 @@ and trailing silence so nothing is spent on it.
 - Automatic by default: the recogniser detects the language per utterance
   and, with Qwen3-ASR, follows a switch inside one (Engines: every switch in the four mixed
   recordings came out right).
-- Settings, Dictation, Languages (per device): Automatic, or the languages
+- Dictation settings, Languages (per device): Automatic, or the languages
   this device should expect (one or more). One pinned language is passed
   to the recogniser as forced; several narrow detection to those.
 - Chinese output is Simplified or Traditional by a per-device choice,
@@ -509,7 +509,7 @@ Synced through storage, in the member's own space (What is kept, and where).
 - Records live in `o/<member>/.commonty/dictation/history/<yyyy-mm>/<uuid>.json`,
   sealed and packed by storage as any small file. Search over them runs on
   the device (as Mail's does), in the Dictation screen.
-- Auto-delete after the member's period (Settings, Dictation, "Keep
+- Auto-delete after the member's period (Dictation settings, "Keep
   history": off, 1 day, 7 days, 30 days (default), 1 year, forever).
   Each device deletes expired records when it syncs, so the deletion holds
   even if one device is lost; storage's history of deleted files is not
@@ -572,7 +572,7 @@ Synced through storage, in the member's own space (What is kept, and where).
   `<v>` voices later) and `<name>.transcript.txt` is not made: one file,
   readable as text. The Files screen shows it under the recording, with
   the language, and clicking a line plays from there.
-- Automatic transcription, Settings, Dictation, Recordings: Off (only on
+- Automatic transcription, Dictation settings, Recordings: Off (only on
   request, the default), Chosen folders, or Everything. It is the
   account's setting (`settings.json`), so every device knows the rule; the
   work is done by one device (below).
@@ -627,7 +627,7 @@ Synced through storage, in the member's own space (What is kept, and where).
   record, checked when the list is made). Speech and VAD entries carry no
   language-model figures; the list's check requires those only for
   language models.
-- Downloaded on the device on first use, or from Settings, Dictation,
+- Downloaded on the device on first use, or from Dictation settings,
   Models, with progress and time left. Written to a partial file, hashed
   as it arrives (an interrupted download resumes and the bytes already
   held are hashed again), and moved to its hash's name only if size and
@@ -652,7 +652,7 @@ Synced through storage, in the member's own space (What is kept, and where).
 
 ## Offloading to the member's own devices
 
-- A device can be a helper: Settings, Dictation, "Let my other devices use
+- A device can be a helper: Dictation settings, "Let my other devices use
   this computer" (on by default on computers, off on phones). A helper
   says it is one with a small sealed record, `.commonty/dictation/helpers/<device>` in the member's saves,
   naming its device key, its reach (`NodeAddr`), the models it holds and a
@@ -732,7 +732,7 @@ Dictation: the ggml engine linked into the app, `core/voice`).
     apps see synthetic key events where the system shows them to anyone
     (X11 broadcasts every key to clients that ask; Windows' low-level
     hooks of other programs see injected events marked as injected). Said
-    in Settings, Dictation, in one line.
+    in Dictation settings, in one line.
   - Clipboard fallback: clipboard managers that honour the "do not keep"
     marks skip it; others may record it. Off for a mode by a switch.
   - Nothing else: no local server, no file of text or audio; the CLI
@@ -840,7 +840,7 @@ part.
    vocabulary, commands, clean-up, history), and the app on Windows,
    macOS and Linux (hotkeys including the GlobalShortcuts portal and the
    CLI fallback, typing on each system including the RemoteDesktop portal
-   and the virtual keyboard, the pill, Settings, Dictation, the Dictation
+   and the virtual keyboard, the pill, Dictation settings, the Dictation
    screen with history and search, model downloads), with the ggml engine.
 2. Android voice input and offloading: the input method and
    RecognitionService, the helper record, `commonty/ai/1` between own
@@ -916,7 +916,7 @@ only their purpose is written here (they were not seen: a stand-in portal is all
 session is on the laptop's list).
 
 1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
-   registry), so the dialogs name the app. Settings, Dictation, beside Shortcut: *"Your desktop is asking whether Dictation
+   registry), so the dialogs name the app. Dictation settings, beside Shortcut: *"Your desktop is asking whether Dictation
    may use Ctrl+Alt+Space. Answer its question to go on."*
 2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
@@ -936,8 +936,8 @@ works in every case):
 | What happened | What the person reads |
 |---|---|
 | No GlobalShortcuts portal (GNOME before 48, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
-| The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Settings, Dictation to be asked again; until then use the Record button.* Changing the shortcut asks again. |
-| The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Settings, Dictation to be asked again.* |
+| The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Dictation settings to be asked again; until then use the Record button.* Changing the shortcut asks again. |
+| The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Dictation settings to be asked again.* |
 | Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |
 | The person says no to typing, or allows the session but not the keyboard | *You said no to Dictation typing for you, so what you say is kept in your history and shown on the Record page, not typed. Restart Commonty to be asked again.* The shortcut still records. |
 | No RemoteDesktop portal | *Your desktop has no portal that lets Dictation type, so what you say is kept in your history and shown on the Record page, not typed.* |
