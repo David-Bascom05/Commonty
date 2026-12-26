@@ -7,6 +7,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
+import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
@@ -117,6 +118,7 @@ export const mail = {
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
     drawFolders();
     drawReader();
+    document.addEventListener("keydown", onKey);
     load().then(() => { if (p.open) open(p.open); });
     if (!p.open && !p.query) resume(screen);
     return root;
@@ -136,6 +138,7 @@ export const mail = {
   // the lock button: what was discarded goes before the app locks
   flush: () => Promise.all([writing?.atOnce(), discardNow()]),
   leave() {
+    document.removeEventListener("keydown", onKey);
     leaveWriting();
     // the frame goes back where it waits, emptied
     park();
@@ -600,17 +603,62 @@ const archived = (e) => e.labels.includes("archived");
 const putAway = (e) => (archived(e) ? move(e, { archived: false }, "Moved to the inbox") : move(e, { archived: true }, "Archived"));
 const asSpam = (e) => (e.spam ? move(e, { spam: false }, "Back in the inbox") : move(e, { spam: true }, "Marked as spam"));
 
-// a message to another folder, and Undo, wherever the person is by then
+// a message to another folder, and Undo, wherever the person is by then. Out
+// of the list at once, saved behind it
 async function move(e, change, said) {
   const mine = screen, send = (c) => mailDo({ do: "markAll", ids: [e.id], ...c });
-  try { await send(change); } catch (err) { fail(err); return; }
   const [what, on] = Object.entries(change)[0];
-  toast(said, "", async () => {
+  // (a search and a label's list hold it still: they are read again)
+  mine.turn = (mine.turn ?? 0) + 1;
+  mine.beside = Math.max(0, mine.entries.findIndex((x) => x.id === e.id));
+  mine.entries = mine.entries.filter((x) => x.id !== e.id);
+  if (still(mine, e)) closeMessage();
+  if (view.folder !== "drafts") drawList();
+  try { await send(change); } catch (err) {
+    fail(err);
+    if (screen) load();
+    return;
+  }
+  undo = async () => {
+    undo = null;
     try { await send({ [what]: !on }); } catch (err) { fail(err); return; }
     if (screen) load();
-  });
-  if (still(mine, e)) closeMessage();
+  };
+  toast(said, "", undo);
   if (screen === mine) await load();
+}
+// what Z takes back: the last message put elsewhere
+let undo = null;
+
+// the message after or before the one open, or where the last one left the list
+function step(by) {
+  if (view.folder === "drafts") return;
+  const list = screen.entries, at = list.findIndex((e) => e.id === screen.open);
+  const next = list[at >= 0 ? at + by : (screen.beside ?? 0) + (by < 0 ? -1 : 0)];
+  if (!next) return;
+  open(next.id);
+  rowOf(next.id)?.scrollIntoView({ block: "nearest" });
+}
+
+const KEYS = [
+  ["J / K", "Next / previous message"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"],
+  ["C", "New email"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
+];
+
+function onKey(ev) {
+  // a key a popup or a menu took, or one typed into a field, is not the list's
+  if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
+  const press = (b) => () => { if (!b.disabled) b.click(); };
+  const act = {
+    j: () => step(1), k: () => step(-1), e: press(screen.archive), "!": press(screen.spam), u: press(screen.read), l: press(screen.label), r: press(screen.reply),
+    c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
+    Escape: () => { if (screen.open) closeMessage(); else if (screen.query) find(""); },
+    "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
+  }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
+  if (!act) return;
+  ev.preventDefault();
+  act();
 }
 
 // the field for a new label stands after the labels there are
