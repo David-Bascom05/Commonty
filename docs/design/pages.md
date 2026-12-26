@@ -598,6 +598,10 @@ the document model in JavaScript).
   the next one as big or bigger; shut, it moves and is copied with them, but
   deleted it leaves them in sight. Which are shut is kept on each device, by
   the ids of the lines, and is no edit.
+- A line goes to another page of its section with what goes along
+  (`pages_move.rs`): it is written at that page's end first and taken out here
+  after, so a fault between leaves it twice and never nowhere. A page's line
+  takes its page along. Undo in the message puts it back where it stood.
 - A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
   holds `col` and `row` blocks, a row its `cell` blocks, each naming its
   column. So a cell is typed in, marked, undone and joined like a line, and

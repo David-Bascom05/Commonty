@@ -21,7 +21,7 @@ test("a command is found by any word a person would try", () => {
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
     today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
-    copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
+    copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
     history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };

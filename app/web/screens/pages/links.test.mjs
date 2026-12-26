@@ -45,4 +45,7 @@ test("a page goes inside any other of its section, never itself, what is in it, 
   assert.deepEqual([ids("trip"), ids("gone")], [[], []]);
   assert.deepEqual(ids("costs", " TI"), ["tiles"]);
   assert.equal(places(tree, "costs", "tiles")[0].in, "Home / Reno");
+  // lines go to any page but their own and those that go along, also to the one theirs is in
+  assert.ok(ids("reno", "", 50, []).includes("home") && !ids("reno", "", 50, []).includes("reno"));
+  assert.ok(!ids("home", "", 50, ["reno"]).some((i) => ["home", "reno", "tiles"].includes(i)));
 });

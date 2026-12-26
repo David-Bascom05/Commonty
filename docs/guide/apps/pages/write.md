@@ -10,6 +10,8 @@ description: Headings, lists, to-dos, code, photos and files in a page.
 
 To fold what stands below a heading, point at the heading and press the arrow at its end. Shut, the heading moves with everything it hides.
 
+To take a line to another page, press the handle beside it and choose **Move to**.
+
 For a photo, click **Choose photo** on the block and pick one of yours.
 
 ## Format words

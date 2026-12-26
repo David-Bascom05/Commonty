@@ -427,9 +427,10 @@ export function editor(host) {
   const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
   // the lines of `b` and what stands inside it
   const within = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, behind(depths(mirror.blocks), i)); };
+  // the same, and a shut heading with what it hides (deleted, it leaves that in sight)
+  const whole = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, along(mirror.blocks, i, shut)); };
   function copyLine(b, mirror) {
-    // (a shut heading with what it hides; deleted, it leaves that in sight)
-    const from = mirror.blocks.indexOf(b), lines = mirror.blocks.slice(from, along(mirror.blocks, from, shut)), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+    const lines = whole(b, mirror), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
     host.shaped({ do: "copy_blocks", block: b.id, blocks: lines.map((x) => x.id), after: lines.at(-1).id, new: fresh }, () => ({ id: fresh[0] }));
   }
   function dropLine(b, mirror) {
@@ -447,6 +448,7 @@ export function editor(host) {
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
       ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
   }
@@ -864,7 +866,7 @@ export function editor(host) {
 
   return { holder: grip.holder, body, tail, redraw, line: blockEl,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
-    focusAt, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
+    focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
     closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,
     // the cursor or the selection, and the line it is in
     cursor() {

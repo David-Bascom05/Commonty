@@ -8,7 +8,7 @@ use commonty_app_core::emoji::a_name;
 pub(super) const EMOJI: &str = "emoji";
 
 /// The page's own picture of each name
-fn pictures(d: &Doc) -> Vec<(String, String)> {
+pub(super) fn pictures(d: &Doc) -> Vec<(String, String)> {
     d.entries(EMOJI).into_iter().filter_map(|(name, p)| {
         let path = p.as_str().filter(|p| fits(EMOJI, p))?.to_string();
         (a_name(&name).as_deref() == Ok(&name)).then(|| (format!(":{name}:"), path))
@@ -25,6 +25,13 @@ pub(super) fn named(d: &mut Doc, words: &str, path: &str) -> Result<(), String> 
 /// The same for a copy of the page
 pub(super) fn with(from: &Doc, d: &mut Doc) -> Result<(), String> {
     for (name, path) in pictures(from) { named(d, &name, &path)?; }
+    Ok(())
+}
+
+/// The same for lines that go to another page, which keeps its own of a name
+pub(super) fn lend(names: &[(String, String)], d: &mut Doc) -> Result<(), String> {
+    let has = pictures(d);
+    for (name, path) in names.iter().filter(|(n, _)| !has.iter().any(|h| h.0 == *n)) { named(d, name, path)?; }
     Ok(())
 }
 

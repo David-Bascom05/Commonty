@@ -773,13 +773,31 @@ function sideRow(n, depth, page, redraw) {
 }
 
 // inside another page, or to the top of its section
+const placeIcon = (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16));
+// a line, with what goes along, to the end of another page
+async function moveOut(b, mirror) {
+  const v = mirror.v, lines = v.ed.whole(b, mirror), page = mirror.id;
+  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: placeIcon, lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
+    p.close();
+    const i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
+    try {
+      await flush();
+      const r = await ask({ do: "move_lines", page, to, blocks: lines.map((x) => x.id) });
+      await pages.changed(["pages"]);
+      if (next && onScreen(mirror)) mirror.v.ed.focusAt(next.id, 0);
+      const back = async () => {
+        try { await flush(); await ask({ do: "move_lines", page: to, to: page, blocks: r.made, after: r.was.after, depth: r.was.depth }); await pages.changed(["pages"]); } catch (e) { fail(e); }
+      };
+      toast(`Moved to ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", [["Undo", back], ["Open", () => stepInto(to, page)]]);
+    } catch (e) { fail(e); }
+  } }) });
+}
 async function movePage(id, parent, page) {
   try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
-    icon: (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16)),
-    pick: (to) => { p.close(); movePage(page, to, page); } }) });
+    icon: placeIcon, pick: (to) => { p.close(); movePage(page, to, page); } }) });
 }
 
 async function newPage(parent, section) {
@@ -1366,6 +1384,7 @@ const hostOf = (v) => ({
   become: becomeDatabase,
   acts: {
     comment: async () => { await commentsPanel(v.mirror.id); document.querySelector(".cpanel .cnew textarea")?.focus(); },
+    moveout: moveOut,
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
