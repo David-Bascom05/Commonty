@@ -19,7 +19,7 @@ import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { description, forgetWritten, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
@@ -229,6 +229,9 @@ function moveTo(p, saved = null) {
   draw();
   // back from an issue: at its row, where the list was
   if (was.kind === "issue" && shownRows.includes(was.id)) { cursor = shownRows.indexOf(was.id); markCursor(); }
+  // and from a project or a cycle, at it
+  if (was.kind === "project") stopAt(was.project);
+  if (p.kind === "cycles" && was.scope?.startsWith("cycle:")) stopAt(was.scope.slice(6));
   if (saved) behindPage(saved); else refresh();
 }
 
@@ -255,6 +258,7 @@ function draw() {
   drawnAt = at;
   const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0, noted = root.querySelector(".pj-inbox")?.scrollTop ?? 0;
   shownRows = []; // a page with no list has none for the keys to act on
+  const stop = document.activeElement?.matches(STOPS) && root.contains(document.activeElement) ? stopId(document.activeElement) : null;
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
@@ -262,7 +266,7 @@ function draw() {
   else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
-  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, behind: behindPage, undo: () => undoLast(),
+  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, openSite, openList, askDay, behind: behindPage, undo: () => undoLast(),
     projectRow: (p) => projectRow(p, { kind: "initiatives" }) }));
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
@@ -283,6 +287,7 @@ function draw() {
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
   if (noted) root.querySelector(".pj-inbox")?.scrollTo(0, noted);
   showPicked(pickedPanel(), down);
+  stopAt(stop);
   liftToast();
 }
 
@@ -326,12 +331,18 @@ function around(live, stay, next, spot, before = []) {
 // on a phone the toasts stand over the sheet of the picked issues, not on it.
 // Set on their place itself: a rule that asks whether the page has a sheet
 // costs a board 60 ms at every draw
-const sheet = matchMedia("(max-width: 1000px)");
+const sheet = matchMedia("(max-width: 860px)"), phone = matchMedia("(max-width: 720px)");
 function liftToast(on = selected.size > 0) {
   const up = on && sheet.matches ? root?.querySelector(":scope > .pj-picked")?.offsetHeight : 0;
   document.querySelector(".c-toasts").style.bottom = up ? `${up + 12}px` : "";
+  // the page's end goes up by the sheet's height: its last rows can be scrolled
+  // above it, and what was pressed stays where it is
+  const main = root?.querySelector(":scope > .pj-main"), end = up && phone.matches;
+  // a list ends with the room for Monty's corner already (monty/corner.css)
+  const room = end && main ? parseFloat(getComputedStyle(main.querySelector(":scope > .pj-listwrap") ?? main).borderBottomWidth) || 0 : 0;
+  if (main) main.style.paddingBottom = end ? `${Math.max(up - room, 0)}px` : "";
 }
-sheet.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
+for (const m of [sheet, phone]) m.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
 
 // What can be done to issues, one or many: the right click's and Ctrl+K's.
 // Each a name, what it does and its key
@@ -762,7 +773,7 @@ function rowEl(r, depth, triage) {
   el("span", { className: "pj-cell title", style: depth ? `padding-left:${depth * 20}px` : undefined },
     depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, el("span", { className: "t", text: r.title }),
     r.blocked ? blockedMark() : null, r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
-    r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
+    r.carried ? sign("redo", "Carried over") : null,
     r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
   el("span", { className: "pj-cell pj-syms" }, ...rowSymbols(r, m, still)),
   symbol("Assignee", m, r.assignee, { words: "", still, cls: "who" }));
@@ -801,6 +812,7 @@ function buildRows(ans, triage, had, used) {
   const m = meta(place.team);
   const drags = !triage && place.scope !== "deleted" && ["list", "project"].includes(place.kind);
   if (drags) dragRows(list, ans);
+  list.style.setProperty("--key", Object.values(ans.rows).reduce((n, r) => Math.max(n, r.key?.length ?? 0), 4)); // the column of keys, as wide as they are
   for (const [gi, g] of ans.groups.entries()) {
     if (!g.rows.length && (g.key === "" || place.kind === "mine")) continue;
     // Triage has its own page: its empty column is not a group of the list
@@ -1123,7 +1135,14 @@ function markCursor(focus = true) {
   const r = shown?.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`);
   if (!r) return;
   r.classList.add("cursor");
-  if (focus) { r.focus({ preventScroll: true }); r.scrollIntoView({ block: "nearest" }); }
+  if (focus) { r.focus({ preventScroll: true }); inView(r); }
+}
+
+// scrolled only as far as it has to be, and clear of the picked issues' sheet
+function inView(r) {
+  const over = sheet.matches ? root.querySelector(":scope > .pj-picked") : null;
+  r.style.scrollMarginBottom = over ? `${over.offsetHeight}px` : "";
+  r.scrollIntoView({ block: "nearest" });
 }
 
 // the issues a key acts on: the picked ones, else the one under the cursor,
@@ -1146,12 +1165,17 @@ function onKey(e) {
   if (document.querySelector(".c-veil, .c-menu, .c-picker, .c-popover")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && shownRows.length) { e.preventDefault(); selected = new Set(shownRows); draw(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
+  // projects, initiatives' projects and cycles: up and down go from one to the next
+  if (["ArrowDown", "ArrowUp", "j", "k"].includes(k) && !shownRows.length && stepAmong(k === "ArrowDown" || k === "j" ? 1 : -1)) { e.preventDefault(); return; }
   // the list's own keys: with no list they scroll, and Enter presses what it is on
   if (["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k) && !shownRows.length) return;
+  if (["ArrowLeft", "ArrowRight"].includes(k)) { if (stepAcross(k === "ArrowLeft" ? -1 : 1)) e.preventDefault(); return; }
+  if (e.shiftKey && ["ArrowDown", "ArrowUp"].includes(k)) { e.preventDefault(); pickOn(k === "ArrowDown" ? 1 : -1); return; }
   if (k === "Enter" && e.target.closest?.("button, a, summary")) return;
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
@@ -1161,7 +1185,7 @@ function onKey(e) {
   }
   const act = {
     c: () => createIssue(), j: () => onward(1), k: () => onward(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
-    x: () => shownRows[cursor] && toggle(shownRows[cursor], false), X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
+    x: () => { if (shownRows[cursor]) { toggle(shownRows[cursor], false); markCursor(); } }, X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
     p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),
@@ -1184,6 +1208,47 @@ function step(d) {
   cursor = Math.max(0, Math.min(shownRows.length - 1, cursor + d));
   markCursor();
 }
+
+// Shift with an arrow: the row at hand is picked and the next with it; back
+// the way it came, the one left is picked no more
+function pickOn(d) {
+  const from = shownRows[cursor], to = shownRows[cursor + d];
+  if (!selected.has(from)) { selected.add(from); anchor = from; }
+  const at = shownRows.indexOf(anchor);
+  if (to && selected.has(to) && at >= 0 && Math.abs(cursor + d - at) < Math.abs(cursor - at)) selected.delete(from);
+  else if (to) selected.add(to);
+  if (to) cursor += d;
+  draw();
+  markCursor();
+}
+
+// left or right on a board: the card as far down in the next column that has any
+function stepAcross(d) {
+  const card = root.querySelector(".pj-board:not(.away) .pj-card.cursor"), cell = card?.closest(".pj-cell-col");
+  if (!cell) return false;
+  const cards = (c) => [...c.querySelectorAll(".pj-card")], down = cards(cell).indexOf(card);
+  let next = cell;
+  do next = d < 0 ? next.previousElementSibling : next.nextElementSibling; while (next && !cards(next).length);
+  if (!next) return true;
+  cursor = shownRows.indexOf((cards(next)[down] ?? cards(next).at(-1)).dataset.id);
+  markCursor();
+  return true;
+}
+
+// the projects or cycles of a page without issues, the roadmap's names too, each a button of its own:
+// Enter opens the one the keyboard is at
+const STOPS = ".pj-project-row > .name, .pj-cycle, .pj-tl-name";
+const stopId = (e) => e?.closest("[data-id]")?.dataset.id;
+function stepAmong(d) {
+  const all = [...root.querySelectorAll(`.pj-main :is(${STOPS})`)], row = document.activeElement?.closest(".pj-project-row"), at = all.indexOf(row?.querySelector(".name") ?? document.activeElement);
+  if (!all.length) return false;
+  const to = all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + d))];
+  to.focus({ preventScroll: true });
+  to.scrollIntoView({ block: "nearest" });
+  return true;
+}
+// at the one it was at, when the page is drawn again or come back to
+const stopAt = (id) => id && [...root.querySelectorAll(STOPS)].find((e) => stopId(e) === id)?.focus({ preventScroll: true });
 
 // down or up: a row in a list, an issue on an issue's page
 function onward(d) {
@@ -1224,7 +1289,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
@@ -1712,7 +1777,7 @@ function drawIssue() {
   const desc = description({ text: v.description, open: openSite, fail, people: () => m.people, team: () => m.id, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
-    line("Cycle", r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null),
+    line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
@@ -1811,6 +1876,17 @@ function activityWords(a, m) {
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
 }
 
+// what changed, as the property itself looks; anything else by its symbol
+const FIELD_ICON = { estimate: "estimate", cycle: "cycle", due: "calendar", milestone: "milestone", parent: "issue", accepted: "check", declineReason: "x", snoozed: "clock", archived: "box" };
+function activityMark(a, m) {
+  if (a.field.startsWith("label:")) return dot(m.labels.find((x) => x.id === a.field.slice(6))?.color ?? "var(--ink-off)");
+  if (a.field === "status" || a.field === "priority" || (a.field === "assignee" && a.to)) return SYMBOLS[a.field[0].toUpperCase() + a.field.slice(1)].mark(m, a.to);
+  if (a.field === "assignee") return icon("nobody", 16);
+  if (a.field === "project") return SYMBOLS.Project.mark(m, a.to);
+  if (a.field === "deleted") return icon(a.to ? "trash" : "undo", 16);
+  return icon(FIELD_ICON[a.field] ?? "pen", 16);
+}
+
 // what in Git moved an issue: a pull request by name and with the way to it,
 // for those who read its repository
 function movedBy(g) {
@@ -1822,7 +1898,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [], team: () => issues.get(issue)?.team.id });
+  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "Press / for commands", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [], team: () => issues.get(issue)?.team.id });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1879,7 +1955,7 @@ const halfUpdates = new Map(); // project id -> an update not posted yet
 function drawThread(v) {
   const m = v.team;
   const items = [
-    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) })) })),
+    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, activityMark(a, m)), el("span", {}, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) }))) })),
     ...v.comments.filter((c) => !c.to).map((c) => ({ at: c.at, el: one(c, v.comments.filter((a) => a.to === c.id)) })),
   ].sort((a, b) => a.at - b.at);
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
@@ -1891,8 +1967,8 @@ function drawThread(v) {
         el("span", { className: "gap" }),
         saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
         saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
-        c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
-        c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
+        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")) }) : null,
+        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
       answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
@@ -1905,7 +1981,7 @@ function writeComment(v, to = null) {
   const m = v.team, half = to ? `${v.issue.id} ${to}` : v.issue.id;
   const shut = () => { answering.delete(to); drafts.delete(half); draw(); };
   // half a comment stays while the page is drawn again around it
-  const box = longText({ cls: "pj-comment-in", hint: to ? "Leave a reply" : "Leave a comment", label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
+  const box = longText({ cls: "pj-comment-in", hint: `${to ? "Leave a reply" : "Leave a comment"}, or press / for commands`, label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
     onchange: (text) => drafts.set(half, text) });
   const send = async () => {
     const t = box.value.trim();
@@ -1924,7 +2000,7 @@ function writeComment(v, to = null) {
   };
   box.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
     if (to && e.key === "Escape" && !box.value.trim()) { e.stopPropagation(); shut(); } });
-  return el("div", { className: "pj-comment-box" }, box.el, el("div", { className: "foot" },
+  return el("div", { className: "pj-comment-box framed" }, box.el, el("div", { className: "foot" },
     to ? el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: shut }) : null, el("c-button", { label: to ? "Reply" : "Comment", size: "small", onclick: send })));
 }
 
@@ -1974,19 +2050,25 @@ function drawProjects() {
 
 function newProject(was = {}) {
   const team = was.team ?? place.team;
-  const name = field("Name", { value: was.name ?? "", autofocus: true });
-  const start = field("Start", { type: "date", value: was.start ?? "" });
-  const target = field("Target", { type: "date", value: was.target ?? "" });
-  const p = popup({ title: "New project", className: "small", body: el("div", { className: "pj-form" }, name, start, target),
-    foot: el("c-button", { label: "Create project", onclick: async () => {
-      const made_ = { team, name: name.value.trim(), start: start.value, target: target.value };
+  const d = { lead: home.me, start: null, target: null, ...was, members: [] };
+  const name = el("input", { className: "pj-in-title", placeholder: "Project name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "", onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); make(); } } });
+  const syms = ["Lead", "Start", "Target"].map((prop) => {
+    const x = PROJECT_SYMBOLS[prop], take = (v) => { d[x.key] = v; dress(b, prop, meta(team), v, { p: x, words: "always" }); };
+    const b = symbol(prop, meta(team), d[x.key], { p: x, words: "always", onclick: () => openList(() => b, { label: prop, items: itemsOf(x, meta(team), d), value: d[x.key],
+      onpick: (v) => (v === OTHER_DAY ? askDay(d[x.key], take, prop) : take(v)) }) });
+    return b;
+  });
+  const p = popup({ title: "New project", className: "small", body: el("div", { className: "pj-create-body" }, name, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...syms)),
+    foot: el("c-button", { label: "Create project", onclick: () => make() }) });
+  async function make() {
+      const made_ = { team, name: name.value.trim(), lead: d.lead, start: d.start ?? "", target: d.target ?? "" };
       if (!made_.name) { name.focus(); return; }
       p.close();
       const m = meta(team);
       m?.projects.push({ id: "new", state: "planned", ...made_ });
       draw();
       try {
-        const r = await ask({ do: "newProject", ...made_, lead: home.me });
+        const r = await ask({ do: "newProject", ...made_, lead: d.lead ?? undefined });
         roadmapAns = null;
         moveTo({ kind: "project", team, project: r.id });
       } catch (e) {
@@ -1995,7 +2077,7 @@ function newProject(was = {}) {
         fail(e);
         newProject(made_);
       }
-    } }) });
+  }
 }
 
 // A project's page, read from the top like a document: its icon and name, what
@@ -2054,7 +2136,7 @@ function pickForProject(name, p, m, at) {
 function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
-  const text = longText({ cls: "pj-comment-in", hint: "Write an update", label: "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
+  const text = longText({ cls: "pj-comment-in", hint: "Write an update, or press / for commands", label: "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
   const post = async () => {
@@ -2123,7 +2205,7 @@ function drawRoadmap() {
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: "Roadmap" })));
   if (!roadmapAns) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const items = roadmapAns.projects.map((p) => ({ id: p.id, group: p.teamName, label: p.name, start: p.start, end: p.target, done: p.issues ? p.done / p.issues : 0,
-    tone: p.health ?? p.state, open: () => moveTo({ kind: "project", team: p.team, project: p.id, from: { kind: "roadmap" } }),
+    tone: p.health ?? p.state, mark: () => [icon(projectIcon(p), 16), el("span", { className: "t", text: p.name }), p.health ? healthMark(p.health) : null], open: () => moveTo({ kind: "project", team: p.team, project: p.id, from: { kind: "roadmap" } }),
     move: async (start, end) => {
       p.start = start; p.target = end;
       draw();
@@ -2135,6 +2217,12 @@ function drawRoadmap() {
     } }));
   box.append(timeline(items, roadmapAns.today));
   return box;
+}
+
+// a cycle that has been, is under way or is to come
+function cycleMark(c) {
+  const i = statusMark(c.past ? "completed" : c.current ? "started" : "unstarted");
+  return el("span", { className: "mark", role: "img", ariaLabel: c.past ? "Ended" : c.current ? "Current" : "Upcoming", title: c.past ? "Ended" : c.current ? "Current" : "Upcoming" }, i);
 }
 
 function drawCycles() {
@@ -2158,10 +2246,10 @@ function drawCycles() {
     return box;
   }
   if (!v) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
-  box.append(el("div", { className: "pj-cycles" }, ...v.cycles.map((c) => el("button", { type: "button", className: `pj-cycle${c.current ? " now" : ""}${c.past ? " past" : ""}`,
+  box.append(el("div", { className: "pj-cycles" }, ...v.cycles.map((c) => el("button", { type: "button", className: `pj-cycle${c.current ? " now" : ""}${c.past ? " past" : ""}`, dataset: { id: c.id },
     onclick: () => moveTo({ kind: "list", team: place.team, scope: `cycle:${c.id}` }) },
-  el("span", { className: "name", text: `Cycle ${c.number}` }), el("span", { className: "dates", text: `${shortDate(c.start)} to ${shortDate(c.end)}` }),
-  progress(c.done, c.issues), c.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: `${c.carried} carried over` }) : el("span")))));
+  cycleMark(c), el("span", { className: "name" }, el("span", { text: `Cycle ${c.number}` }), c.carried ? sign("redo", `${c.carried} carried over`, c.carried) : null),
+  el("span", { className: "dates" }, icon("calendar", 14), el("span", { text: `${shortDate(c.start)} to ${shortDate(c.end)}` })), progress(c.done, c.issues)))));
   return box;
 }
 

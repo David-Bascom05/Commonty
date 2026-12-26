@@ -775,7 +775,7 @@ fn an_owner_request_needs_a_current_device_of_the_owning_account() {
     // names log away: refused, not let through
     let proof = commonty_control_worker::owner::Proof { account: hex::encode(w.ravi), device: hexkey(4), signature: "00".repeat(64) };
     let r = engine.owner_check(&hex::encode(w.fleet), &hexkey(80), &hexkey(60 + 80), "n", &proof, None,
-        commonty_accounts_core::policy::Purpose::ReadExisting, now(), &tagger(&signer));
+        commonty_accounts_core::policy::Purpose::ReadExisting, false, now(), &tagger(&signer));
     assert_eq!(code(r.map(|_| String::new())), Some((503, "names-log-unavailable".into())));
     // banned, sending jobs stops at once (the box also leaves at the next log advance)
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
