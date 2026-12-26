@@ -19,8 +19,9 @@ export const initials = (name) => (name ?? "?").split(/\s+/u).map((w) => w[0]).j
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function shortDate(d) {
   const [y, m, day] = d.split("-").map(Number);
-  const thisYear = new Date().getUTCFullYear();
-  return `${day} ${MONTHS[m - 1]}${y !== thisYear ? ` ${y}` : ""}`;
+  // the year only where the day could be another year's: over half a year away
+  const far = Math.abs(Date.UTC(y, m - 1, day) - Date.now()) > 183 * 864e5;
+  return `${day} ${MONTHS[m - 1]}${far ? ` ${y}` : ""}`;
 }
 // the person's own day, as core writes one; `days` from now
 export function dayFrom(days, now = new Date()) {

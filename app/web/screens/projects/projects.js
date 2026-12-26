@@ -21,7 +21,7 @@ import { description, forgetWritten, longText, settle, written } from "./written
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
-import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
+import { act, addLine, backLink, choice, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 // a link in what someone wrote: the system's browser has it, never this window
@@ -505,14 +505,11 @@ function title() {
   return `${t?.name ?? ""} · ${word}`;
 }
 
-function select(label, value, options, onchange, cls = "") {
-  return el("label", { className: `pj-select ${cls}` }, el("span", { text: label }),
-    el("select", { ariaLabel: label, onchange: (e) => onchange(e.target.value) },
-      ...options.map(([v, t]) => el("option", { value: v, text: t, selected: v === value }))));
-}
+// a line of the display panel: what it is called, and its symbol
+const shownBy = (label, value, options, on) => el("div", { className: "pj-select" }, el("span", { text: label }), choice(label, value, options, on));
 
-const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["label", "Label"], ["project", "Project"], ["milestone", "Milestone"], ["cycle", "Cycle"], ["none", "None"]];
-const ORDERS = [["manual", "Manual"], ["priority", "Priority"], ["updated", "Updated"], ["created", "Created"], ["due", "Due date"], ["number", "Number"], ["title", "Title"]];
+const GROUPS = [["status", "Status", "status-started"], ["assignee", "Assignee", "person"], ["priority", "Priority", "priority-high"], ["label", "Label", "label"], ["project", "Project", "repo"], ["milestone", "Milestone", "milestone"], ["cycle", "Cycle", "cycle"], ["none", "None", "minus"]];
+const ORDERS = [["manual", "Manual", "grip"], ["priority", "Priority", "priority-high"], ["updated", "Updated", "clock"], ["created", "Created", "plus"], ["due", "Due date", "calendar"], ["number", "Number", "list"], ["title", "Title", "text"]];
 
 const filterTerms = (s) => filters.terms(s.filter, fieldsHere().map((f) => f.name));
 
@@ -528,44 +525,50 @@ const teamsHere = () => (place.team ? [meta(place.team)] : (home?.teams ?? []).m
 const fieldsHere = () => teamsHere().flatMap((m) => m.fields ?? []);
 
 // What the menu can filter by: a term's key, its name, and its values as
-// [text, words, mark]. `one`: a value takes the last one's place
+// [text, words, mark], the mark an icon's name or what makes one. `one`: a value
+// takes the last one's place
 function filterFields() {
   const ms = teamsHere();
   // the same name in two teams is one value: the text names, not ids
-  const names = (key, mark) => [...new Map(ms.flatMap((m) => m[key] ?? []).map((x) => [x.name.toLowerCase(), [x.name, x.name, mark?.(x)]])).values()];
-  const people = [["me", "Me"], ...names("people", (p) => face(p.name))];
+  const names = (key, mark) => [...new Map(ms.flatMap((m) => m[key] ?? []).map((x) => [x.name.toLowerCase(), [x.name, x.name, typeof mark === "function" ? () => mark(x) : mark]])).values()];
+  const people = [["me", "Me", "person"], ...names("people", (p) => face(p.name))];
   const cycles = [...new Set(ms.flatMap((m) => m.cycles.map((c) => c.number)))].sort((a, b) => b - a);
-  const scale = [...new Map(ms.flatMap((m) => m.scale).map((x) => [x.value, [String(x.value), x.word]])).values()];
+  const scale = [...new Map(ms.flatMap((m) => m.scale).map((x) => [x.value, [String(x.value), x.word, "estimate"]])).values()];
   return [
-    { key: "status", name: "Status", values: [["open", "Any open"], ["closed", "Any closed"], ...names("statuses", (x) => markOfStatus(teamsHere()[0], x))] },
-    { key: "assignee", name: "Assignee", values: [["none", "No assignee"], ...people] },
-    { key: "priority", name: "Priority", values: [1, 2, 3, 4, 0].map((p) => [p ? PRIORITY[p].toLowerCase() : "none", PRIORITY[p], priorityMark(p)]) },
-    { key: "label", name: "Label", values: [["none", "No label"], ...names("labels", (l) => dot(l.color))] },
-    { key: "project", name: "Project", values: [["none", "No project"], ...names("projects")] },
-    { key: "milestone", name: "Milestone", values: [["none", "No milestone"], ...names("milestones")] },
-    { key: "cycle", name: "Cycle", values: [["none", "No cycle"], ["current", "This cycle"], ["next", "Next cycle"], ["previous", "Last cycle"], ...cycles.map((n) => [String(n), `Cycle ${n}`])] },
-    { key: "estimate", name: "Estimate", values: scale.length ? [["none", "No estimate"], ...scale] : [] },
-    { key: "due", name: "Due", one: true, values: [["overdue", "Overdue"], ["today", "Today"], ["<=1w", "Within a week"], ["<=1m", "Within a month"], ["any", "Any date"], ["none", "No date"]] },
-    { key: "creator", name: "Creator", values: people },
-    { key: "is", name: "Issue", values: [["blocked", "Blocked"], ["sub", "Sub-issue"], ["archived", "Archived"]] },
-    ...fieldsHere().filter((f) => ["select", "multiSelect", "person", "checkbox"].includes(f.kind)).map((f) => ({ key: f.name, name: f.name,
-      values: f.kind === "person" ? [["none", "Nobody"], ...people] : f.kind === "checkbox" ? [["yes", "Yes"], ["no", "No"]] : [["none", "None"], ...f.options.map((o) => [o.name, o.name])] })),
+    { key: "status", icon: "status-started", name: "Status", values: [["open", "Any open", "status-todo"], ["closed", "Any closed", "status-done"], ...names("statuses", (x) => markOfStatus(teamsHere()[0], x))] },
+    { key: "assignee", icon: "person", name: "Assignee", values: [["none", "No assignee", "nobody"], ...people] },
+    { key: "priority", icon: "priority-high", name: "Priority", values: [1, 2, 3, 4, 0].map((p) => [p ? PRIORITY[p].toLowerCase() : "none", PRIORITY[p], () => priorityMark(p)]) },
+    { key: "label", icon: "label", name: "Label", values: [["none", "No label", "minus"], ...names("labels", (l) => dot(l.color))] },
+    { key: "project", icon: "repo", name: "Project", values: [["none", "No project", "minus"], ...names("projects", (p) => icon(projectIcon(p), 16))] },
+    { key: "milestone", icon: "milestone", name: "Milestone", values: [["none", "No milestone", "minus"], ...names("milestones", "milestone")] },
+    { key: "cycle", icon: "cycle", name: "Cycle", values: [["none", "No cycle", "minus"], ["current", "This cycle", "play"], ["next", "Next cycle", "next"], ["previous", "Last cycle", "previous"], ...cycles.map((n) => [String(n), `Cycle ${n}`, "cycle"])] },
+    { key: "estimate", icon: "estimate", name: "Estimate", values: scale.length ? [["none", "No estimate", "minus"], ...scale] : [] },
+    { key: "due", icon: "calendar", name: "Due", one: true, values: [["overdue", "Overdue", "warn"], ["today", "Today", "calendar"], ["<=1w", "Within a week", "calendar"], ["<=1m", "Within a month", "calendar"], ["any", "Any date", "calendar"], ["none", "No date", "minus"]] },
+    { key: "creator", icon: "pen", name: "Creator", values: people },
+    { key: "is", icon: "issue", name: "Issue", values: [["blocked", "Blocked", "blocked"], ["sub", "Sub-issue", "branch"], ["archived", "Archived", "box"]] },
+    ...fieldsHere().filter((f) => ["select", "multiSelect", "person", "checkbox"].includes(f.kind)).map((f) => ({ key: f.name, name: f.name, icon: f.kind === "person" ? "person" : f.kind === "checkbox" ? "check" : "label",
+      values: f.kind === "person" ? [["none", "Nobody", "nobody"], ...people] : f.kind === "checkbox" ? [["yes", "Yes", "check"], ["no", "No", "x"]] : [["none", "None", "minus"], ...f.options.map((o) => [o.name, o.name])] })),
   ].filter((f) => f.values.length > 1);
 }
 
+// the symbol the lists of a filter open beside, or the values pressed: found
+// again in the bar drawn anew behind them
+const filterButton = () => root.querySelector(".pj-filter-by");
 function filterMenu(s) {
   const fields = filterFields();
-  picker("Filter by", fields.map((f, i) => ({ value: i, label: f.name })), { onpick: (i) => filterValues(s, fields[i]) });
+  openList(filterButton, { label: "Filter by", items: fields.map((f, i) => ({ value: i, label: f.name, icon: f.icon })), onpick: (i) => filterValues(s, fields[i]) });
 }
 
 // The values of one field, each turned on and off in its term: the one at
 // `i` in the text, or a new one
 function filterValues(s, f, i = -1) {
+  const pressed = i >= 0;
   let list = filterTerms(s);
   if (i < 0) i = list.findIndex((t) => t.key === f.key && !t.not && !t.op);
   const said = (t) => t.values.map((v) => (t.op + v).toLowerCase());
   const current = list[i] ? f.values.map(([v]) => v).filter((v) => said(list[i]).includes(v.toLowerCase())) : [];
-  picker(f.name, f.values.map(([value, label, mark]) => ({ value, label, mark })), { multi: !f.one, current, onpick: (value, on = true) => {
+  const nth = i, beside = () => (pressed && root.querySelectorAll(".pj-by")[nth]?.querySelector(".v")) || filterButton();
+  openList(beside, { label: f.name, items: f.values.map(([value, label, m]) => ({ value, label, ...(typeof m === "function" ? { mark: m } : { icon: m }) })), many: !f.one, value: f.one ? current[0] : current, onpick: (value, on = true) => {
     if (f.one) {
       const [, op, v] = value.match(/^([<>]=?)?(.*)$/u);
       const now = filters.term({ key: f.key, not: !!list[i]?.not, op, values: [v] });
@@ -640,12 +643,12 @@ async function openDisplay() {
   if (!displayButton.isConnected) return;
   const s = shownFor, calendar = s.layout === "calendar" && place.kind !== "mine", again = () => { draw(); refresh(); };
   const groups = [...GROUPS.slice(0, -1).filter((g) => place.kind !== "project" || g[0] !== "project"),
-    ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)];
+    ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name, "label"]), GROUPS.at(-1)];
   const body = el("div", { className: "pj-display-body" });
   if (!calendar) {
-    body.append(select("Group", s.group, groups, (v) => { s.group = v; again(); }));
-    if (s.layout === "board" && place.kind !== "mine") body.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; again(); }));
-    body.append(select("Order", s.order, ORDERS, (v) => { s.order = v; again(); }));
+    body.append(shownBy("Group", s.group, groups, (v) => { s.group = v; again(); }));
+    if (s.layout === "board" && place.kind !== "mine") body.append(shownBy("Lanes", s.lanes, [["", "None", "minus"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; again(); }));
+    body.append(shownBy("Order", s.order, ORDERS, (v) => { s.order = v; again(); }));
   }
   if (s.layout === "list" || place.kind === "mine") body.append(el("div", { className: "pj-shown", role: "group", ariaLabel: "Shown in the list" }, ...SHOWN.filter(([k]) => k !== "project" || place.kind !== "project").map(([k, label]) =>
     el("button", { type: "button", ariaPressed: String(!s.hide.includes(k)), text: label, onclick: (e) => { // small and many, each on or off: not the kit's buttons
@@ -2003,9 +2006,8 @@ function progress(done, n) {
 }
 
 const STATE_TONE = { started: "amber", completed: "green" };
-const HEALTH_TONE = { onTrack: "green", atRisk: "amber", offTrack: "red" };
 
-const healthBadge = (h) => el("c-badge", { className: "pj-health", tone: HEALTH_TONE[h], text: HEALTH_WORD[h] });
+const healthBadge = (h) => el("span", { className: "pj-health" }, healthMark(h), el("span", { text: HEALTH_WORD[h] }));
 
 // a project as the lists of them show it; `from`: where Back leads
 // a project among others: its properties are symbols, each opening its list,
@@ -2221,7 +2223,7 @@ function drawCycles() {
   const v = cycleAns.get(place.team);
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Cycles` })));
   if (m && !m.cycleWeeks) {
-    const weeks = el("select", { ariaLabel: "Length" }, el("option", { value: 1, text: "1 week" }), el("option", { value: 2, text: "2 weeks", selected: true }));
+    const weeks = choice("Length", 2, [[1, "1 week", "cycle"], [2, "2 weeks", "cycle"]]);
     const start = field("First cycle starts", { type: "date" });
     box.append(el("div", { className: "pj-first" }, el("h2", { text: "Cycles are off" }), el("div", { className: "pj-form row" }, weeks, start,
       el("c-button", { label: "Turn on cycles", onclick: async () => {

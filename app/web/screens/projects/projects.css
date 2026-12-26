@@ -27,13 +27,12 @@ c-tabs.pj-seg button { padding: 6px 0; font-size: 14px; margin: 0; }
 c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-page c-badge { height: 20px; padding: 0 8px; }
 .pj-page c-badge.pj-tag { margin-left: var(--s2); }
-.pj-state, .pj-health { justify-self: start; }
+.pj-state, .pj-health { justify-self: start; } .pj-health { display: inline-flex; align-items: center; gap: 6px; font: 600 var(--t-sm) var(--sans); }
 .pj-days { display: inline-flex; flex-wrap: wrap; gap: var(--s3); }
 .pj-day { display: inline-flex; flex-direction: column; align-items: center; gap: var(--s1); font-size: 12px; color: var(--ink-4); }
 .pj-form c-field input { width: 100%; }
 .pj-form.row c-field { flex: 1; width: auto; min-width: 120px; }
 .pj-set-add c-field { width: auto; flex: 1; min-width: 140px; }
-.pj-notify-row select { font: 13px var(--sans); color: var(--ink); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 
 .pj-main { overflow: auto; background: var(--paper); }
 .pj-listwrap { display: flex; flex-direction: column; min-height: 100%; }
@@ -48,10 +47,9 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-by .is { color: var(--ink-4); } .pj-by .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-by .x { display: grid; place-items: center; align-self: stretch; min-width: 26px; color: var(--ink-4); }
 .pj-select { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-4); }
-.pj-select select { min-width: 0; font: inherit; color: var(--ink); padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 .pj-display-panel { width: min(300px, calc(100vw - 32px)); box-sizing: border-box; }
 .pj-display-body { display: flex; flex-direction: column; gap: var(--s3); }
-.pj-display-body .pj-select { display: grid; grid-template-columns: minmax(0, 1fr) 160px; font-size: var(--t-sm); }
+.pj-display-body .pj-select { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: var(--t-sm); }
 .pj-shown { display: flex; flex-wrap: wrap; gap: 6px; padding-top: var(--s3); border-top: 1px solid var(--line-soft); }
 .pj-shown button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-4); font: var(--t-sm) var(--sans); cursor: pointer; }
 .pj-shown button[aria-pressed="true"] { border-color: var(--edge); background: var(--bar); color: var(--ink); }
@@ -381,8 +379,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 @media (max-width: 1100px) { .pj-settings { grid-template-columns: minmax(0, 1fr); } }
 .pj-set { display: flex; flex-direction: column; gap: 2px; }
 .pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
-:is(.pj-set-row, .pj-set-add) select, .pj-set-row input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
-.pj-set-add select { min-height: 40px; font-size: 14px; }
+.pj-set-row input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
+.pj-set-row .name { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.pj-chooser[data-choice] { color: var(--ink); } .pj-chooser[data-choice]:disabled { opacity: .5; cursor: default; } .pj-set-add .pj-chooser { height: 40px; }
+@media (max-width: 480px) { .pj-set-row:has(.pj-days) { grid-template-columns: minmax(0, 1fr); padding: var(--s2) 0; } }
 .pj-set-row code { font: 600 13px var(--mono); color: var(--ink-3); }
 .pj-set input[placeholder="New label"] { margin-top: var(--s2); font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .pj-wip { width: 110px; }

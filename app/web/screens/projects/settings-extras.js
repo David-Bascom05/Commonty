@@ -7,10 +7,10 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
-import { actRow, field } from "./parts.js";
+import { actRow, choice, field } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
-const KINDS = [["text", "Text"], ["number", "Number"], ["select", "Select"], ["multiSelect", "Multi-select"], ["date", "Date"], ["person", "Person"], ["checkbox", "Checkbox"], ["url", "Link"]];
+const KINDS = [["text", "Text", "text"], ["number", "Number", "estimate"], ["select", "Select", "list"], ["multiSelect", "Multi-select", "label"], ["date", "Date", "calendar"], ["person", "Person", "person"], ["checkbox", "Checkbox", "check"], ["url", "Link", "link"]];
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const NTH = [[1, "first"], [2, "second"], [3, "third"], [4, "fourth"], [5, "last"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -27,14 +27,12 @@ export function repeatWords(r) {
 // author or a manager stops it
 function recurring(m, manage, section, run) {
   const writes = manage || m.rung === "write";
-  const pick = (label, options) => el("select", { ariaLabel: label, disabled: !writes }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
   const title = field("Issue title", { className: "pj-rec", readonly: !writes });
-  const every = pick("Repeats", [["1", "Every week"], ["2", "Every 2 weeks"], ["4", "Every 4 weeks"], ["nth", "Every month, on a weekday"], ["day", "Every month, on a day"]]);
-  const nth = pick("Which", NTH);
-  const weekday = pick("Weekday", WEEKDAYS.map((d, i) => [i, d]));
+  const every = choice("Repeats", "1", [["1", "Every week", "repeat"], ["2", "Every 2 weeks", "repeat"], ["4", "Every 4 weeks", "repeat"], ["nth", "Every month, on a weekday", "calendar"], ["day", "Every month, on a day", "calendar"]], () => fit(), { disabled: !writes });
+  const nth = choice("Which", 1, NTH, null, { disabled: !writes });
+  const weekday = choice("Weekday", 0, WEEKDAYS.map((d, i) => [i, d]), null, { disabled: !writes });
   const day = field("Day of the month", { type: "number", value: "1", readonly: !writes });
   const fit = () => { nth.hidden = every.value !== "nth"; weekday.hidden = every.value === "day"; day.hidden = every.value !== "day"; };
-  every.addEventListener("change", fit);
   fit();
   const add = () => {
     if (!title.value.trim()) { title.focus(); return; }
@@ -47,7 +45,7 @@ function recurring(m, manage, section, run) {
     run({ do: "template", team: m.id, template }, () => { m.templates = [...(m.templates ?? []), template]; });
   };
   return section("Recurring issues",
-    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => actRow({ icon: "clock", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
+    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => actRow({ icon: "repeat", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
       confirm: `Stop making ${t.title}? The issues made so far stay.` }, () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }))),
     el("div", { className: "pj-set-add" }, title, every, nth, weekday, day, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !writes, onclick: add })));
 }
@@ -62,7 +60,7 @@ export function extraSections(m, manage, section, row, draw, after) {
     after();
   };
   const name = field("Field name", { readonly: !manage });
-  const kind = el("select", { ariaLabel: "Kind", disabled: !manage }, ...KINDS.map(([v, t]) => el("option", { value: v, text: t })));
+  const kind = choice("Kind", "text", KINDS, null, { disabled: !manage });
   const opts = field("Options, comma between", { readonly: !manage });
   const addField = () => {
     if (!name.value.trim()) { name.focus(); return; }
@@ -77,7 +75,7 @@ export function extraSections(m, manage, section, row, draw, after) {
   return [
     recurring(m, manage, section, run),
     section("Custom fields",
-      ...(m.fields ?? []).map((f) => actRow({ icon: "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
+      ...(m.fields ?? []).map((f) => actRow({ icon: KINDS.find((k) => k[0] === f.kind)?.[2] ?? "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
         action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?` }, () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }))),
       add),
     section("Working days",

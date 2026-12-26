@@ -406,7 +406,10 @@ links         Git links, page links, attachments (Integrations)
   star on, listed in the sidebar by name. One deleted is left out while it is.
 - Issues are picked with X or the box beside each. A bar then holds what can
   be done to all of them; a right click offers the same, for the picked ones
-  or for the one pressed.
+  or for the one pressed. One of a few (how a list is grouped, a
+setting, what reaches you) is a symbol too, that opens the kit's list beside it
+(`choice` in `parts.js`), never the browser's; the filter opens the same list
+beside its own symbol, a symbol on every line.
 
 ## People, roles and guests
 

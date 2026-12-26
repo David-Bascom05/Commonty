@@ -47,6 +47,7 @@ const APP = `(() => {
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
+      setTeam: () => team(),
       issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
@@ -344,14 +345,31 @@ async function displayed(p) {
     [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(100);
     no("the bar has a list of its own", !$(".pj-bar select"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true })); await wait(150);
-    const g = $('.pj-display-body select[aria-label="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
+    const g = $('.pj-display-body [data-choice="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
+    const group = async (name) => { g.click(); await wait(100); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent.startsWith(name))?.click(); await wait(150); };
     const r = $(".c-popover").getBoundingClientRect(); no("it is not in the window", r.left >= 0 && r.right <= innerWidth);
-    g.value = "assignee"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(150);
+    await group("Assignee"); no("the panel goes with the list it opened", $(".c-popover") && !$(".c-picker") && g.textContent === "Assignee");
     no("the group is not asked for", window.__sent.some((a) => a.do === "list" && a.group === "assignee"));
     const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait(60);
     no("what a row has does not change", $(".c-popover") && chip.ariaPressed === "false" && getComputedStyle($(".pj-row .prio")).visibility === "hidden");
-    chip.click(); g.value = "status"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(60);
+    chip.click(); await group("Status");
     $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
+    // F: the filter's list beside its symbol, a symbol on every line, then the
+    // values, picked one after the other while the page behind is drawn anew
+    const press = (k, at = document) => at.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), list = () => $(".c-picker"), lines = () => [...document.querySelectorAll(".c-picker [role=option]")];
+    const marked = () => lines().every((o) => [...o.children].some((c) => c.matches(".icon, .pj-avatar, .pj-swatch")));
+    document.activeElement?.blur(); press("f"); await wait(150);
+    no("F opens no list, or over the whole page", list()?.ariaLabel === "Filter by" && !$(".c-veil") && list().getBoundingClientRect().right <= innerWidth); no("a line of the filter has no symbol", lines().length > 5 && marked());
+    press("Enter", $(".c-picker input")); await wait(150); no("a status has no symbol", list()?.ariaLabel === "Status" && marked());
+    for (const n of ["Todo", "Done"]) { lines().find((o) => o.textContent.includes(n)).click(); await wait(150); }
+    no("two values are not picked in one go", list() && $(".pj-by")?.textContent === "StatusisTodo or Done"); press("Escape", $(".c-picker input")); await wait(60);
+    $(".pj-by .v").click(); await wait(150); no("the values pressed do not open their list", list()?.ariaLabel === "Status" && document.querySelectorAll(".c-picker [aria-selected=true]").length === 2);
+    press("Escape", $(".c-picker input")); await wait(60); $(".pj-chips-clear button").click(); await wait(100); no("the filter is not cleared", !$(".pj-chips"));
+    // Settings: no list of the browser's own, one picked is sent and shown
+    for (const place of [{ kind: "settings" }, { kind: "settings", team: "T" }]) { m.go("projects", { place }); await wait(300); no("settings have a browser's list", $("[data-choice]") && !$(".pj-settings-page select")); }
+    window.__sent.length = 0; const size = $('[data-choice="Estimates"]'); size.click(); await wait(100); lines().find((o) => o.textContent.startsWith("Hours")).click(); await wait(100);
+    no("what is picked in settings is not sent", window.__sent.some((a) => a.do === "setTeam" && a.field === "estimates" && a.value === "hours"));
+    const every = $('[data-choice="Repeats"]'); every.click(); await wait(100); lines().at(-1).click(); await wait(60); no("a day of the month asks for a weekday", $('[data-choice="Weekday"]').hidden);
     return found; })()`);
 }
 // The inbox and the issue open beside it: J and K go on through the inbox, what
