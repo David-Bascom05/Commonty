@@ -299,18 +299,32 @@ pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
 /// The controller's refusal of a new server as a person reads it: without
 /// the code before it, and with the game's name where it says "this server".
 /// Controllers up to 0.48 name a rule and no numbers: those say what the game
-/// needs and what helps
-fn refused(e: String, g: &Game, mine: bool) -> String {
+/// needs and what helps. They also keep the last box's reason alone, so a full
+/// box hides that another had room and a rule stood in the way: which rule, if
+/// one does, is read from `elsewhere`, their word on the member's own use of
+/// other people's boxes
+fn refused(e: String, g: &Game, mine: bool, elsewhere: &Value) -> String {
     let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
     if let Some(rest) = words.strip_prefix("this server") {
         return format!("{}{rest}", g.name);
     }
     let cores = g.cores.max(1);
     let needs = format!("{} needs {} GB of memory and {cores} core{}", g.name, f64::from(g.memory_mib.max(512)) / 1024.0, if cores == 1 { "" } else { "s" });
+    let words = if !mine && matches!(words, NO_ROOM | NO_IMAGE) {
+        let (running, most) = (elsewhere["running"].as_u64().unwrap_or(0), elsewhere["most"].as_u64().unwrap_or(u64::MAX));
+        let free = |what: &str| elsewhere["free"][what].as_u64().unwrap_or(u64::MAX);
+        if running >= most {
+            return at_a_time(&format!("{most} game server{}", if most == 1 { "" } else { "s" }));
+        }
+        let past = u64::from(cores) * 1000 > free("cpuMillis") || u64::from(g.memory_mib.max(512)) << 20 > free("memory");
+        if past { PAST_ALLOWANCE } else { words }
+    } else {
+        words
+    };
     match words {
         PAST_ALLOWANCE => format!("{needs}: more than you may use on other people's boxes now, and none of your own can take it. Make room on one of your boxes, or add a box with room for it."),
         NO_ROOM | NONE_HOSTS if mine => format!("{needs}. None of your boxes can take it now. Stop something on one, or choose Any box."),
-        NO_ROOM => format!("{needs}. No box can take it now. Make room on one of your boxes, or add a box with room for it."),
+        NO_ROOM => format!("{needs}. No box you may use can take it now. Make room on one of your boxes, or add a box with room for it."),
         PAST_PIN => format!("{needs}: more than My hardware only may use on your boxes now. Choose Any box: it takes your own boxes first."),
         w => one_elsewhere(w).unwrap_or_else(|| w.to_string()),
     }
@@ -319,6 +333,7 @@ fn refused(e: String, g: &Game, mine: bool) -> String {
 // what controllers up to 0.48 answer
 const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with what was chipped in";
 const NO_ROOM: &str = "no box that may run it has room for it now";
+const NO_IMAGE: &str = "no box that may run it has the games image ready";
 // said also where one hosts them and is full
 const NONE_HOSTS: &str = "none of your boxes hosts game servers";
 const PAST_PIN: &str = "your boxes keep their fleet share: no room for more on My hardware only";
@@ -326,7 +341,11 @@ const ITS_BOX_FULL: &str = "its box has no room for it now";
 
 fn one_elsewhere(words: &str) -> Option<String> {
     let most = words.strip_suffix(" at a time on other people's boxes: stop one, or run this on your own")?;
-    Some(format!("You may run {most} at a time on other people's boxes, and that many run there now. Stop one first, or make room on one of your own boxes."))
+    Some(at_a_time(most))
+}
+
+fn at_a_time(most: &str) -> String {
+    format!("You may run {most} at a time on other people's boxes, and that many run there now. Stop one first, or make room on one of your own boxes.")
 }
 
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
@@ -1196,7 +1215,11 @@ impl Games {
             match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
                 // a computer of theirs has that very name
                 Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
-                r => break r.map_err(|e| refused(e, g, a["placement"] == "mine"))?,
+                Ok(c) => break c,
+                Err(e) => {
+                    let list = src.controller("games", &json!({})).or_else(|_| self.at(&**src, |st| st.list.clone().unwrap_or(Value::Null)))?;
+                    return Err(refused(e, g, a["placement"] == "mine", &list["elsewhere"]));
+                }
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1949,7 +1972,7 @@ mod tests {
     #[test]
     fn a_refused_server_names_the_game() {
         let g = |id: &str| catalogue().game(id).unwrap();
-        let no = |e: &str, id: &str| refused(e.into(), g(id), false);
+        let no = |e: &str, id: &str| refused(e.into(), g(id), false, &Value::Null);
         assert_eq!(no("refused no-box: this server needs 12 GB", "satisfactory"), "Satisfactory needs 12 GB");
         assert_eq!(no("refused not-made: a server by that name", "terraria"), "a server by that name");
         assert_eq!(no("could not reach the controller", "terraria"), "could not reach the controller");
@@ -1959,7 +1982,7 @@ mod tests {
     #[test]
     fn a_controller_up_to_048_is_said_with_what_is_needed_and_what_helps() {
         let g = catalogue().game("satisfactory").unwrap();
-        let no = |words: &str, mine: bool| refused(format!("refused no-box: {words}"), g, mine);
+        let no = |words: &str, mine: bool| refused(format!("refused no-box: {words}"), g, mine, &Value::Null);
         let needs = "Satisfactory needs 12 GB of memory and 4 cores";
         for (words, mine, helps) in [
             ("past your allowance on other people's boxes, with what was chipped in", false, "add a box with room for it"),
@@ -1976,6 +1999,25 @@ mod tests {
         for words in [one, PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
             assert_ne!(said(format!("refused not-changed: {words}")), words);
         }
+    }
+
+    // a 0.48 controller keeps the last box's reason: one full box after one with
+    // room, and it says no box has room. What stood in the way is said instead
+    #[test]
+    fn no_room_is_not_said_when_a_box_had_it() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let free = |cpu: u64, gib: u64| json!({ "running": 0, "most": 1, "free": { "cpuMillis": cpu, "memory": gib << 30 } });
+        let no = |words: &str, elsewhere: &Value| refused(format!("refused no-box: {words}"), g, false, elsewhere);
+        for words in [NO_ROOM, NO_IMAGE] {
+            for short in [free(2000, 4), free(4000, 4), free(2000, 12)] {
+                assert!(no(words, &short).contains("more than you may use on other people's boxes"), "{}", no(words, &short));
+            }
+            let one = json!({ "running": 1, "most": 1, "free": { "cpuMillis": 9000, "memory": 64u64 << 30 } });
+            assert!(no(words, &one).starts_with("You may run 1 game server at a time on other people's boxes"));
+        }
+        assert!(no(NO_ROOM, &free(4000, 12)).contains("No box you may use can take it now"));
+        // with My hardware only the others were never asked
+        assert!(!refused(format!("refused no-box: {NO_ROOM}"), g, true, &free(2000, 4)).contains("other people's"));
     }
 
     #[test]

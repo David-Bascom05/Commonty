@@ -973,6 +973,54 @@ mod tests {
         assert!(c.kept[&game.id].running);
     }
 
+    // Any box over many small fleets: refused only when no box has the room or
+    // a rule for other people's boxes stands in the way, which is then what is
+    // said; and My hardware only's rule is never named to one who chose Any box
+    #[test]
+    fn any_box_is_refused_for_what_is_true() {
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        let mut n = 7u64;
+        let mut roll = |most: u64| {
+            n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (n >> 33) % most
+        };
+        let (mut placed, mut full, mut ruled) = (0, 0, 0);
+        for _ in 0..5000 {
+            let mut c = Computers::default();
+            added(&mut c, Res { cpu_millis: roll(9) * 1000, memory: roll(24) * GIB });
+            if roll(4) == 0 {
+                c.create_game(&A, "alice", &ask("4123456789abcdef", "away"), &cand(9, false, true), 100).unwrap();
+            }
+            let boxes: Vec<Candidate> = (1..=1 + roll(4)).map(|id| {
+                let (cores, gib) = (1 + roll(8), 2 + roll(30));
+                Candidate {
+                    capabilities: vec!["compute".into(), format!("compute-cpu:{}", cores * 1000), format!("compute-memory:{}", gib * 1024)],
+                    jobs: Res { cpu_millis: 0, memory: roll(gib) * GIB },
+                    active: roll(8) > 0,
+                    kvm: roll(8) > 0,
+                    ..cand(id, roll(3) == 0, roll(6) > 0)
+                }
+            }).collect();
+            let game = GameAsk { cpu_millis: (1 + roll(4)) * 1000, memory: (1 + roll(12)) * GIB, ..ask("0123456789abcdef", "game") };
+            let need = Res { cpu_millis: game.cpu_millis, memory: game.memory + OVERHEAD };
+            let can: Vec<&Candidate> = boxes.iter().filter(|b| b.active && b.kvm && (b.ours || b.genuine) && b.capacity().is_some_and(|cap| c.running_on(b.id).add(b.jobs).add(need).within(cap))).collect();
+            match c.choose_game(&owner, &game, &boxes, &p) {
+                Ok(b) => {
+                    placed += 1;
+                    assert!(can.iter().any(|x| x.id == b.id) && (b.ours || !can.iter().any(|x| x.ours)));
+                }
+                Err(e) => {
+                    assert!(!e.contains("hardware only") && !e.contains("half of"), "{e}");
+                    assert!(!can.iter().any(|b| b.ours), "their own box had room: {e}");
+                    let rule = e.contains("your allowance has") || e.contains("at a time on other people's boxes");
+                    assert_eq!(rule, !can.is_empty(), "{e}");
+                    if rule { ruled += 1 } else { full += 1 }
+                }
+            }
+        }
+        assert!(placed > 500 && full > 500 && ruled > 500, "{placed} {full} {ruled}");
+    }
+
     // one at a time on other people's boxes, said in those words; their own
     // boxes' servers are never counted
     #[test]
