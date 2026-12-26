@@ -1388,7 +1388,7 @@ const hostOf = (v, aside) => ({
     const sign = text.slice(q.from, q.from + 1), who = sign === "@" ? people.now() : [];
     // (the menu again once they are read)
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
-    const only = v.who?.() === q.from;
+    const only = v.who === q.from;
     const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
     return { query: q.query, hits: only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))] };
   },
@@ -1407,7 +1407,8 @@ const hostOf = (v, aside) => ({
     ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
     moveout: moveOut,
     // "@" as if typed, and only people behind it
-    ...(spacesOf().length ? { person: (b) => { const at = v.ed.putHere(b, "@"); v.who = () => (at === null ? null : at); v.ed.ask(); } } : {}),
+    // (the spaces may be read only after the page)
+    get person() { return spacesOf().length ? (b) => { v.who = v.ed.putHere(b, "@"); v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
