@@ -2,6 +2,7 @@
 
 One shared store for small typed records over Commonty storage, used by every
 app instead of each making its own. Approved by David, 2026-12-22.
+What must be true of it, and how each is shown: [records-safety.md](records-safety.md).
 
 ## In five minutes
 
