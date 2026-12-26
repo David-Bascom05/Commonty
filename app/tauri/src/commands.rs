@@ -514,7 +514,6 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
 pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
     device.in_one_sitting(|| {
-    device.activity();
     device.unlocked_here()?;
     gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
 })}
