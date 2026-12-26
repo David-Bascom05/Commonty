@@ -670,7 +670,9 @@ impl Local {
     fn activity(&self, cards: &[Card]) -> Value {
         let (mut repos, mut elsewhere) = (Vec::new(), 0);
         for card in cards {
-            let here = self.quick_card(&card.name).and_then(|(c, _)| crate::about::about(&self.bare(&card.name), &self.kept(&card.name), None, &c.default_branch).ok());
+            // from the copy as it is, pushed to since or not
+            let dir = self.bare(&card.name);
+            let here = dir.join("HEAD").exists().then(|| crate::about::about(&dir, &self.kept(&card.name), None, &card.default_branch).ok()).flatten();
             match here {
                 Some(a) => repos.push(json!({ "name": card.name, "days": a["days"], "counting": a["counting"] })),
                 // one with no commits yet has none to count
