@@ -1755,6 +1755,12 @@ impl Saves {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
+    // whether `write` and `delete` may touch it, storage free or not
+    fn owns(&self, name: &str) -> Result<(), String> {
+        self.known().map_err(|e| e.to_string())?;
+        under(self.app, name).then_some(()).ok_or_else(|| format!("not a name of {}'s", self.app))
+    }
+
     // a change of a file in storage itself: false, and nothing done, when the
     // client is not free, or something of the name waits all the same, that
     // would undo it later
@@ -1773,13 +1779,13 @@ impl Saves {
     /// key, a counter, a grant or a record of who may do what: those wait
     /// for storage itself (`save_file`)
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.owns(name)?;
         if crate::reads::deferrable(name) {
             return self.device.by(self.app).save_file(name, bytes);
         }
         if self.at_once(name, |c| c.put(name, bytes).map(drop))? {
             return Ok(());
         }
-        self.known().map_err(|e| e.to_string())?;
         self.told(name, self.folder().write_whole(|| self.device.read_copy(), self.app, name, bytes))
     }
 
@@ -1787,6 +1793,7 @@ impl Saves {
     /// once, or, a sync holding the client, let go here (`remove`) and in
     /// storage after. That version alone: one beside it takes its place
     pub fn delete(&self, name: &str) -> Result<(), String> {
+        self.owns(name)?;
         if self.at_once(name, |c| c.delete(name).map(drop))? {
             return Ok(());
         }
@@ -1809,6 +1816,18 @@ impl Saves {
             // the one before it was let go here, storage not told yet
             (Some(s), _) => self.fetch(c, &path, s).map(|b| Some(Some(b))),
         }
+    }
+
+    /// `len` bytes of a file from `offset`, fewer at its end: of what waits
+    /// here, at once while a sync has the client, else as any file of
+    /// storage's (plans.rs). For what `write` and `delete` keep
+    pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let Some(kept) = self.kept(name)? else { return crate::plans::read(&self.device, name, offset, len) };
+        let mut all = kept.ok_or_else(|| format!("{name} is not there"))?;
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(all.len());
+        let (from, to) = (at(offset), at(offset.saturating_add(len)));
+        all.truncate(to);
+        Ok(all.split_off(from))
     }
 
     /// `list`, storage's names under `prefix` each with a mark of its
@@ -2906,6 +2925,29 @@ mod tests {
             left.sort();
             assert_eq!(left, ["here again", "there"][..if deleted { 1 } else { 2 }]);
         }
+    }
+
+    // Another app's file is refused whether storage is free or not
+    #[cfg(unix)]
+    #[test]
+    fn a_name_of_another_app_is_neither_written_nor_deleted() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let theirs = "photos/e/one";
+        d.with_client_mut(|c| c.put(theirs, b"theirs").map(drop).map_err(|e| e.to_string())).unwrap();
+        let m = d.saves("mail");
+        for in_a_sync in [false, true] {
+            let _sync = in_a_sync.then(|| crate::testing::hold_client(&d));
+            let no = Err("not a name of mail's".to_string());
+            for name in [theirs, "photos/e/new", "photos/settings", "mailbox/one"] {
+                assert_eq!(m.write(name, b"mine"), no, "{name}, in a sync: {in_a_sync}");
+                assert_eq!(m.delete(name), no, "{name}, in a sync: {in_a_sync}");
+            }
+        }
+        assert_eq!(d.saves_waiting(), []);
+        assert_eq!(d.with_client(|c| Ok(c.list().into_iter().map(|l| (c.get(&l.name).unwrap(), l.name)).collect::<Vec<_>>())).unwrap(), [(b"theirs".to_vec(), theirs.to_string())]);
     }
 
     // Files written and deleted whole, in every order, some with versions other

@@ -128,12 +128,7 @@ impl Store<'_> {
 }
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        match self.saves().kept(name)? {
-            Some(kept) => kept.ok_or_else(|| format!("{name} is not there")),
-            None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
-        }
-    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
     // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_core::apps::declared("movies", name)?;
@@ -167,7 +162,7 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").take_file(name, r)
     }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
         self.0.change_age().map(|a| a as i64)
     }
@@ -1276,6 +1271,8 @@ mod kept_when_busy {
         s.put(&changed, b"two").unwrap();
         s.delete(&gone).unwrap();
         assert_eq!(s.get(&changed).unwrap(), b"two", "read back at once");
+        assert_eq!(s.get_range(&changed, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+        assert!(s.get_range(&gone, 0, 1).is_err());
         assert!(s.get(&gone).is_err(), "deleted at once");
         assert_eq!(listed(), [changed.as_str()]);
         drop(sync);
