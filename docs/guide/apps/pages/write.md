@@ -14,6 +14,17 @@ To write side by side, type `/columns` and press Enter. To put a line beside ano
 
 To take a line to another page, press the handle beside it and choose **Move to**.
 
+To start from ready-made lines, such as a week plan or meeting notes, type `/template` and press Enter. You can also pick one of your own pages there: its lines are copied, and that page stays as it is.
+
+## Add dates, people and buttons
+
+- For a date, type `/today` and press Enter. Press the date to change its day or give it a time.
+- To be reminded, type `/remind` and press Enter, choose when, then **Set date**. The reminder shows while Commonty is open and unlocked.
+- To name someone from your organization or family, type `@` and their name.
+- For a button that adds the same lines each time, type `/button` and press Enter. Give it a name and the lines, then **Save**.
+
+## Add a photo
+
 For a photo, click **Choose photo** on the block and pick one of yours.
 
 ## Format words

@@ -40,6 +40,9 @@ impl Pages {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let pid = unhex(&page).ok_or("not a page")?;
         let device = hex_short(&self.device);
+        // (a line made in this window is stored by its lasting name)
+        let block = a["block"].as_str().map(|b| self.real(pid, b));
+        if block.as_ref().is_some_and(|b| b.len() > 64) { return Err("not a line".into()); }
         let d = self.comments_doc(&page)?;
         let mut threads = d.entries("threads");
         let text = |a: &Value| -> Result<String, String> {
@@ -53,7 +56,6 @@ impl Pages {
                 let mut id = [0u8; 8];
                 getrandom::getrandom(&mut id).map_err(err)?;
                 let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
-                let block = a["block"].as_str().map(str::to_string);
                 let t = json!({ "id": id, "block": block, "resolved": false,
                     "replies": [{ "device": device, "at": now_ms(), "text": text(a)? }] });
                 d.put_entry("threads", &id, &t).map_err(err)?;
@@ -84,11 +86,15 @@ impl Pages {
     pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let mine = hex_short(&self.device);
+        // by the name the window knows the line by
+        let pid = unhex(&page);
+        let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| pid == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
         let d = self.comments_doc(&page)?;
         let mut threads: Vec<Value> = d.entries("threads").into_values().collect();
         // oldest thread first
         threads.sort_by_key(|t| t["replies"][0]["at"].as_u64().unwrap_or(0));
         for t in threads.iter_mut() {
+            if let Some(k) = t["block"].as_str().and_then(|b| back.get(b)) { t["block"] = json!(k); }
             if let Some(rs) = t["replies"].as_array_mut() {
                 for r in rs { let me = r["device"] == mine; r["mine"] = json!(me); }
             }
@@ -126,6 +132,22 @@ mod tests {
         assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], true);
         p.handle(&json!({ "do": "comment_resolve", "page": page, "thread": t, "resolved": false })).unwrap();
         assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], false);
+    }
+
+    // a line just typed: stored by the name it keeps, told by the window's
+    #[test]
+    fn a_new_lines_comment_stays_with_it() {
+        let (mut p, page) = page();
+        p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": "new-1", "type": "text" }, { "do": "set_text", "block": "new-1", "text": "Paint" }] })).unwrap();
+        p.handle(&json!({ "do": "comment_add", "page": page, "block": "new-1", "text": "which colour?" })).unwrap();
+        let line = |p: &mut Pages| p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["block"].as_str().unwrap().to_string();
+        assert_eq!(line(&mut p), "new-1");
+        p.alias.clear();
+        let lasting = line(&mut p);
+        assert_ne!(lasting, "new-1");
+        let read = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert!(read["blocks"].as_array().unwrap().iter().any(|b| b["id"] == lasting && b["text"] == "Paint"), "{read}");
+        assert!(p.handle(&json!({ "do": "comment_add", "page": page, "block": "x".repeat(65), "text": "x" })).is_err());
     }
 
     #[test]
