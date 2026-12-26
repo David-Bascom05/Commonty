@@ -1999,6 +1999,55 @@ pub(crate) mod tests {
         *player_slot().lock().unwrap() = None;
     }
 
+    /// Songs of the account's own on `d` queued and stopped part way, as a
+    /// person leaves them; the queue as the player then shows it
+    #[cfg(unix)]
+    pub(crate) fn leaves_a_queue(d: &Arc<Device>, songs: &std::path::Path) -> commonty_music_play::State {
+        for (n, name) in ["a", "b", "c"].iter().enumerate() {
+            std::fs::write(songs.join(format!("{name}.wav")), wav(8000, 20, 0.05 + n as f64 / 50.0)).unwrap();
+        }
+        d.music_import_picked(vec![songs.to_path_buf()]).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while d.music_import_state()["running"] == true {
+            assert!(std::time::Instant::now() < end, "the songs are not in");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (lib, backend) = library_on(d);
+        let ids: Vec<TrackRef> = d.music_library(&json!({ "do": "open" })).unwrap()["songs"].as_array().unwrap().iter()
+            .map(|s| TrackRef::new(ME, s["id"].as_str().unwrap())).collect();
+        *player_slot().lock().unwrap() = None;
+        let p = null_player(d);
+        p.set_queue(LockedQueue::build(&Maker { lib, backend, offline_only: false, ready: None }, &ids).unwrap(), 1).unwrap();
+        p.set_repeat(Repeat::All).unwrap();
+        p.seek(7_000).unwrap();
+        p.pause();
+        save_queue_state(d, &d.this_sitting().unwrap(), crate::music_queue::EVERY_MS);
+        p.snapshot()
+    }
+
+    /// The queue Music shows on `d` when it is opened there
+    #[cfg(unix)]
+    pub(crate) fn queue_on_opening(d: &Arc<Device>) -> commonty_music_play::State {
+        *player_slot().lock().unwrap() = None;
+        d.music_library(&json!({ "do": "refresh" })).unwrap();
+        let (lib, backend) = library_on(d);
+        restore_queue(d, &d.this_sitting().unwrap(), &lib, backend, &|| Ok(null_player(d)), &|| {});
+        let shown = player_slot().lock().unwrap().take().map(|p| p.snapshot());
+        shown.expect("no queue is shown")
+    }
+
+    #[cfg(unix)]
+    fn library_on(d: &Arc<Device>) -> (Arc<RwLock<Music>>, Arc<dyn Backend>) {
+        struct Of(Arc<Device>, Arc<RwLock<Music>>);
+        impl Backend for Of {
+            fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+                self.1.read().unwrap().track_range(&Store(&self.0), track, q, start, len)
+            }
+        }
+        let lib = opened(d).unwrap().lib;
+        (lib.clone(), Arc::new(Of(d.clone(), lib)))
+    }
+
     // a player that plays keeps its queue: another device's kept queue never
     // goes into it
     #[cfg(unix)]

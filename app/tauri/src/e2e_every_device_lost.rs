@@ -9,10 +9,10 @@
 //!
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
-//! Left out: series and shared films, Music's queue and
-//! podcasts, Git's caches and runs, saved Sends, and what
-//! was not on the boxes yet when the device was lost (nothing can bring that
-//! back). `sent` waits until all is.
+//! Left out: series and shared films, podcasts, Git's caches and runs, saved
+//! Sends, and what was not on the boxes yet when the device was lost (nothing
+//! can bring that back). `sent` waits until all is. Music's queue needs its
+//! player: `app/music/src/e2e_queue.rs`.
 //!
 //! Needs what the app's other end-to-end tests need: the `commonty` command,
 //! node with workers/mail, git
