@@ -5,14 +5,15 @@
 //! events, through the `Shell` the window gives it
 use commonty_app_device::device::Device;
 use commonty_app_device::devkey::DEVICE_KEY;
+use commonty_app_device::sitting::OfSitting;
 use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{attachment_of, names, Store, Stored};
 use commonty_passwords::Passwords;
 use commonty_storage::client::{parse_version, show_version, Client};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 /// Where the records live in the member's storage
@@ -299,9 +300,12 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
 }
 
 // The files of attachments no entry names any more, and since when this device
-// knows it: by its folder, as the tests have several
-static UNNAMED: Mutex<BTreeMap<PathBuf, Unnamed>> = Mutex::new(BTreeMap::new());
-type Unnamed = BTreeMap<String, Instant>;
+// knows it, in this sitting: a lock forgets it, and the next one begins anew
+#[derive(Default)]
+struct Unnamed(BTreeMap<String, Instant>);
+impl OfSitting for Unnamed {
+    const APP: &'static str = "passwords";
+}
 
 // An entry goes at once, its attachments' files only later: another device may
 // have put it back, or changed it, without this one having heard. So a file
@@ -313,19 +317,21 @@ pub(crate) fn let_files_go(device: &Device) {
     device.behind("passwords", |s| {
         let d = s.device();
         let heard = d.heard_whole();
-        let mut all = UNNAMED.lock().unwrap_or_else(|e| e.into_inner());
-        let known = all.entry(d.dir.clone()).or_default();
+        // out of the memory while it is worked on: the storage takes its time
+        let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
+        let known = &mut noted;
         // nothing to write, most of the time: looked at on a copy
         if d.with_client(|c| Ok(look_for_unnamed(c, known, heard))) == Ok(true) {
             if let Err(e) = d.by("passwords").with_client_lent(|c| drop_unnamed(c, known, heard)) {
                 eprintln!("attachments nothing names stay for now: {e}");
             }
         }
+        s.memory(|u: &mut Unnamed| u.0 = noted);
     });
 }
 
 // Notes what is not named now; whether any of it may go
-fn look_for_unnamed(c: &Client, known: &mut Unnamed, heard: Option<Instant>) -> bool {
+fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>) -> bool {
     let now = Instant::now();
     let files: BTreeSet<String> = c.list_under(&format!("{FOLDER}files/")).into_iter().map(|l| l.path).collect();
     let unnamed: BTreeSet<String> = files.into_iter().filter(|p| was_named(c, p)).collect();
@@ -350,7 +356,7 @@ fn was_named(c: &Client, file: &str) -> bool {
     if now.is_empty() { !before.is_empty() } else { before.iter().any(|v| !v.deleted && names(v) == Some(true)) }
 }
 
-fn drop_unnamed(c: &mut Client, known: &mut Unnamed, heard: Option<Instant>) -> Result<(), String> {
+fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>) -> Result<(), String> {
     if !look_for_unnamed(c, known, heard) {
         return Ok(());
     }
@@ -669,6 +675,7 @@ mod tests {
     use commonty_storage::boxes::MemStore;
     use commonty_storage::catalog::BoxRec;
     use commonty_storage::client::{finish_join, request_join};
+    use std::sync::Mutex;
     use serde_json::{json, Value};
 
     // a device's own storage, as DeviceStore reaches it
@@ -1226,7 +1233,7 @@ mod tests {
 
     // a device's sitting: what it knows to be unnamed, and its syncs, each
     // followed by the look at the files, as in the app
-    struct Sitting<'a>(&'a Mine, Unnamed, Option<Instant>);
+    struct Sitting<'a>(&'a Mine, BTreeMap<String, Instant>, Option<Instant>);
     impl Sitting<'_> {
         fn sync(&mut self) {
             let began = Instant::now();
@@ -1254,7 +1261,7 @@ mod tests {
             a.sync();
             b.sync();
             let mut phone = Vault::load(&b).unwrap();
-            let mut here = Sitting(&a, Unnamed::new(), None);
+            let mut here = Sitting(&a, BTreeMap::new(), None);
             here.sync();
             Vault::load(&a).unwrap().purge(&a, &id).unwrap();
             assert!(Vault::load(&a).unwrap().all_items().is_empty(), "gone for the person at once");
@@ -1295,7 +1302,7 @@ mod tests {
         Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
         Vault::load(&a).unwrap().update(&a, &id, login("laptop"), None).unwrap();
         b.sync();
-        let mut here = Sitting(&a, Unnamed::new(), None);
+        let mut here = Sitting(&a, BTreeMap::new(), None);
         here.sync();
         Vault::load(&a).unwrap().purge(&a, &id).unwrap();
         for _ in 0..3 {
@@ -1334,7 +1341,7 @@ mod tests {
             Vault::load(&a).unwrap().remove_attachment(&a, &id, &"ab".repeat(16)).unwrap();
             assert!(a.get(&file).is_ok());
             b.sync();
-            let mut here = Sitting(&a, Unnamed::new(), None);
+            let mut here = Sitting(&a, BTreeMap::new(), None);
             for _ in 0..3 {
                 here.sync();
             }
