@@ -410,3 +410,24 @@ fn two_edits_that_came_are_one_question() {
     let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
     assert_eq!((e.edits, e.apart.len()), (Some(mine), 2));
 }
+
+// saved on both at one clock reading: one is shown, the other is beside it
+#[test]
+fn two_edits_saved_at_the_same_moment_are_both_there() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns: u8| Recipe { turns, flip: true, ..Default::default() };
+    for swapped in [false, true] {
+        let mut w = world();
+        let id = w.id;
+        for d in [0, 1] {
+            let (b, p) = &mut w.devices[d];
+            p.edit(b, &id, T + 5, Some(turned(1 + (d ^ usize::from(swapped)) as u8))).unwrap();
+        }
+        w.sync();
+        let has = |d: usize| { let (b, p) = &w.devices[d]; marks::read(b, p.library().get(&id).unwrap()).unwrap() };
+        let (one, two) = (has(0), has(1));
+        assert_eq!(one, two, "the same on both");
+        let all = one.unseen(&[]);
+        assert!(all.len() == 2 && all.contains(&turned(1)) && all.contains(&turned(2)), "{one:?}");
+    }
+}
