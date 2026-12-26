@@ -1079,7 +1079,9 @@ built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
 machines: vm.yml's build job evaluates a test here, at the commit the change
 is measured against and where it last passed, and starts no job for one whose
-machines are the same.
+machines are the same. A moved pin of a plain source (`flake = false`)
+starts only the VM tests whose Nix files name it (`repinned`); any other
+change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 ### The flake's checks
 
