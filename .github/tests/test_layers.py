@@ -37,6 +37,11 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
+        # what fetch.sh fetched, on a machine that built the program below
+        found = {f for f in found if not f.startswith("core/shapes/forgecad/")} - {"core/shapes/forgecad"}
+        # the one program with a lock file of its own: it is made of ForgeCAD's
+        # crates, fetched only by who builds it (docs/design/previews.md, STEP)
+        found -= {"core/shapes/program"}
         self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
@@ -122,6 +127,7 @@ KEEPS = {
     "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/changes.rs": (["CHANGES"], "no: a count of changes, no name or content"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
+    "core/git/remote/src/early.rs": (["GOING"], "no: the folders of repositories whose first copy is being made, each gone when that ends, which a lock does"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
@@ -215,7 +221,7 @@ WRITES = {
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
     "core/git/remote/src/dispatch.rs": (4, 0, "yes: a CI job not handed on yet; the allowance: no"),
-    "core/git/remote/src/runs.rs": (5, 0, "yes: how far a CI run is, and the failures to tell of"),
+    "core/git/remote/src/runs.rs": (6, 0, "yes: how far a CI run is, and the failures to tell of"),
     "core/git/remote/src/pulls.rs": (2, 0, "yes: which pull requests had their jobs run"),
     "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
     "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
@@ -237,8 +243,9 @@ WRITES = {
     "core/storage/media/src/cache.rs": (4, 0, "yes: what Photos' backup and a cut-off import go on from, on this device alone; the pictures: no, made again"),
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
+    "core/passwords/src/draft.rs": (2, 0, "yes: an entry being typed, sealed, on this device alone by design"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
-    "core/git/remote/src/app.rs": (4, 0, "no: lists and copies made from the repositories, and which delete they are from"),
+    "core/git/remote/src/app.rs": (8, 0, "no: lists, copies and archives made from the repositories, and which delete they are from"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),

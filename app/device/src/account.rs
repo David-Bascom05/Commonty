@@ -173,6 +173,15 @@ fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
 }
 
 impl Device {
+    /// The time, in seconds since 1970, once the users service has just told
+    /// it and this device's clock says the same (as near as a box asks of a
+    /// request). None without an answer, or with a clock that is off: what may
+    /// not go wrong by a wrong clock waits then. Asks over the network
+    pub fn confirmed_now(&self) -> Option<u64> {
+        let theirs = self.users().ok()?.info().ok()?["now"].as_u64()?;
+        (commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW).then_some(theirs)
+    }
+
     pub fn users(&self) -> Result<Arc<Users>, String> {
         let mut slot = self.users.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(u) = slot.as_ref() {
@@ -778,12 +787,14 @@ impl Device {
             }
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
+            self.left();
             return Err("this account was removed from the fleet".into());
         }
         // removed: listed no more. A removal still waiting leaves it in, warned
         // (status.account.removals), speaking for nothing at the users service
         if let Some(i) = rules::find(&st.signin, &account) {
             if !rules::listed(&st.signin.accounts[i].ways, &key.public()) {
+                self.left();
                 return Err("this device was removed from the account".into());
             }
         }
@@ -1011,6 +1022,7 @@ impl Device {
         self.lock(commonty_app_core::lock::Why::Asked);
         crate::devkey::promote(self.store.as_ref(), pin(p))?;
         self.again.store(false, Ordering::SeqCst);
+        self.left();
         if let Err(e) = crate::trust::begin_again(&self.dir) {
             eprintln!("what this device remembers of others was left as it is: {e}");
         }
@@ -1068,6 +1080,10 @@ impl Device {
     /// and the private networks run from the first sitting
     fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
+        // set up again beside the old: only once the new takes its place (again_taken)
+        if !self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            self.left();
+        }
         let mut client = client;
         // the log fetched and checked now: the root this device stands on
         // before its first sync (a device's hand-over is followed only at it)
