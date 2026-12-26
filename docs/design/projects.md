@@ -365,6 +365,11 @@ links         Git links, page links, attachments (Integrations)
   so does the filter. A recurring issue, a field and a holiday are added in a
   popup. Every line of Find has a symbol, and a related issue its
   status.
+- In a text a web link has a symbol and stands without its `https://`, and an
+  issue's key stands with its status and title and opens it. That is only how it
+  looks: the Markdown is kept as written, the line being written in shows just
+  that, and nothing is asked of the web. What can be done to a resource is
+  behind one symbol.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

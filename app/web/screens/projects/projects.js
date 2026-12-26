@@ -17,7 +17,7 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
-import { description, forgetWritten, longText, settle, written } from "./written.js";
+import { description, forgetNamed, forgetWritten, lend as lendTexts, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
@@ -192,6 +192,13 @@ function sayBroken(main) {
 const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, face: (name) => face(name), open: () => (besideInbox() ? place.id : null), has: () => home?.links ?? {} };
 inbox.init(kit);
 links.init({ ...kit, go, openSite });
+// an issue named in a text by its key: one that is held, or asked for
+lendTexts({
+  prefixes: () => (home?.teams ?? []).map((t) => t.prefix),
+  openIssue: (id) => openIssue(id),
+  find: async (key) => [...[...issues.values()].map((v) => v.issue), ...[...lists.values()].flatMap((a) => Object.values(a.rows ?? {}))].find((r) => r?.key === key)
+    ?? (await ask({ do: "search", text: key })).rows.find((r) => r.key === key) ?? null,
+});
 
 export const screens = {
   projects: {
@@ -219,6 +226,7 @@ export const screens = {
 // `saved`: a change still being saved, which the page's answer waits for (the
 // page itself is drawn now)
 function moveTo(p, saved = null) {
+  forgetNamed();
   const was = place;
   place = p;
   takeShape(p);
