@@ -17,6 +17,7 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_voice::api::{Api, Files};
 use commonty_voice::models::{self, Role};
 use commonty_voice_run::{Context, Finished, Kind, Recorder};
+pub use commonty_voice_run::MEETING_SECONDS;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
