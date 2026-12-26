@@ -975,16 +975,20 @@ function file(p, host, root) {
     main.append(side, col);
     host.data.commits(p.owner, p.repo, ref, path, 1).then((l) => bar.replaceChildren(lastBar(p, l.commits?.[0]))).catch(() => bar.remove());
     host.data.blob(p.owner, p.repo, ref, path).then((b) => {
-      if (b.text === null || b.text === undefined || b.binary) {
-        const shown = host.imageHref && /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
-        body.replaceWith(el("div", { className: "card opaque" }, shown ? picture(host.imageHref(p.owner, p.repo, ref, path), path.split("/").pop()) : icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
-          host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null));
-        return;
-      }
-      const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-      const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
-      body.replaceWith(view);
-      if (b.truncated) view.after(el("c-notice", { text: "Only the start of this file is shown." }));
+      const text = b.text !== null && b.text !== undefined && !b.binary;
+      const plain = () => {
+        if (!text) {
+          const shown = host.imageHref && /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
+          return el("div", { className: "card opaque" }, shown ? picture(host.imageHref(p.owner, p.repo, ref, path), path.split("/").pop()) : icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
+            host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null);
+        }
+        const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+        const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
+        return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
+      };
+      // a file with a viewer of its own (app/web/shared/preview), in a
+      // repository of the member's own: the site's files are not read here
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -1060,7 +1064,11 @@ function commit(p, host, root) {
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
         checks,
-        ...d.files.map((f) => el("c-diff", { file: f })),
+        ...d.files.map((f) => {
+          const plain = () => el("c-diff", { file: f }), at = (id, path) => () => host.data.bytes(p.repo, id, path);
+          return (p.owner === host.me?.() ? host.changed : null)?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
+            old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path) }) ?? plain();
+        }),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
   });
@@ -2164,6 +2172,19 @@ export function appData(call, me, onChange) {
   // a write: what it touched is read again
   const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
   const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
+  // a file in the pieces the app hands it over in
+  const pieces = async (get) => {
+    const out = [];
+    for (let had = 0, size = 1, id = null; had < size;) {
+      const b = await get(had);
+      if (had && b.id !== id) throw new Error("the file changed while it was read");
+      ({ size, id } = b);
+      if (!b.data) break;
+      out.push(b.data);
+      had += (b.data.length / 4) * 3 - (b.data.endsWith("==") ? 2 : b.data.endsWith("=") ? 1 : 0);
+    }
+    return out;
+  };
   const own = (o) => o === me();
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
@@ -2219,6 +2240,8 @@ export function appData(call, me, onChange) {
     branches: (o, r, fresh) => (fresh ? k.readFresh : k.read)(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
+    // a file of the member's own for a viewer, once: kept by none
+    bytes: (r, ref, path) => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from })),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
     commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
       () => pub.commits(o, r, ref, path, limit, after))),

@@ -124,6 +124,7 @@ type Held = (String, Key, Vec<u8>, talk::Opened);
 
 // Takes in what is new for one public repository and says what is kept.
 // `kept` is the owner's scope of the box's own store.
+#[allow(clippy::too_many_arguments)]
 pub fn intake(
     owner: &Key,
     repo: &str,

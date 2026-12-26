@@ -153,16 +153,44 @@
 .mu-q { display: grid; padding: 8px; border: 0; border-radius: 6px; background: none; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
 .mu-q:hover { background: var(--mu-lift); }
 .mu-q.now b { color: var(--mu-amber); }
-.mu-tabs, .mu-up, .mu-down { display: none; }
-@media (min-width: 721px) and (max-width: 1100px) { .mu-order { display: none; } }
+.mu-tabs, .mu-down { display: none; }
+@media (min-width: 721px) and (max-width: 1100px) { .mu-bar:not(.open) .mu-order { display: none; } }
+/* the cover and the title open the player and close it; the names over them lead to their pages */
+.mu-now { position: relative; }
+.mu-up { position: absolute; inset: -4px; z-index: 1; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.mu-lead { position: relative; z-index: 2; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.mu-lead:hover { color: var(--mu-ink); text-decoration: underline; }
+.mu-lead.of { display: none; }
+/* the player over the page: the same bar, grown */
+.mu-bar.open { position: absolute; inset: 0; z-index: 10; height: auto; flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 20px; padding: 16px 28px 24px; overflow-y: auto; }
+.mu-bar.open > * { width: min(100%, 560px); }
+.mu-bar.open .mu-down { display: inline-flex; width: 100%; margin: 0 0 auto -12px; }
+.mu-bar.open .mu-now { flex: 0 0 auto; flex-direction: column; align-items: stretch; gap: 20px; text-align: left; }
+.mu-bar.open .mu-now .mu-art { width: max(160px, min(100%, 100vh - 440px)); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
+.mu-bar.open .mu-now .mu-art b { font-size: var(--t-xl); padding: 20px; }
+.mu-bar.open .mu-now > span:last-of-type { display: grid; justify-items: start; gap: 4px; }
+.mu-bar.open .mu-now > span:last-of-type > * { max-width: 100%; }
+.mu-bar.open .mu-now > span:last-of-type b { font-size: var(--t-lg); font-weight: 800; }
+.mu-bar.open .mu-now > span:last-of-type small, .mu-bar.open .mu-lead.of { font-size: var(--t); }
+.mu-bar.open .mu-lead.of { display: block; color: var(--mu-muted); }
+.mu-bar.open .mu-lead.of:hover { color: var(--mu-ink); }
+.mu-bar.open .mu-mid { flex: 0 0 auto; display: flex; flex-direction: column-reverse; gap: 20px; }
+.mu-bar.open .mu-prog { flex: 0 0 auto; width: 100%; max-width: none; }
+.mu-bar.open .mu-ctls { justify-content: center; gap: 36px; }
+.mu-bar.open c-iconbutton button { width: 48px; height: 48px; }
+.mu-bar.open .mu-ctls .big { width: 64px; height: 64px; border-radius: 32px; }
+.mu-bar.open .mu-right { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: center; margin-bottom: auto; }
+.mu-bar.open .mu-right button { min-height: 44px; padding: 0 6px; }
+.mu-bar.open ~ .mu-panel-over { z-index: 11; }
+@media (min-width: 721px) { .mu-bar.open .mu-now > span:last-of-type { justify-items: center; text-align: center; } }
 .mu-main > .mu-lib { display: flex; flex-direction: column; min-height: 100%; padding: 16px 8px 8px; }
 @media (max-width: 720px) {
   .mu-side { display: none; }
   .mu-tabs { display: flex; flex-shrink: 0; background: var(--mu-ground); padding-bottom: env(safe-area-inset-bottom); }
   .mu-tabs button { flex: 1; display: grid; justify-items: center; gap: 2px; min-height: 52px; padding: 8px 0 6px; border: 0; background: none; color: var(--mu-muted); font: 600 var(--t-xs) var(--sans); cursor: pointer; }
   .mu-tabs button.on { color: var(--mu-ink); }
-  .mu-now { position: relative; }
-  .mu-up { display: block; position: absolute; inset: 0; z-index: 1; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+  /* a phone's bar opens the player wherever it is pressed: its names are links in the player */
+  .mu-bar:not(.open) .mu-lead { z-index: 0; }
   /* the bar in two rows: what plays and its controls, then the position */
   .mu-bar { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; }
   .mu-now { flex: 1 1 0; }
@@ -172,22 +200,7 @@
   .mu-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mu-right { display: none; }
   .mu-ways { display: none; }
-  /* the player over the page: the same bar, grown */
-  .mu-bar.open { position: absolute; inset: 0; z-index: 10; height: auto; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center; gap: 20px; padding: 16px 28px 24px; overflow-y: auto; }
-  .mu-bar.open .mu-down { display: inline-flex; margin: 0 auto auto -12px; }
-  .mu-bar.open .mu-up { display: none; }
-  .mu-bar.open .mu-now { flex: 0 0 auto; flex-direction: column; align-items: stretch; gap: 20px; }
-  .mu-bar.open .mu-now .mu-art { width: min(100%, 44vh); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
-  .mu-bar.open .mu-now .mu-art b { font-size: var(--t-xl); padding: 20px; }
-  .mu-bar.open .mu-now > span:last-of-type b { font-size: var(--t-lg); font-weight: 800; }
-  .mu-bar.open .mu-now > span:last-of-type small { font-size: var(--t); }
-  .mu-bar.open .mu-prog { flex: 0 0 auto; order: 0; }
-  .mu-bar.open .mu-ctls { order: 1; justify-content: center; gap: 36px; }
-  .mu-bar.open c-iconbutton button { width: 48px; height: 48px; }
-  .mu-bar.open .mu-ctls .big { width: 64px; height: 64px; border-radius: 32px; }
-  .mu-bar.open .mu-right { display: flex; flex: 0 0 auto; order: 2; flex-wrap: wrap; justify-content: center; margin-bottom: auto; }
-  .mu-bar.open .mu-right button { min-height: 44px; padding: 0 6px; }
-  .mu-bar.open ~ .mu-panel-over { z-index: 11; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70%; }
+  .mu-bar.open ~ .mu-panel-over { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70%; }
   .mu-card { flex-basis: 164px; }
   .mu-card .mu-art { width: 140px; height: 140px; }
   .mu-go { top: 100px; }
