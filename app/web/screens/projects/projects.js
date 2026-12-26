@@ -2097,11 +2097,14 @@ function drawProject() {
     more,
     el("c-button", { className: "pj-make", label: "New issue", icon: "plus", variant: "secondary", size: "tiny", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name, p, m, () => root.querySelector(`.pj-doc-syms [data-prop="${name}"]`)) }));
+  // how it goes, as its last update says: said anew by writing the next
+  const last = v.updates[0], goes = last ? symbol("Health", m, last.health, { p: HEALTH, words: "always", onclick: () => root.querySelector(".pj-update-new .txt")?.focus() }) : null;
+  if (goes) { goes.ariaHasPopup = null; goes.title = `${goes.title}, ${when(last.at)}`; }
   const head = el("header", { className: "pj-doc-head" },
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "large", variant: "edge", onclick: () => pickProjectIcon(p) }),
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
     inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
-    el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, progress(p.done, p.issues)));
+    el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, goes, progress(p.done, p.issues)));
   const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, fail, team: () => m.id, save: (text) => {
     p.description = text;
     return ask({ do: "setProject", id: p.id, field: "description", value: text }).then(refresh, fail);

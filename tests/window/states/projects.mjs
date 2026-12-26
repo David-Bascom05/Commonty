@@ -321,6 +321,7 @@ async function document_(p) {
     const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(30); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
     say(".pj-summary", "Green by June"); await wait(30); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
     const e = $(".pj-summary"); was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-summary").textContent === was && !window.__sent.length);
+    { const g = $(".pj-doc-syms [data-prop=Health]"); no("the head does not say how the project goes", g?.textContent.includes("On track")); g?.click(); await wait(30); no("a press on it does not begin an update", document.activeElement.closest(".pj-update-new")); document.activeElement.blur(); }
     for (const [name, digit, want] of [["State", "4", { field: "state", value: "completed" }], ["Lead", "0", { field: "lead", value: null }], ["Members", "1", { field: "member:ann", value: false }], ["Target", "0", { field: "target", value: null }]]) {
       const b = $('.pj-doc-syms [data-prop="' + name + '"]'); no(name + " is called " + b?.ariaLabel, b?.ariaLabel.startsWith(name + ": ") && b.title);
       b.click(); await wait(60); key(digit, $(".c-picker input")); await wait(30); no(name + " is not set", sent(want));

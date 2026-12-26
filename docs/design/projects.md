@@ -369,7 +369,8 @@ links         Git links, page links, attachments (Integrations)
   issue's key stands with its status and title and opens it. That is only how it
   looks: the Markdown is kept as written, the line being written in shows just
   that, and nothing is asked of the web. What can be done to a resource is
-  behind one symbol.
+  behind one symbol. A project's head also says how it goes, as its last
+  update does; a press there begins the next one.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

@@ -222,6 +222,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 /* what someone writes (written.js) and how it reads: the size of the app's own text */
 .pj-desc { min-height: 72px; color: var(--ink-2); }
 .pj-page .etext .blk .txt { font-size: var(--t); line-height: 1.55; } .pj-page .etext .blk.code .txt { font-size: var(--t-sm); }
+.etext .blk .tick { align-self: flex-start; margin: 3px 2px 0; } /* on its first line, its words under the other lists' */
 .pj-page .etext .blk .txt.h1 { font-size: var(--t-lg); } .pj-page .etext .blk .txt.h2 { font-size: var(--t-md); } .pj-page .etext .blk .txt.h3 { font-size: var(--t); }
 @media (max-width: 720px) { .pj-page .etext .pgrip { right: -10px; } .pj-page .etext .tail { margin-top: 20px; } } /* clear of the last line's handle */
 .pj-written { gap: var(--s2); min-width: 0; }
@@ -292,7 +293,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-doc-syms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--s2); } .pj-doc-syms .pj-progress { margin-left: var(--s2); } .pj-doc-syms .pj-avatar { box-shadow: 0 0 0 2px var(--paper); }
 .pj-doc-syms .pj-sym, .pj-update-new .pj-sym, .pj-chooser.pj-sym { height: 30px; padding: 0 9px; gap: 7px; border: 1px solid var(--line); font-size: var(--t-sm); }
 .pj-doc h2 { margin: 0 0 var(--s2); font: 700 var(--t-md) var(--sans); color: var(--ink); } .pj-doc h3:not(.pj-written h3) { margin: var(--s4) 0 var(--s1); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
-.pj-doc .pj-desc { min-height: 44px; }
+.pj-doc .pj-desc { min-height: 0; } .pj-doc .pj-desc .blk:first-child .txt { margin-top: 0; }
 .pj-prio.h-onTrack { --m: var(--green); } .pj-prio.h-atRisk { --m: var(--amber); } .pj-prio.h-offTrack { --m: var(--danger); }
 .pj-update-new { border: 1px solid var(--line); border-radius: var(--r); } .pj-update-new:focus-within { border-color: var(--edge); }
 .pj-update-new .pj-comment-in { min-height: 44px; border: 0; background: none; } .pj-update-new .foot { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s2) var(--s2); }
@@ -300,7 +301,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-update .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); font-size: var(--t-sm); }
 .pj-project-issues-head { display: flex; align-items: center; justify-content: space-between; } .pj-project-issues-head h2 { margin: 0; }
 .pj-mile:hover { background: var(--panel); }
-.pj-mile { display: grid; width: 100%; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; grid-template-columns: 16px 1fr auto auto; gap: var(--s3); align-items: center; padding: 8px 6px; border-radius: 6px; font-size: var(--t-sm); border-bottom: 1px solid var(--line-soft); }
+.pj-mile { display: grid; width: 100%; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; grid-template-columns: 16px 1fr auto auto; gap: var(--s3); align-items: center; padding: 8px 6px; border-radius: 0; font-size: var(--t-sm); border-bottom: 1px solid var(--line-soft); }
 .pj-mile .date { color: var(--ink-4); font-size: 13px; }
 .pj-update time { color: var(--ink-off); font-size: 12px; }
 
