@@ -1,4 +1,4 @@
-"""What main keeps for os.yml's checks: the outside crates, and nothing
+"""What main keeps for os.yml's checks and the VM tests: the outside crates, and nothing
 nixpkgs' cache has already."""
 import importlib.util
 import json
@@ -19,7 +19,7 @@ class Crates(unittest.TestCase):
         h = "a" * 32
         wanted, ours, other = f"/nix/store/{h}-rust_serde-1.0.1.drv", f"/nix/store/{h}-rust_commonty-storage-0.1.0.drv", f"/nix/store/{h}-crate-serde.drv"
         self.assertEqual(crates.outside([ours, wanted, other]), [wanted])
-        self.assertTrue({"checks.x86_64-linux.buckets", "checks.x86_64-linux.projects"} <= set(crates.checks()))
+        self.assertTrue({"checks.x86_64-linux.buckets", "checks.x86_64-linux.projects", "packages.x86_64-linux.git-box"} <= set(crates.checks()))
 
     def test_a_job_that_reads_the_crates_gets_what_main_saves(self):
         root = pathlib.Path(__file__).parents[1]
