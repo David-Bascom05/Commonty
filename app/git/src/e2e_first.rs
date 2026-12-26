@@ -222,6 +222,102 @@ fn first_opening_of_300_mb() {
     println!("whole: {whole:.1?}");
 }
 
+/// While the large files of one never opened here are held back, every folder
+/// opens, every file is found and those of code are read
+#[test]
+fn folders_behind_large_files_open_before_these_come() {
+    use crate::gitworld::{World, BOX_GATE};
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.push_large("shelves", 24, 50, 10).unwrap();
+    commonty_git::app::tell_moved("shelves");
+    BOX_GATE.shut(commonty_git::early::MOST);
+    let asked = [json!({ "do": "tree", "path": "crates/kernel/src" }), json!({ "do": "tree", "path": "tests/shapes" }), json!({ "do": "tree", "path": "models" }),
+        json!({ "do": "paths" }), json!({ "do": "blob", "path": "crates/kernel/src/part299.rs" }), json!({ "do": "commits", "path": "docs", "limit": 1 })];
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        for a in &asked {
+            let (w, tell) = (&w, tell.clone());
+            s.spawn(move || {
+                let mut v = a.clone();
+                v["repo"] = json!("shelves");
+                let v = act(&v);
+                let _ = tell.send((a, w.first(&v, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(v))));
+            });
+        }
+        let got: Vec<_> = asked.iter().map_while(|_| told.recv_timeout(Duration::from_secs(15)).ok()).collect();
+        let cold = w.local().cold("shelves");
+        BOX_GATE.open();
+        assert!(cold, "the copy was whole: nothing is shown by this");
+        assert_eq!(got.len(), asked.len(), "waited for the copy: {:?}", asked.iter().filter(|a| got.iter().all(|(g, _)| g != a)).collect::<Vec<_>>());
+        for (a, v) in got {
+            let v = v.unwrap();
+            match (a["do"].as_str().unwrap(), a["path"].as_str()) {
+                ("tree", p) => assert_eq!(v["entries"].as_array().unwrap().len(), match p { Some("models") => 10, Some("tests/shapes") => 170, _ => 300 }),
+                ("paths", _) => assert!(v.as_array().unwrap().contains(&json!("tests/shapes/part169.rs"))),
+                ("blob", _) => assert!(v["text"].as_str().unwrap().starts_with("line 0: ")),
+                _ => assert_eq!(v["commits"][0]["summary"], "Build 0"),
+            }
+        }
+    });
+}
+
+/// Measured by hand, what a person sees of one of 300 MB with 5,000 commits,
+/// 1,000 files of code and 131 models, never opened here, over 50 Mbit/s:
+/// cargo test -p commonty-app-git at_1_5_and_20 -- --ignored --nocapture
+#[test]
+#[ignore = "about two minutes: 300 MB over a line of 50 Mbit/s"]
+fn what_is_there_at_1_5_and_20_seconds() {
+    use crate::gitworld::{World, BOX_MS, BOX_RATE};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mb: usize = std::env::var("MB").ok().and_then(|m| m.parse().ok()).unwrap_or(300);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.push_large("seen", mb, 5000, 131).unwrap();
+    commonty_git::app::tell_moved("seen");
+    BOX_RATE.store(6_250_000, Relaxed);
+    BOX_MS.store(40, Relaxed);
+    let began = Instant::now();
+    let ask = |v: &Value| {
+        let a = act(v);
+        w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a))
+    };
+    let count = |v: &Value| v.as_array().or(v["paths"].as_array()).map_or(0, Vec::len);
+    std::thread::scope(|s| {
+        for (what, v) in [
+            ("front: files", json!({ "do": "tree" })), ("front: README", json!({ "do": "readme" })), ("front: commits", json!({ "do": "commits" })),
+            ("folder app/screens", json!({ "do": "tree", "path": "app/screens" })), ("folder assets", json!({ "do": "tree", "path": "assets" })),
+            ("folder crates/kernel/src", json!({ "do": "tree", "path": "crates/kernel/src" })), ("folder models", json!({ "do": "tree", "path": "models" })),
+            ("folder tests/shapes", json!({ "do": "tree", "path": "tests/shapes" })), ("history of docs", json!({ "do": "commits", "path": "docs", "limit": 1 })),
+            ("file crates/kernel/src/part299.rs", json!({ "do": "blob", "path": "crates/kernel/src/part299.rs" })),
+        ] {
+            let ask = &ask;
+            s.spawn(move || {
+                let mut v = v;
+                v["repo"] = json!("seen");
+                let ok = ask(&v).is_ok();
+                println!("{:6.1} s  {what}{}", began.elapsed().as_secs_f32(), if ok { "" } else { ": failed" });
+            });
+        }
+        s.spawn(|| {
+            let mut had = 0;
+            loop {
+                let got = ask(&json!({ "do": "paths", "repo": "seen" })).unwrap();
+                if count(&got) > had {
+                    had = count(&got);
+                    println!("{:6.1} s  Go to file finds {had} files", began.elapsed().as_secs_f32());
+                }
+                if got["more"] != json!(true) { break }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+    });
+    while w.local().cold("seen") { std::thread::sleep(Duration::from_millis(100)) }
+    println!("{:6.1} s  the copy is whole", began.elapsed().as_secs_f32());
+    BOX_RATE.store(0, Relaxed);
+    BOX_MS.store(0, Relaxed);
+}
+
 /// The walk's own world opens a large repository as the app does: its front
 /// page before its copy is whole. MB=300 for one as large as people have
 #[test]

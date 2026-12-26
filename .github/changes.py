@@ -481,6 +481,25 @@ def shared(base, head, crates, own=False):
     return out
 
 
+def repinned(base, head):
+    """The Nix files that name a plain source (flake = false) whose pin a change moves; None: it changes more"""
+    lock, text = [json.loads(git("show", f"{c}:flake.lock") or "{}") for c in (base, head)], [git("show", f"{c}:flake.nix") or "" for c in (base, head)]
+    was, now = (x.pop("nodes", {}) for x in lock)
+    moved = {n for n in {*was, *now} if was.get(n) != now.get(n)}
+    if not moved or lock[0] != lock[1] or not all(was.get(n, {}).get("flake") is now.get(n, {}).get("flake") is False for n in moved):
+        return None
+    for n in moved:
+        # every reader is found by the name, so the lock's has to be the flake's
+        if now["root"]["inputs"].get(n) != n:
+            return None
+        text = [re.sub(rf"(?m)^    {n}\.url = .*\n", "", t) for t in text]
+    if text[0] != text[1]:
+        return None
+    names = "|".join(moved)
+    named = re.compile(rf"\binputs\.({names})\b|\(inputs\)[^;]*\b({names})\b")
+    return {f for f in (git("ls-tree", "-r", "--name-only", head) or "").splitlines() if f.endswith(".nix") and named.search(git("show", f"{head}:{f}") or "")} or None
+
+
 def areas(files):
     """The folders of VM tests a change starts; None: all of them"""
     files = [f for f in files if not needs([f], NOTES)]
@@ -525,7 +544,12 @@ def vm(base, head):
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         changed = redefined(base, head) if "tests/default.nix" in files else set()
+        readers = repinned(base, head) if {*files} & {"flake.nix", "flake.lock"} else set()
+        if readers is not None:
+            files = [f for f in files if f not in ("flake.nix", "flake.lock")]
         rest = [f for f in files if f not in ["tests/default.nix"] + SHARED]
+        if readers:
+            rest += sorted(readers - {"tests/default.nix"})
         # Cargo.nix is made from the lock and the manifests; alone, by another crate2nix
         reached = shared(base, head, boxes()[0]) if {*files} & {*SHARED[:2]} else None if "Cargo.nix" in files and not needs(files, ["*Cargo.toml"]) else set()
         some = None if changed is None or reached is None else areas(rest + [f"{d}/Cargo.lock" for d in reached])
