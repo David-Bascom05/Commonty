@@ -67,6 +67,7 @@ crate::music: impl RangeSource for FileSource
 crate::music: impl commonty_app_device::sitting::OfSitting for Going
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
 crate::music: impl commonty_app_device::sitting::OfSitting for PlayingFrom
+crate::music: impl commonty_app_device::sitting::OfSitting for QueueKept
 crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
 crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)

@@ -171,6 +171,7 @@ crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), 
 crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
+crate::player: impl Player :: pub fn take_played_out(&self) -> bool
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn unlock(&self, _library: &dyn Library)
 crate::player: impl Shared

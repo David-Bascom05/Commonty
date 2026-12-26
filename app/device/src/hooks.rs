@@ -59,6 +59,9 @@ pub trait Service: Sync + Send {
     fn take_staged(&self, _device: &Device) {}
     /// This device is no longer a member of the account
     fn revoked(&self) {}
+    /// The window closes or the app quits, still unlocked: what the service
+    /// has not saved yet is saved now, before the last send
+    fn closing(&self, _device: &Device) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
     fn users_ready(&self, _device: &Device) {}
@@ -611,6 +614,10 @@ pub fn client_synced(device: &Device) {
             a.until(end, WAIT_BEHIND);
         }
     }
+}
+
+pub fn closing(device: &Device) {
+    tell_sitting(device, SITTING, "closing", WAIT, |s, d| s.closing(d));
 }
 
 pub fn take_staged(device: &Device) {

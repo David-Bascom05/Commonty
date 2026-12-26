@@ -438,6 +438,14 @@ impl Device {
     /// for at most `most`. Nothing is dropped: what did not go stays, and is
     /// sent after the next unlock. False when something still waits
     pub fn send_before_close(&self, most: Duration) -> bool {
+        crate::hooks::closing(self);
+        if self.sender.status().error.is_none() {
+            let d = self.clone();
+            let _ = crate::reads::within(most, move || {
+                d.give_all_saves();
+                Ok(())
+            });
+        }
         let unsent = || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
         // with the last send failed (offline) there is nothing to wait for
         if !unsent() || self.sender.status().error.is_some() {
