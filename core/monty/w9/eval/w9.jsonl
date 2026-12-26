@@ -98,11 +98,11 @@
 {"id":"w9-devices.add-key-3","registry":"manifests:w9","state":"screen:home","message":"hardware key sign in","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
 {"id":"w9-devices.add-key-4","registry":"manifests:w9","state":"screen:home","message":"add a hardware key","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
 {"id":"w9-devices.add-key-5","registry":"manifests:w9","state":"screen:home","message":"use a usb key to sign in","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
-{"id":"w9-settings.add-device-1","registry":"manifests:w9","state":"screen:home","message":"walk me through adding a device","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
-{"id":"w9-settings.add-device-2","registry":"manifests:w9","state":"screen:home","message":"help me add my phone","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
-{"id":"w9-settings.add-device-3","registry":"manifests:w9","state":"screen:home","message":"guide me to sign in a new laptop","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
-{"id":"w9-settings.add-device-4","registry":"manifests:w9","state":"screen:home","message":"help me sign in a new phone","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
-{"id":"w9-settings.add-device-5","registry":"manifests:w9","state":"screen:home","message":"guide me through adding my laptop","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
+{"id":"w9-settings.add-device-1","registry":"manifests:w9","state":"screen:settings","message":"walk me through adding a device","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
+{"id":"w9-settings.add-device-2","registry":"manifests:w9","state":"screen:settings","message":"help me add my phone","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
+{"id":"w9-settings.add-device-3","registry":"manifests:w9","state":"screen:settings","message":"guide me to sign in a new laptop","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
+{"id":"w9-settings.add-device-4","registry":"manifests:w9","state":"screen:settings","message":"help me sign in a new phone","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
+{"id":"w9-settings.add-device-5","registry":"manifests:w9","state":"screen:settings","message":"guide me through adding my laptop","expect":{"k":"run","r":"settings.add-device"},"tags":["routine","w9"]}
 {"id":"w9-computers.open-1","registry":"manifests:w9","state":"screen:home","message":"show my computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
 {"id":"w9-computers.open-2","registry":"manifests:w9","state":"screen:home","message":"open computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
 {"id":"w9-computers.open-3","registry":"manifests:w9","state":"screen:home","message":"remote computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
