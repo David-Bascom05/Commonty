@@ -2,9 +2,10 @@
 //! and read again.
 
 use commonty_accounts_limited::rules::DEFAULT_LIFE;
+use commonty_accounts_limited::store::Store as Keys;
 use commonty_buckets::local::{bucket_name_ok, Keep, Local, Made, May};
 use commonty_buckets::sigv4::{hash, signing_key, Raw};
-use commonty_buckets::store::Memory;
+use commonty_buckets::store::{Memory, Store};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +26,12 @@ impl Keep for Held {
         *self.0 .0.lock().unwrap() = Some(state.to_vec());
         Ok(())
     }
+}
+
+// the buckets served and this computer's keys, each in its own file
+fn open(store: Arc<dyn Store>, buckets: &Held, keys: &Held) -> Local {
+    let keys = Arc::new(Keys::open(Box::new(keys.clone())).unwrap());
+    Local::open(store, Box::new(buckets.clone()), keys).unwrap()
 }
 
 // a request signed with `key`, as an S3 program signs it, at `date`
@@ -66,8 +73,8 @@ fn status(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> u
 #[test]
 fn keys_are_made_used_replaced_and_stopped_and_kept() {
     let store = Arc::new(Memory::default());
-    let held = Held::default();
-    let local = Local::open(store.clone(), Box::new(held.clone())).unwrap();
+    let (held, keys) = (Held::default(), Held::default());
+    let local = open(store.clone(), &held, &keys);
     local.add_bucket("docs", [1; 32]).unwrap();
     assert!(local.add_bucket("docs", [2; 32]).is_err());
     assert!(local.add_bucket("again", [1; 32]).is_err());
@@ -82,7 +89,7 @@ fn keys_are_made_used_replaced_and_stopped_and_kept() {
     local.keep_used().unwrap();
 
     // read again, as after the app restarts
-    let local = Local::open(store.clone(), Box::new(held.clone())).unwrap();
+    let local = open(store.clone(), &held, &keys);
     assert_eq!(local.keys()[0].last_used, Some(NOW));
     assert_eq!(status(&local, &add, "GET", "/docs/in/a", b""), 200);
     let new = local.replace_key(&add.id, NOW).unwrap();
@@ -93,10 +100,10 @@ fn keys_are_made_used_replaced_and_stopped_and_kept() {
     assert!(local.keys().is_empty());
 
     // nothing changes if it cannot be saved
-    held.0 .1.store(true, Ordering::SeqCst);
+    keys.0 .1.store(true, Ordering::SeqCst);
     assert!(local.make_key("k", "docs", "", May::Everything, DEFAULT_LIFE, 0, NOW).is_err());
     assert!(local.keys().is_empty());
-    held.0 .1.store(false, Ordering::SeqCst);
+    keys.0 .1.store(false, Ordering::SeqCst);
 
     let all = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
     assert_eq!(status(&local, &all, "DELETE", "/docs/in/a", b""), 204);
@@ -108,7 +115,7 @@ fn keys_are_made_used_replaced_and_stopped_and_kept() {
 #[test]
 fn the_address_is_loopback_and_wants_a_signature() {
     use std::io::{Read, Write};
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
     let running = local.serve(0).unwrap();
     let address = running.address;
@@ -131,7 +138,7 @@ fn bucket_names() {
 // a window's command runs inside one already
 #[tokio::test]
 async fn it_starts_and_stops_inside_a_runtime() {
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     let running = local.serve(0).unwrap();
     let address = running.address;
     drop(running);
@@ -151,7 +158,7 @@ async fn it_starts_and_stops_inside_a_runtime() {
 #[test]
 fn a_page_in_a_browser_gets_nothing_without_a_signature() {
     use std::io::{Read, Write};
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
     let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
     assert_eq!(status(&local, &key, "PUT", "/docs/secret.txt", b"only for the key"), 200);
@@ -204,7 +211,7 @@ fn no_cross_origin(headers: &[(String, String)]) -> bool {
 #[test]
 fn an_upload_cut_off_by_a_stop_leaves_no_object() {
     use std::io::{Read, Write};
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
     let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 8 << 20, NOW).unwrap();
     let running = local.serve(0).unwrap();
