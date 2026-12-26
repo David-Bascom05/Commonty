@@ -1280,7 +1280,8 @@ fn read_back(c: &mut dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs
         let mut there = |r: Result<(), String>| r.map_err(|e| why = e).is_ok();
         let lfs: BTreeMap<String, u64> = lfs.iter().filter(|(oid, size)| !there(p.lfs_whole(oid, **size))).map(|(o, s)| (o.clone(), *s)).collect();
         let packs: Vec<_> = packs.iter().filter(|(id, _)| !there(p.get_pack(id).map(|_| ()))).collect();
-        let tips: Vec<_> = tips.iter().filter(|(n, _)| !there(p.get(n).map(|_| ()))).cloned().collect();
+        let names: Vec<String> = tips.iter().map(|(n, _)| n.clone()).collect();
+        let tips: Vec<_> = p.get_many(&names).into_iter().zip(tips).filter_map(|(r, t)| (!there(r.map(|_| ()))).then(|| t.clone())).collect();
         if lfs.is_empty() && packs.is_empty() && tips.is_empty() {
             return Ok(());
         }
