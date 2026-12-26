@@ -643,8 +643,8 @@ mod fleet {
             (src, &*Box::leak(Box::new(Games::default())))
         };
         let (net, mine) = person("david", david, 2, "david-laptop", vec![]);
-        let (phone, theirs) = person("ravi", ravi, 4, "ravi-phone", vec![("terraria".to_string(), david)]);
-        let (laptop, phone): (Arc<dyn Source>, Arc<dyn Source>) = (net.clone(), phone);
+        let (ravis, theirs) = person("ravi", ravi, 4, "ravi-phone", vec![]);
+        let (laptop, phone): (Arc<dyn Source>, Arc<dyn Source>) = (net.clone(), ravis.clone());
         let ask = |v: Value| mine.handle(laptop.clone(), &v);
         let guest = |v: Value| theirs.handle(phone.clone(), &v);
         let page = |id: &str| ask(json!({ "do": "server", "id": id })).unwrap();
@@ -671,6 +671,10 @@ mod fleet {
             ask(json!({ "do": "create", "game": "terraria", "name": "Ours", "settings": { "WORLD_NAME": "midgard" }, "autoStop": false }))
         });
         let id = made["id"].as_str().unwrap().to_string();
+        // its name ends as no other's does: invited by it, once it is made
+        let name = made["name"].as_str().unwrap().to_string();
+        let node = format!("{name}.david");
+        ravis.invited.lock().unwrap().push((name, david));
         is(&id, "running");
         let first = said(&id);
         assert_eq!(until("the server answers", joined), "new-world\n");
@@ -678,12 +682,12 @@ mod fleet {
         println!("join from a second device, and build");
         until("the guest sees it running", || {
             guest(json!({ "do": "servers" }))?;
-            let p = guest(json!({ "do": "server", "id": "terraria.david" }))?;
+            let p = guest(json!({ "do": "server", "id": node }))?;
             (p["state"]["state"] == "running").then_some(()).ok_or_else(|| p.to_string())
         });
-        guest(json!({ "do": "join", "id": "terraria.david" })).unwrap();
-        let k = theirs.known(&*phone, "terraria.david").unwrap();
-        phone.ask(&k.carrier.unwrap(), &json!({ "node": "terraria.david", "req": { "do": "command", "line": "build a tower" } }), Duration::from_secs(30)).unwrap();
+        guest(json!({ "do": "join", "id": node })).unwrap();
+        let k = theirs.known(&*phone, &node).unwrap();
+        phone.ask(&k.carrier.unwrap(), &json!({ "node": node, "req": { "do": "command", "line": "build a tower" } }), Duration::from_secs(30)).unwrap();
         until("the tower is there", || joined().and_then(|w| w.contains("a tower").then_some(()).ok_or(w)));
 
         println!("stop");
@@ -728,8 +732,8 @@ mod fleet {
 
         // play goes on; a note that storage kept though it was cleared never
         // puts the old world over it
-        let k = theirs.known(&*phone, "terraria.david").unwrap();
-        phone.ask(&k.carrier.unwrap(), &json!({ "node": "terraria.david", "req": { "do": "command", "line": "build a wall" } }), Duration::from_secs(30)).unwrap();
+        let k = theirs.known(&*phone, &node).unwrap();
+        phone.ask(&k.carrier.unwrap(), &json!({ "node": node, "req": { "do": "command", "line": "build a wall" } }), Duration::from_secs(30)).unwrap();
         until("the wall is there", || joined().and_then(|w| w.contains("a wall").then_some(()).ok_or(w)));
         other.store_write(&note, &owed).unwrap();
         desk.worlds_pass(&other, None);
