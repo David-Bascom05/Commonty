@@ -825,11 +825,12 @@ fn letting_a_friend_in_does_not_bring_back_whom_the_owner_takes_off_at_that_mome
     sign(&[cat.account_key().unwrap()]);
     show(ann, true);
     w.until(&all, "it shows", || seen(ben).len() == 1);
-    join(ben);
-    rounds(ben);
     std::thread::scope(|s| {
-        // the owner's change is under way: the list is read, and not signed yet
+        // the owner's change is under way before ben joins: the list is read, and
+        // not signed yet
         let one = ann.privnet.one_list();
+        join(ben);
+        rounds(ben);
         let other = s.spawn(|| rounds(ann));
         std::thread::sleep(Duration::from_millis(700));
         assert!(!on_list(ann, ben), "the round waits for it");
