@@ -38,7 +38,7 @@ BUDGET = {
     "cargo-Linux-X64-linux-test": 2.4 * GB,
     "cargo-Linux-X64-android": 0.5 * GB,
     "cargo-Windows-X64-platforms": 1.4 * GB,
-    "cargo-macOS-ARM64-platforms": 1.4 * GB,
+    "cargo-macOS-ARM64-platforms": 1.6 * GB,
     "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
     "nix-crates": 0.6 * GB,
@@ -46,8 +46,8 @@ BUDGET = {
 ROOM = 9 * GB
 # storage.yml's own cache (Swatinem/rust-cache), kept like the others
 STORAGE = "v0-rust-storage-feedback-"
-# kept.yml's
-NIX = ("nix-crates-", "nix-kept-")
+# kept.yml's, and passed.yml's
+NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
 
 
 def git(*args):

@@ -6,8 +6,8 @@
 pub mod search;
 
 use gix::objs::tree::EntryMode;
-use gix::ObjectId;
-use serde::Serialize;
+pub use gix::ObjectId;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::path::Path;
 
@@ -155,6 +155,14 @@ pub struct CommitDiff {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Contributor {
+    pub name: String,
+    pub commits: usize,
+    pub last: i64,
+}
+
 // a file as text, if it is text: no NUL in its first 8000 bytes, and UTF-8
 pub fn as_text(bytes: &[u8]) -> Option<&str> {
     let head = &bytes[..bytes.len().min(8000)];
@@ -220,6 +228,52 @@ pub fn language(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// What a repository is made of: its code by language, and who wrote it
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct About {
+    pub languages: Vec<Language>,
+    pub contributors: Vec<Contributor>,
+    /// the commits the contributors are counted from
+    pub commits: usize,
+    /// older commits were left uncounted
+    pub cut: bool,
+    /// the days with commits, oldest first: days since 1970 in UTC by the
+    /// author's clock, and how many. A merge counts for none, as above
+    pub days: Vec<(i64, usize)>,
+}
+
+/// A count of a history, kept to count on from: what `About` says of the
+/// commit `tip`, and every commit already counted
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Counted {
+    pub tip: String,
+    seen: HashSet<String>,
+    // by author address: the time of their latest commit, the name on it, and
+    // how many commits
+    by: BTreeMap<String, (i64, String, usize)>,
+    cut: bool,
+    languages: Vec<(String, u64)>,
+    days: BTreeMap<i64, usize>,
+}
+
+impl Counted {
+    pub fn about(&self) -> About {
+        let mut contributors: Vec<Contributor> = self.by.values().map(|(last, name, commits)| Contributor { name: name.clone(), commits: *commits, last: *last }).collect();
+        contributors.sort_by(|a, b| b.commits.cmp(&a.commits).then(b.last.cmp(&a.last)).then(a.name.cmp(&b.name)));
+        let languages = self.languages.iter().map(|(name, bytes)| Language { name: name.clone(), bytes: *bytes }).collect();
+        About { languages, contributors, commits: self.seen.len(), cut: self.cut, days: self.days.iter().map(|(d, n)| (*d, *n)).collect() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Language {
+    pub name: String,
+    pub bytes: u64,
+}
+
+// not code: left out of a repository's languages, as GitHub leaves them out
+const PROSE: [&str; 6] = ["markdown", "text", "json", "yaml", "toml", "xml"];
 
 // a path inside a repository: plain parts, never "." or ".."
 pub fn clean_path(path: &str) -> R<Vec<String>> {
@@ -298,6 +352,13 @@ impl Files<'_> {
         let short = || self.of.size(e.id).is_some_and(|n| n <= most);
         if kind_of(e.mode) != "file" || !short() { Ok(None) } else { self.of.bytes(e.id).map(Some) }
     }
+}
+
+fn id_of(s: &str) -> R<ObjectId> {
+    if !hex_ok(s) {
+        return Err(Error::Bad("a commit id".into()));
+    }
+    ObjectId::from_hex(s.as_bytes()).map_err(|e| Error::Bad(e.to_string()))
 }
 
 impl Repo {
@@ -518,11 +579,19 @@ impl Repo {
 
     // a file's bytes, whole (for raw)
     pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>> {
+        self.raw_within(reference, default_branch, path, u64::MAX)
+    }
+
+    // the same for a file of at most `most` bytes
+    pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>> {
         let (_, commit) = self.resolve(reference, default_branch)?;
         let e = self
             .at(self.tree_of(commit)?, &clean_path(path)?)?
             .filter(|e| !e.mode.is_tree() && !e.mode.is_commit())
             .ok_or_else(|| Error::NotFound(format!("no file {path} here")))?;
+        if self.size(e.id).is_none_or(|n| n > most) {
+            return Err(Error::Bad("too big for this".into()));
+        }
         self.bytes(e.id)
     }
 
@@ -643,13 +712,31 @@ impl Repo {
         }
         let commit = self.commit(id)?;
         let (_, parents) = self.parents(id)?;
-        let new = self.tree_of(id)?;
-        let old = match parents.first() {
-            Some(p) => Some(self.tree_of(*p)?),
-            None => None,
-        };
+        let (files, truncated) = self.changes(parents.first().copied(), id)?;
+        Ok(CommitDiff { commit, files, truncated })
+    }
+
+    // what a pull request changes: from where it left its base to its head,
+    // which a branch or tag must reach (as for one commit)
+    pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
+        if !self.reachable(id_of(to)?)? || !self.reachable(id_of(from)?)? {
+            return Err(Error::NotFound("no such commit".into()));
+        }
+        self.between(from, to)
+    }
+
+    /// The same in a member's own copy, where a commit no branch reaches any
+    /// more (a merged pull request's) is theirs to read. Never for a visitor
+    pub fn between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
+        self.changes(Some(id_of(from)?), id_of(to)?)
+    }
+
+    // the files that differ between two commits, renames found; and whether
+    // there were more than are shown
+    fn changes(&self, from: Option<ObjectId>, to: ObjectId) -> R<(Vec<FileDiff>, bool)> {
+        let old = from.map(|p| self.tree_of(p)).transpose()?;
         let mut changes = Vec::new();
-        self.diff_trees(old, Some(new), "", &mut changes)?;
+        self.diff_trees(old, Some(self.tree_of(to)?), "", &mut changes)?;
         // a file deleted and one added with the same bytes: a rename
         let mut renamed = Vec::new();
         let mut i = 0;
@@ -681,11 +768,7 @@ impl Repo {
         for c in changes {
             files.push(self.file_diff(c)?);
         }
-        Ok(CommitDiff {
-            commit,
-            files,
-            truncated,
-        })
+        Ok((files, truncated))
     }
 
     fn diff_trees(&self, a: Option<ObjectId>, b: Option<ObjectId>, prefix: &str, out: &mut Vec<Change>) -> R<()> {
@@ -802,6 +885,81 @@ impl Repo {
             }
         }
         Ok(seen.len())
+    }
+
+    pub fn about(&self, reference: Option<&str>, default_branch: &str) -> R<About> {
+        let (_, start) = self.resolve(reference, default_branch)?;
+        Ok(self.count(start, None, MOST_WALK)?.about())
+    }
+
+    /// Counts the history of `tip`, newest commits first and at most `most`.
+    /// With `before`, a count of a commit `tip` descends from, only the
+    /// commits since are read; after a rewrite it counts anew
+    pub fn count(&self, tip: ObjectId, before: Option<Counted>, most: usize) -> R<Counted> {
+        let older = before.filter(|b| !b.cut && ObjectId::from_hex(b.tip.as_bytes()).is_ok());
+        if let Some(mut c) = older {
+            let was = ObjectId::from_hex(c.tip.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?;
+            if self.walk(tip, Some(was), &mut c, most)? {
+                return self.counted(tip, c);
+            }
+        }
+        let mut c = Counted::default();
+        self.walk(tip, None, &mut c, most)?;
+        self.counted(tip, c)
+    }
+
+    fn counted(&self, tip: ObjectId, mut c: Counted) -> R<Counted> {
+        let mut bytes: BTreeMap<&'static str, u64> = BTreeMap::new();
+        for (path, _, size) in self.files(tip, 100_000)? {
+            if let Some(name) = language(&path).filter(|l| !PROSE.contains(l)) {
+                *bytes.entry(name).or_default() += size;
+            }
+        }
+        c.languages = bytes.into_iter().filter(|(_, b)| *b > 0).map(|(name, bytes)| (name.to_string(), bytes)).collect();
+        c.languages.sort_by_key(|l| std::cmp::Reverse(l.1));
+        c.tip = tip.to_string();
+        Ok(c)
+    }
+
+    /// Who wrote the history of `commit`, most commits first: one person per
+    /// address, under the name they used last. The address is not said
+    pub fn contributors(&self, commit: ObjectId) -> R<Vec<Contributor>> {
+        Ok(self.count(commit, None, MOST_WALK)?.about().contributors)
+    }
+
+    // Adds to `c` the commits of `tip` it has not seen. False when `was`, the
+    // commit it counted last, turns out not to be one of them: a rewrite
+    fn walk(&self, tip: ObjectId, was: Option<ObjectId>, c: &mut Counted, most: usize) -> R<bool> {
+        let mut found = was.is_none_or(|w| w == tip);
+        let (mut queued, mut next) = (HashSet::new(), BinaryHeap::new());
+        if !c.seen.contains(&tip.to_string()) {
+            queued.insert(tip);
+            next.push((self.parents(tip)?.0, tip));
+        }
+        while let Some((_, id)) = next.pop() {
+            if c.seen.len() >= most {
+                c.cut = true;
+                break;
+            }
+            let (author, parents) = (self.summary(id)?.author, self.parents(id)?.1);
+            // a merge is read through and counts for no one, as on GitHub
+            if parents.len() < 2 {
+                let at = c.by.entry(author.email.trim().to_lowercase()).or_insert((i64::MIN, String::new(), 0));
+                if author.time > at.0 {
+                    (at.0, at.1) = (author.time, author.name.trim().to_string());
+                }
+                at.2 += 1;
+                *c.days.entry(author.time.div_euclid(86_400)).or_default() += 1;
+            }
+            c.seen.insert(id.to_string());
+            for p in parents {
+                found |= was == Some(p);
+                if !c.seen.contains(&p.to_string()) && queued.insert(p) {
+                    next.push((self.parents(p)?.0, p));
+                }
+            }
+        }
+        Ok(found)
     }
 
     // every file at a ref, for "Go to file"

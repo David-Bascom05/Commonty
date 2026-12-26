@@ -23,9 +23,12 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_files;
 mod walk_games;
 mod walk_projects;
 mod walk_computers;
+#[cfg(target_os = "linux")]
+mod walk_ssh;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
@@ -109,9 +112,11 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::git_keys,
         commands::projects,
         commands::passwords,
         commands::explain,
+        commands::files,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -235,7 +240,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, and an open page, attach.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -245,6 +250,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    device.upload_dropped(paths.clone());
                     "'dropped'"
                 }
                 _ => return,
@@ -611,6 +617,7 @@ pub fn run() {
                     // locked, offline or the port taken: the screen says which
                     use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
+                    let _ = commonty_app_git::keys::serve(&commands::Window(handle.clone()), commonty_app_git::keys::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)
                 if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {

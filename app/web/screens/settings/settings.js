@@ -10,9 +10,6 @@ import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
-import { moviesTab } from "./movies.js";
-import { musicTab } from "./music.js";
-import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
@@ -647,15 +644,14 @@ export const settings = {
   service: "Settings",
   render(p) {
     // Passwords is no tab here: its settings are its own page, and an old link to the tab opens it
-    if (p.tab === "passwords") {
-      queueMicrotask(() => go("passwordsSettings"));
+    // no app has a tab here: an app's settings are its own page, and an old link to such a tab opens it
+    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings" }[p.tab];
+    if (own) {
+      queueMicrotask(() => go(own));
       return el("div", { className: "settings" });
     }
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
-    if (status.account && status.apps?.includes("movies") && mineOn("movies")) tabs.push({ key: "movies", label: "Movies", icon: "film" });
-    if (status.account && status.apps?.includes("music") && mineOn("music")) tabs.push({ key: "music", label: "Music", icon: "music" });
-    if (status.account && status.apps?.includes("pages") && mineOn("pages")) tabs.push({ key: "pages", label: "Pages", icon: "file" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
@@ -666,7 +662,7 @@ export const settings = {
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "music", "pages", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
@@ -678,7 +674,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, music: musicTab, pages: pagesTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

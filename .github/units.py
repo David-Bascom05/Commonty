@@ -55,9 +55,7 @@ SCREENS = {
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
-    "app/web/screens/settings/movies.js": ["settings", "movies"],
-    "app/web/screens/settings/pages.js": ["settings", "pages"],
-    "app/web/screens/settings/music.js": ["settings", "music"],
+    "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
@@ -74,6 +72,7 @@ WALK_FILES = {
     "app/tauri/src/walk_music.rs": ["music"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
+    "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",

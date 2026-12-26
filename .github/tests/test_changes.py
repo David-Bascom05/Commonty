@@ -122,6 +122,68 @@ class Asked(Case):
                 with open(f) as t:
                     self.assertLessEqual(folders & set(re.findall(r"\.\./([\w-]+)/", t.read())), areas | {"lib"}, f)
 
+    def test_a_crate_counts_by_the_boxes_built_from_it(self):
+        crates = changes.boxes()[0]
+        with open(os.path.join(changes.ROOT, "core/rust.nix")) as t:
+            shipped = re.findall(r'"([\w-]+)"', re.search(r"(?s)shipped = \[(.*?)\]", t.read())[1])
+        self.assertLessEqual({changes.DIRS[n] for n in shipped}, crates)
+        self.assertNotIn("core/photos/render", crates)
+        self.assertEqual(changes.areas(["core/photos/render/Cargo.toml", "core/photos/render/src/edit.rs"]), set())
+        # in a box, and no area of its own: those of the crates built from it
+        self.assertNotIn("core/power", changes.AREAS)
+        self.assertLessEqual({"access", "control"}, changes.areas(["core/power/src/lib.rs"]))
+        # nothing says where it belongs
+        for f in ("core/none/src/lib.rs", "os/none.nix", "rust-toolchain.toml", "none.txt"):
+            self.assertIsNone(changes.areas(["core/photos/render/src/edit.rs", f]), f)
+
+    def test_what_starts_nothing_in_a_box_is_in_no_vm_test(self):
+        for path in [p for p, a in changes.AREAS.items() if not a and p.startswith("core/")]:
+            for f in glob.glob(f"{changes.ROOT}/tests/*/*.nix"):
+                if f.split("/")[-2] in {*changes.tests().values()} | {"lib"}:
+                    with open(f) as t:
+                        self.assertNotRegex(t.read(), rf"\b{path.split('/')[1]}\b", f)
+
+    def test_the_lock_counts_by_what_a_box_uses_of_it(self):
+        there = {}
+        for f in changes.SHARED[:2]:
+            with open(os.path.join(changes.ROOT, f)) as t:
+                there[f] = t.read()
+
+        def git(_, what):
+            commit, f = what.split(":")
+            if f in there:
+                return to[f] if commit == NOW else there[f]
+            with open(os.path.join(changes.ROOT, f)) as t:
+                return t.read()
+
+        def package(name):
+            return re.search(rf'(?ms)^\[\[package\]\]\nname = "{name}"\nversion = "[^"]*"\nsource = .*?checksum = "', there["Cargo.lock"])[0]
+
+        def reached(f, old, new):
+            to.update(there)
+            to[f] = there[f].replace(old, new, 1)
+            self.assertNotEqual(to[f], there[f])
+            with mock.patch.object(changes, "git", git):
+                return changes.shared(BASE, NOW)
+
+        to = {}
+        # the window's own, then one every box has
+        tao, serde = package("tao"), package("serde_core")
+        self.assertEqual(reached("Cargo.lock", tao, tao + "0"), set())
+        self.assertLessEqual({"core/cli", "core/storage/net"}, reached("Cargo.lock", serde, serde + "0"))
+        # a new member is no box's; what all are built with is
+        self.assertEqual(reached("Cargo.toml", "members = [", 'members = [\n    "core/none",'), set())
+        self.assertIsNone(reached("Cargo.toml", "[profile.", "[profile.none]\nopt-level = 1\n[profile."))
+        # not to be read: any
+        with mock.patch.object(changes, "git", lambda *a: ""):
+            self.assertIsNone(changes.shared(BASE, NOW))
+        with mock.patch.object(changes, "shared", lambda *a: set()):
+            self.assertEqual(self.plan("vm", ["Cargo.toml", "Cargo.lock", "Cargo.nix"])["vm"], "[]")
+        self.assertNotEqual(self.plan("vm", ["Cargo.lock"])["vm"], "[]")
+        # Cargo.nix is made from the two; alone it is another crate2nix's
+        self.assertNotEqual(self.plan("vm", ["Cargo.nix"])["vm"], "[]")
+        self.assertEqual(self.plan("vm", ["Cargo.nix", "app/music/Cargo.toml"])["vm"], "[]")
+
     def test_a_test_added_or_changed_in_the_list_starts_alone(self):
         text = ('{ pkgs }: let\n  shared = 1;\nin\n{\n  # a check\n  site = pkgs.runCommand "site" { } "true";\n'
                 '  git-vm = vm "git" "git-vm" { };\n  storage-mixed = vm "storage" "mixed" { timeout = 1; };\n}\n')
