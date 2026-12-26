@@ -455,6 +455,9 @@ await look({
       // a draft discarded by mistake comes back as it was
       await p.run(`import("./app.js").then((m) => m.go("compose"))`);
       await see(`document.querySelector("#compose-body")`, "writing does not open");
+      // Ctrl and Enter send, from any field: here it says who is missing
+      await p.run(`document.querySelector("#compose-body").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }))`);
+      await see(`document.querySelector(".compose").textContent.includes("Who is it to?")`, "Ctrl+Enter does not send");
       // an outside address is refused here, and the mail service not asked
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
