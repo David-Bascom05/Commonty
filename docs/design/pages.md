@@ -749,7 +749,8 @@ the document model in JavaScript).
   page of the section, without the pages inside it: one step to undo, and
   nothing is stored that says what they came from.
 - Not there: equations and diagrams (a library), a preview of a web page and
-  other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
+  other sites within a page (they are asked, and told who reads), a block that
+  stands in two pages.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
@@ -827,6 +828,44 @@ the document model in JavaScript).
   The page also keeps which picture each name is (the map `emoji` of its document):
   where only the name came through (an app that does not know the mark, a text
   pasted), it finds its picture again when the page is read here.
+
+## Dates
+
+- "Today's date" and "Reminder" in the "/" menu put a day into the text, one
+  with a time and a reminder if the person sets them. A press on it changes it
+  or takes it off its words, which stay.
+- The words stay words. What they mean is on them as the mark `date`, which
+  the engine has had from the start: `2026-12-28` or `2026-12-28T15:00`, and
+  `/60` behind either to remind that many minutes before (`pages_dates.rs`).
+  A day without a time counts from nine in the morning. It is the reader's
+  clock: the same reminder comes at three where each of them is.
+- Apps without dates show the words and keep the mark, as files that 0.14 and a
+  later one saved show in the tests. When 0.14 parts a line, what goes to the
+  new one loses its marks, dates like bold and links.
+- A reminder is said at the foot of the window, in whatever app the person is,
+  while Commonty is open and unlocked, and stays until it is closed. One that
+  came due behind the lock is said after it, up to a week later. Each device
+  keeps one moment, up to which it said all; which page or words is not
+  written down outside the documents. No notice of the system comes yet: it
+  would show a page's words on a locked screen.
+
+## Buttons
+
+- A line that adds lines when it is pressed: right under it, the cursor in
+  the first, taken back by one Undo. Its name and its lines are set in a
+  panel, the lines written as in a page.
+- It is a line of text whose words are its name, with the property `button`:
+  the lines as Markdown (`pages_button.rs`). Older apps show the name as a
+  line and keep the property, though their Duplicate drops it.
+
+## People
+
+- "@" offers the people of the organisations and families the person is in,
+  then the pages; "/person" only people. They are asked for once "@" is
+  typed, not with every page, and forgotten at the lock.
+- The words are "@" and the name, and carry the account's key as the mark
+  `mention`, there since the first engine. Older apps show the words and
+  keep the mark. Nobody is told of it yet: that comes with shared pages.
 
 ## Links to pages
 

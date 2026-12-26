@@ -12,7 +12,7 @@ import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, spaceList } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
@@ -25,6 +25,7 @@ import { picture } from "../../shared/emoji/own.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
+import { crowd, named } from "./people.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -47,6 +48,8 @@ let holding = 0;
 let drawn = {};
 const edits = sender(async (command) => {
   const r = await ask(command);
+  // (what it reminds of may be another now)
+  dispatchEvent(new Event("commonty-dates"));
   // something went into a block of its own: it is shown
   if (r.put) takeLater();
   return r;
@@ -74,7 +77,7 @@ export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
   edits.empty();
   lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
-  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget();
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget();
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -166,9 +169,9 @@ function drawTaken(v, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.type === "button" ? b.text : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.page, x.title, x.icon, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = ed.body.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -180,7 +183,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -1295,6 +1298,39 @@ async function linkTo(b, mirror, page, start, end) {
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
 }
 
+// ---- buttons (button.js) ----
+
+// what it says and adds, asked; a line is one once that is set
+async function setButton(b, mirror) {
+  const { askButton } = await import("./button.js");
+  askButton({ text: b.text, ...(b.type === "button" ? { button: b.button } : {}), open: (url) => ask({ do: "open_link", url }).catch(fail), fail, done({ text, button }) {
+    const l = mirror.blocks.find((x) => x.id === b.id);
+    if (!l) return;
+    const was = l.text ?? "";
+    if (text !== was) mirror.v.send({ do: "set_text", block: l.id, text }, was);
+    mirror.v.send({ do: "set_prop", block: l.id, key: "button", value: button });
+    Object.assign(l, { type: "button", text, button, spans: undefined });
+    if (!onScreen(mirror)) return;
+    mirror.v.ed.redraw(mirror);
+    mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(l.id)}"] .press button`)?.focus();
+  } });
+}
+// a press: its lines right under it, the cursor in the first
+async function press(b, mirror) {
+  const { adds } = await import("../../shared/editor/adds.js"), lines_ = adds(b.button ?? "");
+  if (!lines_.length) { setButton(b, mirror); return; }
+  await flush();
+  const r = await ask({ do: "put_template", page: mirror.id, after: b.id, lines: lines_ });
+  await takeIn();
+  if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
+}
+
+// ---- people (people.js) ----
+
+const people = crowd((id) => invoke("org", { action: { do: "read", id } }));
+// the organisations and families the person is in
+const spacesOf = () => spaceList().map((s) => s.id).filter(Boolean);
+
 // ---- drawing ----
 
 const SHUT = "pages-shut";
@@ -1337,6 +1373,19 @@ function rowEl(b, mirror, index) {
       el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
   }
+  if (b.type === "button") {
+    const beside = (e) => {
+      const to = e.target.closest(".press") && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!to) return;
+      e.preventDefault();
+      const next = mirror.blocks[mirror.v.ed.near(mirror, index, to)];
+      if (next) mirror.v.ed.focusAt(next.id, to < 0 ? "end" : 0);
+    };
+    return el("div", { className: "blk pbutton", dataset: { id: b.id }, onkeydown: beside },
+      el("c-button", { className: "press", label: b.text || "Untitled", variant: "secondary", size: "tiny", onclick: () => press(b, mirror).catch(fail) }),
+      el("c-iconbutton", { icon: "pen", size: "small", label: "Change the button", onclick: () => setButton(b, mirror) }),
+      el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
+  }
   if (b.type === "page" && b.inline) return insetEl(b, mirror);
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
@@ -1365,6 +1414,7 @@ const hostOf = (v, aside) => ({
   },
   pick(k, b, mirror) {
     if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type, k.form); return true; }
+    if (k.type === "button") { v.ed.sendText(b, ""); v.ed.redraw(mirror, b.id, 0); setButton(b, mirror); return true; }
     if (k.type !== "attach") return false;
     v.ed.sendText(b, "");
     v.ed.redraw(mirror, b.id, 0);
@@ -1382,9 +1432,17 @@ const hostOf = (v, aside) => ({
   // "@" or "[[" and a page's name
   offers(text, at) {
     const q = asked(text, at);
-    return q && { query: q.query, hits: pagesFor(tree, q.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at })) };
+    if (!q) return q;
+    const sign = text.slice(q.from, q.from + 1), who = sign === "@" ? people.now() : [];
+    // (the menu again once they are read)
+    if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
+    const only = v.who === q.from;
+    const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
+    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))];
+    // (nothing is called so: the words may go on, and a command stand in them)
+    return hits.length ? { query: q.query, hits } : null;
   },
-  choose: (k, b, mirror) => linkTo(b, mirror, k.link, k.from, k.to),
+  choose: (k, b, mirror) => (k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to)),
   async useOwn(id, mirror) {
     // this page has it already
     const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
@@ -1398,6 +1456,9 @@ const hostOf = (v, aside) => ({
     // (a page beside a table is commented on once it is open as a page)
     ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
     moveout: moveOut,
+    // "@" as if typed, and only people behind it
+    // (the spaces may be read only after the page)
+    get person() { return spacesOf().length ? (b) => { v.who = v.ed.putHere(b, "@"); v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
@@ -1566,7 +1627,7 @@ export const pages = {
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
-        if (p.at) { view.ed.focusAt(p.at.block, 0); document.getElementById("view").scrollTop = p.at.top; }
+        if (p.at) { view.ed.focusAt(p.at.block, 0); if (p.at.top !== undefined) document.getElementById("view").scrollTop = p.at.top; }
       });
     }).catch((e) => {
       wrap.querySelector(".pmain").replaceChildren(el("div", { className: "empty", text: "Pages could not be read" }));

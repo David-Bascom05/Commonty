@@ -89,7 +89,8 @@ impl Pages {
     }
 
     /// A template's lines behind the line `after`, as one step: a copy of those of the
-    /// page `from` (not the pages inside it), or `lines` with a kind and words each.
+    /// page `from` (not the pages inside it), or `lines` with a kind and words each, and
+    /// their marks, depth and tick if they have them.
     /// An empty line they are put at gives them its place. Gives their names
     pub(super) fn put_template(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
@@ -98,7 +99,7 @@ impl Pages {
         if node.kind == "database" { return Err("lines cannot go there".into()); }
         let at = self.block(page, id, a["after"].as_str().ok_or("no line")?)?;
         let stands = self.page_doc(page)?.blocks().into_iter().find(|b| b.id == at).ok_or("no such block")?;
-        let bare = stands.kind == "text" && stands.text.iter().all(|s| s.text.is_empty()) && !table::is(&stands);
+        let bare = stands.kind == "text" && stands.text.iter().all(|s| s.text.is_empty()) && !table::is(&stands) && button::of(&stands).is_none();
         let (from, lent) = match a["from"].as_str() {
             Some(from) => {
                 let (there, n) = self.find(from).ok_or("no such page")?;
@@ -137,7 +138,9 @@ impl Pages {
                 let kind = l["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
                 let new = d.add_block(None, usize::MAX, kind).map_err(err)?;
                 d.splice(&new, 0, 0, l["text"].as_str().unwrap_or_default()).map_err(err)?;
-                if deep > 0 { d.set_block_prop(&new, "depth", &json!(deep)).map_err(err)?; }
+                button::look(d, &new, l)?;
+                let n = (l["depth"].as_u64().unwrap_or(0) + deep).min(DEEPEST);
+                if n > 0 { d.set_block_prop(&new, "depth", &json!(n)).map_err(err)?; }
                 if let Some(c) = beside { d.set_block_prop(&new, "column", &json!(c)).map_err(err)?; }
                 place(d)?;
             }
