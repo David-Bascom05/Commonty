@@ -112,6 +112,11 @@ impl Objects for Boxes<'_> {
         let a = self.client.account();
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
     }
+    fn own(&self) -> Vec<[u8; 32]> {
+        let a = self.client.account();
+        // a chain that starts at a checkpoint names there whom it had before
+        a.links.iter().flat_map(|l| l.devices.iter().map(|d| d.sign)).chain(a.base().into_iter().flat_map(|c| c.devices.iter().copied())).collect()
+    }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes, self.client.faults.as_deref())
     }
@@ -155,6 +160,9 @@ impl Objects for Fetched<'_> {
     }
     fn chain(&self) -> Chain {
         self.boxes.chain()
+    }
+    fn own(&self) -> Vec<[u8; 32]> {
+        self.boxes.own()
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.boxes.keep(name, bytes)

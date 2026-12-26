@@ -12,7 +12,7 @@ use commonty_pages_engine::{Block, Doc, PageNode, Span, Tracked};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The sections' own names: Private, and one per space by its id
 pub const PRIVATE: &str = "private";
@@ -30,6 +30,8 @@ pub struct Prefs {
 
 pub struct Pages {
     device: DeviceKey,
+    // every device the account ever had, as storage's last read knew them: whose a comment is
+    own: HashSet<DeviceKey>,
     sidebars: BTreeMap<String, Doc>,
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
@@ -124,7 +126,7 @@ struct View {
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
+        Pages { device, own: HashSet::new(), sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
             prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -1415,7 +1417,7 @@ pub(crate) mod tests {
     pub(crate) struct Mem {
         w: World,
         key: ed25519_dalek::SigningKey,
-        links: Vec<Vec<DeviceKey>>,
+        pub(crate) links: Vec<Vec<DeviceKey>>,
         fail_puts: bool,
         disk_full: bool,
         disk: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
