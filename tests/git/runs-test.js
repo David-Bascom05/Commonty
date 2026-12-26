@@ -96,5 +96,35 @@ try {
   await press("Run all again");
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, true]), "all of it");
   is(asked.filter((a) => a[0] === "steps").length, 1, "a log is read once");
+  // Git draws its screen again while the page asks how the run stands: the
+  // old page's answer is the new one's too, and it shows
+  const usual = answers.runPage, held = [];
+  const going = { ...page, going: true, state: "running" }, over = { ...page, going: false, again: true, state: "failure" };
+  const draw = () => work.replaceChildren(render(`/david/garden/actions/${commit}/${encodeURIComponent(workflow)}`, host));
+  const buttons = () => all(".run-head button").map((b) => b.textContent).join();
+  page = going;
+  draw();
+  await settle();
+  is(buttons(), "Stop", "it goes on");
+  answers.runPage = () => new Promise((r) => { held.push(r); });
+  draw();
+  await settle();
+  draw();
+  await settle();
+  for (const r of held) r(structuredClone(over));
+  await settle();
+  is(buttons(), "Run failed jobs again,Run all again", "a run that is over is shown so on the page drawn last");
+  // asked before a newer answer, come after it: the newer one stands
+  held.length = 0;
+  draw();
+  await settle();
+  draw();
+  await settle();
+  held[1](structuredClone(going));
+  await settle();
+  held[0](structuredClone(over));
+  await settle();
+  is(buttons(), "Stop", "a late answer changes nothing");
+  answers.runPage = usual;
 } catch (e) { bad.push(`${e?.stack ?? e}`); }
 document.getElementById("out").textContent = bad.length ? `RUNS WRONG\n${bad.join("\n")}` : "RUNS OK";

@@ -404,7 +404,9 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     if (legs.some((l) => l.name === picked)) return;
     picked = (legs.find((l) => l.state === "failure" || l.state === "invalid") ?? legs.find((l) => l.state === "running") ?? legs.find((l) => l.record) ?? legs[0])?.name ?? "";
   };
+  let drawn = ""; // what this very page shows
   const draw = (page) => {
+    drawn = JSON.stringify(page);
     choose(page);
     drawHead(page);
     const before = drawing.querySelector(".run-graph"), left = before?.scrollLeft ?? 0;
@@ -418,11 +420,13 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
   const look = async () => {
     clearTimeout(timer);
     try {
+      // the page may be drawn again meanwhile, and both ask: the answer to
+      // the newest question stands, whichever of them asked it
+      const nth = mine.asked = (mine.asked ?? 0) + 1;
       const page = await host.data.runPage(p.repo, p.id, p.workflow);
       if (mine !== last) return;
-      const same = JSON.stringify(page) === JSON.stringify(mine.page);
-      mine.page = page;
-      if (!same || page.going || !drawing.querySelector(".run-graph")) draw(page);
+      if (nth > (mine.answered ?? 0)) { mine.answered = nth; mine.page = page; }
+      if (mine.page.going || drawn !== JSON.stringify(mine.page)) draw(mine.page);
     } catch (e) { if (!mine.page) drawing.replaceChildren(wrong(e)); else if (!mine.page.going) host.fail(e); }
     // asked again while it goes on and its page is open
     clearTimeout(timer);
