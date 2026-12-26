@@ -114,6 +114,15 @@ with subtest("a push, a site made from it, its build, and both boxes answer"):
         assert kept(m)
     assert "404" in a1.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Host: none--ann.sites.example' http://127.0.0.1:7495/")
 
+with subtest("the program strangers talk to may read the store and change nothing in it"):
+    for m in boxes.values():
+        asked = "systemd-run --quiet --pipe --wait -p User=commonty-sites -p SupplementaryGroups=commonty-storage -p PrivateUsers=yes ask-store"
+        some = kept(m)[0].removeprefix("./")
+        name = f"o/{owner}/{some}"
+        assert "permission" in m.succeed(f"{asked} Delete {name}")
+        assert "permission" in m.succeed(f"{asked} Put {name}")
+        assert "true" in m.succeed(f"{asked} Exists {name}")
+
 with subtest("one box is off: a visitor sees the site as before, and the box has it when it is back"):
     a1.succeed("systemctl stop commonty-sites commonty-storage")
     a1.fail("curl -s -m 5 http://127.0.0.1:7495/")

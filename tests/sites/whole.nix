@@ -42,6 +42,22 @@ in
           };
           # the member's own boxes: no allowance is asked for
           commonty.storage.ownersFile = "${pkgs.writeText "owners" fixture.owner}";
+          # asks the box's store one thing over its socket (retention_rpc.rs)
+          environment.systemPackages = [
+            (pkgs.writers.writePython3Bin "ask-store" { flakeIgnore = [ "E501" ]; } ''
+              import json
+              import socket
+              import struct
+              import sys
+
+              s = socket.socket(socket.AF_UNIX)
+              s.connect("/run/commonty-retention/store.sock")
+              ask = json.dumps({"disk": 0, "op": sys.argv[1], "name": sys.argv[2]}).encode()
+              s.sendall(struct.pack("<Q", len(ask)) + ask + struct.pack("<Q", 0))
+              s.shutdown(socket.SHUT_WR)
+              print(s.makefile("rb").read().decode(errors="replace"))
+            '')
+          ];
           # the users service is taken over https or from this machine only
           systemd.services.users-here = {
             wantedBy = [ "multi-user.target" ];

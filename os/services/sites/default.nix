@@ -71,6 +71,9 @@ in
     };
     users.groups.commonty-sites = { };
     commonty.shed.commonty-sites.cover = "the other boxes that hold each site serve it; the files stay in storage and nothing is lost";
+    # strangers talk to this program: the store lets it read and nothing else,
+    # though its group's socket is where others write
+    systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS = "commonty-sites";
     systemd.services.commonty-sites = {
       description = "Members' sites, served read-only";
       wantedBy = [ "multi-user.target" ];

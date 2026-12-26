@@ -683,6 +683,8 @@ in
     assert front.front == "127.0.0.1:7495";
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
+    assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;
+    assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_READERS);
     assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
     pkgs.writeText "sites-config" "ok";
 

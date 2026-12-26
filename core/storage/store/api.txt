@@ -2076,6 +2076,7 @@ crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path)
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
+crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, readers:Vec<u32>) -> io::Result<()>
 crate::retention_rpc: #[derive(Clone)] pub struct Client
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub disk: u64
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub socket: PathBuf
@@ -2143,6 +2144,7 @@ crate::retention_rpc: impl Client :: pub fn value<T: serde::de::DeserializeOwned
 crate::retention_rpc: impl Disk
 crate::retention_rpc: impl Disk :: pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Disk :: pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self
+crate::retention_rpc: impl Op
 crate::retention_rpc: pub const MEMORY_FLOOR_MESSAGE:&str
 crate::retention_rpc: pub fn below_memory_floor() -> bool
 crate::retention_rpc: pub fn charged_namespace(store:&DirStore, namespace:&str) -> io::Result<u64>
