@@ -104,6 +104,22 @@ async function several() {
   check("closed when the page was drawn anew", Boolean(panel()));
   press(b);
   check("a second press on what was drawn anew", !panel());
+  // what only some of them have is dashed, and picked for all with one press
+  press(button(20, 120, () => picker(document.activeElement, { label: "Labels", many: true, value: ["a"], some: ["b"], items: [{ value: "a", label: "A" }, { value: "b", label: "B" }], onpick: (v, on) => got.push(["part", v, on]) }))); await frame();
+  const part = [...panel().querySelectorAll("[role=option]")];
+  check("some of them is not told from all", part[1].ariaChecked === "mixed" && part[1].ariaSelected === "false" && !part[0].ariaChecked && part[1].querySelector(".pick-tick .i-minus"));
+  part[1].click(); await frame();
+  check("a pick does not give it to all", got.at(-1).join() === "part,b,true" && panel().querySelectorAll("[role=option]")[1].ariaSelected === "true" && !panel().querySelector(".i-minus"));
+  key("Escape");
+  // a digit picks its entry while nothing is typed, and is a letter like any other after that
+  const d = button(20, 120, () => picker(d, { label: "Of", items: [{ value: null, label: "None", key: "0" }, { value: "a", label: "A 1", key: "1" }, { value: "b", label: "B", key: "2" }], onpick: (v) => got.push(["digit", v]) }));
+  press(d); await frame();
+  check("a digit is not taken", key("2").defaultPrevented && got.at(-1).join() === "digit,b" && !panel());
+  press(d); await frame();
+  await type("1");
+  check("a digit picks while something is typed", !key("2").defaultPrevented && panel() && words().join() === "A 1" && !panel().querySelector(".pick-key"));
+  key("Escape");
+  d.remove();
   press(b); await frame();
   await type("Bug");
   check("New offered for a name there is", !words().some((w) => w.startsWith("New")));
@@ -170,7 +186,7 @@ async function property() {
   check("mixed: no mark lies on another", marks.slice(1).every((r, i) => r.left >= marks[i].right));
   p.button.click(); await sleep(50);
   const row = (n) => panel().querySelectorAll("[role=option]")[n];
-  check("mixed: a dash at what some have, a tick at none", [0, 1, 2].map((n) => Boolean(row(n).querySelector(".i-minus"))).join() === "true,false,true" && !panel().querySelector(".i-check") && row(0).ariaDescription === "Some of them");
+  check("mixed: a dash at what some have, a tick at none", [0, 1, 2].map((n) => Boolean(row(n).querySelector(".i-minus"))).join() === "true,false,true" && !panel().querySelector(".i-check") && row(0).ariaChecked === "mixed");
   key("Enter");
   check("mixed: a pick is for all", got.at(-1) === "a" && !panel());
   p.remove();
