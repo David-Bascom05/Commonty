@@ -67,6 +67,8 @@ const made = {
   "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
   "cut.kicad_sch": kicad.sheet().subarray(0, 900),
   // as commonty-shapes gives it (core/shapes): a plate with a red top, and a post placed twice
+  "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
+  "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
@@ -81,8 +83,8 @@ window.show = async (name, other) => {
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
   const plain = () => el("pre", { text: "the text of " + name });
-  const shapes = (n) => async () => { if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: shapes(name), plain });
+  const shapes = (n) => async () => { (window.asked ??= []).push(n); await window.gate; if (n.endsWith(".fg")) { if (window.made[n + " 3D"]) return window.made[n + " 3D"]; throw new Error("Line 2: no c here"); } if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain });
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
@@ -295,6 +297,34 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("none.step");
   hold(await p.run("wrong.join()") === "", `a file with no shapes is no fault of the page ${at}: ${await p.run("wrong.join()")}`);
   hold(await p.run("p.innerText") === "This model needs more memory than a preview may use.\nthe text of none.step", `one with no shapes says why, and its text is there ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  // a ForgeCAD document: its solid, with its code there from the start
+  await p.run("window.gate = new Promise((r) => { window.drawnNow = r; }), 0");
+  await p.run('window.show("post.fg")');
+  await p.until("p.querySelector('.pv-ways button')", "its ways, while it is drawn");
+  await tab("Code");
+  await p.until("p.querySelectorAll('.line').length === 2", "its code, while it is drawn");
+  await p.keep(`forge-code-${width}`);
+  hold(await p.run("p.innerText.includes('a post') && [...p.querySelectorAll('.pv-head')].filter((e) => e.checkVisibility()).length === 1"), `its code is there meanwhile, under one bar ${at}`);
+  await p.run("drawnNow()");
+  await p.until("p.dataset.state === 'done'", "it is drawn");
+  hold(await p.run("p.querySelector('.line').checkVisibility()"), `who reads the code goes on reading ${at}`);
+  await tab("3D");
+  await p.rest();
+  hold(share(await p.keep(`forge-${width}`), RED) > 0.03, `then its solid is drawn ${at}`);
+  hold(await p.run("!p.querySelector('.line')?.checkVisibility()"), `and the code put away ${at}`);
+  await p.show("post.fg", "post2.fg");
+  hold(share(await p.keep(`forge-beside-${width}`), RED) > 0.02, `both solids of a change ${at}`);
+  await tab("Code");
+  hold(await p.run("p.innerText.includes('the text of post.fg')"), `and the change of its code ${at}`);
+  await p.show("broken.fg");
+  await p.until("p.querySelectorAll('.line').length === 2", "the code of one that isn't built");
+  hold(await p.run("p.querySelector('.pv-said').innerText") === "Line 2: no c here", `one that isn't built says why, over its code ${at}`);
+  await p.keep(`forge-broken-${width}`);
+  await p.show("broken.fg", "post.fg");
+  hold(await p.run("p.innerText") === "Before the change: Line 2: no c here\nthe text of broken.fg", `which of the two isn't built ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.run("asked.length = 0, window.show('sheet.fg')");
+  await p.until("p.querySelectorAll('.line').length === 2", "a drawing's code");
+  hold(await p.run("asked.length === 0 && p.querySelector('.size').textContent === 'Drawing'"), `a drawing has no solid to ask for ${at}`);
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");

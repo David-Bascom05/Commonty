@@ -6,7 +6,7 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { pictureOf } from "../../app/web/shared/preview/read/image.js";
 import { svg } from "../../app/web/shared/preview/read/svg.js";
 import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/csv.js";
-import { fg, named, words } from "../../app/web/shared/preview/read/fg.js";
+import { fg, named, solid, words } from "../../app/web/shared/preview/read/fg.js";
 import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -270,6 +270,12 @@ test(".fg: what kind of file, and its parameters", () => {
   for (const [s, k] of [["assembly\n", "Assembly"], ['shared a = 1\nbase = part("base.fg", ground: true)\n', "Assembly"], ["pcb {\n", "Board"], ["harness(a, b)\n", "Harness"], ["robot = 3\n", "Part"], ["", "Part"]]) assert.equal(read(s).kind, k, s);
   refused(() => read("\n".repeat(60_000)), /too long/);
   refused(() => read("a".repeat(30_000)), /too long/);
+});
+
+test(".fg: which have a solid, by their start", () => {
+  const of = (s) => solid(new Uint8Array(Buffer.from(s)));
+  for (const s of ["", "a = 1\n", "assembly\nb = 2\n", "# drawing\nh = 4", "drawing_w = 3\n", "\u0000\u0001"]) assert.equal(of(s), true, s);
+  for (const s of ["drawing\n", "# an A3\r\n\r\nschematic # x\r\n", "pcb\n", "machining", "symbol_library\n", "urdf\n"]) assert.equal(of(s), false, s);
 });
 
 test(".fg: a file it names is one of the repository's, or none", () => {
