@@ -40,12 +40,10 @@ it gives, and its state. Its folders open with Files' own list and viewer.
   other homes, and at least 100 GB.
 - **Taken out**: its pieces move first, as for a box (storage.md, Removing a
   box); the app says when it may be switched off.
-- **Files by the network.** A small protocol (`commonty/nas/1`: list, read a
-  range, write, rename, delete) for the owner's own devices, checked as the
-  home ask is (`home.rs`). Which folders, and whether they may be changed, is a
-  list a device of the owner signs, like the home list. No link is followed
-  out of a folder (`openat2`, beneath). A write names the size and time it
-  replaces; one that changed since is kept beside, not overwritten.
+- **Files by the network.** A small protocol (`commonty/nas/1`: list and read a
+  range first; write, rename and delete after) for the owner's own devices. No
+  link is followed at all, in a folder or out of it. A write will name the size
+  and time it replaces; one that changed since is kept beside, not overwritten.
 
 ## A. The app on the NAS
 
@@ -87,16 +85,17 @@ account's chain of devices.
 that works once and for one hour, signed by the owner's device. With it the
 NAS can only wait at our boxes' relays for the owner's app. The app calls it
 there, is given the NAS's name and real key, and shows both; the person
-allows it. The device then signs a **NAS record**: the account, the NAS's key,
-its name, its folders, which of them may be changed, and a number. No Worker
-takes part or learns that there is a NAS.
+allows it. The device then signs a **pass** for that key: the account, the
+key, and an end 90 days on. No Worker takes part or learns that there is a
+NAS. Which folders are open is an order any of the owner's devices gives the
+NAS on a connection both keys have proved, with a number, the highest kept.
 
 **What the key can do**
 
 | Where | What it gets |
 |---|---|
-| a relay on our boxes | carried, while the account's newest chain and the NAS record it shows both hold |
-| the owner's devices | they call it, by the key in the record. It cannot call them |
+| a relay on our boxes | carried, while it shows a pass signed by a device in the account's newest chain |
+| the owner's devices | they call it, by the key they allowed. It cannot call them |
 | storage, the feed, records of the networks, Git, mail, computers, homes | refused: it is no device and no box |
 | the private network | no place on it: it reaches nothing there |
 | the Workers | refused: they do not know it |
@@ -119,26 +118,29 @@ Commonty does not encrypt what is in its folders. The app says this where
 changing files is switched on: "Whoever can get into this NAS can see and
 replace what you save there."
 
-**How it is taken away.** Settings, the NAS, Remove. The device signs a record
-with a higher number that says it is gone, and the owner's devices and boxes
-keep that:
+**How it is taken away.** Settings, the NAS, Remove. The owner's devices share
+their list of NASes in the account's own sealed storage, and it goes from
+there:
 
-- no device of the owner calls it again, from its next sync;
-- each relay drops it, by the record a device gives the boxes at once and they
-  pass on; a relay that has not heard refuses it within a day at the latest,
-  since what a NAS shows a relay must be signed anew every day;
-- the container, told so or no longer let in, closes its folders.
+- no device of the owner calls it again, from its next sync. From then on a
+  copy of the key reaches nobody;
+- the container, if it is on, is told at once: it closes its folders and
+  deletes its key;
+- what is left of a copy is that our relays carry it, to nobody, until its
+  pass ends: 90 days at most.
 
-A key taken away never comes back: joining again makes a new one. If the
-device that signed the record is itself removed, the record ends with it, and
-another device of the owner signs it anew at its next sync.
+A key taken away never comes back: joining again makes a new one.
 
-**Who may open its folders** is decided on the NAS: only a device in the
-account's newest chain it has seen, whose number it keeps on disk. Each device
-brings the chain at its sync. So a removed device is refused as soon as any
-other has called. A NAS set back by a snapshot could take an older chain or
-record again; it therefore opens nothing after a start until a device has
-called and both are at least as new as what that device brings.
+Every device of the owner gives the NAS a pass of its own at each sync, so
+that one device's removal does not cut the NAS off. A NAS that no device has
+called for 90 days is let in again with a new text.
+
+**Who may open its folders** is decided on the NAS, at every ask: only a
+device in the newest chain of the account it has seen, which it keeps on disk.
+Each device brings the chain when it calls. So a device the owner removed is
+refused as soon as any other has called, and until then it can still open
+them. That is also so after the NAS is set back by a snapshot or a restored
+backup: it knows only the older chain until one of the owner's devices calls.
 
 ## B. Through a box
 
