@@ -10,6 +10,7 @@ import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import * as kicad from "../web/preview/kicad.mjs";
 import * as boards from "../web/preview/boards.mjs";
+import * as avif from "../web/preview/avif.mjs";
 import * as robots from "../web/preview/robots.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
@@ -51,7 +52,7 @@ const made = {
   "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
   "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
   "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
-  "photo.avif": Buffer.from("not looked at"),
+  "photo.avif": Buffer.from("not looked at"), "clear.avif": avif.clear(),
   "stock.csv": list(many, (i) => line(i)),
   // two part numbers whose quick numbers are equal (tests/web/pictures.test.mjs)
   "alike.csv": Buffer.from("id,part\n1,x\n2,3BU97C06\n3,y"),
@@ -178,9 +179,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.show(name);
     hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   }
-  // none that can be checked first: no picture, and the file itself to keep
+  // an AVIF, written anew, with what is clear in it clear
+  await p.show("clear.avif");
+  const clear = await p.keep(`clear-${width}`), field = (24 * 16) / (width * height); // each of its four fields
+  hold(await p.run("p.dataset.state") === "done" && share(clear, RED) > field * 0.8 && share(clear, (r, g, bl) => bl > 170 && r < 80) > field * 1.6 && share(clear, (r, g, bl) => g > 140 && r < 80 && bl < 110) === 0, `an AVIF is drawn ${at}: ${await p.run("p.innerText")}`);
+  // none that can be drawn, nor read as text: the file itself to keep
   await p.show("photo.avif");
-  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This kind of picture can't be shown here. Download", `an AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This isn't a kind of picture that can be shown here. Download", `what is no AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.keep(`avif-${width}`);
   await p.run(`window.saved = null, window.realUrl = URL.createObjectURL, URL.createObjectURL = (b) => { URL.createObjectURL = realUrl; window.blob = b; return URL.createObjectURL(b); }, HTMLAnchorElement.prototype.click = function () { delete HTMLAnchorElement.prototype.click; blob.text().then((t) => { saved = this.download + ": " + t; }); }, (p.querySelector("c-button button") ?? p.querySelector("c-button")).click()`);
   await p.until("saved", "the file is handed over to be saved");
