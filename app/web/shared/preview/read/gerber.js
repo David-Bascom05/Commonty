@@ -179,6 +179,8 @@ export function gerber(b, name = "") {
     const all = into;
     into = o.into;
     if (kind === "AB") { tools.set(o.no, { block: all }); return; }
+    // more than there may be: refused before the first copy
+    if (o.nx * o.ny * (into ? 1 : 1 + all.length) > steps.left) throw new Bad(TOO_MUCH);
     for (let i = 0; i < o.nx; i++) for (let j = 0; j < o.ny; j++) put({ block: all, t: [1, 0, 0, 1, i * o.dx, j * o.dy], dark: true });
   }
   function start(o) { if (open.length >= DEEP) throw new Bad(TOO_MUCH); open.push({ ...o, into }); into = []; }
