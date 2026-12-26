@@ -401,8 +401,9 @@ export const photoEdit = {
         if (!unsaved()) return true;
         const answer = await question();
         if (answer === "save") {
-          while (unsaved()) if (!(await newest())) return false;
-          return true;
+          // locked, or left, meanwhile: the newest is the draft, and nothing goes on from here
+          while (!over && unsaved()) if (!(await newest())) return false;
+          return !over;
         }
         if (answer === "discard") { marks.drop(); recipe = sending ?? saved; paint(); controls(); ed.done(); }
         return answer === "discard";

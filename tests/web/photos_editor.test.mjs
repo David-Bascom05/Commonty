@@ -395,6 +395,28 @@ test("what is changed while a save runs is kept at once, and is what the next Sa
   slow = null;
 });
 
+test("leaving with Save ends when the app locks before the save on its way does", async () => {
+  slow = [];
+  const e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  let ahead = "still asked";
+  photoEdit.settle().then((a) => { ahead = a; });
+  await settled();
+  await e.answer("Save");
+  photoEdit.leave();
+  slow.shift()();
+  await settled();
+  // (what loops for good would hang this process too: with nothing unsaved it ends)
+  const was = ahead;
+  await e.press("Undo");
+  slow = null;
+  assert.equal(was, false, "it answers, and nothing goes on from a screen that is gone");
+  assert.deepEqual([e.edits().length, went], [1, []]);
+  assert.deepEqual(said.filter((a) => a.do === "draft").at(-1).recipe.turns, 2, "the newest is the draft");
+});
+
 test("a change is in the draft before its save is asked for, and drafts that do not read are said", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let e = await opened();
