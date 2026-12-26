@@ -83,14 +83,18 @@ jobs:
           for c in commonty-cli git-remote-commonty git-lfs-commonty; do
             cp "../target/app/$c$ext" "tauri/binaries/$c-$triple$ext"
           done
+      - name: The reader of 3D files
+        if: runner.os == 'Linux'
+        run: bash ../core/shapes/build.sh tauri/binaries
       - name: Build, with a key made for this run only
         # Tauri will not make updater packages without a key to sign them;
         # these signatures are thrown away and the packages signed offline
         run: |
           key=$(mktemp -d)/throwaway.key
+          shapes=; [ "$RUNNER_OS" = Linux ] && shapes=',"binaries/commonty-shapes"'
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+            cargo tauri build --config "{\"bundle\":{\"externalBin\":[\"binaries/commonty-cli\",\"binaries/git-remote-commonty\",\"binaries/git-lfs-commonty\"$shapes]}}" -- --profile app
           find "../target/app/bundle" -name '*.sig' -delete
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from

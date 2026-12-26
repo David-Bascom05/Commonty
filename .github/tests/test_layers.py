@@ -37,6 +37,11 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
+        # what fetch.sh fetched, on a machine that built the program below
+        found = {f for f in found if not f.startswith("core/shapes/forgecad/")} - {"core/shapes/forgecad"}
+        # the one program with a lock file of its own: it is made of ForgeCAD's
+        # crates, fetched only by who builds it (docs/design/previews.md, STEP)
+        found -= {"core/shapes/program"}
         self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
