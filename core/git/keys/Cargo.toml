@@ -1,0 +1,26 @@
+[package]
+name = "commonty-git-keys"
+description = "Git over HTTP on this computer, every request checked against a limited key"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts-limited = { path = "../../accounts/limited" }
+commonty-agent = { path = "../../../app/agent" }
+commonty-git = { path = "../remote" }
+commonty-git-core = { path = "../core" }
+# already in the workspace: the box's own HTTP server, and what git sends
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+base64 = "0.22"
+flate2 = "1"
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+commonty-git-testing = { path = "../testing" }
+tempfile = "3"
+commonty-storage = { path = "../../storage/store" }
