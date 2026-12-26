@@ -181,3 +181,135 @@ fn a_purge_that_cannot_remove_the_key_says_so_and_keeps_the_record() {
     assert!(work_as(&h, None, |h| h.begin(Order::Purge { id: ID.into(), closed: false })).is_err());
     assert!(h.lock().unwrap().state.computers.contains_key(ID));
 }
+
+/// A box whose programs keep count: each call adds one, and the one numbered
+/// in `cut` takes the power (the process that called it is gone at once).
+/// qemu-img writes the image's name into a disk and reads it back; QEMU itself
+/// only ever fails, saying which image its system disk is of.
+fn counted(name: &str) -> (PathBuf, Config) {
+    let (d, h) = host(name, None);
+    let on = |file: &str, what: &str| {
+        let at = d.join(file);
+        let count = format!("n=$(($(cat {0}/calls 2>/dev/null || echo 0) + 1)); echo $n > {0}/calls\n[ \"$n\" != \"$(cat {0}/cut 2>/dev/null)\" ] || {{ kill -9 $PPID; exit 1; }}\n", d.display());
+        fs::write(&at, format!("#!{}\nPATH={}\n{count}{what}", found("sh"), std::env::var("PATH").unwrap())).unwrap();
+        fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at
+    };
+    let mut c = h.lock().unwrap().config.clone();
+    c.systemctl = on("systemctl", "exit 1\n");
+    c.mkfs_fat = on("mkfs", "for a; do case $a in *.img) : > $a;; esac; done\n");
+    c.systemd_run = on("systemd-run", &format!(r#"
+while [ "$1" != -- ]; do shift; done
+root={0}/state/computers/{ID}/root.qcow2
+case "$*" in
+*" create "*" -b "*) [ ! -e {0}/full ] || {{ printf ha > $root; echo "No space left on device" >&2; exit 1; }}
+  while [ "$1" != -b ]; do shift; done; printf %s "$2" > $root;;
+*" info "*root.qcow2*) echo '{{"format":"qcow2","full-backing-filename":"'$(cat $root)'"}}';;
+*" info "*) echo '{{"format":"qcow2"}}';;
+*) echo "launched on $(cat $root)" | tee -a {0}/launched >&2; exit 1;;
+esac
+"#, d.display()));
+    let old = d.join("state/images/nixos-old.qcow2");
+    fs::write(&old, b"the image before").unwrap();
+    let at = disks(&d, "computers");
+    fs::write(at.join("root.qcow2"), old.to_str().unwrap()).unwrap();
+    let mut h = h.into_inner().unwrap();
+    let r = h.state.computers.get_mut(ID).unwrap();
+    (r.backing, r.running) = (old, true);
+    fs::write(d.join("state/state.json"), serde_json::to_vec(&h.state).unwrap()).unwrap();
+    fs::write(d.join("config.json"), serde_json::to_vec(&c).unwrap()).unwrap();
+    (d, c)
+}
+
+/// It starts, as far as QEMU, on the image the record names, /home untouched
+fn starts(d: &std::path::Path, c: &Config, when: &str) -> String {
+    let h = Mutex::new(Host::open(c.clone()).unwrap());
+    let e = work_as(&h, None, |h| h.begin(Order::Start { id: ID.into() })).unwrap_err();
+    let r = h.lock().unwrap().state.computers[ID].clone();
+    assert!(e.contains(&format!("launched on {}", r.backing.display())), "{when}: {e}");
+    assert_eq!(fs::read(d.join("state/computers").join(ID).join("home.qcow2")).unwrap(), b"files", "{when}");
+    r.backing.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+fn rebuild(c: &Config) -> Result<serde_json::Value, String> {
+    let h = Mutex::new(Host::open(c.clone()).unwrap());
+    work_as(&h, None, |h| h.begin(Order::Rebuild { id: ID.into(), os: None, wipe: false }))
+}
+
+// the rebuild below, in a process of its own
+#[test]
+fn cut_short() {
+    let Some(c) = std::env::var_os("COMMONTY_CUT") else { return };
+    let _ = rebuild(&serde_json::from_slice(&fs::read(c).unwrap()).unwrap());
+}
+
+/// The power gone at each program the rebuild runs, of a computer that ran and
+/// of one that was stopped
+#[test]
+fn whatever_step_the_power_goes_at_it_starts_again() {
+    for running in [true, false] {
+        let mut seen = std::collections::BTreeSet::new();
+        for cut in 1.. {
+            assert!(cut < 60, "it never ends");
+            let (d, c) = counted(if running { "cut-running" } else { "cut-stopped" });
+            let state = d.join("state/state.json");
+            fs::write(&state, fs::read_to_string(&state).unwrap().replace("\"running\":true", &format!("\"running\":{running}"))).unwrap();
+            fs::write(d.join("cut"), cut.to_string()).unwrap();
+            let done = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "cut_short"]).env("COMMONTY_CUT", d.join("config.json")).output().unwrap();
+            fs::remove_file(d.join("cut")).unwrap();
+            seen.insert(starts(&d, &c, &format!("cut at {cut}, running {running}")) == "nixos-old.qcow2");
+            if done.status.success() {
+                assert!(cut > 6, "only {cut} steps");
+                break;
+            }
+        }
+        // stopped, it ends on the new one; running, QEMU fails on that, and it has the old one back
+        assert_eq!(seen.contains(&false), !running);
+    }
+}
+
+// written down, but the disk it replaced still there
+#[test]
+fn a_disk_replaced_and_not_yet_removed_is_never_put_back() {
+    let (d, c) = counted("replaced");
+    let state = d.join("state/state.json");
+    fs::write(&state, fs::read_to_string(&state).unwrap().replace("\"running\":true", "\"running\":false")).unwrap();
+    rebuild(&c).unwrap();
+    let old = d.join("state/computers").join(ID).join("root.qcow2.old-2");
+    assert!(!old.exists());
+    fs::write(&old, "the one before").unwrap();
+    assert_ne!(starts(&d, &c, "replaced"), "nixos-old.qcow2");
+    rebuild(&c).unwrap();
+    assert!(!old.exists(), "gone with the next order done");
+}
+
+// the new system does not start: the computer has the old one again, and is
+// started on it at once
+#[test]
+fn a_new_system_that_does_not_start_leaves_the_old_one_running() {
+    let (d, c) = counted("nostart");
+    assert!(rebuild(&c).unwrap_err().contains("launched on"));
+    let launched = fs::read_to_string(d.join("launched")).unwrap();
+    let on: Vec<bool> = launched.lines().map(|l| l.ends_with("nixos-old.qcow2")).collect();
+    assert_eq!(on, [false, true]);
+    assert_eq!(starts(&d, &c, "after"), "nixos-old.qcow2");
+}
+
+// the disk fills as the new system disk is made, or has no room for the image
+#[test]
+fn a_full_disk_leaves_the_old_system_running() {
+    let (d, c) = counted("full");
+    fs::write(d.join("full"), "").unwrap();
+    assert!(rebuild(&c).unwrap_err().contains("No space left"));
+    assert_eq!(fs::read_to_string(d.join("launched")).unwrap().lines().count(), 1);
+    assert_eq!(starts(&d, &c, "full"), "nixos-old.qcow2");
+
+    // an image larger than any disk: refused before anything is stopped
+    let (d, c) = counted("no-room");
+    fs::File::options().write(true).open(d.join("offered/nixos.qcow2")).unwrap().set_len(8 << 40).unwrap();
+    assert!(rebuild(&c).unwrap_err().contains("no room for the nixos image"));
+    assert!(!d.join("calls").exists(), "it was not touched");
+    let parts = fs::read_dir(d.join("state/images")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("part")).count();
+    assert_eq!(parts, 0);
+}
