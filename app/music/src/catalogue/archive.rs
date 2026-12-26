@@ -245,7 +245,12 @@ impl Catalogue for Archive {
         songs.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
         songs.truncate(MOST_SONGS);
         if songs.is_empty() { return Err(Trouble::Missing); }
-        Ok(Page { found, songs: songs.into_iter().map(|s| s.1).collect() })
+        // the server that has the item, as the Archive says with it: only one of its own, and a plain path
+        let (host, dir) = (text(&v["d1"]), text(&v["dir"]));
+        let plain_path = |s: &str| !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+        let near = (host.ends_with(".archive.org") && !host.contains('/') && plain_path(&host) && dir.starts_with('/') && plain_path(&dir) && dir.ends_with(&format!("/{id}")))
+            .then(|| format!("https://{host}{dir}"));
+        Ok(Page { found, songs: songs.into_iter().map(|s| s.1).collect(), near })
     }
 
     fn artist(&self, ask: &dyn Ask, name: &str) -> Result<Vec<Found>, Trouble> {
@@ -256,7 +261,11 @@ impl Catalogue for Archive {
         Ok(docs.into_iter().map(|d| d.found).filter(|f| plain(&f.by) == who).collect())
     }
 
-    fn stream(&self, page: &Page, song: &Song) -> Option<Stream> { Some(Stream::File { url: file_url(&page.found.id, &song.id)?, bytes: song.bytes }) }
+    fn stream(&self, page: &Page, song: &Song) -> Option<Stream> {
+        let url = file_url(&page.found.id, &song.id)?;
+        let file = url.strip_prefix(&format!("https://archive.org/download/{}", page.found.id))?;
+        Some(Stream::File { near: page.near.as_ref().map(|n| format!("{n}{file}")), bytes: song.bytes, url })
+    }
 
     fn cover(&self, id: &str) -> Option<String> { ok_id(id).then(|| format!("https://archive.org/services/img/{id}")) }
 }
@@ -355,7 +364,7 @@ mod tests {
         let p = page(&m).unwrap();
         assert_eq!(p.songs.iter().map(|s| (s.title.as_str(), s.by.as_str(), s.seconds, s.id.as_str())).collect::<Vec<_>>(),
             [("First", "Ben", Some(61), "01.mp3"), ("second", "Anna", Some(269), "02_second.mp3")]);
-        assert_eq!(ON.stream(&p, &p.songs[0]), Some(Stream::File { url: "https://archive.org/download/a1/01.mp3".into(), bytes: 5000 }));
+        assert_eq!(ON.stream(&p, &p.songs[0]), Some(Stream::File { url: "https://archive.org/download/a1/01.mp3".into(), near: None, bytes: 5000 }));
         // lent, not given; or its licence closed since the search: not played
         m["access-restricted-item"] = json!("true");
         assert_eq!(page(&m), Err(Trouble::Missing));
