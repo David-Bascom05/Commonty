@@ -1174,6 +1174,10 @@ index's.
   sources, so a merge that changed no Rust builds nothing. It holds the whole
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
+- Main builds on its last cache while the outside crates, the profiles and the
+  toolchain are the same, and from nothing when one of them changed. Where only
+  a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
+  built afresh and the outside ones kept.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
   scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
