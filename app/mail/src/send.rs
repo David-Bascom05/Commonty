@@ -549,8 +549,13 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
         if people.iter().any(|p| p.account == account) || had.iter().any(|h| h.account == there) {
             continue;
         }
+        let heard = users.answered();
         let verified = users.verified_mail_key(&st, &account);
         d.save_seen_keys(&users)?;
+        if let (Err(e), true) = (&verified, users.answered() == heard) {
+            eprintln!("mail: waits, the users service gave no answer: {e}");
+            return Ok(Reached::Nobody);
+        }
         let (gen, key) = verified.map_err(|e| format!("{name}: {e}"))?;
         if !at["mail"].is_null() && at["mail"]["key"].as_str() != Some(hex::encode(key).as_str()) {
             return Err(format!("the mail service holds another key for {name}: not sent"));

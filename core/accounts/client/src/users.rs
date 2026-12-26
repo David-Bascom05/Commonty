@@ -1288,6 +1288,7 @@ impl Users {
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
         let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        self.answered.fetch_add(1, Ordering::SeqCst);
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }

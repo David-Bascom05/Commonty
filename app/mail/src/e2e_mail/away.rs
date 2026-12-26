@@ -10,6 +10,8 @@ const ANSWERS: u8 = 0;
 pub(super) const REFUSES: u8 = 1;
 // taken, and never answered: a line that is there and carries nothing
 const SILENT: u8 = 2;
+// cut at the question for a member's mail key, and at no other
+const NO_KEYS: u8 = 3;
 
 // a service behind a line that can be cut
 fn line(to: &str) -> (String, Arc<AtomicU8>) {
@@ -21,7 +23,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
         let mut held = Vec::new();
         for from in listener.incoming().flatten() {
             match is.load(Ordering::SeqCst) {
-                ANSWERS => {}
+                ANSWERS | NO_KEYS => {}
                 SILENT => {
                     held.push(from);
                     continue;
@@ -29,12 +31,25 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
                 _ => continue,
             }
             let there = TcpStream::connect(&to).unwrap();
-            for (mut a, mut b) in [(from.try_clone().unwrap(), there.try_clone().unwrap()), (there, from)] {
-                std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut a, &mut b);
-                    let _ = b.shutdown(std::net::Shutdown::Write);
-                });
-            }
+            let (mut asks, mut on, now) = (from.try_clone().unwrap(), there.try_clone().unwrap(), is.clone());
+            std::thread::spawn(move || {
+                let mut some = [0; 1 << 14];
+                while let Ok(n @ 1..) = std::io::Read::read(&mut asks, &mut some) {
+                    if now.load(Ordering::SeqCst) == NO_KEYS && some[..n].windows(13).any(|w| w == b"/v1/mail-key/") {
+                        let _ = asks.shutdown(std::net::Shutdown::Both);
+                        break;
+                    }
+                    if on.write_all(&some[..n]).is_err() {
+                        break;
+                    }
+                }
+                let _ = on.shutdown(std::net::Shutdown::Write);
+            });
+            let (mut there, mut from) = (there, from);
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut there, &mut from);
+                let _ = from.shutdown(std::net::Shutdown::Write);
+            });
         }
     });
     (url, how)
@@ -167,6 +182,24 @@ fn a_mail_that_waits_and_is_changed_or_wrong_goes_to_nobody() {
     assert_eq!(tries(), json!({ "sent": 0, "waiting": 0, "problems": [{ "id": ID, "why": "nobody is not a member" }] }));
     assert_eq!(tries()["problems"], json!([]));
     assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], false);
+}
+
+// everything answers but the question for bob's key: it waits as for any
+// answer that is missing, and a person who can have no mail is still said
+#[test]
+fn a_mail_waits_when_only_the_key_is_not_answered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    away.lines[0].store(NO_KEYS, Ordering::SeqCst);
+    let t = text("bob", "", "", "at ten");
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap(), json!({ "ok": true, "waits": true }));
+    assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 1, "problems": [] }));
+    away.lines[0].store(ANSWERS, Ordering::SeqCst);
+    assert_eq!(tries(ann), json!({ "sent": 1, "waiting": 0, "problems": [] }));
+    assert_eq!(bodies(bob).len(), 1);
 }
 
 fn tries(d: &Device) -> Value {
