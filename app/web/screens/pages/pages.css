@@ -130,7 +130,7 @@
 .pages-screen .boardby select { margin-left: 6px; height: 30px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 13px var(--sans); }
 .pages-screen .lanes { display: flex; gap: 14px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
 .pages-screen .lane { flex: 0 0 260px; padding: 10px; background: var(--panel); border-radius: var(--r); display: flex; flex-direction: column; gap: 8px; }
-.pages-screen .lane h3 { font-size: 13px; font-weight: 700; color: var(--ink-3); }
+.pages-screen .lane h3 { min-height: 24px; line-height: 24px; font-size: 13px; font-weight: 700; color: var(--ink-3); }
 .pages-screen .card-b { display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
 .pages-screen .cardhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
 .pages-screen .cardhead c-iconbutton { flex: none; }
@@ -204,6 +204,8 @@
 .pages-screen .calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--edge); border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; }
 .pages-screen .calh { padding: 6px 8px; background: var(--panel); font-size: 12px; font-weight: 700; color: var(--ink-3); }
 .pages-screen .calday { min-height: 92px; padding: 4px; background: var(--paper); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pages-screen .calday:not(.blank) { cursor: pointer; }
+.pages-screen .calday:not(.blank):hover { background: var(--panel); }
 .pages-screen .calday.blank { background: var(--panel); }
 .pages-screen .calnum { align-self: flex-start; width: 26px; height: 22px; border: 0; border-radius: var(--r-sm); background: none; font: 12px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .calnum:hover { background: var(--panel); color: var(--navy); }

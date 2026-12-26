@@ -532,8 +532,16 @@ function databaseBox(page, inside = false) {
   });
   // a new row, with the cursor in its name
   const addRow = async () => {
+    const has = given(state.filters, state.columns);
+    if (state.mode !== "table") {
+      // one in a calendar is on a day of the month that is seen
+      const today = new Date().toISOString().slice(0, 10), month = state.month ?? today.slice(0, 7);
+      const day = state.mode === "calendar" && !has.some((x) => x.prop === state.dateCol) ? [{ prop: state.dateCol, value: { date: Date.parse(today.startsWith(month) ? today : `${month}-01`) } }] : [];
+      await newRow(page, draw, [...has, ...day]);
+      return;
+    }
     const row = newId();
-    try { await dbEdit(page, [{ do: "add_row", row }, ...given(state.filters, state.columns).map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+    try { await dbEdit(page, [{ do: "add_row", row }, ...has.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
     state.made.push(row);
     await draw();
     area.querySelector(`tr[data-row="${row}"] input`)?.focus();
@@ -647,7 +655,8 @@ async function databaseView(page, wrap) {
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
-    oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } } });
+    oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } },
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input")?.focus(); } } });
   return el("article", { className: "pbody pwide" }, iconPicker(page, d, sendOf(page)), title, holder);
 }
 
@@ -765,6 +774,7 @@ function calendarView(page, d, state, redraw) {
   // whole weeks: the last one is filled too
   const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1), ...Array((7 - (lead + days) % 7) % 7).fill(null)];
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const add = (day) => newRow(page, redraw, [{ prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
   // drawn to another day, it is on that one
   const entry = (r) => {
     const b = el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) });
@@ -782,13 +792,8 @@ function calendarView(page, d, state, redraw) {
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
       ...names.map((n) => el("div", { className: "calh", text: n })),
-      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday", dataset: { day: String(day) } },
-        el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
-          onclick: async () => {
-            const id = newId();
-            await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
-            redraw();
-          } }),
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday", dataset: { day: String(day) }, onclick: (e) => { if (e.target === e.currentTarget) add(day); } },
+        el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day), onclick: () => add(day) }),
         // on a phone, where the month is a list
         el("span", { className: "calwd", ariaHidden: "true", text: names[(lead + day - 1) % 7] }),
         ...on(day).map(entry)))));
@@ -821,6 +826,14 @@ function timelineView(page, d, redraw) {
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
+// a new row where no table has its name to type in: it is opened to be named. `cells`: what it has from the start
+async function newRow(page, redraw, cells) {
+  const row = newId();
+  try { await dbEdit(page, [{ do: "add_row", row }, ...cells.map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+  await redraw();
+  openRow(page, { id: row, cells: {} });
+}
+
 // the board: a lane for each value of the Select column, a card for each row. A card is
 // drawn to another lane, or goes there by its menu
 function boardView(page, d, state, redraw) {
@@ -847,11 +860,7 @@ function boardView(page, d, state, redraw) {
     el("div", { className: "lanes" }, ...lanes.map((l, i) => el("section", { className: "lane", ariaLabel: l.key ?? "No value", dataset: { lane: String(i) } },
       el("h3", {}, l.key === null ? "No value" : tag(col, l.key), el("span", { className: "many", text: String(l.rows.length) })),
       ...l.rows.map((id) => card(byId.get(id), l.key)),
-      el("button", { type: "button", className: "plain-btn", onclick: async () => {
-        const id = newId();
-        await dbEdit(page, [{ do: "add_row", row: id }, ...(l.key ? [{ do: "set_cell", row: id, prop: col.id, value: l.key }] : [])]);
-        redraw();
-      } }, icon("plus", 14), "New")))));
+      el("button", { type: "button", className: "plain-btn", onclick: () => newRow(page, redraw, l.key ? [{ prop: col.id, value: l.key }] : []) }, icon("plus", 14), "New")))));
 }
 
 const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
@@ -1332,7 +1341,7 @@ function insetEl(b, mirror) {
     onkeydown: (e) => {
       const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (to) { e.preventDefault(); go(to); }
-      if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input, td select")?.focus(); }
+      if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input")?.focus(); }
     } });
   const more = el("c-iconbutton", { icon: "more", size: "small", label: "Table", popup: "menu", onclick: () => openMenu(more, [
     { label: "Open as a page", icon: "full", onpick: () => stepInto(now.page, on.id, now.id) },

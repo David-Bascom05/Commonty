@@ -32,7 +32,7 @@ export function carry(r, { over, drop }) {
       if (to) drop(to);
     };
     const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };
-    const all = [["pointermove", move], ["pointerup", up], ["pointercancel", end], ["keydown", key]];
+    const all = [["pointermove", move], ["pointerup", up], ["pointercancel", end], ["keydown", key], ["selectstart", (s) => s.preventDefault()]];
     for (const [type, f] of all) document.addEventListener(type, f, true);
   });
 }
