@@ -34,6 +34,13 @@ impl Device {
         (ahead != i32::MIN).then(|| crate::device::now() as i64 + i64::from(ahead))
     }
 
+    /// Takes away what was said of `ids`: answered elsewhere, or taken back
+    pub fn unsay(&self, app: &str, ids: &[String]) {
+        if let Some(board) = self.notes.get() {
+            board.unsay(app, ids);
+        }
+    }
+
     // the app on the screen, while the window is in front
     fn looked_at(&self) -> Option<String> {
         #[cfg(target_os = "android")]

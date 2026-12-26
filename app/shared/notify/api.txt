@@ -20,6 +20,7 @@ crate: impl Board :: pub fn press(&self, key: &str) -> bool
 crate: impl Board :: pub fn say(&self, notes: Vec<Note>, words: bool)
 crate: impl Board :: pub fn seen(&self, app: &str)
 crate: impl Board :: pub fn take_pressed(&self) -> Option<Value>
+crate: impl Board :: pub fn unsay(&self, app: &str, ids: &[String])
 crate: impl Shown
 crate: impl Shown :: pub fn quiet(&self) -> Shown
 crate: pub const MOST_AT_ONCE: usize
