@@ -1,7 +1,7 @@
 # A box's part in members' sites (docs/design/sites.md, On a box): it serves
 # the ones their devices put in the box's store, and writes which boxes hold
 # which site for the storage service's front door, the only way to it. It has
-# no key and keeps nothing. Off unless the box's facts name the sites' domain.
+# no key and keeps only how often each site was visited. Off unless the box's facts name the sites' domain.
 {
   config,
   lib,
@@ -17,6 +17,7 @@ let
     builtins.toJSON {
       inherit (cfg) domain every;
       inherit (storage.copies.member_sites) doors;
+      kept = "/var/lib/commonty-sites/sites.json";
       listen = storage.copies.member_sites.local;
       data = storage.dataDir;
       users_url = fleet.usersUrl or null;
@@ -86,6 +87,9 @@ in
         RuntimeDirectory = baseNameOf run;
         RuntimeDirectoryMode = "0755";
         RuntimeDirectoryPreserve = "restart";
+        # how often each site was visited, by day (All sites)
+        StateDirectory = "commonty-sites";
+        StateDirectoryMode = "0700";
         ProtectSystem = "strict";
         ProtectHome = true;
         InaccessiblePaths = [

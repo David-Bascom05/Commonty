@@ -407,6 +407,47 @@ async fn an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows() {
     assert!(h.get("blog--ann.sites.example", "/").await.ends_with("a trap"));
 }
 
+// What a box tells the fleet's admins of the sites on it: only those it holds,
+// their live version, and pages browsers opened there, also after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_tells_admins_what_is_up_on_it_and_how_often_it_was_opened() {
+    use commonty_storage_net::site_list::{self, Here};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 2).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    let open = async |h: &Home, more: &str| ask(h.front, &format!("blog--ann.sites.example{more}"), "/").await;
+    let browser = "\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document";
+    assert!(open(&all[0], browser).await.ends_with("hello"));
+    // by the other box's door: still this box that answers, and counts
+    assert!(open(&all[1], browser).await.ends_with("hello"));
+    open(&all[0], "").await;
+    open(&all[0], &format!("{browser}\r\nSec-Purpose: prefetch")).await;
+
+    let here = all[0].shown.here(&[public(BOB)]);
+    let [site] = &here.sites[..] else { panic!("{here:?}") };
+    assert_eq!((site.label.as_str(), site.bytes, site.files), (SITE, (9 << 20) + 5, 2));
+    assert_eq!(site.visits.values().sum::<u64>(), 2, "programs and pages fetched ahead are no visits");
+    assert!(all[1].shown.here(&[]).sites.is_empty(), "it holds none");
+
+    // the storage hands it to an admin alone, without who they are
+    let at = site_list::file(&all[0].doors);
+    std::fs::write(&at, serde_json::to_vec(&here).unwrap()).unwrap();
+    assert_eq!(site_list::read(&all[0].doors, &public(ANN)), None);
+    let told: Here = serde_json::from_slice(&site_list::read(&all[0].doors, &public(BOB)).unwrap()).unwrap();
+    assert!(told.readers.is_empty() && told.sites == here.sites);
+
+    let again = Shown::new(all[0].store.clone(), "sites.example", vec![], None);
+    again.count_on(&at);
+    again.look(&members());
+    assert_eq!(again.here(&[]).sites, here.sites);
+    // taken down, nothing of it is told any more
+    all[0].given(ANN).remove(SITE).unwrap();
+    all[0].look();
+    assert!(all[0].shown.here(&[]).sites.is_empty() && all[0].shown.sites.visits().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_across_parts_arrives_whole() {
     use commonty_buckets::public::{checked, Body, Request};

@@ -25,12 +25,15 @@ crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub data
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub domain: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub doors: PathBuf
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub every: u64
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub kept: Option<PathBuf>
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_owner: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
 crate::shown: impl Chunks for Shown
 crate::shown: impl Shown
+crate::shown: impl Shown :: pub fn count_on(&self, kept: &Path)
+crate::shown: impl Shown :: pub fn here(&self, readers: &[Key]) -> Here
 crate::shown: impl Shown :: pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door>
 crate::shown: impl Shown :: pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>, controller: Option<Key>) -> Shown
 crate::shown: pub async fn run(c: Config) -> Result<(), String>

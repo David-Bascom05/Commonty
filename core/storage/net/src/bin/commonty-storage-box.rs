@@ -281,6 +281,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 // the fleet's public files, signed by its admins (storage.md)
                 let s = if cfg.admin_keys.is_empty() { s } else { s.with_public(cfg.admin_keys.clone()) };
+                let s = s.with_sites(cfg.copies.as_ref().and_then(|c| Some(c.member_sites.as_ref()?.doors.clone())));
                 let s = match tpm_binding(&cfg) {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,

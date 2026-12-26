@@ -194,6 +194,7 @@ crate::control: impl Device :: pub fn complete_claims(&self) -> Result<Vec<Strin
 crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String>
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn only_admins(&self) -> Result<(), String>
 crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String>
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>

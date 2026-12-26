@@ -254,7 +254,45 @@ function admin() {
   return el("div", { className: "tab" },
     section("Invites", el("div", { className: "card" }, f, problem, open)),
     section("Members", members),
+    status.sites ? allSites() : "",
     fleetBoxes());
+}
+
+// for admins: every member's site that is up, and suspending one
+function allSites() {
+  const list = el("div", { className: "card rows all-sites" }, el("div", { className: "empty", text: "Loading…" }));
+  const said = el("c-notice", { hidden: true });
+  const draw = async () => {
+    let v;
+    try { v = await invoke("admin", { action: { do: "sites" } }); }
+    catch (e) { list.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
+    const notes = [
+      v.away ? `${v.away === 1 ? "A box" : `${v.away} boxes`} did not answer: a site only there is missing here.` : "",
+      v.canSuspend ? "" : "To suspend a site, use a computer that has an admin's SSH key.",
+    ].filter(Boolean);
+    said.text = notes.join(" ");
+    said.hidden = !notes.length;
+    if (!v.sites.length) { list.replaceChildren(el("div", { className: "empty", text: "No sites are up" })); return; }
+    list.replaceChildren(...v.sites.map((s) => {
+      const row = el("c-row", {
+        icon: "globe", title: `${s.site}.${v.domain}`,
+        meta: [s.member, ...(s.boxes.length ? [`on ${s.boxes.map(shortKey).join(", ")}`, `${s.visits.toLocaleString()} ${s.visits === 1 ? "visit" : "visits"} in 30 days`, size(s.bytes)] : ["not up"])].join(" · "),
+        badge: s.suspended ? "Suspended" : undefined, badgeTone: "red",
+      });
+      if (!v.canSuspend) return row;
+      row.update(s.suspended ? { action: "Lift" } : { action: "Suspend", danger: true, confirm: `Suspend ${s.site}? Visitors get a page that says so. Nothing of ${s.member}'s is deleted.` });
+      row.onaction = async () => {
+        try {
+          const r = await invoke("admin", { action: { do: "suspendSite", site: s.site, on: !s.suspended } });
+          toast(`${s.suspended ? "Lifted" : "Suspended"}${r.away ? `. ${r.away === 1 ? "A box that is" : `${r.away} boxes that are`} away will hear of it later` : ""}`);
+          await draw();
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
+  draw();
+  return section("Sites", el("div", {}, list, said));
 }
 
 const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;

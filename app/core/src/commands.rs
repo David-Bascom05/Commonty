@@ -694,6 +694,10 @@ pub enum Admin {
     /// a declared (test) account removed at once: its name stays held, it
     /// acts no more (accounts.md, Declared accounts)
     RemoveDeclared { key: String },
+    /// every member's site that is up (app/git's all_sites.rs)
+    Sites,
+    /// a site suspended, or lifted again
+    SuspendSite { site: String, on: bool },
 }
 
 /// An open invite, for admins

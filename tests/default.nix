@@ -644,6 +644,8 @@ in
     assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
     assert front.member_sites.domain == settings.domain && front.member_sites.doors == settings.doors;
+    # the count of visits outlives a restart, in a folder of its own
+    assert unit.StateDirectory == "commonty-sites" && lib.hasPrefix "/var/lib/commonty-sites/" settings.kept;
     assert front.front == "127.0.0.1:7495";
     # the sites' tunnel reaches the front door for sites alone, and a member's
     # own domain is served by the controller's word

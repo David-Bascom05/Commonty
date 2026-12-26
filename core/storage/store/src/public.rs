@@ -345,6 +345,32 @@ pub fn put_suspended(signed: &Signed, boxes: &Boxes) -> Result<Vec<String>, Stri
     Ok(boxes.iter().filter_map(|(key, store)| store.put(SUSPENDED, &bytes).err().map(|e| format!("box {}: {e}", &key[..8.min(key.len())]))).collect())
 }
 
+/// Suspends `what` or lifts it, by an admin's signature (`sign`, under
+/// SUSPENDED_NAMESPACE) over the whole new list, given to every box; the
+/// boxes it did not reach, which take it from the others. A box that does not
+/// say what is suspended now may hold a newer list, and signing over that one
+/// would lift what is on it: only with `anyway`.
+pub fn change_suspended(what: &str, on: bool, admins: &[String], boxes: &Boxes, now: u64, anyway: &dyn Fn(&[String]) -> bool, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Vec<String>, String> {
+    if on && !suspendable(what) {
+        return Err(format!("{what} is neither a site's name--member nor a file's chunk hash (64 small hex digits)"));
+    }
+    let (held, silent) = suspended(admins, boxes);
+    if !silent.is_empty() && !anyway(&silent) {
+        return Err(format!("not every box said what is suspended now\n{}", silent.join("\n")));
+    }
+    let mut list = held.map(|h| h.1).unwrap_or_default();
+    if !list.set(what, on) {
+        return Err(format!("{what} is {} suspended", if on { "already" } else { "not" }));
+    }
+    // past any a box that did not say may hold
+    list.version = (list.version + 1).max(now);
+    let record = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    let signature = sign(record.as_bytes())?;
+    let away = put_suspended(&Signed { record, signature }, boxes)?;
+    if away.len() == boxes.len() { return Err(format!("no box took it\n{}", away.join("\n"))); }
+    Ok(away)
+}
+
 /// A staging record as its stager sends it: the record, the stager's key and
 /// its signature over the record (hex), so no box can make one up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

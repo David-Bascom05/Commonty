@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+/// Days of visits kept.
+pub const VISIT_DAYS: u64 = 30;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Taken {
     Yes,
@@ -44,6 +47,9 @@ pub struct Sites {
     /// Members' own domains: the site each shows, and the name its visitors
     /// are sent on to instead.
     names: RwLock<BTreeMap<String, (String, Option<String>)>>,
+    /// Pages browsers opened, by site and day since 1970: how many, never
+    /// by whom.
+    visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
     /// Suspended sites, and files by a chunk's hash.
     down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
 }
@@ -141,7 +147,7 @@ fn takes_gzip(req: &Request) -> bool {
 
 impl Sites {
     pub fn new(domain: &str) -> Sites {
-        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), names: RwLock::default(), down: RwLock::default() }
+        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), names: RwLock::default(), visits: Mutex::default(), down: RwLock::default() }
     }
 
     /// `label` is `owner`'s, and what this box serves there carries a
@@ -201,6 +207,7 @@ impl Sites {
     /// Drops every site not named: what this box is no longer given.
     pub fn keep_only(&self, labels: &HashSet<String>) {
         write(&self.sites).retain(|l, _| labels.contains(l));
+        self.visits.lock().unwrap_or_else(PoisonError::into_inner).retain(|l, _| labels.contains(l));
     }
 
     /// The users Worker said the site is gone as of record `number`: it is
@@ -246,6 +253,23 @@ impl Sites {
         let Some(first) = &live.production else { return vec![] };
         let ids = std::iter::once(first).chain(live.recent.iter().filter(|id| *id != first));
         ids.filter_map(|id| site.held.get(id).cloned()).collect()
+    }
+
+    /// One more page opened of `label`, on `day`. The last `VISIT_DAYS` are kept.
+    fn visited(&self, label: &str, day: u64) {
+        let mut all = self.visits.lock().unwrap_or_else(PoisonError::into_inner);
+        let days = all.entry(label.into()).or_default();
+        *days.entry(day).or_default() += 1;
+        days.retain(|d, _| *d + VISIT_DAYS > day);
+    }
+
+    pub fn visits(&self) -> HashMap<String, BTreeMap<u64, u64>> {
+        self.visits.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Goes on counting from what was kept before a restart.
+    pub fn count_on(&self, kept: HashMap<String, BTreeMap<u64, u64>>) {
+        *self.visits.lock().unwrap_or_else(PoisonError::into_inner) = kept;
     }
 
     /// The deployment a host name shows, and whether it is a preview.
@@ -358,6 +382,13 @@ impl Sites {
     }
 }
 
+/// Whether a page came of someone opening it: browsers say so. Programs, a
+/// box's own looks at a site among them, do not.
+fn opened(req: &Request, a: &Answer) -> bool {
+    let says = |name, what| req.header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(what));
+    req.method == "GET" && matches!(a.status, 200 | 304) && says("sec-fetch-mode", "navigate") && says("sec-fetch-dest", "document") && req.header("sec-purpose").is_none()
+}
+
 /// Whose request it is, as the tunnel says, which reaches this program only
 /// through a door on this machine.
 fn visitor(req: &Request) -> IpAddr {
@@ -370,11 +401,14 @@ pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router {
     let counts = Mutex::new(Counts::default());
     let limited = move |req: &Request, time| {
         let answer = sites.serve(req);
-        let Some((label, ..)) = sites.shown(req.host) else { return answer };
+        let Some((label, _, preview)) = sites.shown(req.host) else { return answer };
         // the length it was given, or that of a short answer
         let said = answer.headers.iter().find(|(n, _)| n == "content-length").and_then(|(_, v)| v.parse().ok());
         let bytes = said.filter(|_| req.method == "GET").unwrap_or(0);
         if counts.lock().unwrap_or_else(PoisonError::into_inner).take(&label, visitor(req), bytes, time) {
+            if !preview && opened(req, &answer) {
+                sites.visited(&label, time / 86400);
+            }
             return answer;
         }
         let mut a = says(429, "Too much at once: try again in a few seconds");

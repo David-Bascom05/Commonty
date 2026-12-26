@@ -366,7 +366,11 @@ pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::
 #[tauri::command(async)]
 pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
-    device.admin(&action)
+    match &action {
+        Admin::Sites => commonty_app_git::all_sites::list(&device),
+        Admin::SuspendSite { site, on } => commonty_app_git::all_sites::suspend(&device, site, *on),
+        other => device.admin(other),
+    }
 })}
 
 /// Git (docs/design/git.md, API): the member's own repositories, private

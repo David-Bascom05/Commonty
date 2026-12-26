@@ -118,6 +118,8 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin 
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: Members
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: Remove { key: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: RemoveDeclared { key: String }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: Sites
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: SuspendSite { site: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }

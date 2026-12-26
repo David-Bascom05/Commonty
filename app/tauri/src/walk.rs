@@ -728,6 +728,8 @@ fn drafts() -> std::sync::MutexGuard<'static, Vec<(String, Value)>> {
 // the fleet as the made-up admin sees it: members, and invites still open
 static MEMBERS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static INVITES: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+// the made-up site an admin suspended
+static SITE_SUSPENDED: AtomicBool = AtomicBool::new(false);
 
 fn admin(action: Value) -> Result<Value, String> {
     let mut members = MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -746,6 +748,21 @@ fn admin(action: Value) -> Result<Value, String> {
         "members" => Ok(json!(*members)),
         "invites" => Ok(json!(*invites)),
         "makeAdmin" => Ok(json!({ "admin": true })),
+        "sites" => {
+            let off = SITE_SUSPENDED.load(Ordering::Relaxed);
+            let site = |site: &str, member: &str, boxes: &[&str], visits: u64, bytes: u64, off: bool| {
+                let boxes: Vec<String> = boxes.iter().map(|b| b.repeat(32)).collect();
+                json!({ "site": site, "member": member, "boxes": boxes, "visits": visits, "bytes": bytes, "files": 9, "built": now() - 3600, "suspended": off })
+            };
+            Ok(json!({ "domain": "sites.example", "away": 1, "canSuspend": true, "sites": [
+                site("garden--david", "david", &["a1", "b2"], 1204, 12_400_000, false),
+                site("free-prizes--sam", "sam", &["b2"], 1, 80_000, off),
+            ] }))
+        }
+        "suspendSite" => {
+            SITE_SUSPENDED.store(action["on"] == true, Ordering::Relaxed);
+            Ok(json!({ "away": 0 }))
+        }
         "cancelInvite" => {
             invites.retain(|i| i["key"] != key);
             Ok(json!({ "ok": true }))
@@ -1898,6 +1915,13 @@ fn desktop() -> Vec<Step> {
         s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')"),
         s("AdminRemoveBox", "[...document.querySelectorAll('.fleet-boxes c-row')].find((r) => r.textContent.includes('Added by ann')).querySelector('.act').click()", ".fleet-boxes c-row .ask"),
         s("AdminBoxRemoved", "document.querySelector('.fleet-boxes c-row .act.danger').click()", "=[...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed')"),
+        // every member's site that is up, there once the fleet has a domain
+        // for them, and one suspended and lifted
+        s("AdminSites", "__w.world({ sites: true }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-sidenav button', 'Account'); __w.click('c-sidenav button', 'Admin'); })", "=[...document.querySelectorAll('.all-sites .meta')].map((m) => m.textContent).join('|') === 'david · on a1a1 a1a1, b2b2 b2b2 · 1,204 visits in 30 days · 12 MB|sam · on b2b2 b2b2 · 1 visit in 30 days · 80 KB' && document.querySelector('.all-sites .title .text').textContent === 'garden--david.sites.example'"),
+        s("AdminSuspend", "[...document.querySelectorAll('.all-sites c-row')][1].querySelector('.act').click()", "=document.querySelector('.all-sites .ask')?.textContent.startsWith('Suspend free-prizes--sam?')"),
+        s("AdminSuspended", "document.querySelector('.all-sites .act.danger').click()", "=document.querySelector('.all-sites c-badge')?.textContent === 'Suspended' && [...document.querySelectorAll('.all-sites .act')].some((b) => b.textContent === 'Lift')"),
+        s("AdminLifted", "__w.click('.all-sites .act', 'Lift')", "=document.querySelector('.all-sites c-row') && !document.querySelector('.all-sites c-badge')"),
+        s("AdminNoSites", "__w.world({ sites: false }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-sidenav button', 'Account'); __w.click('c-sidenav button', 'Admin'); })", "=document.querySelector('.fleet-boxes c-row') && !document.querySelector('.all-sites')"),
         // the Admin tab opened again on a slow network: its box records and
         // the fleet's boxes drawn within 300 ms from what the device read
         // last, read again behind

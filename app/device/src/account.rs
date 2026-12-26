@@ -496,6 +496,8 @@ impl Device {
                 users.cancel_invite(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 Ok(serde_json::json!({ "ok": true }))
             }
+            // the app's Git answers these before they come here
+            Admin::Sites | Admin::SuspendSite { .. } => Err("no sites here".into()),
             Admin::MakeMember { key } => {
                 users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 let _ = self.fresh_state();

@@ -1,6 +1,7 @@
 # commonty-app-git: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Service for Git
 crate: pub fn register()
+crate: pub mod all_sites
 crate: pub mod beside
 crate: pub mod ci
 crate: pub mod domains
@@ -10,6 +11,9 @@ crate: pub mod local
 crate: pub mod prelude
 crate: pub mod shared
 crate: pub mod sites
+crate::all_sites: pub fn list(device: &Device) -> Result<Value, String>
+crate::all_sites: pub fn merged(heard: &[(String, Here)], suspended: &Suspended, today: u64) -> Vec<Value>
+crate::all_sites: pub fn suspend(device: &Device, site: &str, on: bool) -> Result<Value, String>
 crate::beside: impl Beside<'_>
 crate::beside: impl GitStorage for Device
 crate::beside: impl Storage for Beside<'_>

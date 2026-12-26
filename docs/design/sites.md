@@ -325,7 +325,8 @@ does.
   signed placement, for any may be a door. The files go first, so no door sends
   a visitor to a box that has none.
 - **The program** looks at the spaces every 5 seconds. It holds no key and
-  keeps nothing: after a restart it reads the same again. It serves a label
+  keeps only how often each site was visited: after a restart it reads the
+  rest again. It serves a label
   only for the account whose username is in it, what one of that account's
   devices signed, at most 100 sites and 64 MiB of file lists a member.
 - **The front door** asks its own program when this box agreed to hold the site
@@ -430,6 +431,25 @@ one.
 - A box's owner can ignore the list, as they can change any page (A box is not
   trusted). What stops that is not sending visitors to the box.
 
+## All sites
+
+Settings, Admin lists every member's site that is up: whose it is, the boxes
+that serve it, pages opened in the last 30 days, and the live version's size.
+What is suspended stays on the list, so that it can be lifted.
+
+- **Each box says what is on it** (`core/storage/net/src/site_list.rs`). Its
+  program for sites writes the list; its storage gives it only to a device of
+  an admin by the checked names log. A box that is away is counted, not
+  waited for.
+- **A visit** is a page that a browser opened: the request says it navigates
+  (`Sec-Fetch-Mode`), and it is no preview and not fetched ahead. Programs, and
+  the looks boxes and devices take at sites, are not counted. Kept are numbers
+  by site and day, never who.
+- **A box may lie** about its sites and their visits. The list decides nothing.
+- **Suspend at the row** changes the list under Suspended, signed with an
+  admin's SSH key: one in `~/.ssh` or in the ssh agent of that computer. On a
+  phone, or without such a key, the list can only be read.
+
 ## Speed
 
 Measured 2026-12-24: a page of 750 KB (30 KB of HTML, a style sheet, a 300 KB
@@ -502,8 +522,7 @@ walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
 Not yet: the tunnel itself (its code and tests are there, no controller is set
-to make it), a page to report a site on, automatic scanning, and a list of all
-sites. Members' own domains are built and tested against a made-up DNS and
+to make it), a page to report a site on, and automatic scanning. Members' own domains are built and tested against a made-up DNS and
 Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.

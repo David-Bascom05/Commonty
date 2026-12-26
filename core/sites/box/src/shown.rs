@@ -16,12 +16,13 @@ use commonty_storage::public::suspended_at;
 use commonty_storage_net::copies::{copy_id, Placement};
 use commonty_storage_net::front::Door;
 use commonty_storage_net::service::signers_in;
+use commonty_storage_net::site_list::{self, Here, Site};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Key = [u8; 32];
 
@@ -31,6 +32,7 @@ pub const MOST_SITES: usize = 100;
 pub const MOST_LISTS: usize = 64 << 20;
 /// Words on domains read of one site.
 const MOST_NAMES: usize = 16;
+const LIST_EVERY: Duration = Duration::from_secs(60);
 
 struct Held {
     owner: Key,
@@ -162,6 +164,31 @@ impl Shown {
         doors
     }
 
+    /// The sites up here, for the fleet's admins, whose storage names
+    /// `readers` are (docs/design/sites.md, All sites).
+    pub fn here(&self, readers: &[Key]) -> Here {
+        let visits = self.sites.visits();
+        let mut labels: Vec<String> = self.last.lock().unwrap_or_else(PoisonError::into_inner).keys().cloned().collect();
+        labels.sort();
+        let site = |label: String| {
+            let live = self.sites.may_show(&label).into_iter().next()?;
+            Some(Site {
+                bytes: live.files.values().map(|f| f.size).sum(),
+                files: live.files.len() as u64,
+                built: live.built,
+                visits: visits.get(&label).cloned().unwrap_or_default(),
+                label,
+            })
+        };
+        Here { readers: readers.iter().map(hex::encode).collect(), sites: labels.into_iter().filter_map(site).collect() }
+    }
+
+    /// Goes on counting visits from the list kept before a restart.
+    pub fn count_on(&self, kept: &Path) {
+        let kept = commonty_storage::kept::read(kept).ok().flatten().and_then(|b| serde_json::from_slice::<Here>(&b).ok());
+        self.sites.count_on(kept.into_iter().flat_map(|h| h.sites).map(|s| (s.label, s.visits)).collect());
+    }
+
     // the controller's words on domains for this site of this member
     fn words(&self, space: &Scoped, owner: &Key, label: &str, all: &[String]) -> Vec<Word> {
         let Some(controller) = &self.controller else { return vec![] };
@@ -251,6 +278,9 @@ pub struct Config {
     pub doors: PathBuf,
     /// Seconds between looks at the store.
     pub every: u64,
+    /// Where the count of visits outlives a restart of the box.
+    #[serde(default)]
+    pub kept: Option<PathBuf>,
 }
 
 fn key(s: &str) -> Result<Key, String> {
@@ -265,15 +295,20 @@ pub(crate) fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Resul
     std::fs::rename(new, path)
 }
 
+/// Members by username, and the admins among them, each by storage name.
+type Known = (Vec<(String, Key)>, Vec<Key>);
+
 // every member now, by the names log as checked here
-fn members(users: &Users) -> Result<Vec<(String, Key)>, String> {
+fn members(users: &Users) -> Result<Known, String> {
     let st = users.state()?;
     let named = st.names.accounts.iter().filter_map(|a| {
         let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
         let i = commonty_accounts_core::signin::find(&st.signin, &a.key)?;
         (st.member_named(&name) == Some(a.key)).then(|| (name, st.signin.accounts[i].storage))
     });
-    Ok(named.collect())
+    let storage = |a: &Key| Some(st.signin.accounts[commonty_accounts_core::signin::find(&st.signin, a)?].storage);
+    let admins = st.names.accounts.iter().filter(|a| st.current_admin(&a.key)).filter_map(|a| storage(&a.key)).collect();
+    Ok((named.collect(), admins))
 }
 
 /// Serves until the listener fails.
@@ -288,20 +323,35 @@ pub async fn run(c: Config) -> Result<(), String> {
     std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));
     let looking = shown.clone();
     std::thread::spawn(move || {
-        let (mut known, mut told) = (Vec::new(), None);
+        let (mut known, mut told) = ((Vec::new(), Vec::new()), None);
+        if let Some(kept) = &c.kept {
+            looking.count_on(kept);
+        }
+        let mut listed: Option<(Instant, Here)> = None;
         loop {
             match members(&users) {
                 Ok(m) => known = m,
                 // whoever was a member is served on
                 Err(e) => eprintln!("commonty-site-box: the names log: {e}"),
             }
-            if !known.is_empty() {
-                let doors = looking.look(&known);
+            if !known.0.is_empty() {
+                let doors = looking.look(&known.0);
                 if told.as_ref() != Some(&doors) {
                     match write(&c.doors, &doors) {
                         Ok(()) => told = Some(doors),
                         Err(e) => eprintln!("commonty-site-box: {}: {e}", c.doors.display()),
                     }
+                }
+                let here = looking.here(&known.1);
+                // visits come all the time: written once a minute
+                let due = listed.as_ref().is_none_or(|(at, l)| *l != here && (at.elapsed() >= LIST_EVERY || l.readers != here.readers));
+                if due {
+                    for to in [Some(site_list::file(&c.doors)), c.kept.clone()].into_iter().flatten() {
+                        if let Err(e) = write(&to, &here) {
+                            eprintln!("commonty-site-box: {}: {e}", to.display());
+                        }
+                    }
+                    listed = Some((Instant::now(), here));
                 }
             }
             std::thread::sleep(Duration::from_secs(c.every.max(1)));

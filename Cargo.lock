@@ -1726,6 +1726,7 @@ dependencies = [
  "commonty-app-device",
  "commonty-ci-client",
  "commonty-ci-workflow",
+ "commonty-compute-core",
  "commonty-control-worker",
  "commonty-git",
  "commonty-site-names",

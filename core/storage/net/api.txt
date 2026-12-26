@@ -33,6 +33,7 @@ crate: pub mod roots
 crate: pub mod server
 crate: pub mod service
 crate: pub mod shared
+crate: pub mod site_list
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod wire
@@ -985,6 +986,7 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_sites(mut self, doors: Option<std::path::PathBuf>) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64
 crate::server: pub const STAGED_FOR: u64
@@ -1076,6 +1078,19 @@ crate::shared: pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last
 crate::shared: pub struct SharedGate
 crate::shared: pub struct SharedStore
 crate::shared: pub type Opener = Arc<dyn Fn(Arc<dyn KeySigner>) -> Arc<dyn PieceStore> + Send + Sync>
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Here
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Here :: pub readers: Vec<String>
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Here :: pub sites: Vec<Site>
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub built: u64
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub bytes: u64
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub files: u64
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub label: String
+crate::site_list: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub visits: BTreeMap<u64, u64>
+crate::site_list: pub const DAYS: u64
+crate::site_list: pub const NAME: &str
+crate::site_list: pub fn file(doors: &Path) -> PathBuf
+crate::site_list: pub fn read(doors: &Path, owner: &Key) -> Option<Vec<u8>>
 crate::status: pub const HEALTH_STALE_AFTER: u64
 crate::status: pub const HISTORY_ALERT_BYTES: u64
 crate::status: pub const HISTORY_ALERT_PERCENT: u64

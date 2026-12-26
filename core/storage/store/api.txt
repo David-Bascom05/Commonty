@@ -1530,6 +1530,7 @@ crate::public: pub const SUSPENDED: &str
 crate::public: pub const SUSPENDED_NAMESPACE: &str
 crate::public: pub const UPSTREAM: &str
 crate::public: pub fn beside(index_url: &str, file: &str) -> String
+crate::public: pub fn change_suspended(what: &str, on: bool, admins: &[String], boxes: &Boxes, now: u64, anyway: &dyn Fn(&[String]) -> bool, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Vec<String>, String>
 crate::public: pub fn check_and_sign(record: &Record, boxes: &Boxes, builds: &[u8], progress: &(dyn Fn(u64, u64) + Sync), sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String>
 crate::public: pub fn digest(r: &Record) -> String
 crate::public: pub fn fill_from(signed: &Signed, boxes: &Boxes, chunk: &dyn Fn(usize) -> Result<Vec<u8>, String>, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String>
