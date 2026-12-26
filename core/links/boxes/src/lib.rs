@@ -154,6 +154,14 @@ pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, digest: &Key) -> [u8
     by.sign(&sent_bytes(&users.owner(), account, digest))
 }
 
+/// What a device asks a door about what was added through its links, as its
+/// signature has it. `what` is the request, `list`, or `get` or `drop` with the
+/// link and the file. The file's number is used once, so the same request again
+/// does nothing new.
+pub fn waiting(what: &str) -> Key {
+    Sha256::digest([b"commonty links waiting v1\0".as_slice(), what.as_bytes()].concat()).into()
+}
+
 /// The users Worker as a door asks it, and who is a member.
 #[derive(Clone)]
 pub struct Asked {

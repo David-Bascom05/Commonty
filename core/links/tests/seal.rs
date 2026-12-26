@@ -1,9 +1,11 @@
 //! The link and the seals: what a browser must be able to open, and what
 //! nobody else can.
 
+use commonty_links::added::{safe_name, seal_added, size_of, Opening, Owner, HEAD};
 use commonty_links::link::{Keys, Link};
 use commonty_links::seal::{seal_part, sealed_len, Item, Layout, List, Sealed, SEGMENT, WHOLE};
 use serde_json::json;
+use std::io::Read;
 
 fn sealed(plain: &[u8]) -> (Sealed, Vec<u8>) {
     let mut out = Vec::new();
@@ -94,7 +96,7 @@ fn names_are_sealed_and_a_lists_length_does_not_tell_them() {
     let keys = Link::new().unwrap().keys(None);
     let list = |names: &[&str]| {
         let item = |n: &&str| Item { name: n.to_string(), parts: [(WHOLE.to_string(), sealed(b"x").0)].into(), about: json!({ "type": "image/jpeg" }) };
-        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect(), coming: 0 }
+        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect(), coming: 0, adds: None }
     };
     let one = list(&["Summer/beach.jpg"]);
     let bytes = one.seal(&keys).unwrap();
@@ -147,4 +149,82 @@ fn a_pack_made_in_stretches_is_the_pack_made_at_once() {
     }
     // a source that is not what it was is not sealed under the same key
     assert!(layout.stretch(0, layout.len(), &mut |_, _, _| Ok(vec![1])).is_err());
+}
+
+fn added(owner: &Owner, id: &[u8; 32], name: &str, plain: &[u8]) -> Vec<u8> {
+    seal_added(&owner.adds(), id, name, &mut &plain[..]).unwrap()
+}
+
+fn opened(owner: &Owner, id: &[u8; 32], sealed: &[u8]) -> Option<(String, Vec<u8>)> {
+    let (name, key) = owner.open(id, &sealed[..HEAD])?;
+    let mut out = Vec::new();
+    Opening::new(key, size_of(sealed.len() as u64)?, &sealed[HEAD..]).read_to_end(&mut out).ok()?;
+    Some((name, out))
+}
+
+#[test]
+fn what_is_added_opens_for_the_owner_of_that_link_and_nobody_else() {
+    let (owner, id) = (Owner::new().unwrap(), [9; 32]);
+    for size in [0, 1, SEGMENT, 2 * SEGMENT + 5] {
+        let plain: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let sealed = added(&owner, &id, "Oma's garden.jpg", &plain);
+        assert_eq!(size_of(sealed.len() as u64), Some(size as u64));
+        assert!(!has(&sealed, b"garden"));
+        assert!(opened(&owner, &id, &sealed) == Some(("Oma's garden.jpg".into(), plain)), "{size}");
+        // what the list tells every visitor opens nothing, nor does another
+        // link's key, nor this one for another link
+        assert!(opened(&Owner::new().unwrap(), &id, &sealed).is_none());
+        assert!(opened(&owner, &[8; 32], &sealed).is_none());
+    }
+    let again = Owner::from_bytes(&owner.secret()).unwrap();
+    assert_eq!(again.adds(), owner.adds());
+    assert_eq!(added(&owner, &id, "a", b"x").len(), added(&owner, &id, "a much longer name", b"x").len());
+    assert!(added(&owner, &id, "a", b"x") != added(&owner, &id, "a", b"x"));
+    assert_eq!((size_of(0), size_of(HEAD as u64), size_of(HEAD as u64 + 15)), (None, None, None));
+}
+
+// The page's own code makes these very bytes (tests/links/page.mjs)
+#[test]
+fn what_the_page_seals_is_as_pinned() {
+    let v: serde_json::Value = serde_json::from_str(include_str!("vectors.json")).unwrap();
+    let v = &v["added"];
+    let bytes = |name: &str| hex::decode(v[name].as_str().unwrap()).unwrap();
+    let owner = Owner::from_bytes(&bytes("scalar").try_into().unwrap()).unwrap();
+    assert_eq!(owner.adds().to, v["to"]);
+    assert_eq!(opened(&owner, &bytes("id").try_into().unwrap(), &bytes("sealed")), Some(("Größe.txt".into(), b"hello".to_vec())));
+}
+
+#[test]
+fn what_was_added_and_altered_moved_or_cut_does_not_open() {
+    let (owner, id) = (Owner::new().unwrap(), [9; 32]);
+    let sealed = added(&owner, &id, "a.jpg", &vec![7; 2 * SEGMENT + 5]);
+    for at in [0, 3, 70, HEAD + 1, HEAD + SEGMENT + 20, sealed.len() - 1] {
+        let mut bad = sealed.clone();
+        bad[at] ^= 1;
+        assert!(opened(&owner, &id, &bad).is_none(), "{at}");
+    }
+    let step = SEGMENT + 16;
+    let mut moved = sealed.clone();
+    moved[HEAD..HEAD + 2 * step].rotate_left(step);
+    assert!(opened(&owner, &id, &moved).is_none());
+    assert!(opened(&owner, &id, &sealed[..HEAD + 2 * step]).is_none());
+    let (_, key) = owner.open(&id, &sealed[..HEAD]).unwrap();
+    let mut bad = sealed.clone();
+    bad[HEAD + step + 1] ^= 1;
+    let e = Opening::new(key, 2 * SEGMENT as u64 + 5, &bad[HEAD..]).read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "told apart from a network that failed");
+}
+
+#[test]
+fn a_strangers_name_for_a_file_is_only_ever_a_name() {
+    for (given, safe) in [
+        ("beach.jpg", "beach.jpg"), ("Größe 2.pdf", "Größe 2.pdf"), ("Summer/deep/beach.jpg", "beach.jpg"), ("..\\..\\x.txt", "x.txt"), ("../../etc/passwd", "passwd"),
+        ("..", "file"), ("", "file"), ("a/", "file"), (".bashrc", "bashrc"), (".commonty", "commonty"), ("a\u{0}b\nc.txt", "abc.txt"), ("photo\u{202e}gpj.exe", "photogpj.exe"),
+        ("C:evil", "C_evil"), ("a<b>|c?.txt", "a_b__c_.txt"), ("con", "_con"), ("NUL.txt", "_NUL.txt"), ("com1.tar.gz", "_com1.tar.gz"), ("COM¹", "_COM¹"), ("common.txt", "common.txt"), ("a. . ", "a"), ("  a .txt", "a.txt"),
+    ] {
+        assert_eq!(safe_name(given), safe, "{given:?}");
+    }
+    let long = safe_name(&format!("{}.jpg", "ü".repeat(500)));
+    assert!(long.len() <= 180 && long.ends_with("ü.jpg"));
+    assert!(safe_name(&"a.".repeat(900)).len() <= 180);
 }

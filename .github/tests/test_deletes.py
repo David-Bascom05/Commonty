@@ -54,11 +54,13 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/links.rs": {
+        CARRIES: "ask",
         "the copy a conflict set aside, once read: an end in either stands": "keep_link",
         "a person ended the link, or its end is past by the users service's signed time and in the index it holds; the order is given first, and only the link's sealed copy goes": "link_ends",
         "the list now ordered names the pack no more, or none ever did; only a link's sealed copy goes": "link_show",
         SPENT: "link_send",
     },
+    "app/device/src/links/added.rs": {"the link ended, nothing waits for it at the links site, which said so just now, and two minutes went by: the key to what was added": "link_collects"},
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
@@ -194,7 +196,9 @@ MAY = {
     "core/git/remote/src/stars.rs": {ASKED: "list_shown star"},
     "core/git/remote/src/storage.rs": {CARRIES: "delete"},
     "core/git/view/src/search.rs": {OWN: "forget"},
+    "core/links/boxes/src/serving.rs": {CARRIES: "run"},
     "core/links/src/door.rs": {OWN: "sweep", "the users service's signed answer says the list ended, or the room is full and it does not hold; the member's devices give it again": "refresh"},
+    "core/links/src/inbox.rs": {OWN: "leave take tidy", "a device of the account's says, signed, that it has the file in storage": "collected"},
     "core/links/src/pieces.rs": {OWN: "keep_only new read trim"},
     "core/loopback/src/http.rs": {OWN: "drop"},
     "core/loopback/src/kept.rs": {CARRIES: "remove"},

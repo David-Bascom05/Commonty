@@ -3,6 +3,7 @@
 //! each under a key of its own, in segments that open alone; the list names
 //! them and holds their keys. A box sees packs and their lengths.
 
+use crate::added::Adds;
 use crate::link::{Key, Keys};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -14,7 +15,7 @@ use zeroize::Zeroizing;
 
 /// Plain bytes in a segment; the last of a part has what is left.
 pub const SEGMENT: usize = 256 * 1024;
-const TAG: usize = 16;
+pub(crate) const TAG: usize = 16;
 const NONCE: usize = 12;
 /// The sealed list is this long or a multiple, so its length says little of
 /// how many names there are or how long.
@@ -64,6 +65,9 @@ pub struct List {
     /// How many more there will be: they are still being sent.
     #[serde(default, skip_serializing_if = "none")]
     pub coming: u64,
+    /// Whoever opens it may add files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds: Option<Adds>,
 }
 
 fn none(n: &u64) -> bool {
@@ -86,7 +90,7 @@ mod hex_key {
     }
 }
 
-fn random<const N: usize>() -> io::Result<Zeroizing<[u8; N]>> {
+pub(crate) fn random<const N: usize>() -> io::Result<Zeroizing<[u8; N]>> {
     let mut out = Zeroizing::new([0; N]);
     getrandom::getrandom(out.as_mut_slice()).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(out)
@@ -112,7 +116,11 @@ pub fn sealed_len(size: u64) -> u64 {
 
 /// Seals one part at `at` of `pack`, into `out`.
 pub fn seal_part(pack: u32, at: u64, from: &mut dyn Read, out: &mut dyn Write) -> io::Result<Sealed> {
-    let key = random::<32>()?;
+    seal_part_with(random::<32>()?, pack, at, from, out)
+}
+
+/// The key seals this one part and nothing else, ever.
+pub(crate) fn seal_part_with(key: Zeroizing<Key>, pack: u32, at: u64, from: &mut dyn Read, out: &mut dyn Write) -> io::Result<Sealed> {
     let cipher = Aes256Gcm::new(key.as_slice().into());
     let mut take = |into: &mut Zeroizing<Vec<u8>>| {
         into.clear();

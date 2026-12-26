@@ -26,7 +26,7 @@ const derived = async (from, what) => new Uint8Array(await subtle.deriveBits({ n
 const gcm = async (key, iv, additionalData, data) => new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]), data));
 const SEGMENT = 256 * 1024;
 
-async function link({ title, items, password = null, kind = "files", coming, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
+async function link({ title, items, password = null, kind = "files", coming, adds, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
   const id = await derived(secret, "id");
   let list = await derived(secret, "list"), proof = null;
   if (password) {
@@ -49,7 +49,7 @@ async function link({ title, items, password = null, kind = "files", coming, sec
     said.push({ name, parts: { whole: { pack: n, at: from, size: data.length, key: hex(key) } } });
   }
   packs[n++] = cat(...out);
-  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming }));
+  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming, adds }));
   plain = cat(plain, Buffer.alloc(4096 - 28 - (plain.length - (4096 - 28)) % 4096 % 4096, " ")).subarray(0, Math.ceil((plain.length + 28) / 4096) * 4096 - 28);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = cat(iv, await gcm(list, iv, cat(text.encode("commonty link list v1"), id), plain));
@@ -61,8 +61,8 @@ async function link({ title, items, password = null, kind = "files", coming, sec
 const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 // the page's rules, as the box's program sends them
 const rules = /RULES: &str = "([^;]+(?:;[^"]*)?)"/s.exec(await readFile(join(core, "boxes/src/serving.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
-const links = new Map(), asked = [];
-let slow = 0, busy = 0;
+const links = new Map(), asked = [], came = new Map();
+let slow = 0, busy = 0, lost = 0;
 const door = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   asked.push({ url: req.url, headers: JSON.stringify(req.headers), method: req.method });
@@ -71,6 +71,22 @@ const door = createServer(async (req, res) => {
   const file = /^\/_\/([\w./-]+)$/.exec(url.pathname)?.[1];
   if (file && !file.includes("..") && TYPES[extname(file)]) {
     return readFile(join(files, file)).then((b) => say(200, { "content-type": TYPES[extname(file)], "service-worker-allowed": "/" }, b), () => say(404));
+  }
+  const [, into, given] = /^\/v1\/added\/([0-9a-f]{64})\/([0-9a-f]{64})$/.exec(url.pathname) ?? [];
+  if (into) {
+    const l = links.get(into), at = Number(url.searchParams.get("at")), of = Number(url.searchParams.get("of")), body = [];
+    for await (const b of req) body.push(b);
+    if (!l?.takes) return say(404);
+    if (l.proof && req.headers["link-proof"] !== l.proof) return say(401);
+    if (l.full) return say(507);
+    if (busy > 0) { busy--; return say(429, { "retry-after": "1" }); }
+    const one = came.get(given) ?? { of, bytes: Buffer.alloc(0) }, piece = Buffer.concat(body);
+    if (at !== one.bytes.length || piece.length > 4 << 20 || at + piece.length > of) return say(409, { "link-have": String(one.bytes.length) });
+    one.bytes = Buffer.concat([one.bytes, piece]);
+    came.set(given, one);
+    // the answer is lost on its way: the page asks again and hears how far it is
+    if (lost > 0) { lost--; return req.socket.destroy(); }
+    return say(200, { "link-have": String(one.bytes.length) });
   }
   const [, id, pack] = /^\/v1\/packs\/([0-9a-f]{64})\/(list|\d+)$/.exec(url.pathname) ?? [];
   const l = links.get(id);
@@ -150,6 +166,11 @@ async function vectors() {
   const part = list.items[0].parts.whole;
   const key = await subtle.importKey("raw", un(part.key), "AES-GCM", false, ["decrypt"]);
   check("a part opens", Buffer.from(await openSegment(key, part.size, 0, un(v.part))).toString() === "hello");
+  const { sealer } = await import(join(files, "site/adds.js"));
+  const curve = { name: "ECDH", namedCurve: "P-256" }, a = v.added;
+  const own = { privateKey: await subtle.importKey("jwk", a.own, curve, true, ["deriveBits"]), publicKey: await subtle.importKey("jwk", { ...a.own, d: undefined }, curve, true, []) };
+  const made = await sealer({ to: a.to }, un(a.id), new File(["hello"], "Größe.txt"), own);
+  check("what is added is sealed as core/links opens it", hex(await made.bytes(0, made.length)) === a.sealed);
   let newer = false;
   try { read(`#BQIC${"AgIC".repeat(10)}`); } catch (e) { newer = e instanceof Newer; }
   check("another version is not taken for this one", newer && read("#abc") === null && read("") === null);
@@ -302,14 +323,90 @@ async function comes() {
   await p.close();
 }
 
-for (const f of [vectors, seen, plays, saves, hostile, password, ends, comes]) {
+// ---- adding
+
+const curve = { name: "ECDH", namedCurve: "P-256" };
+const owner = await subtle.generateKey(curve, true, ["deriveBits"]);
+const ownerTo = hex(await subtle.exportKey("raw", owner.publicKey));
+// what came, opened as the owner's device does
+async function got(id, { of, bytes }) {
+  if (bytes.length !== of) return null;
+  const from = bytes.subarray(0, 65), un = (s) => new Uint8Array(Buffer.from(s, "hex"));
+  const shared = await subtle.importKey("raw", await subtle.deriveBits({ name: "ECDH", public: await subtle.importKey("raw", from, curve, false, []) }, owner.privateKey, 256), "HKDF", false, ["deriveKey"]);
+  const key = (what) => subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: cat(text.encode(`commonty link added v1 ${what}\0`), un(id), from, un(ownerTo)) }, shared, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const name = JSON.parse(Buffer.from(await subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(12), additionalData: text.encode("commonty link added name v1") }, await key("name"), bytes.subarray(65, 1105))).toString()).name;
+  const file = await key("file"), body = bytes.subarray(1105), step = SEGMENT + 16, many = Math.ceil(body.length / step), out = [];
+  for (let i = 0; i < many; i++) {
+    const iv = Buffer.alloc(12);
+    iv.writeUInt32BE(i, 7);
+    iv[11] = i + 1 === many ? 1 : 0;
+    out.push(Buffer.from(await subtle.decrypt({ name: "AES-GCM", iv, additionalData: text.encode("commonty link part v1") }, file, body.subarray(i * step, (i + 1) * step))));
+  }
+  return { name, data: Buffer.concat(out) };
+}
+// files given to the page as a drop gives them; what is made is `size` bytes of its place's number
+const drop = (p, list) => p.run(`(() => { const d = new DataTransfer(); for (const [name, size] of ${JSON.stringify(list)}) d.items.add(new File([Uint8Array.from({ length: size }, (_, i) => (i * 7 + (i >> 9)) & 255)], name));
+  dispatchEvent(new DragEvent("drop", { dataTransfer: d, cancelable: true })); })()`);
+const said = (p, what, seconds = 30) => p.until(`document.querySelector("#adding").textContent.includes(${JSON.stringify(what)})`, what, seconds);
+
+async function adds() {
+  const may = { to: ownerTo, most: 9_000_000 };
+  const open1 = await link({ title: "Wedding", items: [items[0]], adds: may, password: "for the family" });
+  links.set(open1.id, { ...open1, takes: true });
+  const p = await open(open1.hash, { width: 390, height: 780 });
+  await p.until("document.querySelector('#password input')", "the password");
+  await p.run("(() => { const f = document.querySelector('#password'); f.value = 'for the family'; document.querySelector('.lk-ask').requestSubmit(); })()");
+  await p.until("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Add files')", "Add files");
+  check("who sees it is said", (await words(p)).includes("Only whoever made this link sees what you add"));
+  await shot(p, "adds");
+  check("a phone is wide enough", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  busy = 1; lost = 1;
+  const odd = `<img src=x onerror="fetch('/ran')">.jpg`;
+  await drop(p, [["Oma dances.mov", 6_000_000], [odd, 5], ["empty", 0], ["too large.bin", 9_000_001]]);
+  await said(p, "3 files added");
+  const all = await Promise.all([...came.values()].map((c) => got(open1.id, c)));
+  const byName = new Map(all.map((c) => [c?.name, c?.data]));
+  check("each came whole, once", all.length === 3 && Buffer.from(Array.from({ length: 6_000_000 }, (_, i) => (i * 7 + (i >> 9)) & 255)).equals(byName.get("Oma dances.mov") ?? Buffer.alloc(0)) && byName.get(odd)?.length === 5 && byName.get("empty")?.length === 0, all.map((c) => [c?.name, c?.data.length]));
+  check("what did not is said", (await words(p)).includes("too large.bin: it is larger than 9.0 MB"));
+  await shot(p, "added");
+  check("what is on its way is under no name", ![...came.values()].some((c) => c.bytes.includes("dances")));
+  // no room, then none taken any more
+  links.get(open1.id).full = true;
+  await drop(p, [["a.txt", 5], ["b.txt", 5]]);
+  await said(p, "Nothing was added");
+  check("both are said, and why", (await words(p)).match(/there is no room for more now/g)?.length === 2);
+  Object.assign(links.get(open1.id), { full: false, takes: false });
+  await drop(p, [["a.txt", 5]]);
+  await said(p, "takes no more files");
+  // stopped half way
+  Object.assign(links.get(open1.id), { takes: true });
+  busy = 5;
+  const before = came.size;
+  await drop(p, [["a.txt", 5], ["b.txt", 5]]);
+  await p.until("document.querySelector('#adding c-iconbutton[label=\"Stop adding\"], #adding [aria-label=\"Stop adding\"]')", "a way to stop");
+  await press(p, "document.querySelector('#adding button')");
+  await said(p, "Stopped");
+  busy = 0;
+  check("nothing more is sent", came.size === before);
+  await p.close();
+  // a link that takes none has no such button, and what is dropped on it stays where it was
+  const none = await open(all1.hash);
+  await none.until("document.querySelector('.lk-list')", "the list");
+  await drop(none, [["a.txt", 5]]);
+  await none.rest();
+  check("no adding where nobody said so", came.size === before && !(await words(none)).includes("Add files") && (await none.run("document.querySelector('#adding').textContent")) === "");
+  await none.close();
+}
+const all1 = all;
+
+for (const f of [vectors, adds, seen, plays, saves, hostile, password, ends, comes]) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 
 // what the box was told, all along
 const told = asked.map((a) => `${a.method} ${a.url} ${a.headers}`).join("\n");
 check("a shared script asked for nothing", !told.includes("/ran"));
-check("only the page's files and sealed parts are asked for", asked.every((a) => a.method === "GET" && /^\/($|_\/|v1\/packs\/|favicon\.ico$)/.test(a.url)), asked.filter((a) => !/^\/($|_\/|v1\/packs\/)/.test(a.url)).map((a) => a.url));
+check("only the page's files and sealed parts are asked for", asked.every((a) => (a.method === "GET" && /^\/($|_\/|v1\/packs\/|favicon\.ico$)/.test(a.url)) || (a.method === "PUT" && /^\/v1\/added\/[0-9a-f]{64}\/[0-9a-f]{64}\?at=\d+&of=\d+$/.test(a.url))), asked.filter((a) => !/^\/($|_\/|v1\/packs\/)/.test(a.url)).map((a) => a.url));
 for (const l of [all, one, secret]) check("the key is sent to nobody", ![l.hash, hex(l.secret), Buffer.from(l.secret).toString("base64")].some((s) => told.includes(s)));
 check("nor a name", !/beach|film\.webm|Dinner|Oma/.test(told.replaceAll(/\/_\/kit\/\S+/g, "")));
 const own = (await readdir(files, { recursive: true, withFileTypes: true })).filter((f) => f.isFile() && /\.(js|css|html)$/.test(f.name));

@@ -11,6 +11,7 @@ import "../kit/iconbutton.js";
 import { kindOf, iconOf, languageOf, endOf } from "../shared/kinds.js";
 import { read, Opened, Gone, Locked, Later, Newer } from "./opens.js";
 import { saveOne, saveAll, base } from "./save.js";
+import { add, Full, TooLarge } from "./adds.js";
 
 // the types a file is ever given, by its name's ending. An SVG can hold a
 // script and has none: it is saved, not shown
@@ -56,9 +57,11 @@ const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteg
 function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
+  const adds = got.adds;
+  list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
   document.title = list.title || "Commonty";
   folder = "";
-  if (list.items.length === 1 && !list.coming) one(list.items, 0); else all();
+  if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
   if (list.coming) more(opened);
 }
 
@@ -72,7 +75,7 @@ function more(mine) {
       const got = await mine.again();
       const at = folder;
       if (mine !== opened) return;
-      if (!view.querySelector(".lk") || got.coming === list.coming && got.items?.length === list.items.length) { more(mine); return; }
+      if (!view.querySelector(".lk") || got.coming === list.coming && got.items?.length === list.items.length && Boolean(got.adds) === Boolean(list.adds)) { more(mine); return; }
       shown(got);
       if (at && view.querySelector(".lk") && list.items.some((i) => i.name.startsWith(at))) { folder = at; all(); }
     } catch (e) { if (mine === opened) { if (e instanceof Gone || e instanceof Locked) start(); else more(mine); } }
@@ -99,7 +102,9 @@ function all() {
   draw(el("div", { className: "lk" },
     el("div", { className: "lk-top" },
       el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
+      list.adds ? el("c-button", { label: "Add files", icon: "upload", variant: "secondary", onclick: () => picker().click() }) : null,
       under.length ? el("c-button", { label: "Download all", icon: "download", onclick: () => save(`${parts.at(-1) ?? list.title}.zip`, total, (s, t) => saveAll(opened, parts.at(-1) ?? list.title, under, s, t)) }) : null),
+    list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
     parts.length ? el("nav", { className: "lk-path", ariaLabel: "Folders" }, el("button", { type: "button", text: list.title, onclick: () => go("") }), // a word of the path, not a button's look
       parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first
     el("div", { className: "lk-list" },
@@ -194,6 +199,51 @@ function one(among, n) {
   })().catch((e) => { if (!signal.aborted) none(why(e)); }).finally(() => { if (signal.aborted && url) URL.revokeObjectURL(url); });
 }
 
+// ---- adding: one file after another, with how far it is and a way to stop
+
+const adding = document.getElementById("adding");
+const queue = [];
+let added = 0, failures = [], sending = null;
+const whyNot = (e) => (e instanceof TooLarge ? `it is larger than ${size(list.adds?.most ?? 0)}` : e instanceof Full ? "there is no room for more now" : e instanceof Gone ? "this link takes no more files" : e?.name === "NotReadableError" || e?.name === "NotFoundError" ? "it could not be read, or it is a folder" : "it could not be sent");
+
+function picker() {
+  return el("input", { type: "file", multiple: true, onchange: (e) => take([...e.target.files]) }); // opens the browser's own dialog, never seen
+}
+function take(files) {
+  if (!list?.adds || !files.length) return;
+  if (!sending) { added = 0; failures = []; }
+  queue.push(...files);
+  if (!sending) send();
+}
+function adds(name, end, ...rest) {
+  adding.replaceChildren(el("div", { className: "lk-saving" }, icon("upload"), el("span", { className: "name", text: name }), ...rest, end));
+}
+async function send() {
+  const mine = sending = new AbortController(), from = opened;
+  for (let file = queue.shift(); file && !mine.signal.aborted; file = queue.shift()) {
+    const part = el("span", { className: "count" });
+    const all = added + failures.length + 1 + queue.length;
+    const told = (n) => { part.textContent = `${file.size ? Math.floor((100 * n) / file.size) : 0}%${all > 1 ? `, ${added + failures.length + 1} of ${all}` : ""}`; };
+    adds(file.name, el("c-iconbutton", { icon: "x", label: "Stop adding", size: "small", onclick: () => mine.abort() }), part);
+    told(0);
+    try { await add(from, list.adds ?? { to: "", most: -1 }, file, mine.signal, told); added++; } catch (e) {
+      if (mine.signal.aborted) break;
+      failures.push(`${file.name}: ${whyNot(e)}`);
+      // the next ones would fail alike
+      if (e instanceof Full || e instanceof Gone || e instanceof Locked || e instanceof Later) { failures.push(...queue.splice(0).map((f) => `${f.name}: ${whyNot(e)}`)); }
+    }
+  }
+  queue.length = 0;
+  if (sending === mine) sending = null;
+  const said = added ? `${files(added)} added` : failures.length ? "Nothing was added" : "Stopped";
+  adds(said, el("c-iconbutton", { icon: "x", label: "Close", size: "small", onclick: () => adding.replaceChildren() }),
+    failures.length ? el("ul", { className: "lk-not" }, failures.slice(0, 50).map((f) => el("li", { text: f }))) : null);
+}
+addEventListener("beforeunload", (e) => { if (sending) e.preventDefault(); });
+addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = list?.adds ? "copy" : "none"; } });
+// what is dropped is added or nothing: the browser does not open it here
+addEventListener("drop", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); take([...e.dataTransfer.files]); } });
+
 // ---- saving: one at a time, with how far it is and a way to stop
 
 let stop = null;
@@ -217,7 +267,9 @@ async function save(name, total, run) {
 
 async function start() {
   stop?.abort();
+  sending?.abort();
   saving.replaceChildren();
+  adding.replaceChildren();
   let link;
   try { link = read(location.hash); } catch (e) { if (!(e instanceof Newer)) throw e; card("This page is older than the link", el("c-button", { label: "Load it again", variant: "secondary", onclick: () => location.reload() })); return; }
   if (!link) { card("Part of this link is missing", el("p", { text: "Copy all of it, to its last letter." })); return; }

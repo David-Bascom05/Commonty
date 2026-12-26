@@ -19,6 +19,15 @@ The window that opens has both. You can change them later without a new link.
 Commonty fills in a password that cannot be guessed; if you type your own, make
 it long. Send it another way than the link.
 
+## Let others add files
+
+Turn on **Others may add files** in the same window. Whoever opens the link can
+then add photos and other files, up to 4 GB each. Only you see them: they come
+into the folder **Added by link** in Files while Commonty is open on one of your
+devices. To show one to everyone with the link, move it into the shared folder.
+
+After 20 GB the link takes no more, until you turn this off and on again.
+
 ## Your links
 
 **Links**, at the side in Files, lists every link you have. **Copy** copies one

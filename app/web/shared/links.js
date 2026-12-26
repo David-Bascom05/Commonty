@@ -8,8 +8,8 @@ import { el } from "../kit/dom.js";
 import { popup, confirmPopup } from "../kit/popup.js";
 import { toast } from "../kit/toast.js";
 
-let invoke, fail, size, when;
-export function linksWith(window) { ({ invoke, fail, size, when } = window); }
+let invoke, fail, size, when, go;
+export function linksWith(window) { ({ invoke, fail, size, when, go } = window); }
 
 export const ask = (action) => invoke("links", { action });
 
@@ -40,7 +40,16 @@ export function stateOf(l) {
   return l.failed ? `${so}. Waiting: ${l.failed}` : so;
 }
 
-export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
+// what others added through it
+const came = (l) => (l.added?.count ? `${files(l.added.count)} added` : null);
+const addsSaid = (l) => {
+  const a = l.added;
+  if (a?.failed) return `Something was added and is not here yet: ${a.failed}`;
+  if (a?.full && l.adds) return `${size(a.most)} came, and it takes no more. Turn it off and on to take more.`;
+  return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
+};
+
+export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
 
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,
@@ -69,6 +78,11 @@ export function options(link, changed) {
   const word = el("c-field", { label: "Password", mono: true, value: l.password ?? madePassword(), line: "Send it another way than the link. A short one can be guessed." });
   const locks = switched("Password", Boolean(l.password), word);
 
+  const into = el("p", { className: "lk-said", text: addsSaid(l) });
+  const open = el("c-button", { label: "Open folder", icon: "folder", variant: "secondary", size: "small", onclick: () => { p.close(); go("files", { folder: l.added.folder }); } });
+  open.hidden = !l.added?.count || !go;
+  const adds = switched("Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
+
   const save = el("c-button", { label: "Save", onclick: async () => {
     const password = locks.t.checked ? word.value.normalize("NFC") : null;
     if (password === "") { word.error = "Type a password, or turn it off"; return; }
@@ -76,7 +90,7 @@ export function options(link, changed) {
     if (Number.isNaN(until)) { day.error = "Choose a day"; return; }
     save.disabled = true;
     try {
-      let now = await ask({ do: "set", id: l.id, until, password });
+      let now = await ask({ do: "set", id: l.id, until, password, adds: adds.t.checked });
       changed?.(now);
       // saved is what holds on the boxes, not what was only written down
       for (;;) {
@@ -92,12 +106,14 @@ export function options(link, changed) {
     } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
-  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row), foot: [end, save] });
+  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row, adds.row), foot: [end, save] });
   const again = setInterval(async () => {
     if (!p.el.isConnected) { clearInterval(again); return; }
     try {
       l = (await ask({ do: "list" })).links.find((x) => x.id === l.id) ?? l;
       said.textContent = stateOf(l);
+      into.textContent = addsSaid(l);
+      open.hidden = !l.added?.count || !go;
     } catch { /* locked: the screen goes */ }
   }, 2000);
   return p;

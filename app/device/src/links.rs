@@ -11,7 +11,10 @@
 //! Under `.commonty/links/`: `space` (where the packs lie), `index` (the last
 //! index ordered, and the one before), and for each link `<id>/link` (what the
 //! person chose), `<id>/shown` (what a stranger is shown now) and `<id>/making`
-//! (a long pack not whole yet).
+//! (a long pack not whole yet) and `<id>/adding` (the key to what others add,
+//! and how much came: `added.rs`).
+mod added;
+
 use crate::device::{now, Device};
 use crate::signin::{fleet, Speak};
 use crate::sitting::{OfSitting, Sitting};
@@ -19,6 +22,7 @@ use commonty_accounts_core::access::Kind;
 use commonty_accounts_keys::content::Content;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
+use commonty_links::added::Adds;
 use commonty_links::index::{digest, Entry, Index, Parts};
 use commonty_links::link::{Keys, Link};
 use commonty_links::seal::{Item, Layout, List, Sealed, WHOLE};
@@ -76,8 +80,14 @@ pub enum Action {
     /// A link to `from`, by the names the app shows, or the one there is.
     Make { app: String, from: Vec<String> },
     /// `until`: seconds since 1970, 0 for no end. `password`: in Unicode's NFC
-    /// form, none for none.
-    Set { id: String, until: u64, password: Option<String> },
+    /// form, none for none. `adds`: whoever opens it may add files.
+    Set {
+        id: String,
+        until: u64,
+        password: Option<String>,
+        #[serde(default)]
+        adds: bool,
+    },
     End { id: String },
 }
 
@@ -111,7 +121,7 @@ impl Seen {
     /// Whether more is kept of a link than what the person chose.
     fn has_more(&self, id: &str) -> bool {
         let at = path(id, "");
-        self.kept.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)).any(|(p, _)| p[at.len()..] != *"link")
+        self.kept.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)).any(|(p, _)| !["link", "adding"].contains(&&p[at.len()..]))
     }
 
     fn of(&self, r: &Record) -> Result<(String, Vec<Want>), String> {
@@ -130,6 +140,8 @@ struct Record {
     until: u64,
     #[serde(default)]
     password: Option<String>,
+    #[serde(default)]
+    adds: bool,
     /// Kept for good, with nothing else of it: what a device that was away
     /// did to the link meanwhile does not bring it back.
     #[serde(default)]
@@ -157,6 +169,8 @@ struct Shown {
     coming: u64,
     password: Option<String>,
     lock: Option<String>,
+    #[serde(default)]
+    adds: Option<Adds>,
     parts: Option<Parts>,
     next: u32,
     /// What the ordered index says of it.
@@ -195,6 +209,10 @@ struct Looking {
     site: Option<Instant>,
     /// Whether the site answered, and when it was asked.
     answers: Option<(Instant, bool)>,
+    /// Why what was added through a link is not here yet.
+    stuck: BTreeMap<String, String>,
+    /// What was added and opened with none of so many keys, and when.
+    closed: BTreeMap<String, (usize, Instant)>,
 }
 
 impl OfSitting for Looking {
@@ -257,18 +275,22 @@ impl Device {
                         let id = hex::encode(link.id());
                         let host = site().split_once("://").map(|(_, h)| h.to_string()).unwrap_or_default();
                         let address = link.address(&host).to_string();
-                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: 0, password: None, ended: false, gone: false, by: self.link_device()? };
+                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: 0, password: None, adds: false, ended: false, gone: false, by: self.link_device()? };
                         self.keep_link(&path(&id, "link"), &r)?;
                         id
                     }
                 });
             }
-            Action::Set { id, until, password } => {
+            Action::Set { id, until, password, adds } => {
                 if *until > 0 && *until <= now() {
                     return Err("That day is over".into());
                 }
-                let mut r = self.link_record(&self.links_seen()?, id)?.filter(|r| !r.ended).ok_or("This link has ended")?;
-                (r.until, r.password) = (*until, password.clone().filter(|p| !p.is_empty()));
+                let seen = self.links_seen()?;
+                let mut r = self.link_record(&seen, id)?.filter(|r| !r.ended).ok_or("This link has ended")?;
+                if *adds && !r.adds {
+                    self.link_takes(&seen, id, &r)?;
+                }
+                (r.until, r.password, r.adds) = (*until, password.clone().filter(|p| !p.is_empty()), *adds);
                 r.by = self.link_device()?;
                 self.keep_link(&path(id, "link"), &r)?;
             }
@@ -322,6 +344,8 @@ impl Device {
         });
         if due == Some(true) {
             self.behind("files", |s| s.device().link_work(s));
+            // a large file that comes keeps nothing that goes waiting
+            self.behind("files", |s| s.device().link_collect(s));
         }
     }
 
@@ -455,7 +479,7 @@ impl Device {
             let how = said.get(&id).cloned().unwrap_or_default();
             let there: BTreeSet<&str> = shown.items.iter().map(|i| i.version.as_str()).collect();
             let whole = wants.iter().all(|w| there.contains(w.version.as_str()));
-            let as_chosen = shown.password == r.password && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
+            let as_chosen = shown.password == r.password && shown.adds == self.link_adds(&seen, &id, &r)? && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
             let state = match () {
                 _ if r.ended => "ending",
                 _ if wants.is_empty() => "gone",
@@ -463,7 +487,7 @@ impl Device {
                 _ => "sending",
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": wants.len(), "size": wants.iter().map(|w| w.size).sum::<u64>(),
-                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "state": state,
+                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
                 "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
         }
         Ok(out)
@@ -595,11 +619,11 @@ impl Device {
                 if any { content.commit().map(|_| ()) } else { Ok(()) }
             })?;
         }
-        self.forget_links(&|p| over.iter().any(|id| p.starts_with(&path(id, "")) && p != path(id, "link")))?;
+        self.forget_links(&|p| over.iter().any(|id| p.starts_with(&path(id, "")) && p != path(id, "link") && p != path(id, "adding")))?;
         for id in &over {
             let r = all.get(*id).ok_or("no such link")?;
             // that it ended, and no more of it
-            self.keep_link(&path(id, "link"), &Record { from: Vec::new(), address: String::new(), password: None, ended: true, gone: true, ..r.clone() })?;
+            self.keep_link(&path(id, "link"), &Record { from: Vec::new(), address: String::new(), password: None, adds: false, ended: true, gone: true, ..r.clone() })?;
         }
         s.memory(|l: &mut Looking| over.iter().for_each(|id| drop(l.said.remove(*id))));
         Ok(())
@@ -642,7 +666,7 @@ impl Device {
                     x.parts = Some(parts.clone());
                     self.keep_link(&path(id, "shown"), x)?;
                 }
-                let entry = |id: &str, e: &Entry| new.iter().find(|n| n.0 == id).map(|n| Entry { until: e.until, lock: e.lock.clone(), ..n.1.entry(0, None) });
+                let entry = |id: &str, e: &Entry| new.iter().find(|n| n.0 == id).map(|n| Entry { until: e.until, lock: e.lock.clone(), adds: e.adds, ..n.1.entry(0, None) });
                 let after = self.link_order(&|links| links.iter_mut().for_each(|(id, e)| if let Some(n) = entry(id, e) { *e = n }))?;
                 for (id, _) in &new {
                     let x = shown.get_mut(id).ok_or("no such link")?;
@@ -704,7 +728,8 @@ impl Device {
         let names: BTreeSet<&str> = wants.iter().map(|w| w.name.as_str()).collect();
         let left: Vec<One> = shown.items.iter().filter(|i| !asked.contains_key(i.version.as_str()) && !names.contains(i.name.as_str())).cloned().collect();
         let renamed = shown.items.iter().any(|i| asked.get(i.version.as_str()).is_some_and(|w| w.name != i.name));
-        let chosen = shown.password == r.password && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
+        let adds = self.link_adds(seen, id, r)?;
+        let chosen = shown.password == r.password && shown.adds == adds && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
         let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == 0 && shown.title == title && !wants.is_empty();
         let ordered = shown.parts.as_ref().zip(shown.ordered.as_ref()).is_some_and(|(p, e)| hex::encode(digest(&p.bytes())) == e.parts);
         if same && chosen && ordered || wants.is_empty() && shown.items.is_empty() && ordered {
@@ -736,7 +761,7 @@ impl Device {
         }
         s.memory(|l: &mut Looking| *l.said.entry(id.to_string()).or_default() = Said { sent: 0, of: total, failed: None });
         // made and not ordered yet, or only its end was changed
-        if same && shown.password == r.password && shown.parts.is_some() {
+        if same && shown.password == r.password && shown.adds == adds && shown.parts.is_some() {
             return self.link_ordered(s, id, r, &mut shown);
         }
         // one that was made and whose order failed is ordered first: packs go
@@ -785,7 +810,7 @@ impl Device {
             let group: Vec<&Want> = missing.drain(..most).collect();
             // what the person changes meanwhile does not wait for the rest
             let mut meanwhile = |r: &Record, shown: &mut Shown| match &shown.ordered {
-                Some(_) if shown.password != r.password => show(shown, &new),
+                Some(_) if shown.password != r.password || shown.adds != self.link_adds(&self.links_seen()?, id, r)? => show(shown, &new),
                 Some(e) if e.until != r.until => self.link_ordered(s, id, r, shown),
                 _ => Ok(()),
             };
@@ -932,8 +957,9 @@ impl Device {
         }
         let Some((_, keys)) = &*keys else { return Err("no keys".into()) };
         (shown.password, shown.lock) = (r.password.clone(), keys.lock().map(hex::encode));
+        shown.adds = self.link_adds(&self.links_seen()?, job.id, r)?;
         let item = |o: &One| Item { name: o.name.clone(), parts: [(WHOLE.to_string(), o.sealed.clone())].into(), about: Value::Null };
-        let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming };
+        let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming, adds: shown.adds.clone() };
         let sealed = list.seal(keys).map_err(|e| e.to_string())?;
         let packs: BTreeSet<u32> = shown.items.iter().map(|i| i.sealed.pack).collect();
         // what the index that holds may name, but its list, which is small
@@ -978,7 +1004,7 @@ impl Device {
     /// Has what was made of a link ordered, with its end.
     fn link_ordered(&self, s: &Sitting, id: &str, r: &Record, shown: &mut Shown) -> Result<(), String> {
         let made = shown.parts.as_ref().ok_or("nothing was made of it")?;
-        let entry = Entry { lock: shown.lock.clone(), ..made.entry(r.until, None) };
+        let entry = Entry { lock: shown.lock.clone(), adds: shown.adds.is_some(), ..made.entry(r.until, None) };
         let known = shown.ordered.is_some();
         let after = self.link_order(&|links| {
             // ended on another device, which is not known here yet: it stays so
@@ -1004,6 +1030,11 @@ impl Device {
     pub(crate) fn test_link_set(&self, id: &str, password: &str) {
         let r = self.link_record(&self.links_seen().unwrap(), id).unwrap().unwrap();
         self.keep_link(&path(id, "link"), &Record { password: Some(password.into()), ..r }).unwrap();
+    }
+
+    /// Nothing that was added is fetched while this is held.
+    pub(crate) fn test_collect_none(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.collecting_links.lock().unwrap()
     }
 
     pub(crate) fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String> {
@@ -1056,13 +1087,14 @@ fn ask(method: &str, at: &str, headers: &[(&str, String)], body: &[u8]) -> Resul
         .new_agent();
     let url = format!("{site}{at}");
     let said = |e: ureq::Error| format!("the links site: {e}");
-    let mut answer = if method == "GET" {
-        headers.iter().fold(agent.get(&url), |r, (k, v)| r.header(*k, v)).call().map_err(said)?
-    } else {
-        headers.iter().fold(agent.put(&url), |r, (k, v)| r.header(*k, v)).send(body).map_err(said)?
-    };
+    let mut answer = match method {
+        "PUT" => headers.iter().fold(agent.put(&url), |r, (k, v)| r.header(*k, v)).send(body),
+        "DELETE" => headers.iter().fold(agent.delete(&url), |r, (k, v)| r.header(*k, v)).call(),
+        _ => headers.iter().fold(agent.get(&url), |r, (k, v)| r.header(*k, v)).call(),
+    }
+    .map_err(said)?;
     let status = answer.status().as_u16();
-    let bytes = answer.body_mut().with_config().limit(2 * MIB).read_to_vec().map_err(said)?;
+    let bytes = answer.body_mut().with_config().limit(5 * MIB).read_to_vec().map_err(said)?;
     Ok((status, bytes))
 }
 
@@ -1072,8 +1104,8 @@ mod tests {
 
     #[test]
     fn a_clock_that_is_ahead_ends_no_link() {
-        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, gone: false, by: String::new() };
-        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0 };
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, adds: false, ended, gone: false, by: String::new() };
+        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0, adds: false };
         // the device thinks it is past, the signed time says not yet
         assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
         assert!(over(&r(1000, false), Some(&e(1000)), 1000));

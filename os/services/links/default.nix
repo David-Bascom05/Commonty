@@ -22,6 +22,7 @@ let
       admins = fleet.adminKeys or [ ];
       state = "/var/lib/commonty-links";
       cache = "/var/cache/commonty-links";
+      added_bytes = cfg.addedGB * 1000 * 1000 * 1000;
       cache_bytes = cfg.cacheGB * 1000 * 1000 * 1000;
       page = "${cfg.page}";
     }
@@ -48,6 +49,11 @@ in
       type = lib.types.ints.between 1 1000;
       default = 20;
       description = "The most it keeps of sealed bytes read from the boxes; what was read longest ago goes first.";
+    };
+    addedGB = lib.mkOption {
+      type = lib.types.ints.between 1 10000;
+      default = 20;
+      description = "The most that may wait on this box of what people added through links and no device of the owner's has fetched yet. The state directory needs this much room.";
     };
     port = lib.mkOption {
       type = lib.types.port;

@@ -19,9 +19,11 @@ crate: pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: &BTreeSet<
 crate: pub fn renewed(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<Parts, String>
 crate: pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, digest: &Key) -> [u8; 64]
 crate: pub fn stage(door: &Door, asked: &Asked, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> Result<Vec<String>, Refused>
+crate: pub fn waiting(what: &str) -> Key
 crate: pub mod serving
 crate: pub struct Next(Index)
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub added_bytes: u64
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boxes: Vec<String>
 crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cache: PathBuf

@@ -8,7 +8,8 @@ static LINKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 fn link(id: &str, from: &Value, state: &str) -> Value {
     let first = from[0].as_str().unwrap_or_default().trim_end_matches('/');
     json!({ "id": id, "app": "files", "from": from, "title": first.rsplit('/').next(), "files": 3, "size": 20_400_000, "made": 1_797_000_000,
-        "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null,
+        "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null, "adds": true,
+        "added": { "count": 4, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
         "state": state, "opens": true, "holds": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
 }
 
@@ -27,7 +28,7 @@ pub fn links(action: &Value) -> Result<Value, String> {
             made = json!("2");
         }
         Some("set") => all.iter_mut().filter(|l| l["id"] == action["id"]).for_each(|l| {
-            (l["until"], l["password"], l["state"]) = (action["until"].clone(), action["password"].clone(), json!("ready"));
+            (l["until"], l["password"], l["adds"], l["state"]) = (action["until"].clone(), action["password"].clone(), action["adds"].clone(), json!("ready"));
         }),
         Some("end") => all.retain(|l| l["id"] != action["id"]),
         _ => {}

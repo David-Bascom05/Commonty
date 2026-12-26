@@ -30,6 +30,9 @@ pub struct Entry {
     /// The SHA-256 of its [`Parts`], hex, and their length.
     pub parts: String,
     pub parts_len: u64,
+    /// Whoever opens it may add files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adds: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +95,7 @@ impl Parts {
     /// What a link's entry says of them.
     pub fn entry(&self, until: u64, lock: Option<Key>) -> Entry {
         let bytes = self.bytes();
-        Entry { until, lock: lock.map(hex::encode), parts: hex::encode(digest(&bytes)), parts_len: bytes.len() as u64 }
+        Entry { until, lock: lock.map(hex::encode), parts: hex::encode(digest(&bytes)), parts_len: bytes.len() as u64, adds: false }
     }
 
     /// How long a pack is; None where there is none.

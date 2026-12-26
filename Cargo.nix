@@ -9658,6 +9658,12 @@ rec {
             packageId = "hmac 0.12.1";
           }
           {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            features = [ "ecdh" "std" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];

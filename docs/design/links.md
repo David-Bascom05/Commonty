@@ -13,7 +13,7 @@ what is shown and how its page draws it.
 | The rules and the core, with tests | built |
 | The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
 | Files: a file, a folder; the list of one's links (`app/device/src/links.rs`) | built |
-| Adding through a link | next |
+| Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
 | Photos: a photo, an album | to do |
 | Passwords: Sends (passwords.md) | to do |
 | Music: an album, a playlist | to do |
@@ -127,6 +127,47 @@ behind the window:
 | A device that was away brings an ended link back | `an_ended_link_stays_ended_whatever_a_device_that_was_away_did` |
 | Two devices that send one link take each other's files away | `two_devices_that_send_one_link_leave_each_others_files` |
 
+## Adding
+
+"Others may add files" lets whoever has the link give the member files. It is
+off until chosen, and a password holds for adding too.
+
+- The device makes a key pair for the link. The public half is in the sealed
+  list; the private half lies in the account's storage. The page seals the name
+  and the content to it with a key made for that one file. So neither a box nor
+  another visitor can read what was added, and the page says that only whoever
+  made the link sees it.
+- **What is added is not shown through the link.** The owner puts it in the
+  shared folder if others should see it. Otherwise a link would be a place for
+  anyone to hand anything to anyone.
+- It waits at the door, whole files only, apart from everything else the door
+  has. The next device of the member's that is awake fetches it, stores it as a
+  new file under `Added by link/<the link's name>/`, and only then tells the
+  door to drop it. A name that is taken gets a number.
+- Of the name only the last part is used, made safe. Nothing else a stranger
+  sends decides where a file goes.
+- What opens with no key is dropped, but only when the device knows what the
+  index in force knows: the key may be another device's and still on its
+  way. Until then this device leaves the file to the others.
+- Whoever is refused hears why: the box lets what they still send run out, kept
+  nowhere, for 15 seconds and 4 MiB at most, 16 at once.
+- What came whole before the link ended is still fetched. After the end the door
+  takes nothing, and begun files go.
+- Until it is fetched, a file lies on that one box and nowhere else. If the
+  box's disk fails before a device was awake, it is lost, and nobody can tell
+  whoever sent it.
+
+| Limit | |
+| --- | --- |
+| A file | 4 GiB |
+| Waiting for a link | 5 GiB, 2,000 files |
+| Waiting for a member | 10 GiB, 5,000 files |
+| Waiting at a door | `addedGB`, 20 GB |
+| Through one link, until its owner turns it on again | 20 GB, what opened to nothing counted too |
+| A file that was begun and not finished | goes after 6 hours |
+
+What waits whole is never dropped for its age.
+
 ## The page
 
 `app/links-site`, with the app's kit, fonts and table of file kinds; the box's
@@ -238,7 +279,10 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
 | The page runs what was uploaded | the above; and its rules (`RULES`, serving.rs) let no script run but its own files, and nothing load from elsewhere | `tests/links/page.mjs`, hostile |
 | The page sends the key or a name | it asks only for its own files and for sealed parts by the id | `tests/links/page.mjs`, all along |
 | Readers who are slow on purpose | what a stranger holds open is counted; a device's part of the door is its own | `strangers_who_send_slowly_keep_no_device_out` |
-| What is added overwrites or reads something | with adding: a place of its own, sealed to the owner, with a size limit | with adding |
+| What is added overwrites something, climbs out of its folder, or is seen by another visitor | a new file, the last part of a name made safe, and never in the link's list | `what_others_add_through_a_link_comes_to_a_folder_of_its_own`, `a_strangers_name_for_a_file_is_only_ever_a_name` |
+| Another visitor or a box reads or alters what is added | sealed to the owner, each piece at its place | `what_is_added_opens_for_the_owner_of_that_link_and_nobody_else`, `what_was_added_and_altered_moved_or_cut_does_not_open` |
+| A file is lost as another device's key is not here yet | it waits | `a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it` |
+| Adding fills the box or the owner's storage | the limits above | `nobody_fills_a_boxs_disk_through_a_link`, `only_a_link_that_says_so_takes_files_and_only_while_it_holds`, and that it stops when full in `what_others_add_through_a_link_comes_to_a_folder_of_its_own` |
 
 Counts are in memory: a door that restarts starts its day again.
 

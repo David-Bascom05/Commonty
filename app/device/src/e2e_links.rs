@@ -186,7 +186,7 @@ fn world() -> World {
     let config = move || serving::Config {
         listen, users_url: String::new(), fleet: hex::encode(owner_key), names_key: hex::encode(names_key),
         admins: vec![admin_public.clone()], boxes: paths.clone(), state: state.clone(),
-        cache: cache.clone(), cache_bytes: 64 << 20, page: page.clone(), tunnelled: true,
+        cache: cache.clone(), cache_bytes: 64 << 20, added_bytes: 64 << 20, page: page.clone(), tunnelled: true,
     };
     let door = rt.spawn(serving::run(config(), Box::new(Http::new(&url)), listener));
     World { ann, phone, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }
@@ -430,5 +430,116 @@ fn two_devices_that_send_one_link_leave_each_others_files() {
     assert!(all_there(&w.ann, &id) && all_there(&w.phone, &id));
     assert!(opened(w.site, &address, None).unwrap().1 == both);
     w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+/// Adds a file as the page does.
+fn add_to(w: &World, address: &str, name: &str, data: &[u8]) -> u16 {
+    let keys = Link::read(address).unwrap().keys(None);
+    let (list, _) = opened(w.site, address, None).unwrap();
+    let Some(adds) = list.adds else { return 0 };
+    let sealed = commonty_links::added::seal_added(&adds, &keys.id, name, &mut &data[..]).unwrap();
+    add_sealed(w, &keys.id, &sealed)
+}
+
+fn add_sealed(w: &World, id: &[u8; 32], sealed: &[u8]) -> u16 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(1);
+    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+    let to = format!("{}/v1/added/{}/{:064x}?at=0&of={}", w.site, hex::encode(id), N.fetch_add(1, Ordering::SeqCst), sealed.len());
+    until("the box answers", || {
+        let status = agent.put(&to).header("cf-connecting-ip", "192.0.2.7").send(sealed).unwrap().status().as_u16();
+        (status != 429).then_some(status)
+    })
+}
+
+#[test]
+fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
+    let w = world();
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    put(&w.ann, "Added by link/Trip/beach.jpg", b"mine, from before");
+    sync(&w.ann);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
+    assert_eq!(add_to(&w, &address, "beach.jpg", b"x"), 0, "nobody said so");
+    ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": true }));
+    ready(&w.ann, &id);
+    until("the page may add", || opened(w.site, &address, None).unwrap().0.adds);
+
+    let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    let stored = |d: &Device| d.with_client(|c| Ok(c.list().into_iter().filter(|l| !l.path.starts_with(".commonty/")).map(|l| (l.path, l.version)).collect::<BTreeMap<_, _>>())).unwrap();
+    let before = stored(&w.ann);
+    // a name that is taken, one that climbs, one that would be the app's own,
+    // and what was sealed for nobody
+    assert_eq!(add_to(&w, &address, "beach.jpg", &picture), 200);
+    assert_eq!(add_to(&w, &address, "../../Trip/notes.txt", b"not yours"), 200);
+    assert_eq!(add_to(&w, &address, "..\\.commonty/links/index", b"nor this"), 200);
+    let link_id = Link::read(&address).unwrap().keys(None).id;
+    assert_eq!(add_sealed(&w, &link_id, &[7; 5000]), 200);
+    let count = |d: &Device| link(d, &id).unwrap()["added"]["count"].as_u64().unwrap();
+    until("it came", || { w.ann.links_now(); (count(&w.ann) == 3).then_some(()) });
+    let after = stored(&w.ann);
+    assert!(before.iter().all(|(name, v)| after.get(name) == Some(v)), "nothing there was touched");
+    let new: Vec<&str> = after.keys().filter(|k| !before.contains_key(*k)).map(|k| k.as_str()).collect();
+    assert_eq!(new, ["Added by link/Trip/beach (2).jpg", "Added by link/Trip/index", "Added by link/Trip/notes.txt"]);
+    assert!(w.ann.get_file("Added by link/Trip/beach (2).jpg").unwrap().to_vec() == picture);
+    assert_eq!(w.ann.get_file("Added by link/Trip/notes.txt").unwrap().to_vec(), b"not yours");
+    // no visitor sees it, and the box has it no more
+    assert_eq!(opened(w.site, &address, None).unwrap().1, BTreeMap::from([("notes.txt".to_string(), b"sun".to_vec())]));
+    until("the box let go of it", || {
+        w.ann.links_now();
+        std::fs::read_dir(w.tmp.path().join("state/added")).unwrap().next().is_none().then_some(())
+    });
+    assert_eq!(count(&w.ann), 3, "and each came once");
+
+    // so much, and no more: the link then takes none
+    assert_eq!(add_to(&w, &address, "large.bin", &vec![1; 2_900_000]), 200);
+    until("it is full", || { w.ann.links_now(); (link(&w.ann, &id).unwrap()["added"]["full"] == true).then_some(()) });
+    until("and says so", || opened(w.site, &address, None).unwrap().0.adds.is_none().then_some(()));
+    until("and the box takes none", || (add_sealed(&w, &link_id, &[7; 5000]) == 404).then_some(()));
+    ready(&w.ann, &id);
+
+    // what came just before the end is still the owner's
+    for adds in [false, true] {
+        ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": adds }));
+    }
+    until("turned on again", || opened(w.site, &address, None).unwrap().0.adds);
+    let hold = w.ann.test_collect_none();
+    assert_eq!(add_to(&w, &address, "last.txt", b"bye"), 200);
+    ask(&w.ann, json!({ "do": "end", "id": id }));
+    until("ended", || link(&w.ann, &id).is_none().then_some(()));
+    drop(hold);
+    until("it came all the same", || { w.ann.links_now(); w.ann.get_file("Added by link/Trip/last.txt").ok().map(|b| assert_eq!(b.to_vec(), b"bye")) });
+    let key = format!(".commonty/links/{id}/adding");
+    until("then the key goes", || { w.ann.links_now(); w.ann.get_file(&key).is_err().then_some(()) });
+    w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it() {
+    let w = world();
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    sync(&w.ann);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
+    known_to_both(&w, &id);
+    // both devices turn adding on, each with a key of its own
+    let hold = w.phone.test_collect_none();
+    let on = json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": true });
+    ask(&w.phone, on.clone());
+    until("the page may add", || { w.phone.links_now(); opened(w.site, &address, None).unwrap().0.adds });
+    ask(&w.ann, on);
+    assert_eq!(add_to(&w, &address, "from Oma.txt", b"for you"), 200);
+    let there = || std::fs::read_dir(w.tmp.path().join("state/added")).unwrap().count();
+    until("the laptop looked", || { w.ann.links_now(); link(&w.ann, &id).unwrap()["added"]["failed"].is_string().then_some(()) });
+    assert_eq!(there(), 1, "it still waits");
+    // the keys meet: the one it was sealed to is among them
+    sync(&w.phone);
+    sync(&w.ann);
+    until("the laptop has it", || { w.ann.links_now(); w.ann.get_file("Added by link/Trip/from Oma.txt").ok().map(|b| assert_eq!(b.to_vec(), b"for you")) });
+    drop(hold);
+    w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
     w.rt.shutdown_background();
 }

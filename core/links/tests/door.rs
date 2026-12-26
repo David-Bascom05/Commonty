@@ -3,6 +3,7 @@
 
 use commonty_buckets::public::{Chunk, Chunks};
 use commonty_links::door::*;
+use commonty_links::inbox::*;
 use commonty_links::index::{digest, Index, Parts, MOST_LINKS};
 use commonty_links::link::{Key, Link};
 use commonty_links::pieces::{Pieces, ASKS_A_DAY, SHARE};
@@ -88,7 +89,7 @@ impl World {
     }
 
     fn door(&self, name: &str) -> Door {
-        Door::new(self.dir.path().join(name), Box::new(self.users.clone())).unwrap()
+        Door::new(self.dir.path().join(name), 20 << 30, Box::new(self.users.clone())).unwrap()
     }
 
     fn order(&self, account: Key, index: &Index) {
@@ -232,7 +233,7 @@ fn a_door_that_cannot_read_an_index_does_not_start_without_it() {
     // there, and not to be read as a file now
     std::fs::rename(dir.join(&name), w.dir.path().join("aside")).unwrap();
     std::fs::create_dir(dir.join(&name)).unwrap();
-    assert!(Door::new(dir.clone(), Box::new(w.users.clone())).is_err());
+    assert!(Door::new(dir.clone(), 20 << 30, Box::new(w.users.clone())).is_err());
     std::fs::remove_dir(dir.join(&name)).unwrap();
     std::fs::rename(w.dir.path().join("aside"), dir.join(&name)).unwrap();
     assert!(served(&w.door("a").serve(&ask([9; 32]), w.at(100))), "and none of its parts went meanwhile");
@@ -329,20 +330,23 @@ fn very_many_readers_at_once_leave_room_for_others() {
     let mut seats = Vec::new();
     // one address, then many
     for _ in 0..50 {
-        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&ask([9; 32]), 0) {
+        if let Answer::Bytes(given) = door.serve(&ask([9; 32]), 0) {
+            let s = given.seat;
             seats.push(s);
         }
     }
     assert_eq!(seats.len(), ADDRESS_SEATS);
     for n in 0..1000 {
-        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&Request { address: from(10 + n), ..ask([9; 32]) }, 0) {
+        if let Answer::Bytes(given) = door.serve(&Request { address: from(10 + n), ..ask([9; 32]) }, 0) {
+            let s = given.seat;
             seats.push(s);
         }
     }
     assert_eq!(seats.len(), LINK_SEATS);
     assert!(served(&door.serve(&Request { address: from(2), ..ask([8; 32]) }, 0)), "another link has room");
     for n in 0..1000 {
-        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&Request { address: from(2000 + n), ..ask([[8; 32], [7; 32]][n as usize % 2]) }, 0) {
+        if let Answer::Bytes(given) = door.serve(&Request { address: from(2000 + n), ..ask([[8; 32], [7; 32]][n as usize % 2]) }, 0) {
+            let s = given.seat;
             seats.push(s);
         }
     }
@@ -610,4 +614,154 @@ fn a_hundred_links_opened_a_hundred_times_a_day_stay_within_the_free_limit() {
     assert_eq!(seen, 120_000);
     assert!(door_asks <= 86_400 / ASK, "{door_asks}");
     assert_eq!(box_asks, 300, "each link's bytes are read from the boxes once");
+}
+
+// ---- adding
+
+const LINK: Key = [9; 32];
+/// The shortest sealed file, and one of `n` pieces of 4 MiB with it.
+const LEAST: u64 = commonty_links::added::HEAD as u64 + 16;
+
+impl World {
+    /// A door with a link that takes files, and one that does not.
+    fn takes(&self, name: &str, lock: Option<Key>) -> Door {
+        let door = self.door(name);
+        self.order_takes(&door, 1, true, lock);
+        door
+    }
+
+    fn order_takes(&self, door: &Door, number: u64, adds: bool, lock: Option<Key>) {
+        let p = parts("p", &[5000]);
+        let mut i = index(number, &[(LINK, &p, 0, lock), ([8; 32], &p, 0, None)]);
+        i.links.get_mut(&hex::encode(LINK)).unwrap().adds = adds;
+        self.publish(&[door], ANN, &i, &[&p]);
+    }
+}
+
+fn adder(n: u32) -> Adding<'static> {
+    Adding { id: LINK, proof: None, address: from(n) }
+}
+
+fn add(door: &Door, id: Key, at: u64, of: u64, bytes: &[u8], now: u64) -> Took {
+    door.added(door.adding(&adder(1), now).unwrap(), &id, (at, of), bytes, now).unwrap()
+}
+
+#[test]
+fn a_visitor_adds_a_file_and_only_its_owner_has_it() {
+    let w = World::new();
+    let door = w.takes("a", None);
+    let now = w.at(100);
+    let (me, phone) = ([1; 32], [2; 32]);
+    let file: Vec<u8> = (0..LEAST + 50).map(|i| i as u8).collect();
+    let of = file.len() as u64;
+    assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(40));
+    assert!(door.inbox.waiting(&ANN, &me, now).is_empty(), "not whole yet");
+    // an answer that was lost, a piece that is missing, another file's length
+    assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(40));
+    assert_eq!(add(&door, [5; 32], 60, of, &file[60..], now), Took::From(40));
+    assert_eq!(add(&door, [5; 32], 40, of + 1, &file[40..], now), Took::From(40));
+    assert_eq!(add(&door, [5; 32], 40, of, &file[40..], now), Took::Have(of));
+    let waits = door.inbox.waiting(&ANN, &me, now);
+    assert_eq!(waits, [Waiting { link: hex::encode(LINK), id: hex::encode([5; 32]), size: of }]);
+    // whole, nobody changes it: not even who sent it
+    assert_eq!(add(&door, [5; 32], 0, of, &vec![0; of as usize], now), Took::Have(of));
+    assert_eq!(add(&door, [5; 32], of, of + 5, &[0; 5], now), Took::From(of));
+    assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &me, (0, of), now), Ok(file.clone()));
+    // no other member's, nor under another link
+    assert!(door.inbox.waiting(&[3; 32], &me, now).is_empty());
+    assert_eq!(door.inbox.read(&[3; 32], &LINK, &[5; 32], &me, (0, of), now), Err(Refused::Unknown));
+    assert_eq!(door.inbox.read(&ANN, &[8; 32], &[5; 32], &me, (0, of), now), Err(Refused::Unknown));
+    for bad in [(0, of + 1), (5, 5), (9, 3), (0, MOST_BYTES + 1)] {
+        assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &me, bad, now), Err(Refused::Malformed));
+    }
+    // while one device fetches it, the member's others leave it, and not for ever
+    assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &phone, (0, of), now), Err(Refused::Old));
+    assert!(door.inbox.waiting(&ANN, &phone, now).is_empty());
+    assert_eq!(door.inbox.waiting(&ANN, &phone, now + FETCHING), waits);
+    // a restart loses nothing of it
+    drop(door);
+    let door = w.door("a");
+    let now = w.at(20);
+    assert_eq!(door.inbox.waiting(&ANN, &phone, now), waits);
+    assert_eq!(door.inbox.read(&ANN, &LINK, &[5; 32], &phone, (0, of), now), Ok(file.clone()));
+    door.inbox.collected(&ANN, &LINK, &[5; 32]).unwrap();
+    assert!(door.inbox.waiting(&ANN, &phone, now).is_empty());
+    assert_eq!(add(&door, [5; 32], 0, of, &file[..40], now), Took::Have(of), "sent twice, it is added once");
+    assert_eq!(std::fs::read_dir(w.dir.path().join("a/added")).unwrap().count(), 0);
+}
+
+#[test]
+fn only_a_link_that_says_so_takes_files_and_only_while_it_holds() {
+    let w = World::new();
+    let proof = [4; 32];
+    let door = w.takes("a", Some(commonty_links::link::locks(&proof)));
+    let now = w.at(100);
+    assert!(matches!(door.adding(&Adding { id: [8; 32], ..adder(1) }, now), Err(Answer::Nothing)));
+    assert!(matches!(door.adding(&Adding { id: [7; 32], ..adder(1) }, now), Err(Answer::Nothing)));
+    assert!(matches!(door.adding(&adder(1), now), Err(Answer::Password)));
+    assert!(matches!(door.adding(&Adding { proof: Some(&[5; 32]), ..adder(1) }, now), Err(Answer::Password)));
+    let right = Adding { proof: Some(&proof), ..adder(1) };
+    let leave = door.adding(&right, now).unwrap();
+    // turned off while a piece was on its way: it is not taken
+    w.order_takes(&door, 2, false, None);
+    let now = w.at(100 + FRESH + 1);
+    assert!(matches!(door.added(leave, &[5; 32], (0, LEAST), &[0; 40], now), Err(Answer::Nothing)));
+    assert!(matches!(door.adding(&right, now), Err(Answer::Nothing)));
+    assert!(served(&door.serve(&ask(LINK), now)), "it still shows what it shows");
+    // what came before the link ended is still its owner's
+    w.order_takes(&door, 3, true, None);
+    let now = w.at(200);
+    assert_eq!(add(&door, [5; 32], 0, LEAST, &vec![0; LEAST as usize], now), Took::Have(LEAST));
+    w.order(ANN, &index(4, &[]));
+    let now = w.at(300);
+    assert!(matches!(door.adding(&adder(1), now), Err(Answer::Nothing)));
+    assert_eq!(door.inbox.waiting(&ANN, &[1; 32], now).len(), 1);
+}
+
+#[test]
+fn nobody_fills_a_boxs_disk_through_a_link() {
+    let w = World::new();
+    let dir = w.dir.path().join("in");
+    let piece = vec![0; MOST_BYTES as usize];
+    let whole = vec![0; LEAST as usize];
+    let id = |n: u32| { let mut k = [0; 32]; k[..4].copy_from_slice(&n.to_be_bytes()); k };
+    // for all: three pieces, whoever they are for
+    let small = Inbox::new(dir.clone(), 3 * (MOST_BYTES + 4096)).unwrap();
+    let of = 10 * MOST_BYTES;
+    for n in 0..3u32 {
+        assert_eq!(small.take(&id(n), &LINK, &id(n), (0, of), &piece, 0), Took::Have(MOST_BYTES));
+    }
+    assert_eq!(small.take(&id(3), &LINK, &id(3), (0, of), &piece, 0), Took::Full);
+    assert_eq!(small.take(&id(0), &LINK, &id(0), (MOST_BYTES, of), &piece, 0), Took::Full, "nor does one that began go on");
+    // the room is counted again after a restart, less a piece that may be half
+    drop(small);
+    let small = Inbox::new(dir, 3 * (MOST_BYTES + 4096)).unwrap();
+    assert_eq!(small.take(&id(0), &LINK, &id(0), (MOST_BYTES, of), &piece, 0), Took::From(0));
+    for n in 0..3u32 {
+        assert_eq!(small.take(&id(n), &LINK, &id(n), (0, of), &piece, 0), Took::Have(MOST_BYTES));
+    }
+    assert_eq!(small.take(&id(3), &LINK, &id(3), (0, of), &piece, 0), Took::Full);
+    // what did not go on leaves, and what does stays
+    small.tidy(UNFINISHED - 1);
+    assert_eq!(small.take(&id(3), &LINK, &id(3), (0, of), &piece, 0), Took::Full);
+    small.tidy(UNFINISHED);
+    assert_eq!(small.take(&id(3), &LINK, &id(3), (0, LEAST), &whole, UNFINISHED), Took::Have(LEAST));
+    small.tidy(u64::MAX);
+    assert_eq!(small.waiting(&id(3), &[1; 32], 0).len(), 1, "a whole one waits for its owner, however long");
+
+    // too large, or not a sealed file at all: nothing of it is kept
+    let door = w.takes("a", None);
+    let now = w.at(100);
+    for (of, bytes) in [(MOST_SEALED + 1, &piece), (LEAST - 1, &whole), (0, &whole), (LEAST, &piece)] {
+        assert_eq!(add(&door, [5; 32], 0, of, bytes, now), Took::TooLarge, "{of}");
+    }
+    assert_eq!(door.added(door.adding(&adder(1), now).unwrap(), &[5; 32], (u64::MAX, of), &whole, now).unwrap(), Took::TooLarge);
+    // so many files for one link, and then others of the member's still take some
+    for n in 0..LINK_FILES as u32 {
+        assert_eq!(door.inbox.take(&ANN, &LINK, &id(n), (0, of), &[0], 0), Took::Have(1));
+    }
+    assert_eq!(door.inbox.take(&ANN, &LINK, &id(u32::MAX), (0, of), &[0], 0), Took::Full);
+    assert_eq!(door.inbox.take(&ANN, &[8; 32], &id(u32::MAX), (0, of), &[0], 0), Took::Have(1));
+    // the bytes for one link and one member are bounded too
+    const { assert!(LINK_WAITS < ACCOUNT_WAITS && MOST_SEALED <= LINK_WAITS) };
 }

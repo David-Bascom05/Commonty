@@ -2463,6 +2463,7 @@ dependencies = [
  "hex",
  "hkdf 0.12.4",
  "hmac 0.12.1",
+ "p256 0.13.2",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -11,7 +11,7 @@ export const links = {
   frame: "app",
   service: "Files",
   render() {
-    linksWith({ invoke, fail, size, when });
+    linksWith({ invoke, fail, size, when, go });
     const page = el("div", { className: "files-page links" });
     const body = el("div", {});
     let drawn = null;

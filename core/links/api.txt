@@ -1,9 +1,34 @@
 # commonty-links: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod added
 crate: pub mod door
+crate: pub mod inbox
 crate: pub mod index
 crate: pub mod link
 crate: pub mod pieces
 crate: pub mod seal
+crate::added: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Adds
+crate::added: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Adds :: pub most: u64
+crate::added: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Adds :: pub to: String
+crate::added: impl Owner
+crate::added: impl Owner :: pub fn adds(&self) -> Adds
+crate::added: impl Owner :: pub fn from_bytes(secret: &Key) -> Option<Owner>
+crate::added: impl Owner :: pub fn new() -> io::Result<Owner>
+crate::added: impl Owner :: pub fn open(&self, id: &Key, head: &[u8]) -> Option<(String, Zeroizing<Key>)>
+crate::added: impl Owner :: pub fn secret(&self) -> Zeroizing<Key>
+crate::added: impl<R: Read> Opening<R>
+crate::added: impl<R: Read> Opening<R> :: pub fn new(key: Zeroizing<Key>, size: u64, from: R) -> Opening<R>
+crate::added: impl<R: Read> Read for Opening<R>
+crate::added: pub const HEAD: usize
+crate::added: pub const MOST_FILE: u64
+crate::added: pub fn safe_name(given: &str) -> String
+crate::added: pub fn seal_added(adds: &Adds, id: &Key, name: &str, from: &mut dyn Read) -> io::Result<Vec<u8>>
+crate::added: pub fn size_of(sealed: u64) -> Option<u64>
+crate::added: pub struct Opening<R>
+crate::added: pub struct Owner(SecretKey)
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Adding<'a>
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Adding<'a> :: pub address: IpAddr
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Adding<'a> :: pub id: Key
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Adding<'a> :: pub proof: Option<&'a Key>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub address: IpAddr
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub from: u64
@@ -16,7 +41,7 @@ crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pu
 crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub number: u64
 crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub public: bool
 crate::door: #[derive(Debug)] pub enum Answer
-crate::door: #[derive(Debug)] pub enum Answer :: Bytes(Given)
+crate::door: #[derive(Debug)] pub enum Answer :: Bytes(Box<Given>)
 crate::door: #[derive(Debug)] pub enum Answer :: Later(u64)
 crate::door: #[derive(Debug)] pub enum Answer :: Nothing
 crate::door: #[derive(Debug)] pub enum Answer :: Password
@@ -25,6 +50,7 @@ crate::door: #[derive(Debug)] pub struct Given :: pub account: Key
 crate::door: #[derive(Debug)] pub struct Given :: pub chunks: Vec<(Chunk, u64, u64)>
 crate::door: #[derive(Debug)] pub struct Given :: pub length: u64
 crate::door: #[derive(Debug)] pub struct Given :: pub seat: Seat
+crate::door: #[derive(Debug)] pub struct Leave
 crate::door: #[derive(Debug)] pub struct Seat
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Disk
@@ -33,9 +59,11 @@ crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Malformed
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Old
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Unknown
 crate::door: impl Door
+crate::door: impl Door :: pub fn added(&self, leave: Leave, id: &Key, (at, of): (u64, u64), bytes: &[u8], now: u64) -> Result<Took, Answer>
+crate::door: impl Door :: pub fn adding(&self, req: &Adding, now: u64) -> Result<Leave, Answer>
 crate::door: impl Door :: pub fn chunks(&self) -> HashSet<String>
 crate::door: impl Door :: pub fn index_with(&self, account: &Key, digest: &Key) -> Option<Vec<u8>>
-crate::door: impl Door :: pub fn new(dir: PathBuf, worker: Box<dyn Worker>) -> io::Result<Door>
+crate::door: impl Door :: pub fn new(dir: PathBuf, most: u64, worker: Box<dyn Worker>) -> io::Result<Door>
 crate::door: impl Door :: pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64>
 crate::door: impl Door :: pub fn serve(&self, req: &Request, now: u64) -> Answer
 crate::door: impl Door :: pub fn stage(&self, account: &Key, bytes: &[u8]) -> Result<Vec<String>, Refused>
@@ -59,9 +87,41 @@ crate::door: pub const WINDOW: u64
 crate::door: pub const WINDOW_REQUESTS: u32
 crate::door: pub const WRONG: u32
 crate::door: pub struct Door
+crate::door: pub struct Door :: pub inbox: Inbox
 crate::door: pub trait Worker: Send + Sync
 crate::door: pub trait Worker: Send + Sync :: fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)>
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting :: pub id: String
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting :: pub link: String
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Waiting :: pub size: u64
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: Busy
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: Disk
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: From(u64)
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: Full
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: Have(u64)
+crate::inbox: #[derive(Debug, PartialEq, Eq)] pub enum Took :: TooLarge
+crate::inbox: impl Held
+crate::inbox: impl Inbox
+crate::inbox: impl Inbox :: pub fn collected(&self, account: &Key, link: &Key, id: &Key) -> Result<(), Refused>
+crate::inbox: impl Inbox :: pub fn new(dir: PathBuf, most: u64) -> io::Result<Inbox>
+crate::inbox: impl Inbox :: pub fn read(&self, account: &Key, link: &Key, id: &Key, by: &Key, (from, to): (u64, u64), now: u64) -> Result<Vec<u8>, Refused>
+crate::inbox: impl Inbox :: pub fn room(&self, account: &Key, link: &Key) -> bool
+crate::inbox: impl Inbox :: pub fn take(&self, account: &Key, link: &Key, id: &Key, (at, of): (u64, u64), bytes: &[u8], now: u64) -> Took
+crate::inbox: impl Inbox :: pub fn tidy(&self, now: u64)
+crate::inbox: impl Inbox :: pub fn waiting(&self, account: &Key, by: &Key, now: u64) -> Vec<Waiting>
+crate::inbox: impl One
+crate::inbox: pub const ACCOUNT_FILES: usize
+crate::inbox: pub const ACCOUNT_WAITS: u64
+crate::inbox: pub const FETCHING: u64
+crate::inbox: pub const LINK_FILES: usize
+crate::inbox: pub const LINK_WAITS: u64
+crate::inbox: pub const MOST_SEALED: u64
+crate::inbox: pub const TOLD: usize
+crate::inbox: pub const UNFINISHED: u64
+crate::inbox: pub struct Inbox
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub adds: bool
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub lock: Option<String>
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub parts: String
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub parts_len: u64
@@ -115,6 +175,7 @@ crate::pieces: pub const ASKS_A_DAY: u64
 crate::pieces: pub const SHARE: u64
 crate::pieces: pub struct Pieces
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List
+crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub adds: Option<Adds>
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub coming: u64
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub items: Vec<Item>
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub kind: String

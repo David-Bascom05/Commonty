@@ -9,9 +9,9 @@ const MOST = 4 << 20; // what one answer has at most
 const STEP = 4096, MOST_LIST = 16 << 20; // the list is a multiple of the first, and no longer than the other
 const AT_ONCE = 8; // segments in one question
 const words = new TextEncoder();
-const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
-const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
-const joined = (...all) => {
+export const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+export const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+export const joined = (...all) => {
   const out = new Uint8Array(all.reduce((n, b) => n + b.byteLength, 0));
   let at = 0;
   for (const b of all) { out.set(new Uint8Array(b.buffer ?? b, b.byteOffset ?? 0, b.byteLength), at); at += b.byteLength; }
@@ -66,7 +66,7 @@ export async function openSegment(key, size, n, sealed) {
   return open(key, iv, words.encode("commonty link part v1"), sealed);
 }
 
-const wait = (ms, signal) => new Promise((done, stop) => {
+export const wait = (ms, signal) => new Promise((done, stop) => {
   signal?.throwIfAborted();
   const t = setTimeout(done, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); stop(signal.reason); }, { once: true });

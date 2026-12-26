@@ -9,6 +9,7 @@
 //! `now` is this box's own steady clock in seconds. End dates go by the
 //! Worker's time, so a box whose clock is wrong keeps them too.
 
+use crate::inbox::{Inbox, Took};
 use crate::index::{digest, Entry, Index, Parts};
 use crate::link::{locks, Key};
 use commonty_buckets::public::Chunk;
@@ -90,7 +91,23 @@ pub enum Answer {
     Password,
     /// Not now: ask again after so many seconds.
     Later(u64),
-    Bytes(Given),
+    Bytes(Box<Given>),
+}
+
+/// Someone who adds a file through a link.
+#[derive(Clone, Copy, Debug)]
+pub struct Adding<'a> {
+    pub id: Key,
+    pub proof: Option<&'a Key>,
+    pub address: IpAddr,
+}
+
+/// Leave to add one piece: hold it until the piece is taken.
+#[derive(Debug)]
+pub struct Leave {
+    account: Key,
+    link: Key,
+    seat: Seat,
 }
 
 /// What to send, and the place it is sent from.
@@ -227,6 +244,8 @@ pub struct Door {
     asking: Mutex<()>,
     counts: Arc<Mutex<Counts>>,
     seats: Arc<Mutex<Seats>>,
+    /// What was added and waits for its owner.
+    pub inbox: Inbox,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -265,7 +284,8 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl Door {
     /// `dir` is the door's own: what it was given is taken up again from there.
-    pub fn new(dir: PathBuf, worker: Box<dyn Worker>) -> io::Result<Door> {
+    /// `most`: the bytes that may wait in it for all members.
+    pub fn new(dir: PathBuf, most: u64, worker: Box<dyn Worker>) -> io::Result<Door> {
         std::fs::create_dir_all(dir.join("parts"))?;
         let mut members = Members::default();
         for entry in std::fs::read_dir(&dir)? {
@@ -294,6 +314,7 @@ impl Door {
             Err(e) => return Err(e),
         };
         let door = Door {
+            inbox: Inbox::new(dir.join("added"), most)?,
             worker,
             dir,
             members: Mutex::new(members),
@@ -514,10 +535,11 @@ impl Door {
     /// now and then.
     pub fn tidy(&self, now: u64) {
         self.refresh(now);
+        self.inbox.tidy(now);
     }
 
-    pub fn serve(&self, req: &Request, now: u64) -> Answer {
-        let address = counted(req.address);
+    /// Whether this address may ask now.
+    fn may_ask(&self, address: IpAddr, now: u64) -> Result<(), Answer> {
         {
             let mut c = lock(&self.counts);
             if c.window != now / WINDOW || c.requests.len() >= ADDRESSES {
@@ -539,21 +561,26 @@ impl Door {
             }
             let n = c.requests.entry(address).or_default();
             if *n >= WINDOW_REQUESTS {
-                return Answer::Later(WINDOW);
+                return Err(Answer::Later(WINDOW));
             }
             *n += 1;
             if c.misses.get(&address).is_some_and(|m| *m >= MISSES) {
-                return Answer::Later(HOUR - now % HOUR);
+                return Err(Answer::Later(HOUR - now % HOUR));
             }
         }
+        Ok(())
+    }
+
+    /// Whose link this is and what the index in force says of it.
+    fn entry(&self, id: &Key, address: IpAddr, now: u64) -> Result<(Key, Entry), Answer> {
         let miss = || {
             *lock(&self.counts).misses.entry(address).or_default() += 1;
-            Answer::Nothing
+            Err(Answer::Nothing)
         };
         // a link that no index here has costs the Worker no question
         let (account, stale) = {
             let members = lock(&self.members);
-            let Some(account) = members.ids.get(&req.id).copied() else {
+            let Some(account) = members.ids.get(id).copied() else {
                 drop(members);
                 return miss();
             };
@@ -566,21 +593,21 @@ impl Door {
             let members = lock(&self.members);
             let word = members.answered.filter(|(at, _)| now.saturating_sub(*at) <= FRESH);
             let again = ASK - members.tried.map_or(0, |t| now.saturating_sub(t)).min(ASK - 1);
-            let Some((at, time)) = word else { return Answer::Later(again) };
+            let Some((at, time)) = word else { return Err(Answer::Later(again)) };
             let Some(m) = members.all.get(&account) else {
                 drop(members);
                 return miss();
             };
             let Some(current) = m.current.as_ref().filter(|_| m.holds) else {
                 // ordered, and not here yet or not known to be
-                return if m.next.is_some() || m.current.is_some() { Answer::Later(again) } else { Answer::Nothing };
+                return Err(if m.next.is_some() || m.current.is_some() { Answer::Later(again) } else { Answer::Nothing });
             };
-            let entry: Option<Entry> = current.index.links.get(&hex::encode(req.id)).cloned();
+            let entry: Option<Entry> = current.index.links.get(&hex::encode(id)).cloned();
             // made moments ago: its index is here and its order not yet seen
-            let coming = m.next.as_ref().is_some_and(|n| n.index.links.contains_key(&hex::encode(req.id)));
+            let coming = m.next.as_ref().is_some_and(|n| n.index.links.contains_key(&hex::encode(id)));
             match entry {
                 Some(e) => (e, time + now.saturating_sub(at)),
-                None if coming => return Answer::Later(again),
+                None if coming => return Err(Answer::Later(again)),
                 None => {
                     drop(members);
                     return miss();
@@ -588,10 +615,19 @@ impl Door {
             }
         };
         if entry.until != 0 && time >= entry.until {
-            return Answer::Nothing;
+            return Err(Answer::Nothing);
         }
+        Ok((account, entry))
+    }
+
+    pub fn serve(&self, req: &Request, now: u64) -> Answer {
+        let address = counted(req.address);
+        let (account, entry) = match self.may_ask(address, now).and_then(|()| self.entry(&req.id, address, now)) {
+            Ok(e) => e,
+            Err(a) => return a,
+        };
         if let Some(lock_) = &entry.lock {
-            if let Some(refused) = self.password(req, lock_, address, now) {
+            if let Some(refused) = self.password(&req.id, req.proof, lock_, address, now) {
                 return refused;
             }
         }
@@ -614,28 +650,54 @@ impl Door {
         *c.accounts.entry(account).or_default() += bytes;
         (seat.unsent, seat.day) = (bytes, c.day);
         drop(c);
-        Answer::Bytes(Given { account, chunks, length, seat })
+        Answer::Bytes(Box::new(Given { account, chunks, length, seat }))
+    }
+
+    /// Whether someone may add a piece of a file now: known before a byte of it
+    /// is received. All a link takes no files for is answered as if it were
+    /// not there.
+    pub fn adding(&self, req: &Adding, now: u64) -> Result<Leave, Answer> {
+        let address = counted(req.address);
+        self.may_ask(address, now)?;
+        let (account, entry) = self.entry(&req.id, address, now)?;
+        if !entry.adds {
+            return Err(Answer::Nothing);
+        }
+        if let Some(refused) = entry.lock.as_ref().and_then(|l| self.password(&req.id, req.proof, l, address, now)) {
+            return Err(refused);
+        }
+        let seat = self.seat(req.id, account, address).ok_or(Answer::Later(1))?;
+        Ok(Leave { account, link: req.id, seat })
+    }
+
+    /// Takes the piece there was leave for, unless the link ended while it came.
+    pub fn added(&self, leave: Leave, id: &Key, (at, of): (u64, u64), bytes: &[u8], now: u64) -> Result<Took, Answer> {
+        let (account, entry) = self.entry(&leave.link, leave.seat.address, now)?;
+        if !entry.adds || account != leave.account {
+            return Err(Answer::Nothing);
+        }
+        Ok(self.inbox.take(&account, &leave.link, id, (at, of), bytes, now))
     }
 
     // None: go on. Whoever gave the password once today goes on while others
     // guess; past the limit nobody new is let in for the hour, right or wrong,
     // or a guess would still learn something
-    fn password(&self, req: &Request, wanted: &str, address: IpAddr, now: u64) -> Option<Answer> {
-        let Some(proof) = req.proof else { return Some(Answer::Password) };
+    fn password(&self, id: &Key, proof: Option<&Key>, wanted: &str, address: IpAddr, now: u64) -> Option<Answer> {
+        let Some(proof) = proof else { return Some(Answer::Password) };
         let right = hex::encode(locks(proof)) == wanted;
         let mut c = lock(&self.counts);
-        let known = c.known.get(&req.id).is_some_and(|k| k.contains(&address));
+        let known = c.known.get(id).is_some_and(|k| k.contains(&address));
         if right && known {
             return None;
         }
-        if c.wrong.get(&req.id).is_some_and(|w| *w >= WRONG) {
+        if c.wrong.get(id).is_some_and(|w| *w >= WRONG) {
             return Some(Answer::Later(HOUR - now % HOUR));
         }
         if !right {
-            *c.wrong.entry(req.id).or_default() += 1;
+            *c.wrong.entry(*id).or_default() += 1;
             return Some(Answer::Password);
         }
-        let known = c.known.entry(req.id).or_default();
+        let known = c.known.entry(*id).or_default();
         if known.len() < KNOWN {
             known.insert(address);
         }

@@ -182,7 +182,7 @@ export const files = {
       naming = { name, id: name, fresh: true };
       draw();
     };
-    const copyLink = (l) => { linksWith({ invoke, fail, size, when }); return linkPopup("files", l.map((t) => (t.folder ? `${t.name}/` : t.name))); };
+    const copyLink = (l) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("files", l.map((t) => (t.folder ? `${t.name}/` : t.name))); };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       linking.on && mine && !l.some((t) => t.app) ? { label: "Copy link", icon: "link", onpick: () => copyLink(l) } : null,
@@ -609,7 +609,7 @@ export const files = {
       else go("files", { view: k });
     });
     parts().catch(fail);
-    linksWith({ invoke, fail, size, when });
+    linksWith({ invoke, fail, size, when, go });
     offered().then((now) => {
       const other = now.on !== linking.on || now.any !== linking.any;
       linking = now;

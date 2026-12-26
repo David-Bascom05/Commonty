@@ -16,13 +16,14 @@ use commonty_accounts_worker::{
     wire::{Act, SSH_NAMESPACE},
 };
 use commonty_buckets_files::publish::FromBoxes;
+use commonty_links::added::{seal_added, size_of, Opening, Owner, HEAD};
 use commonty_links::door::{Answer, Door, Given, Refused, Request, Worker as _, ASK, FRESH};
 use commonty_links::index::{digest, Entry as Listed, Index, Parts, MOST_LINKS, MOST_PARTS};
 use commonty_links::link::{Key, Keys, Link};
 use commonty_links::pieces::Pieces;
 use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, WHOLE};
 use commonty_links_boxes::serving::{run, Config};
-use commonty_links_boxes::{current, list_id, more_pack, pack_there, parts, put_pack, remove_packs, renewed, sign, stage, Asked, Next};
+use commonty_links_boxes::{current, list_id, more_pack, pack_there, parts, put_pack, remove_packs, renewed, sign, stage, waiting, Asked, Next};
 use commonty_storage::{
     boxes::{DirStore, MemStore, PieceStore},
     keys::FileDeviceKey,
@@ -155,7 +156,7 @@ impl World {
         let mut next = 0;
         let n = 0;
         let mut pack = Vec::new();
-        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new(), coming: 0 };
+        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new(), coming: 0, adds: None };
         for (name, data) in files {
             let whole = seal_part(n, pack.len() as u64, &mut data.as_slice(), &mut pack).unwrap();
             let parts = BTreeMap::from([(WHOLE.to_string(), whole)]);
@@ -204,7 +205,8 @@ impl World {
     fn fetch(&self, door: &Door, pieces: &Pieces, id: &Key, (pack, from, to): (Option<u32>, u64, u64), now: u64) -> Result<Vec<u8>, String> {
         let req = Request { id: *id, pack, from, to, proof: None, address: [192, 0, 2, 1].into() };
         match door.serve(&req, now) {
-            Answer::Bytes(Given { account, chunks, seat: _seat, .. }) => {
+            Answer::Bytes(given) => {
+                let Given { account, chunks, seat: _seat, .. } = *given;
                 assert_eq!(account, self.owner);
                 let got = chunks.iter().map(|(c, a, b)| pieces.read(&self.owner, c, *a, *b, now));
                 Ok(got.collect::<Option<Vec<_>>>().ok_or("no box has it")?.concat())
@@ -237,7 +239,7 @@ fn a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte() {
     assert!(film.len() > 900_000);
     let files = [("Summer/beach.mp4", film.clone()), ("Summer/empty", Vec::new()), ("oma.jpg", film[..5000].to_vec())];
     let p = w.put(&keys, &files);
-    let door = Door::new(dir.path().join("door"), Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
     let pieces = w.pieces(&dir.path().join("cache"), 0);
     let first = w.next(None, &[(&keys, &p)]).unwrap();
     w.send(&door, &asked, first.index(), &[&p]);
@@ -285,7 +287,7 @@ fn ending_a_link_ends_it_and_the_others_stay() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = |name: &str| Door::new(dir.path().join(name), Box::new(asked.clone())).unwrap();
+    let door = |name: &str| Door::new(dir.path().join(name), 20 << 30, Box::new(asked.clone())).unwrap();
     let (here, away) = (door("here"), door("away"));
     let pieces = w.pieces(&dir.path().join("cache"), 0);
     let (one, two) = (Link::new().unwrap().keys(None), Link::new().unwrap().keys(None));
@@ -344,7 +346,7 @@ fn a_device_with_an_old_list_does_not_bring_an_ended_link_back() {
 #[test]
 fn what_no_door_would_read_is_never_ordered() {
     let w = World::new();
-    let entry = Listed { until: 0, lock: None, parts: hex::encode([1; 32]), parts_len: 9 };
+    let entry = Listed { until: 0, lock: None, parts: hex::encode([1; 32]), parts_len: 9, adds: false };
     let next = |n: usize, entry: &Listed| {
         let links = (0..n).map(|i| (hex::encode(digest(&i.to_be_bytes())), entry.clone())).collect();
         Next::new(&w.users, &w.owner, None, links)
@@ -411,7 +413,7 @@ fn links_go_on_when_a_device_of_the_member_is_taken_away() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = Door::new(dir.path().join("door"), Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
     // a second device, in the key group
     let second = key(3);
     w.users.add_way(&w.owner, &w.way, &second, 0, None).unwrap();
@@ -477,7 +479,7 @@ fn only_a_members_own_device_gives_a_door_anything() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let asked = w.asked();
-    let door = Door::new(dir.path().join("door"), Box::new(asked.clone())).unwrap();
+    let door = Door::new(dir.path().join("door"), 20 << 30, Box::new(asked.clone())).unwrap();
     let now = *w.transport.now.lock().unwrap();
     let i = index(1, &[]).bytes();
     let give = |account: &Key, by: &SigningKey, bytes: &[u8], signature: [u8; 64]| {
@@ -548,6 +550,7 @@ impl Running {
             state: dir.path().join("state"),
             cache: dir.path().join("cache"),
             cache_bytes: 64 << 20,
+            added_bytes: 20 << 30,
             page,
             tunnelled: true,
         };
@@ -678,4 +681,78 @@ fn strangers_who_send_slowly_keep_no_device_out() {
         .collect();
     assert_eq!(door.give(&w, &w.way, &index(1, &[])).0, 200);
     drop(held);
+}
+
+#[test]
+fn what_a_browser_adds_reaches_a_device_of_the_owners_and_nobody_else() {
+    use std::io::Read;
+    let w = World::new();
+    let door = Running::new(&w);
+    let keys = Link::new().unwrap().keys(None);
+    let p = w.put(&keys, &[("a.jpg", b"a".to_vec())]);
+    let links = entries(&[(&keys, &p)]).into_iter().map(|(id, e)| (id, Listed { adds: true, ..e })).collect();
+    let next = Next::new(&w.users, &w.owner, None, links).unwrap();
+    assert_eq!(door.give(&w, &w.way, next.index()).0, 200);
+    let account = hex::encode(w.owner);
+    assert_eq!(door.put(&format!("/v1/parts/{account}/{}", hex::encode(digest(&p.bytes()))), &[], &p.bytes()).0, 204);
+    w.order(&next);
+
+    let owner = Owner::new().unwrap();
+    let data: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    let sealed = seal_added(&owner.adds(), &keys.id, "from Oma.jpg", &mut data.as_slice()).unwrap();
+    let (link, file, of) = (hex::encode(keys.id), "5".repeat(64), sealed.len());
+    let to = |at: usize| format!("/v1/added/{link}/{file}?at={at}&of={of}");
+    let mut got = door.put(&to(0), &[], &sealed[..300_000]);
+    // ordered moments ago
+    for _ in 0..200 {
+        if got.0 != 429 { break }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        got = door.put(&to(0), &[], &sealed[..300_000]);
+    }
+    assert_eq!(got.0, 200);
+    assert_eq!(door.put(&to(500_000), &[], &sealed[500_000..]).0, 409);
+    assert_eq!(door.put(&to(300_000), &[], &sealed[300_000..]).0, 200);
+    assert_eq!(door.put(&format!("/v1/added/{}/{file}?at=0&of={of}", "1".repeat(64)), &[], &sealed).0, 404);
+
+    // whoever is refused hears it, however much they were still sending
+    for _ in 0..20 {
+        assert_eq!(door.put(&format!("/v1/added/{}/{file}?at=0&of={}", "1".repeat(64), 4 << 20), &[], &vec![0; 4 << 20]).0, 404);
+    }
+
+    // strangers have no way to it: not with the link, nor its number
+    let (list, get) = (format!("/v1/waiting/{account}"), format!("/v1/waiting/{account}/{link}/{file}"));
+    let span = format!("{get}?from=0&to={of}");
+    for path in [&list, &span, &to(0), &format!("/v1/packs/{link}/{file}?from=0&to=9")] {
+        assert!([404, 405].contains(&door.get(path, &[]).0), "{path}");
+    }
+    let by = |k: &SigningKey, what: &str| [("link-by", hex::encode(Speaker::public(k))), ("link-signature", hex::encode(sign(&w.users, &w.owner, k, &waiting(what))))];
+    let ask = |path: &str, k: &SigningKey, what: &str| {
+        let by = by(k, what);
+        door.get(path, &by.each_ref().map(|(k, v)| (*k, v.as_str())))
+    };
+    assert_eq!(ask(&list, &key(66), "list").0, 404, "another member's device");
+    let (status, _, told) = ask(&list, &w.way, "list");
+    assert!(status == 200 && String::from_utf8(told).unwrap() == format!(r#"[{{"link":"{link}","id":"{file}","size":{of}}}]"#));
+    let what = format!("get {link} {file}");
+    assert_eq!(ask(&span, &w.way, "list").0, 404, "a word for one thing is none for another");
+    assert_eq!(ask(&span, &key(66), &what).0, 404);
+    let (status, _, back) = ask(&span, &w.way, &what);
+    assert!(status == 200 && back == sealed);
+    let (name, k) = owner.open(&keys.id, &back[..HEAD]).unwrap();
+    let mut plain = Vec::new();
+    Opening::new(k, size_of(of as u64).unwrap(), &back[HEAD..]).read_to_end(&mut plain).unwrap();
+    assert!(name == "from Oma.jpg" && plain == data);
+
+    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+    let gone = |k: &SigningKey, what: &str| {
+        by(k, what).iter().fold(agent.delete(format!("{}{get}", door.at)), |r, (k, v)| r.header(*k, v)).call().unwrap().status().as_u16()
+    };
+    assert_eq!((gone(&key(66), &format!("drop {link} {file}")), gone(&w.way, &what)), (404, 404));
+    assert_eq!(ask(&list, &w.way, "list").2.len(), told_len(of));
+    assert_eq!(gone(&w.way, &format!("drop {link} {file}")), 204);
+    assert_eq!(ask(&list, &w.way, "list").2, b"[]");
+}
+
+fn told_len(size: usize) -> usize {
+    format!(r#"[{{"link":"{}","id":"{}","size":{size}}}]"#, "0".repeat(64), "0".repeat(64)).len()
 }

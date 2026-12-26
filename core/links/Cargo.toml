@@ -14,6 +14,8 @@ aes-gcm = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
 sha2 = "0.10"
+# already in the workspace, and in every browser: ECDH, for what is added
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "std"] }
 hex = "0.4"
 base64 = "0.22"
 getrandom = "0.2"

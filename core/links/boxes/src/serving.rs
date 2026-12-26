@@ -2,7 +2,7 @@
 //! files are the box's own, the sealed bytes, and what members' devices send
 //! it. It holds no key of any member's and keeps no visitor's address.
 
-use crate::{stage, Asked};
+use crate::{stage, waiting, Asked};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::header::{self, HeaderName};
@@ -14,7 +14,8 @@ use commonty_accounts::transport::Transport;
 use commonty_accounts::Users;
 use commonty_buckets_files::boxserve::{reading, through_tunnel};
 use commonty_buckets_files::publish::FromBoxes;
-use commonty_links::door::{Answer, Door, Given, Refused, Request};
+use commonty_links::door::{Adding, Answer, Door, Given, Refused, Request, MOST_BYTES};
+use commonty_links::inbox::Took;
 use commonty_links::index::{digest, MOST_INDEX};
 use commonty_links::link::Key;
 use commonty_links::pieces::Pieces;
@@ -29,6 +30,11 @@ use tokio::sync::{mpsc, Semaphore};
 /// Indexes and parts being received at once, and how long one may take.
 const RECEIVING: usize = 4;
 const ARRIVE: Duration = Duration::from_secs(60);
+/// Pieces of added files being received at once: apart from what devices send,
+/// so that no stranger keeps a device out.
+const ADDING: usize = 16;
+/// How long what is refused may still take to arrive.
+const RUN_OUT: Duration = Duration::from_secs(15);
 /// How long a reader may take nothing before its place goes to another.
 const TAKES: Duration = Duration::from_secs(30);
 /// How often what has ended is let go of with nobody reading.
@@ -51,11 +57,18 @@ pub struct Config {
     pub state: PathBuf,
     pub cache: PathBuf,
     pub cache_bytes: u64,
+    /// The most that may wait here of what was added through links.
+    #[serde(default = "waits")]
+    pub added_bytes: u64,
     /// The page's files (`app/links-site.nix`).
     pub page: PathBuf,
     /// A tunnel on this box carries visitors in and says who each is.
     #[serde(default)]
     pub tunnelled: bool,
+}
+
+fn waits() -> u64 {
+    20_000_000_000
 }
 
 /// What the page may do: its own files, the pictures it opened itself, and a
@@ -127,6 +140,8 @@ struct Served {
     pieces: Pieces,
     asked: Asked,
     receiving: Semaphore,
+    adding: Semaphore,
+    refusing: Semaphore,
     began: Instant,
 }
 
@@ -239,7 +254,7 @@ async fn pack(
     };
     let (bytes, length): (u64, u64) = (given.chunks.iter().map(|(_, a, b)| b - a).sum(), given.length);
     let (send, mut take) = mpsc::channel(1);
-    tokio::spawn(give(to, given, send));
+    tokio::spawn(give(to, *given, send));
     // the first piece before the answer starts: with no box to be had, it is
     // said so, and the page asks again
     let Some(Ok(first)) = take.recv().await else { return later(5) };
@@ -255,12 +270,28 @@ async fn pack(
     r
 }
 
-async fn received(to: &Served, body: Body, most: usize) -> Result<Bytes, Response> {
-    let _slot = to.receiving.try_acquire().map_err(|_| later(1))?;
+async fn received(slots: &Semaphore, body: Body, most: usize) -> Result<Bytes, Response> {
+    let _slot = slots.try_acquire().map_err(|_| later(1))?;
     match tokio::time::timeout(ARRIVE, axum::body::to_bytes(body, most)).await {
         Ok(Ok(bytes)) => Ok(bytes),
         _ => Err(said(StatusCode::BAD_REQUEST)),
     }
+}
+
+/// Lets what a stranger still sends run out, kept nowhere, before they are told
+/// no: an answer in the middle of it breaks the connection, and the page never
+/// hears why. So much, so long and so many at once; past that it breaks.
+async fn run_out(slots: &Semaphore, body: Body) {
+    let Ok(_slot) = slots.try_acquire() else { return };
+    let mut left = MOST_BYTES as usize;
+    let mut pieces = body.into_data_stream();
+    let all = async {
+        while let Some(Ok(piece)) = futures_util::StreamExt::next(&mut pieces).await {
+            let Some(n) = left.checked_sub(piece.len()) else { return };
+            left = n;
+        }
+    };
+    let _ = tokio::time::timeout(RUN_OUT, all).await;
 }
 
 fn refused(why: Refused) -> Response {
@@ -277,10 +308,14 @@ type Signed = (Key, Key, Key, [u8; 64]);
 /// Whose index, its digest, the member's device that signed for it and how:
 /// None for anyone else. Known before a byte is received.
 async fn signed_for(to: &Arc<Served>, (account, name): &(String, String), headers: &HeaderMap) -> Option<Signed> {
+    signed(to, account, key(name)?, headers).await
+}
+
+async fn signed(to: &Arc<Served>, account: &str, name: Key, headers: &HeaderMap) -> Option<Signed> {
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let mut signature = [0; 64];
     hex::decode_to_slice(text("link-signature")?, &mut signature).ok()?;
-    let (account, name, by) = (key(account)?, key(name)?, key(text("link-by")?)?);
+    let (account, by) = (key(account)?, key(text("link-by")?)?);
     let checking = to.clone();
     let known = tokio::task::spawn_blocking(move || checking.asked.sent(&account, &by, &name, &signature, unix())).await;
     matches!(known, Ok(true)).then_some((account, name, by, signature))
@@ -298,7 +333,7 @@ async fn index_again(State(to): State<Arc<Served>>, Path(path): Path<(String, St
 /// A device's next index: strangers take no place.
 async fn index(State(to): State<Arc<Served>>, Path(path): Path<(String, String)>, headers: HeaderMap, body: Body) -> Response {
     let Some((account, _, by, signature)) = signed_for(&to, &path, &headers).await else { return said(StatusCode::NOT_FOUND) };
-    let bytes = match received(&to, body, MOST_INDEX).await {
+    let bytes = match received(&to.receiving, body, MOST_INDEX).await {
         Ok(bytes) => bytes,
         Err(r) => return r,
     };
@@ -315,12 +350,104 @@ async fn index(State(to): State<Arc<Served>>, Path(path): Path<(String, String)>
 async fn parts(State(to): State<Arc<Served>>, Path((account, name)): Path<(String, String)>, body: Body) -> Response {
     let (Some(account), Some(name)) = (key(&account), key(&name)) else { return said(StatusCode::NOT_FOUND) };
     let Some(length) = to.door.parts_len(&account, &name) else { return said(StatusCode::NOT_FOUND) };
-    let bytes = match received(&to, body, length as usize).await {
+    let bytes = match received(&to.receiving, body, length as usize).await {
         Ok(bytes) => bytes,
         Err(r) => return r,
     };
     let taking = to.clone();
     match tokio::task::spawn_blocking(move || taking.door.take_parts(&account, &bytes)).await {
+        Ok(Ok(())) => said(StatusCode::NO_CONTENT),
+        Ok(Err(why)) => refused(why),
+        Err(_) => said(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+#[derive(Deserialize)]
+struct Piece {
+    at: u64,
+    of: u64,
+}
+
+/// A piece of a file someone adds. Nothing that was added is ever answered to
+/// a stranger, only how much of their own is here.
+async fn add(
+    State(to): State<Arc<Served>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path((id, file)): Path<(String, String)>,
+    Query(piece): Query<Piece>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let (Some(id), Some(file)) = (key(&id), key(&file)) else { return said(StatusCode::NOT_FOUND) };
+    let proof = headers.get("link-proof").and_then(|p| p.to_str().ok()).and_then(key);
+    let asking = to.clone();
+    let leave = tokio::task::spawn_blocking(move || {
+        asking.door.adding(&Adding { id, proof: proof.as_ref(), address: peer.ip() }, asking.now())
+    });
+    let no = |a: Answer| match a {
+        Answer::Password => said(StatusCode::UNAUTHORIZED),
+        Answer::Later(seconds) => later(seconds),
+        _ => said(StatusCode::NOT_FOUND),
+    };
+    let leave = match leave.await {
+        Ok(Ok(leave)) => leave,
+        Ok(Err(a)) => {
+            run_out(&to.refusing, body).await;
+            return no(a);
+        }
+        Err(_) => return said(StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    if to.adding.available_permits() == 0 {
+        run_out(&to.refusing, body).await;
+        return later(1);
+    }
+    let bytes = match received(&to.adding, body, MOST_BYTES as usize).await {
+        Ok(bytes) => bytes,
+        Err(r) => return r,
+    };
+    let taking = to.clone();
+    let took = tokio::task::spawn_blocking(move || taking.door.added(leave, &file, (piece.at, piece.of), &bytes, taking.now()));
+    let (status, have) = match took.await {
+        Ok(Ok(took)) => match took {
+            Took::Have(n) => (StatusCode::OK, n),
+            Took::From(n) => (StatusCode::CONFLICT, n),
+            Took::Busy => return later(1),
+            Took::TooLarge => return said(StatusCode::PAYLOAD_TOO_LARGE),
+            Took::Full | Took::Disk => return said(StatusCode::INSUFFICIENT_STORAGE),
+        },
+        Ok(Err(a)) => return no(a),
+        Err(_) => return said(StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    let mut r = said(status);
+    r.headers_mut().insert("link-have", HeaderValue::from(have));
+    r
+}
+
+/// What was added and waits, for a device of the member whose links they are.
+async fn waits_here(State(to): State<Arc<Served>>, Path(account): Path<String>, headers: HeaderMap) -> Response {
+    let Some((account, _, by, _)) = signed(&to, &account, waiting("list"), &headers).await else { return said(StatusCode::NOT_FOUND) };
+    let mut r = axum::Json(to.door.inbox.waiting(&account, &by, to.now())).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+type Added = (String, String, String);
+
+async fn fetch(State(to): State<Arc<Served>>, Path((account, link, file)): Path<Added>, Query(span): Query<Span>, headers: HeaderMap) -> Response {
+    let Some((account, _, by, _)) = signed(&to, &account, waiting(&format!("get {link} {file}")), &headers).await else { return said(StatusCode::NOT_FOUND) };
+    let (Some(link), Some(file)) = (key(&link), key(&file)) else { return said(StatusCode::NOT_FOUND) };
+    let reading = to.clone();
+    match tokio::task::spawn_blocking(move || reading.door.inbox.read(&account, &link, &file, &by, (span.from, span.to), reading.now())).await {
+        Ok(Ok(bytes)) => answer(StatusCode::OK, Body::from(bytes), "application/octet-stream", "no-store, no-transform"),
+        Ok(Err(why)) => refused(why),
+        Err(_) => said(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+async fn collected(State(to): State<Arc<Served>>, Path((account, link, file)): Path<Added>, headers: HeaderMap) -> Response {
+    let Some((account, ..)) = signed(&to, &account, waiting(&format!("drop {link} {file}")), &headers).await else { return said(StatusCode::NOT_FOUND) };
+    let (Some(link), Some(file)) = (key(&link), key(&file)) else { return said(StatusCode::NOT_FOUND) };
+    match tokio::task::spawn_blocking(move || to.door.inbox.collected(&account, &link, &file)).await {
         Ok(Ok(())) => said(StatusCode::NO_CONTENT),
         Ok(Err(why)) => refused(why),
         Err(_) => said(StatusCode::INTERNAL_SERVER_ERROR),
@@ -336,10 +463,12 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
     let from = Box::new(FromBoxes(reading(&config.boxes)?));
     let served = Arc::new(Served {
         page: Page::read(&config.page)?,
-        door: Door::new(config.state.clone(), Box::new(asked.clone())).map_err(|e| format!("its state: {e}"))?,
+        door: Door::new(config.state.clone(), config.added_bytes, Box::new(asked.clone())).map_err(|e| format!("its state: {e}"))?,
         pieces: Pieces::new(config.cache.clone(), config.cache_bytes, config.boxes.len(), from).map_err(|e| format!("its cache: {e}"))?,
         asked,
         receiving: Semaphore::new(RECEIVING),
+        adding: Semaphore::new(ADDING),
+        refusing: Semaphore::new(ADDING),
         began: Instant::now(),
     });
     let tidying = served.clone();
@@ -360,6 +489,11 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
         .route("/v1/packs/{id}/{pack}", get(pack))
         .route("/v1/index/{account}/{digest}", get(index_again).put(index))
         .route("/v1/parts/{account}/{digest}", put(parts))
+        .route("/v1/added/{id}/{file}", put(add))
+        .route("/v1/waiting/{account}", get(waits_here))
+        .route("/v1/waiting/{account}/{link}/{file}", get(fetch).delete(collected))
+        // each handler reads its body itself, to its own limit
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .fallback(|| async { said(StatusCode::NOT_FOUND) })
         .with_state(served);
     if config.tunnelled {
