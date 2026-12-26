@@ -14,7 +14,7 @@
 .games-page .gsearch { width: min(360px, 70vw); }
 
 /* the library: a cover per game */
-.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, (100% - 18px) / 2), 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
 .ggrid .tile { display: block; width: 100%; padding: 0; border: 0; text-align: left; cursor: pointer; border-radius: var(--r-md);
   overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
 /* no lift and no soft shadow: without compositing both are painted again as

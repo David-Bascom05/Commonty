@@ -386,10 +386,13 @@ export const games = {
       trash.hidden = gone.length === 0;
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "count", text: String(gone.length) })),
         ...gone.map((s) => trashRow(s, () => again())));
+      if (shows && !shows.theirs.length) drawFriends(shows);
       mine.replaceChildren(...(all.length ? [el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard))] : []), trash);
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
+    // none of a friend's to join: how to show one of one's own, once there is one
+    const noneShown = () => `Your friends show no server to join now.${servers?.mine.length && !shows.mine.length ? " To show them yours, open it and turn on Show to friends." : ""}`;
     const drawFriends = (r) => {
       shows = known(r);
       friends.hidden = !shows;
@@ -397,7 +400,7 @@ export const games = {
       const all = shows.theirs;
       friends.replaceChildren(el("div", { className: "fhead" }, el("h2", { text: "Friends' servers" }), btn(shows.friends ? "Friends" : "Add a friend", () => go("friends"), { size: "small", icon: "team" })),
         all.length ? el("div", { className: "servers" }, ...all.map((s) => friendCard(s, drawFriends)))
-          : el("p", { className: "none", text: shows.joined ? "You are on every server your friends show. They are among My servers." : shows.friends ? "None of your friends shows a server now." : "Add a friend, and the servers they show you are here to join." }));
+          : el("p", { className: "none", text: shows.joined ? "You are on every server your friends show. They are among My servers." : shows.friends ? noneShown() : "Add a friend, and the servers they show you are here to join." }));
     };
     if (library) draw(library); else loadLibrary().then(draw);
     if (servers) drawServers(servers);

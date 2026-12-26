@@ -210,7 +210,8 @@ export const search = {
         const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
           .map((f) => ({ ...f, state: "friend" }));
         if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-        show("People", found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name }))));
+        show("People", found.length ? found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name })))
+          : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
       }));
     }
     for (const space of selected) {
