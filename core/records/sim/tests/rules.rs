@@ -501,7 +501,9 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
     /// the batches alone, not what is settled
     fn hand(from: &Device, to: &mut Device) {
         let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
-        batches.iter().for_each(|(l, n, b)| drop(to.receive(*l, *n, b)));
+        batches.iter().for_each(|(l, n, b)| {
+                let _ = to.receive(*l, *n, b));
+            });
     }
     let mut firsts = std::collections::BTreeSet::new();
     for more in 0..8 {
@@ -536,7 +538,9 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
             // all hear of all at once, before any hands on what it settled
             let said: Vec<_> = [&a, &b, &c].iter().flat_map(|d| d.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect::<Vec<_>>()).collect();
             for d in [&mut a, &mut b, &mut c] {
-                said.iter().for_each(|(l, n, b)| drop(d.receive(*l, *n, b)));
+                said.iter().for_each(|(l, n, b)| {
+                let _ = d.receive(*l, *n, b));
+            });
             }
             for d in [&mut a, &mut b, &mut c] {
                 settled.extend(d.settled().map(|c| c.id()));

@@ -395,18 +395,22 @@ impl Syncing<'_> {
         for entry in held.chunks_exact(24) {
             let (Ok(log), Ok(sent)) = (LogId::try_from(&entry[..16]), entry[16..].try_into().map(u64::from_le_bytes)) else { continue };
             let path = journal_path(&self.dir, &log);
-            if self.chain.signers.contains_key(&log) {
-                if self.chain.access.cut(&log).is_none() && !self.close(first, log)? {
-                    left.extend_from_slice(entry);
+            let listed = self.chain.signers.contains_key(&log);
+            if listed && self.chain.access.cut(&log).is_none() && !self.close(first, log)? {
+                left.extend_from_slice(entry);
+                continue;
+            }
+            if path.exists() {
+                // the list may not name it: this device wrote it all the same
+                self.keys.expect(&self.chain, log);
+                let gone_over = self.go_over(log, sent, listed);
+                self.keys.expect(&self.chain, self.replica.log);
+                let (over, cut) = gone_over?;
+                // not known to be anywhere else: the journal stays
+                if !over {
+                    left.extend_from_slice(&log);
+                    left.extend_from_slice(&cut.to_le_bytes());
                     continue;
-                }
-                // closed below what was taken to count, by a device that had
-                // not read all of it: that part is made again too
-                let cut = self.chain.access.cut(&log).map_or(sent, |c| c.0);
-                if cut < sent && path.exists() {
-                    let mut old = Replica::open(log, Journal::new(path.clone())?, self.keys.clone(), own(&self.chain, log))?;
-                    old.drop_own_from(sent);
-                    self.remake(&old, cut, true)?;
                 }
             }
             let _ = std::fs::remove_file(path);
@@ -493,7 +497,7 @@ impl Store {
         atomic_write(&self.dir, "log", &log, None)?;
         // whether all that was sent counts is not known yet: the journal stays
         // until the log's close is read
-        if !self.chain.signers.contains_key(&old.log) {
+        if !self.chain.signers.contains_key(&old.log) && self.all_over(&old, from) && self.on_disk() {
             let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
         }
         self.switched()
@@ -513,6 +517,53 @@ impl Store {
             true => self.switched(),
             false => Ok(()),
         }
+    }
+
+    /// Takes over what the journal of `log`, an earlier one, still has to give:
+    /// what counts and is not here, and again what was taken to count (its
+    /// first `sent` batches) and does not. Whether nothing is there alone any
+    /// more, and from which batch on it was made again
+    fn go_over(&mut self, log: LogId, sent: u64, listed: bool) -> Result<(bool, u64), Error> {
+        // the first box's list, read just now, does not name it: what was sent
+        // counts for nobody, and is made again with the rest
+        let cut = if listed { self.chain.access.cut(&log).map_or(sent, |c| c.0).min(sent) } else { 0 };
+        let mut old = Replica::open(log, Journal::new(journal_path(&self.dir, &log))?, self.keys.clone(), own(&self.chain, log))?;
+        // the list may have been lacking when the log was left
+        let counts: Vec<(LogId, u64, Vec<u8>)> = old.batches().filter(|x| x.1 < self.chain.access.upto(&x.0)).map(|(l, n, b)| (l, n, b.to_vec())).collect();
+        for (l, n, sealed) in counts {
+            self.replica.receive(l, n, &sealed);
+        }
+        let over = self.all_over(&old, cut);
+        // closed below what was taken to count, by a device that had not read
+        // all of it: that part is made again too
+        if cut < sent {
+            old.drop_own_from(sent);
+            self.remake(&old, cut, listed)?;
+        }
+        Ok((over && self.on_disk(), cut))
+    }
+
+    /// Whether all that `old`, an earlier log of this device, holds is here as
+    /// well: its batches, and what its settled checkpoint covers. Its own from
+    /// `from` on were made again or put to the person; what is past a cut
+    /// counts nowhere. A log the list does not name is not taken for one that
+    /// was never sent: the list may be lacking
+    fn all_over(&self, old: &Replica<Journal, crate::seal::Keys>, from: u64) -> bool {
+        let applied = self.replica.applied();
+        let covered = old.settled().is_none_or(|c| c.frontier.iter().all(|(log, h)| applied.get(log).map_or(0, |a| a.count) >= h.count));
+        let held: std::collections::BTreeSet<(LogId, u64, &[u8])> = self.replica.batches().collect();
+        let settled = self.replica.settled();
+        covered && old.batches().all(|(log, n, sealed)| {
+            let again = log == old.log && n >= from && old.wrote(&log, n, sealed);
+            let past = self.chain.signers.contains_key(&log) && n >= self.chain.access.upto(&log);
+            let under = settled.is_some_and(|c| c.frontier.get(&log).is_some_and(|h| n < h.count));
+            again || past || under || held.contains(&(log, n, sealed))
+        })
+    }
+
+    /// Whether all this log holds is on the disk
+    fn on_disk(&mut self) -> bool {
+        self.replica.keep().is_ok()
     }
 
     fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, there: There, counted: bool) -> Result<(), Error> {
@@ -581,5 +632,26 @@ mod tests {
         assert_eq!(held(&a).as_deref(), Some(&b"one"[..]));
         write(&mut a, b"two");
         assert_eq!(held(&a).as_deref(), Some(&b"two"[..]));
+    }
+
+    /// A change of log that finds the log in use noted as the new one, as one
+    /// stopped once the new one was named: its journal is no left-over
+    #[test]
+    fn the_journal_in_use_is_never_taken_for_a_left_over() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let open = || {
+            let mut ring = Ring::default();
+            ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+            let keys = Keys::new(Arc::new(ring), Arc::new(ed25519_dalek::SigningKey::from_bytes(&[11; 32])), "personal");
+            Store::open(dir.path(), keys, Box::new(|_| crate::store::Standing::Now)).unwrap()
+        };
+        let mut a = open();
+        let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(b"one".to_vec()), creates: false, replaces: Vec::new(), time: 0 };
+        a.write(vec![op], 1).unwrap();
+        a.keep_local("next", &a.log()).unwrap();
+        a.move_on(true, false, There::default()).unwrap();
+        drop(a);
+        let held = open().replica.cells().record("t", &[1; 16]).first().and_then(|(_, v)| v.last().map(|v| v.bytes.clone()));
+        assert_eq!(held.as_deref(), Some(&b"one"[..]));
     }
 }

@@ -1098,68 +1098,75 @@ impl Syncing<'_> {
                 self.away(|| names(b, &dir))
             }?.into_iter().collect();
         let pages = self.replica.page_names(&cp).ok_or(Error::Keys)?;
+        // those not put here and now: what the box has under their names is
+        // not known yet
+        let mut unread = Vec::new();
         for hash in &pages {
             let name = self.keys.page_name(hash);
-            if !there.contains(&name) {
-                let page = self.replica.page(hash).ok_or(Error::Keys)?;
-                let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
-                if let Err(e) = self.away(|| b.put(&name, &sealed)) {
-                    // another device may have put it just now
-                    if !self.away(|| b.exists(&name))? {
-                        return Err(e.into());
-                    }
+            if there.contains(&name) {
+                unread.push(*hash);
+                continue;
+            }
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            if let Err(e) = self.away(|| b.put(&name, &sealed)) {
+                // another device may have put it just now
+                if !self.away(|| b.exists(&name))? {
+                    return Err(e.into());
                 }
+                unread.push(*hash);
             }
         }
         if !put {
             let sealed = self.keys.seal_as(&mine, &head).ok_or(Error::Keys)?;
             self.away(|| b.put(&mine, &sealed))?;
-            // older ones, and pages only they name, are kept by the box for its 90 days
-            if held_elsewhere && self.kept_as(b, &mine, cp.id())? {
-                for (_, _, old) in settled.into_iter().filter(|x| x.0 < total) {
-                    let head = self.away(|| get(b, &old))?.and_then(|bytes| self.keys.open_as(&old, &bytes));
-                    let old_pages = head.and_then(|(plain, _)| self.replica.list_under(&plain)).and_then(|(root, list_keys, store)| {
-                        let keys = self.keys.clone();
-                        let mut page = move |hash: &commonty_records::Hash| {
-                            let name = keys.page_name(hash);
-                            get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
-                        };
-                        self.away(|| commonty_records::checkpoint::page_names(&root, &list_keys, &*store, Some(&mut page)))
-                    });
-                    self.away(|| b.delete(&old))?;
-                    for page in old_pages.into_iter().flatten().filter(|p| !pages.contains(p)) {
-                        let name = self.keys.page_name(&page);
-                        if self.away(|| b.exists(&name))? {
-                            self.away(|| b.delete(&name))?;
-                        }
-                    }
-                }
-            }
         }
-        // the batches go only once another listed device has what is under it,
-        // and the box gives this device's copy back whole, and every page
+        // what it takes the place of goes, older checkpoints and batches alike,
+        // only once another listed device has what is under it too, and the box
+        // gives this device's copy back whole, and every page
         if !held_elsewhere {
             return Ok(());
         }
+        let older: Vec<String> = settled.into_iter().filter(|x| x.0 < total).map(|x| x.2).collect();
         let mut gone = Vec::new();
         for (log, count) in under {
             let dir = self.keys.log_dir(&log);
             gone.extend(self.away(|| names(b, &dir))?.into_iter().filter(|name| number(name).is_some_and(|n| n < count)));
         }
-        if gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
+        if older.is_empty() && gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
         }
         // a member may have put anything under a page's name, where the true one
         // cannot be written over it: that goes, and the true one takes its place
-        for hash in pages.iter() {
+        for hash in &unread {
+            if self.gives_page(b, hash)? {
+                continue;
+            }
             let name = self.keys.page_name(hash);
-            if there.contains(&name) && !self.gives_page(b, hash)? {
-                let page = self.replica.page(hash).ok_or(Error::Keys)?;
-                let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
-                self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
-                self.away(|| b.put(&name, &sealed))?;
-                if !self.gives_page(b, hash)? {
-                    return Ok(());
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
+            self.away(|| b.put(&name, &sealed))?;
+            if !self.gives_page(b, hash)? {
+                return Ok(());
+            }
+        }
+        // older ones, and pages only they name: kept by the box for its 90 days
+        for old in older {
+            let head = self.away(|| get(b, &old))?.and_then(|bytes| self.keys.open_as(&old, &bytes));
+            let old_pages = head.and_then(|(plain, _)| self.replica.list_under(&plain)).and_then(|(root, list_keys, store)| {
+                let keys = self.keys.clone();
+                let mut page = move |hash: &commonty_records::Hash| {
+                    let name = keys.page_name(hash);
+                    get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+                };
+                self.away(|| commonty_records::checkpoint::page_names(&root, &list_keys, &*store, Some(&mut page)))
+            });
+            self.away(|| b.delete(&old))?;
+            for page in old_pages.into_iter().flatten().filter(|p| !pages.contains(p)) {
+                let name = self.keys.page_name(&page);
+                if self.away(|| b.exists(&name))? {
+                    self.away(|| b.delete(&name))?;
                 }
             }
         }
