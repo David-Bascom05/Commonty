@@ -92,12 +92,14 @@ pub struct Remote {
     blocks: Mutex<VecDeque<Block>>,
     start: Arc<Mutex<Vec<Block>>>,
     coming: Arc<(Mutex<Coming>, Condvar)>,
+    // the parts on their way behind the one that plays (`read_on`): from, and up to
+    onward: (Mutex<Option<(u64, u64)>>, Condvar),
 }
 
 /// One playing of a file: once let go of (a jump, another song) it asks for nothing more.
-pub(crate) struct Reading { file: Arc<Remote>, left: AtomicBool, up: Up }
+pub(crate) struct Reading { file: Arc<Remote>, left: Arc<AtomicBool>, up: Up }
 
-impl Reading { pub(crate) fn new(file: Arc<Remote>, up: Up) -> Reading { Reading { file, left: AtomicBool::new(false), up } } }
+impl Reading { pub(crate) fn new(file: Arc<Remote>, up: Up) -> Reading { Reading { file, left: Default::default(), up } } }
 
 /// Whether the network is there.
 pub(crate) type Up = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -131,7 +133,7 @@ impl RangeSource for Reading {
                 let wanted = || !self.left.load(Ordering::Acquire);
                 if !wanted() { return Err(let_go()); }
                 let began = std::time::Instant::now();
-                self.file.block(i, two, &wanted).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
+                self.file.block(i, two, &wanted).inspect(|_| self.file.read_on(i, &self.left)).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
             })
         })
     }
@@ -213,7 +215,7 @@ impl Remote {
         if body.len() as u64 != size.min(BLOCK) { return Err(io::Error::other("a part came back wrong")); }
         if !allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         let start = Arc::new(Mutex::new(vec![(0, body)]));
-        Ok(Remote { url: url.to_string(), agent, direct: Arc::new(Mutex::new(at)), size, allow_local, listed: false, slow: AtomicBool::new(false), blocks: Mutex::default(), start, coming: Default::default() })
+        Ok(Remote { url: url.to_string(), agent, direct: Arc::new(Mutex::new(at)), size, allow_local, listed: false, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), start, coming: Default::default() })
     }
 
     /// A file whose size its source has listed: nothing is asked before it plays. `near`: the server
@@ -221,20 +223,20 @@ impl Remote {
     pub(crate) fn listed(url: &str, near: Option<&str>, size: u64, agent: &ureq::Agent) -> io::Result<Remote> {
         let near = near.filter(|n| n.starts_with("https://") && !local_host(n)).unwrap_or(url);
         if !url.starts_with("https://") || local_host(url) || size == 0 || size > MOST_SIZE { return Err(io::Error::other("not a file we play")); }
-        Ok(Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(near.to_string())), size, allow_local: false, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), start: Default::default(), coming: Default::default() })
+        Ok(Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(near.to_string())), size, allow_local: false, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), start: Default::default(), coming: Default::default() })
     }
 
     /// The same for a test's server on this computer.
     #[cfg(test)]
     pub(crate) fn listed_here(url: &str, size: u64, agent: &ureq::Agent) -> Remote {
-        Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), start: Default::default(), coming: Default::default() }
+        Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), start: Default::default(), coming: Default::default() }
     }
 
     /// For one playing of it. A listed file's parts go with the playing, all but
     /// its start: an album's songs do not pile up in memory behind the one heard.
     pub(crate) fn for_playing(self: &Arc<Remote>) -> Arc<Remote> {
         if !self.listed { return self.clone(); }
-        Arc::new(Remote { url: self.url.clone(), agent: self.agent.clone(), direct: self.direct.clone(), size: self.size, allow_local: self.allow_local, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), start: self.start.clone(), coming: self.coming.clone() })
+        Arc::new(Remote { url: self.url.clone(), agent: self.agent.clone(), direct: self.direct.clone(), size: self.size, allow_local: self.allow_local, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), start: self.start.clone(), coming: self.coming.clone() })
     }
 
     /// What a play reads before its first sound, fetched now: the head, and where
@@ -304,6 +306,10 @@ impl Remote {
         for i in 0..bytes.min(self.size).div_ceil(BLOCK) { let _ = self.block(i, false, &|| true); }
     }
 
+    fn here(&self, i: u64) -> bool {
+        self.start.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| b.0 == i) || self.blocks.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| b.0 == i)
+    }
+
     fn have(&self, i: u64) -> Option<Vec<u8>> {
         let is = |b: &&Block| b.0 == i;
         if let Some(b) = self.start.lock().unwrap_or_else(|e| e.into_inner()).iter().find(is) { return Some(b.1.clone()); }
@@ -332,6 +338,13 @@ impl Remote {
             }
         }
         drop(c);
+        // on its way already: it is waited for, as long as it is wanted
+        let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
+        while on.is_some_and(|(a, b)| a <= i && i < b) && !self.here(i) {
+            if !wanted() { return Err(let_go()); }
+            on = self.onward.1.wait_timeout(on, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        drop(on);
         self.ask(i, two, wanted)
     }
 
@@ -345,24 +358,59 @@ impl Remote {
         let (from, to) = (i * BLOCK, ((i + n) * BLOCK).min(self.size) - 1);
         if !self.allow_local && local_host(&self.url) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         let direct = self.direct.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let whole = |g: &Part| g.0 == 206 && g.1.is_none_or(|t| t == self.size) && g.2.len() as u64 == to - from + 1;
         let soon = !self.slow.load(Ordering::Relaxed);
-        let mut got = range(&self.agent, &direct, from, to, soon, wanted);
+        let got = self.landing(&direct, i, from, to, soon, wanted);
         // the place the first answer came from, or was listed, does not have it any more: ask the address given
-        if !got.as_ref().is_ok_and(whole) && direct != self.url && wanted() { got = range(&self.agent, &self.url, from, to, soon, wanted); }
-        let got = got?;
-        if !self.allow_local && local_host(&got.3) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
-        if !whole(&got) { return Err(io::Error::other("a part came back wrong")); }
-        let (_, _, body, at) = got;
-        *self.direct.lock().unwrap_or_else(|e| e.into_inner()) = at;
-        let mut start = self.start.lock().unwrap_or_else(|e| e.into_inner());
-        let mut kept = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, b) in body.chunks(BLOCK as usize).enumerate() {
-            let one = (i + k as u64, b.to_vec());
-            if start.len() < STAY { start.push(one); } else { kept.push_back(one); }
+        if got.is_err() && direct != self.url && wanted() { return self.landing(&self.url, i, from, to, soon, wanted); }
+        got
+    }
+
+    /// The parts from `i` on in one answer, each here for whoever waits for it as it lands; the first is given back.
+    fn landing(&self, place: &str, i: u64, from: u64, to: u64, soon: bool, wanted: Wanted) -> io::Result<Vec<u8>> {
+        use ureq::ResponseExt as _;
+        let resp = request(&self.agent, place, from, to, soon).map_err(nobody)?;
+        let at = resp.get_uri().to_string();
+        if !self.allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
+        if resp.status().as_u16() != 206 || total(&resp).is_some_and(|t| t != self.size) { return Err(io::Error::other("a part came back wrong")); }
+        let mut body = resp.into_body().into_reader();
+        let mut first = None;
+        for k in i..=to / BLOCK {
+            let most = (to + 1 - k * BLOCK).min(BLOCK) as usize;
+            let b = match taken(&mut body, most, wanted) {
+                Ok(b) if b.len() == most => b,
+                // what landed before it stays; the rest is asked for when it is needed
+                got => match first { Some(f) => return Ok(f), None => return Err(got.err().unwrap_or_else(|| io::Error::other("a part came back wrong"))) },
+            };
+            if k == i { *self.direct.lock().unwrap_or_else(|e| e.into_inner()) = at.clone(); first = Some(b.clone()); }
+            let mut start = self.start.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kept = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+            if start.len() < STAY { start.push((k, b)); } else { kept.push_back((k, b)); }
+            while kept.len() > KEPT { kept.pop_front(); }
+            drop((start, kept));
+            let _on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner()); // no waiter between its look and its wait
+            self.onward.1.notify_all();
         }
-        while kept.len() > KEPT { kept.pop_front(); }
-        Ok(body[..body.len().min(BLOCK as usize)].to_vec())
+        // read to its end, the connection is used again
+        let _ = io::Read::read(&mut body, &mut [0u8; 1]);
+        first.ok_or_else(|| io::Error::other("a part came back wrong"))
+    }
+
+    /// The part `i` is being played: what follows it is asked for now, not when it has run out, by a
+    /// thread of its own. One such answer at a time; the head's own answer is read by who plays it.
+    fn read_on(self: &Arc<Remote>, i: u64, left: &Arc<AtomicBool>) {
+        let next = i + 1;
+        if next < HEAD || next * BLOCK >= self.size || self.here(next) || !self.here(i - 1) { return; }
+        let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
+        if on.is_some() || self.here(next) { return; }
+        *on = Some((next, next + ONWARD));
+        drop(on);
+        let (file, left) = (self.clone(), left.clone());
+        let run = move || {
+            let _ = file.ask(next, false, &|| !left.load(Ordering::Acquire)); // not come: who needs it asks for it
+            *file.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            file.onward.1.notify_all();
+        };
+        if std::thread::Builder::new().name("music-onward".into()).spawn(run).is_err() { *self.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     }
 }
 
@@ -503,7 +551,7 @@ pub(crate) mod tests {
         let tag = BLOCK * 6 + 500; // the size in seven bits a byte
         file[..10].copy_from_slice(&[b'I', b'D', b'3', 4, 0, 0, (((tag - 10) >> 21) & 0x7f) as u8, (((tag - 10) >> 14) & 0x7f) as u8, (((tag - 10) >> 7) & 0x7f) as u8, ((tag - 10) & 0x7f) as u8]);
         let (url, asked) = serve(file.clone(), true);
-        let r = Arc::new(Remote { url: url.clone(), agent: new_agent(false), direct: Arc::new(Mutex::new("http://127.0.0.1:1/gone".into())), size: file.len() as u64, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), start: Default::default(), coming: Default::default() });
+        let r = Arc::new(Remote { url: url.clone(), agent: new_agent(false), direct: Arc::new(Mutex::new("http://127.0.0.1:1/gone".into())), size: file.len() as u64, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), start: Default::default(), coming: Default::default() });
         r.warm().unwrap();
         assert_eq!(asked.load(Ordering::SeqCst), 2, "the head, and where the sound begins");
         assert_eq!(*r.direct.lock().unwrap(), url, "found once, asked there from then on");
@@ -604,6 +652,25 @@ pub(crate) mod tests {
                 for at in [0, BLOCK - 100, BLOCK * 5] { assert_eq!(play.read_at(at, &mut buf).unwrap(), 4096); assert_eq!(buf, file[at as usize..at as usize + 4096]); }
             });
         }
+    }
+
+    #[test]
+    fn what_follows_is_asked_for_while_the_last_part_plays_and_each_part_is_there_as_it_lands() {
+        let file = data(BLOCK as usize * 9 + 77);
+        let (url, sent) = drips(file.clone());
+        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), Arc::new(|| true));
+        let sent = || sent.load(Ordering::SeqCst);
+        let mut whole = Vec::new();
+        for i in 0..10u64 {
+            let mut buf = vec![0u8; BLOCK as usize];
+            let n = play.read_at(i * BLOCK, &mut buf).unwrap();
+            whole.extend_from_slice(&buf[..n]);
+            let four = (HEAD * BLOCK) as usize;
+            if i == 3 { let t = std::time::Instant::now(); while sent() <= four { assert!(t.elapsed().as_secs() < 20, "nobody asked for it, and it is on its way"); std::thread::sleep(Duration::from_millis(2)); } }
+            if i == 4 { assert!(sent() < four + 3 * BLOCK as usize, "played before the whole answer is in: {}", sent()); }
+        }
+        assert!(whole == file, "every byte, once, in its place");
+        assert_eq!(sent(), file.len(), "and none asked for twice");
     }
 
     #[test]
