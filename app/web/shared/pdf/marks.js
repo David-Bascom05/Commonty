@@ -28,7 +28,7 @@ const SIGN = 20;           // a note's sign on the page, in points
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
 const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }, { key: "text", label: "Text" }, { key: "stamp", label: "Stamp" }, { key: "sign", label: "Signature" }];
 const NAMES = { highlight: "Highlight", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
-const STAMPS = ["APPROVED", "PAID", "DRAFT", "CONFIDENTIAL", "VOID"];
+const STAMPS = ["Approved", "Paid", "Draft", "Confidential", "Void"];
 const PRESSES = [{ key: 14, label: "Small" }, { key: 24, label: "Normal" }, { key: 40, label: "Large" }];
 const today = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const PENS = [{ key: 90, label: "Small" }, { key: 140, label: "Normal" }, { key: 200, label: "Large" }];   // how wide a signature is
@@ -49,7 +49,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   let before = [];
   let picked = null;
   const chosen = { highlight: COLORS[0].key, note: COLORS[0].key, draw: INKS[0].key, text: INKS[0].key, stamp: INKS[2].key };
-  let stamped = { words: STAMPS[0], dated: true, size: PRESSES[1].key };   // as last put, for the next place
+  let stamped = { words: STAMPS[0].toUpperCase(), dated: true, size: PRESSES[1].key };   // as last put, for the next place
   let signature = { lines: [], wide: PENS[1].key };   // as last drawn, for the next place
   let letters = SIZES[1].key;
   let tool = TOOLS[0].key;
@@ -282,7 +282,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   function press(m, fresh) {
     const [first, ...more] = m.text.split("\n");
     const field = el("c-field", { label: "Words", maxlength: 60, value: fresh ? stamped.words : first });
-    const ready = el("div", { className: "pdfv-ready" }, STAMPS.map((s) => button(s[0] + s.slice(1).toLowerCase(), () => { field.value = s; })));
+    const ready = el("div", { className: "pdfv-ready" }, STAMPS.map((s) => button(s, () => { field.value = s.toUpperCase(); })));
     const date = more.join("\n") || today();
     const dated = el("c-check", { label: `With ${date} under it`, checked: fresh ? stamped.dated : more.length > 0 });
     const sizes = el("c-tabs", { tabs: PRESSES, active: fresh ? stamped.size : m.size, ariaLabel: "Size" });
