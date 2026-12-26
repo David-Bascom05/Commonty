@@ -7,6 +7,7 @@ import { serve } from "./read/given.js";
 import { assembly, shapes } from "./read/shapes.js";
 import { stl } from "./read/stl.js";
 import { threemf } from "./read/threemf.js";
+import { urdf } from "./read/urdf.js";
 import { gathered, middleOf, placedAt, ready } from "./read/mesh.js";
 import { besides, closed } from "./read/alike.js";
 import { apart, edgesOf } from "./read/apart.js";
@@ -14,9 +15,9 @@ import { memory } from "./read/draw.js";
 import { handedOver, light, lightly, shared } from "./read/light.js";
 
 // a STEP file comes as commonty-shapes drew it (core/shapes)
-const READ = { stl, "3mf": threemf, step: shapes };
-async function read(kind, b) {
-  const found = await READ[kind](b);
+const READ = { stl, "3mf": threemf, step: shapes, urdf };
+async function read(kind, b, name, need) {
+  const found = await READ[kind](b, name, need);
   return { ...found, ...gathered(found) };
 }
 
@@ -32,20 +33,20 @@ const lightOf = (g, must) => light(g.welded, g.all, paints(g), must);
 let whole = null;
 const send = (what) => postMessage(what, [...new Set([what.model, what.old, what.now, what.over].filter(Boolean).flatMap((m) => [...memory(m.full), ...memory(m.light)]))]);
 
-serve(Object.keys(READ), async ({ kind, old: was_, now: is_ }) => {
+serve(Object.keys(READ), async ({ kind, name, from, old: was_, now: is_ }, need) => {
   if (!was_) {
-    const g = await read(kind, is_);
+    const g = await read(kind, is_, name, need("now"));
     const l = lightOf(g), middle = middleOf(g);
     // a large model's light one alone, to have something to turn at once
     if (l) send({ is: "first", model: { min: g.min, max: g.max, middle, triangles: 0, long: 0, full: lightly(l, g.parts, g.all.map((p) => placedAt(p, middle))), light: null } });
-    const made = ready(g), tree = kind === "step" && g.all.length > 1 ? assembly(g.all.map((p) => g.placed[p.of])) : null;
+    const made = ready(g), tree = g.placed?.[0]?.path && g.all.length > 1 ? assembly(g.all.map((p) => g.placed[p.of])) : null;
     if (tree) whole = { g, made };
     send({ is: "done", tree, left: g.left ?? 0, model: handedOver(made, l, () => lightOf(g, true)) });
     return;
   }
-  // the shapes of a STEP file are not the file
-  const same = was_.length === is_.length && was_.every((v, i) => v === is_[i]) ? (kind === "step" ? "drawn" : "file") : null;
-  const [old, now] = [await read(kind, was_), await read(kind, is_)];
+  // the shapes of a STEP file are not the file; a robot's meshes may differ where it doesn't
+  const same = was_.length === is_.length && was_.every((v, i) => v === is_[i]) ? (kind === "step" ? "drawn" : kind === "urdf" ? null : "file") : null;
+  const [old, now] = [await read(kind, was_, from, need("old")), await read(kind, is_, name, need("now"))];
   const middle = middleOf({ min: old.min.map((v, k) => Math.min(v, now.min[k])), max: old.max.map((v, k) => Math.max(v, now.max[k])) });
   const was = ready(old, middle), is = ready(now, middle), edges = edgesOf(is);
   send({ is: "pair", old: handedOver(was, lightOf(old), () => lightOf(old, true)), now: handedOver(is, lightOf(now), () => lightOf(now, true)) });

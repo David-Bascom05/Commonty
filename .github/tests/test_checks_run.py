@@ -99,6 +99,7 @@ FILES = {
     "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
     "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
     "tests/web/drawings.test.mjs": (".github/tests/test_web.py", "tests/web/drawings.test.mjs"),
+    "tests/web/robots.test.mjs": (".github/tests/test_web.py", "tests/web/robots.test.mjs"),
     "tests/web/shapes.test.mjs": (".github/tests/test_web.py", "tests/web/shapes.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
