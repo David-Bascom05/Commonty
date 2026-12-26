@@ -24,6 +24,8 @@ struct Server {
     asleep: bool,
     // its runner is of box release 0.48
     old: bool,
+    // its system never answered since its start
+    stuck: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
@@ -51,6 +53,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         vm: true,
         asleep: false,
         old: false,
+        stuck: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
         players: players.iter().map(|p| p.to_string()).collect(),
@@ -112,6 +115,8 @@ static MUTE: AtomicBool = AtomicBool::new(false);
 static SLOW: AtomicBool = AtomicBool::new(false);
 // the controller answers as those up to 0.48 do (`gamesOld`)
 static OLD: AtomicBool = AtomicBool::new(false);
+// no box has made its games image yet (`gamesNoImage`)
+static NO_IMAGE: AtomicBool = AtomicBool::new(false);
 static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
@@ -160,6 +165,14 @@ pub fn set(value: &Value) {
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
+    if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
+    // Midgard started, and its system never answering
+    if value["gamesStuck"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+        // as after any start, what was heard of it before is gone
+        let _ = games(&json!({ "do": "start", "id": "00000000000000a1" }));
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
+    }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
@@ -193,6 +206,7 @@ impl Source for Stand {
                 // three boxes of one's own that offer a quarter of themselves
                 "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
                 "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "game-create" if p["game"] == "satisfactory" && NO_IMAGE.load(Ordering::SeqCst) => Err("409: no-box: no box that may run it has the games image ready".into()),
             // as the controllers up to 0.48 say it (`gamesOld`)
             "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("409: no-box: no box that may run it has room for it now".into()),
             "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 6 GB of memory and 8 cores on other people's. No box is large enough: it needs a larger one added.".into()),
@@ -235,6 +249,7 @@ impl Source for Stand {
                 let node = format!("{}.david", e["name"].as_str().unwrap_or_default());
                 if let Some(s) = w.boxes.get_mut(&node) {
                     s.vm = e["running"] == true;
+                    s.stuck = false;
                     s.asleep = false;
                 }
                 Ok(e)
@@ -271,6 +286,14 @@ impl Source for Stand {
         let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
         if !s.vm && ask["req"].is_object() && ask["req"]["do"] != "status" {
             return Err(if s.asleep { "the server is asleep" } else { "the server is not running" }.into());
+        }
+        // the box's own answers for one that has not come up
+        if s.stuck && ask["req"].is_object() {
+            return match ask["req"]["do"].as_str() {
+                Some("status") => Ok(json!({ "vm": true, "spec": false, "status": null, "want_running": true, "asleep": false, "silent": 312, "game": s.game })),
+                Some("console") => Ok(json!({ "lines": [[0, "[\u{1b}[0;1;31mFAILED\u{1b}[0m] Failed to mount /home."], [1, "You are in emergency mode."]], "next": 2, "boot": true })),
+                _ => Err("the server has not come up yet".into()),
+            };
         }
         if let Some(v) = ask.get("box") {
             return match v["do"].as_str() {

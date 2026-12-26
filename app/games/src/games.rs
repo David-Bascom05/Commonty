@@ -44,7 +44,15 @@ const HEAR_WAIT: Duration = Duration::from_secs(20);
 const SAVE_WAIT: Duration = Duration::from_secs(60);
 /// the box's answers for a server with no game running (commonty-games-box,
 /// its runner)
-const NONE_RUNS: [&str; 3] = ["the server is asleep", "the server is not running", "the server has no spec yet"];
+const NONE_RUNS: [&str; 4] = ["the server is asleep", "the server is not running", "the server has no spec yet", "the server has not come up yet"];
+/// a server's system answers well within this after a start; one that has not
+/// is said not to have come up, until it does
+const COMES_UP_IN: u64 = 180;
+/// a box from before it told this (`silent`) says a server's system does not
+/// answer only after half a minute
+const SAYS_SILENT: Duration = Duration::from_secs(40);
+/// how such a box's answer begins (commonty-compute-box, qmp)
+const NOT_ANSWERING: &str = "the VM is not answering";
 /// how long the app keeps trying to give a new server its settings
 const CONFIGURE_FOR: u64 = 900;
 /// a mod's file, at most, in one ask (the ask is at most 8 MiB, in base64)
@@ -152,6 +160,13 @@ pub struct Heard {
     pub worlds: Value,
     #[serde(default)]
     pub error: Option<String>,
+    /// its system has answered since this app last started or stopped it
+    #[serde(default)]
+    pub came_up: bool,
+    /// a box that can't say for how long its system has not answered said
+    /// so first then
+    #[serde(default)]
+    pub silent_since: Option<u64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -165,10 +180,32 @@ struct Kept {
 }
 
 impl Heard {
+    /// Whether its system answered since its start; its mods are a
+    /// running game's word (what an app from before `came_up` kept)
+    fn was_up(&self) -> bool {
+        self.came_up || !self.mods.is_null()
+    }
+
+    /// For how long its system has not answered since it was started, in
+    /// seconds, where its box says so
+    fn silent(&self) -> Option<u64> {
+        if self.error.is_none() {
+            return self.status["silent"].as_u64();
+        }
+        let says = self.error.as_ref().is_some_and(|e| e.starts_with(NOT_ANSWERING));
+        self.silent_since.filter(|_| says && !self.was_up()).map(|t| self.at.saturating_sub(t))
+    }
+
     /// This look with what an earlier one heard and this one did not ask or
     /// was not told: a status alone, a box that did not answer, or one that
     /// left the settings or backups unanswered
     fn after(mut self, old: Heard, page: bool) -> Heard {
+        self.came_up |= old.was_up();
+        if self.error.as_ref().is_some_and(|e| e.starts_with(NOT_ANSWERING)) {
+            self.silent_since = old.silent_since.or(Some(self.at));
+        } else if self.error.is_some() {
+            self.silent_since = old.silent_since;
+        }
         if page && self.error.is_none() {
             if self.settings.is_null() { self.settings = old.settings; }
             if self.backups.is_null() { self.backups = old.backups; }
@@ -313,6 +350,10 @@ pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
 /// are said from `list`, their word on what the member may use
 fn refused(e: String, g: &Game, mine: bool, list: &Value) -> String {
     let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
+    if words == NO_IMAGE_YET {
+        let boxes = if mine { "Your boxes" } else { "The boxes" };
+        return format!("{boxes} are still getting ready for games. {} can be started once one is.", g.name);
+    }
     if let Some(rest) = words.strip_prefix("this server") {
         return format!("{}{rest}", g.name);
     }
@@ -325,10 +366,11 @@ const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with 
 const ONE_ELSEWHERE: &str = " at a time on other people's boxes: stop one, or run this on your own";
 const PAST_PIN: &str = "your boxes keep their fleet share: no room for more on My hardware only";
 const ITS_BOX_FULL: &str = "its box has no room for it now";
-const UP_TO_048: [&str; 5] = [
+// a box makes its games image itself, and anew after an update of the boxes
+const NO_IMAGE_YET: &str = "no box that may run it has the games image ready";
+const UP_TO_048: [&str; 4] = [
     PAST_ALLOWANCE,
     "no box that may run it has room for it now",
-    "no box that may run it has the games image ready",
     "none of your boxes hosts game servers",
     PAST_PIN,
 ];
@@ -440,9 +482,14 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
             return if joining { out("starting", "starting", "working", None) } else { out("stopped", "stopped", "off", None) };
         }
     }
+    if let Some(for_) = heard.and_then(Heard::silent) {
+        return if joining || for_ < COMES_UP_IN { out("starting", "starting", "working", None) } else { out("silent", "did not come up", "broken", None) };
+    }
     let Some(st) = heard.map(|h| &h.status).filter(|s| s.is_object()) else {
         return match c {
             Some(_) if joining => out("starting", "starting", "working", None),
+            // the controller knows its VM is on, and nobody whether its system is
+            Some(_) if heard.is_some_and(|h| h.error.is_some() && !h.was_up()) => out("unheard", "not heard from", "off", None),
             Some(_) => out("running", "running", "ok", None),
             None if joining => out("starting", "starting", "working", None),
             None => out("unknown", "not heard from", "off", heard.and_then(|h| h.error.clone())),
@@ -740,7 +787,19 @@ impl Games {
     fn look(&self, src: &dyn Source, id: &str, page: bool) -> Option<Heard> {
         let k = self.known(src, id).ok()?;
         let at = src.now();
-        let status = match self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT) {
+        let ask = |wait| self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), wait);
+        let mut said = ask(LOOK_WAIT);
+        // never heard since its start: its box may be waiting for its system
+        // still. That it has not answered shows meanwhile
+        let new = said.is_err() && k.entry.as_ref().is_some_and(|c| c["running"] == true && c["pending"].is_null());
+        if new && self.at(src, |st| {
+            let h = st.heard.entry(id.into()).or_default();
+            if h.error.is_none() && !h.was_up() { h.error = said.as_ref().err().cloned(); }
+            !h.was_up()
+        }) == Ok(true) {
+            said = ask(SAYS_SILENT);
+        }
+        let status = match said {
             Ok(s) => s,
             // the worlds kept in storage need no box
             Err(e) => {
@@ -748,7 +807,7 @@ impl Games {
                 return Some(Heard { at, error: Some(e), worlds, ..Heard::default() });
             }
         };
-        let mut h = Heard { at, status, ..Heard::default() };
+        let mut h = Heard { at, came_up: status["vm"] == true && status["silent"].is_null(), status, ..Heard::default() };
         if !page {
             return Some(h);
         }
@@ -768,7 +827,7 @@ impl Games {
         if may(k.place, Action::Settings) {
             h.settings = self.ask(src, &k, box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null);
         }
-        if may(k.place, Action::Worlds) {
+        if may(k.place, Action::Worlds) && h.silent().is_none() {
             h.backups = self.ask(src, &k, box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).unwrap_or(Value::Null);
         }
         if k.entry.is_some() {
@@ -885,7 +944,7 @@ pub fn guests_state(status: Option<&Value>) -> Value {
 fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
     // its VM is off, as far as is known: the game takes nothing then, and only
     // its owner, or a player's packet to an asleep one, brings it up
-    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false;
+    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false || h.silent().is_some();
     let asleep = h.status["asleep"] == true;
     json!({
         "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
@@ -970,8 +1029,10 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
-        "unheard": h.error.is_some(),
+        "unheard": h.error.is_some() && h.silent().is_none(),
         "why": h.error,
+        // its system has not answered since its start, in whole minutes
+        "silent": h.silent().map(|s| s / 60),
         "can": can(p, c, h, g),
     })
 }
@@ -2189,6 +2250,32 @@ mod tests {
         fn sleep(&self, d: Duration) { self.now.fetch_add(d.as_secs(), std::sync::atomic::Ordering::SeqCst); }
     }
 
+    // a server that is on and whose system never answers is never said to run
+    #[test]
+    fn a_server_that_did_not_come_up_says_so_until_it_does() {
+        let c = json!({ "running": true, "pending": null });
+        let word = |h: &Heard, joining| state(Some(&c), Some(h), joining)["label"].as_str().unwrap().to_string();
+        let silent = |secs: u64| Heard { at: 9, status: json!({ "vm": true, "spec": false, "status": null, "want_running": true, "silent": secs }), ..Heard::default() };
+        assert_eq!(word(&silent(20), false), "starting");
+        assert_eq!(word(&silent(COMES_UP_IN), false), "did not come up");
+        assert_eq!(guests_state(Some(&silent(500).status))["state"], "silent", "a guest reads the same");
+        let up = Heard { status: json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true }), came_up: true, ..Heard::default() };
+        assert_eq!(word(&up.clone().after(silent(500), true), false), "running", "late, and up all the same");
+        // a box from before `silent`: counted from when it first said so
+        let old = |at| Heard { at, error: Some(format!("{NOT_ANSWERING}: x")), ..Heard::default() };
+        let h = old(100).after(Heard::default(), true);
+        assert_eq!((word(&h, false).as_str(), h.silent()), ("starting", Some(0)));
+        let h = old(100 + COMES_UP_IN).after(h, true);
+        assert_eq!(word(&h, false), "did not come up");
+        // one that was up is not one that never came up
+        let h = old(100).after(up.clone(), true);
+        assert_eq!((h.silent(), word(&h, false).as_str()), (None, "running"));
+        // its box out of reach: nothing is claimed of one never heard
+        let away = Heard { error: Some("its box did not answer".into()), ..Heard::default() };
+        assert_eq!(word(&away.clone().after(Heard::default(), true), false), "not heard from");
+        assert_eq!(word(&away.after(up, true), false), "running");
+    }
+
     // the person picked a file that is there: it stays whole until the new
     // one is, and nothing half written is left beside it
     #[test]
@@ -2196,6 +2283,11 @@ mod tests {
         let no = |e: &str, id: &str| refused(e.into(), catalogue().game(id).unwrap(), false, &Value::Null);
         assert_eq!(no("refused no-box: this server needs 12 GB", "satisfactory"), "Satisfactory needs 12 GB");
         assert_eq!(no("refused not-made: a server by that name", "terraria"), "a server by that name");
+        // whatever the list shows: it is not for want of room
+        let room = json!({ "room": { "any": { "cpuMillis": 4000, "memory": 8u64 << 30, "box": "home1" } } });
+        for (mine, whose) in [(false, "The"), (true, "Your")] {
+            assert_eq!(refused(format!("409: no-box: {NO_IMAGE_YET}"), catalogue().game("satisfactory").unwrap(), mine, &room), format!("{whose} boxes are still getting ready for games. Satisfactory can be started once one is."));
+        }
         assert_eq!(no("could not reach the controller", "terraria"), "could not reach the controller");
     }
 
