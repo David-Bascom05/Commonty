@@ -11,6 +11,7 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
+import { computersSettings, hasSettings } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
@@ -416,7 +417,9 @@ export const computers = {
     page.append(
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
-        el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer")),
+        el("div", { className: "cp-top-acts" },
+          hasSettings() ? el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }) : null,
+          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer"))),
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
@@ -469,14 +472,19 @@ function activityPanel(now) {
 }
 
 // Open terminal: busy while the device finds and starts one (it waits a
-// moment to see the terminal did not fail), and what went wrong said
+// moment to see the terminal did not fail), and what went wrong said. In the
+// app where the person chose so, or where there is no terminal to start
 function terminalButton(c) {
   const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
   b.onclick = async () => {
-    if (status?.settings?.terminalHere) { go("computerTerminal", { id: c.id, name: c.name }); return; }
+    const here = () => go("computerTerminal", { id: c.id, name: c.name });
+    if (status?.settings?.terminalHere) { here(); return; }
     b.disabled = true;
     b.ariaBusy = "true";
-    try { await ask({ do: "terminal", id: c.id }); } catch (err) { fail(`Could not open a terminal: ${err}`); }
+    try {
+      const { opened } = await ask({ do: "terminal", id: c.id });
+      if (!opened && b.isConnected) { here(); return; }
+    } catch (err) { fail(`Could not open a terminal: ${err}`); }
     b.disabled = false;
     b.ariaBusy = null;
   };
@@ -579,4 +587,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer, computerTerminal };
+export const screens = { computers, computer, computerTerminal, computersSettings };

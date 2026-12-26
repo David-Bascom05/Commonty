@@ -1116,6 +1116,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["agentHang"].as_bool() {
             AGENT_HANGS.store(on, Ordering::SeqCst);
         }
+        // no terminal program on this computer
+        if let Some(on) = value["noTerminal"].as_bool() {
+            crate::walk_computers::NO_TERMINAL.store(on, Ordering::SeqCst);
+        }
         // the next change to a computer refused by the controller
         if let Some(on) = value["computerRefuses"].as_bool() {
             crate::walk_computers::REFUSES.store(on, Ordering::SeqCst);
@@ -2286,13 +2290,18 @@ fn desktop() -> Vec<Step> {
         s("ComputerRunning", "setTimeout(() => { __w.click('.cp-one .cp-back button'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); }, 1600)", "=document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running · ') && [...document.querySelectorAll('.cp-now .cp-bar-head .mono')].some((m) => m.textContent === '6 of 16 GB') && document.querySelectorAll('.cp-activity li').length === 5 && document.querySelector('.cp-activity li .what')?.textContent === 'Connected from this device'"),
         s("ComputerTerminal", "__w.click('.cp-connect button', 'Open terminal')", "=!document.querySelector('.c-toast.error')"),
         // no terminal opened: said, never nothing
-        s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal found') && !document.querySelector('.cp-connect button').disabled"),
+        s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal opened') && !document.querySelector('.cp-connect button').disabled"),
+        // no terminal program here: in the app, whatever the setting says
+        s("ComputerTerminalNone", "__w.world({ noTerminal: true }).then(() => { window.__cpTerm = document.querySelector('.cp-one h1').textContent; __w.click('.cp-connect button', 'Open terminal'); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
+        s("ComputerTerminalNoneOver", "__w.world({ noTerminal: false }).then(() => __w.click('.cp-term-head c-button button', 'Close terminal'))", "=document.querySelector('.cp-one h1')?.textContent === window.__cpTerm"),
+        // Computers' own settings: a window on the desktop until changed
+        s("ComputersSettings", "import('./app.js').then((m) => { m.go('computers'); __w.click('.cp-top c-button button', 'Computers settings'); })", "=document.querySelector('.cp-settings c-select')?.value === 'own'"),
+        s("ComputersSettingsHere", "(() => { const c = document.querySelector('.cp-settings c-select'), i = c.querySelector('select') ?? c; i.value = 'here'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.cp-settings c-select')?.value === 'here'"),
         // in the app's own terminal, a real shell behind it: said at a
         // terminal of the size drawn, letters in their columns, markup as
         // letters; 5 MB printed with the page alive; another page and back; a
         // lock; and its end
-        s("ComputerTerminalSetting", "import('./app.js').then((m) => m.go('settings', { tab: 'developer' }))", ".tab.developer c-select"),
-        s("ComputerTerminalHere", "import('./app.js').then(async (m) => { await m.invoke('set_setting', { name: 'terminalHere', value: true }); await m.refresh(); m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-connect button', 'Open terminal'), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
+        s("ComputerTerminalHere", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-connect button', 'Open terminal'), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
         s("ComputerTerminalTyped", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"stty size; echo '<b>中文</b>' $((6*7))\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const l = [...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].map((x) => x.textContent); return l.includes('<b>中文</b> 42') && l.some((x) => /^\\d\\d \\d\\d+$/.test(x)) && !document.querySelector('.cp-terminal .c-term').querySelector('b'); })()"),
         s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood; if (![...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].some((x) => x.textContent === 'flood is over')) return false; if (!f.done) { f.done = true; window.__TAURI__.core.invoke('set_setting', { name: 'walk-note', value: `5 MB in ${Math.round(performance.now() - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms` }); } return document.querySelector('.cp-terminal .c-term').querySelectorAll('.line').length < 120; })()"),
         s("ComputerTerminalBack", "import('./app.js').then((m) => { m.go('computers'); setTimeout(() => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('flood is over')"),

@@ -238,9 +238,10 @@ fn ssh_script() -> &'static str {
 }
 
 /// Opens `name`'s SSH in a terminal on Linux: each terminal in turn until
-/// one opens, `cmd` the commonty command, `vars` the app's environment
+/// one opens, `cmd` the commonty command, `vars` the app's environment.
+/// False when none of them is on this computer
 #[cfg(target_os = "linux")]
-pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<(), String> {
+pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<bool, String> {
     let (vars, _) = desktop_env(vars);
     let path = vars.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
     let mut tried = vec![];
@@ -251,12 +252,12 @@ pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(St
         c.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
         c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
         match c.spawn().map_err(|e| e.to_string()).and_then(|child| started(child, TERMINAL_FAILS_WITHIN)) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(true),
             Err(e) => tried.push(format!("{t}: {e}")),
         }
     }
     if tried.is_empty() {
-        return Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into());
+        return Ok(false);
     }
     Err(format!("No terminal opened. {}", tried.join("; ")))
 }
@@ -371,8 +372,8 @@ fn terminal_here(_: &str, _: u16, _: u16, _: &Sitting) -> Result<u64, String> {
 }
 
 /// The person's terminal, running `commonty computer ssh <name>`; an error
-/// that says why when none opened
-pub fn open_terminal(name: &str) -> Result<(), String> {
+/// that says why when none opened, false when this computer has none known
+pub fn open_terminal(name: &str) -> Result<bool, String> {
     let cmd = commonty_command(name)?;
     #[cfg(target_os = "linux")]
     {
@@ -393,7 +394,7 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
         let child = std::process::Command::new("/usr/bin/open").arg(&file)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
             .spawn().map_err(|e| format!("open: {e}"))?;
-        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("Terminal did not open: {e}"))
+        started(child, std::time::Duration::from_secs(5)).map(|()| true).map_err(|e| format!("Terminal did not open: {e}"))
     }
     // a console of its own (Windows Terminal where it is the default),
     // opened by `start` so it has the console's own input and output, and
@@ -406,7 +407,7 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
         let child = std::process::Command::new("cmd.exe").raw_arg(line).creation_flags(CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
             .spawn().map_err(|e| format!("Could not open a console: {e}"))?;
-        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("The console did not open: {e}"))
+        started(child, std::time::Duration::from_secs(5)).map(|()| true).map_err(|e| format!("The console did not open: {e}"))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -541,8 +542,7 @@ impl ComputersExt for Device {
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_by_id(sitting, &username, id)?;
-                open_terminal(c["name"].as_str().unwrap_or_default())?;
-                Ok(json!({ "opened": true }))
+                Ok(json!({ "opened": open_terminal(c["name"].as_str().unwrap_or_default())? }))
             }
             // the same in the app's own terminal: its number, then what it
             // prints, what is typed, its size and its end by that number
@@ -1034,12 +1034,12 @@ mod tests {
         let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term", "broken-term"]), vars.clone()).unwrap_err();
         assert!(e.contains("broken-term: Fatal Python error: init_fs_encoding"), "{e}");
         assert!(!dir.join("ran").exists());
-        open_terminal_linux(&cmd, "dev", t(&["broken-term", "good-term"]), vars.clone()).unwrap();
+        assert_eq!(open_terminal_linux(&cmd, "dev", t(&["broken-term", "good-term"]), vars.clone()), Ok(true));
         assert_eq!(std::fs::read_to_string(dir.join("ran")).unwrap(), "computer ssh dev\n");
         let env = std::fs::read_to_string(&out).unwrap();
         assert!(!env.contains("PYTHONHOME") && !env.contains("APPDIR") && !env.contains(".mount_X"), "{env}");
-        let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term"]), vars).unwrap_err();
-        assert!(e.starts_with("No terminal found"), "{e}");
+        // none known here: not a failure, the app shows it itself
+        assert_eq!(open_terminal_linux(&cmd, "dev", t(&["no-such-term"]), vars), Ok(false));
     }
 
     #[test]
