@@ -352,6 +352,9 @@ fn decode(
     }
 }
 
+/// Seconds from silence to full volume.
+const VOLUME_RAMP: f32 = 0.05;
+
 struct Inner {
     out: OutFormat,
     queue: Option<LockedQueue>,
@@ -366,6 +369,9 @@ struct Inner {
     alive: Alive,
     clock: Clock,
     gain: Gain,
+    /// how loud the person has it, 0 to 1, and how loud it is by now: it gets there in steps too small to hear
+    volume: f32,
+    level: f32,
     network: Network,
     original_on_data: bool,
     current: Option<Stream>,
@@ -512,7 +518,21 @@ impl Inner {
             }
         }
         out[i..].fill(0.0);
+        self.loud(&mut out[..i]);
         self.prefetch();
+    }
+
+    fn loud(&mut self, out: &mut [f32]) {
+        if self.level == 1.0 && self.volume == 1.0 {
+            return;
+        }
+        let step = 1.0 / (self.out.rate as f32 * VOLUME_RAMP);
+        for frame in out.chunks_mut(usize::from(self.out.channels)) {
+            self.level += (self.volume - self.level).clamp(-step, step);
+            for s in frame {
+                *s *= self.level;
+            }
+        }
     }
 
     /// Streams leave through `dead`, joined once the lock is let go (`Guard`),
@@ -620,6 +640,8 @@ impl Player {
             alive: Alive::new(wall_clock(), false),
             clock: wall_clock(),
             gain: Gain::default(),
+            volume: 1.0,
+            level: 1.0,
             network: Network::default(),
             original_on_data: false,
             current: None,
@@ -887,6 +909,16 @@ impl Player {
         g.gain = mode;
         g.drop_next();
         Ok(())
+    }
+
+    /// How loud, 0 to 1 of the samples; what plays goes there at once. Also
+    /// while locked: it gives nothing away.
+    pub fn set_volume(&self, to: f32) {
+        let mut g = self.inner();
+        g.volume = if to.is_finite() { to.clamp(0.0, 1.0) } else { 1.0 };
+        if !g.playing {
+            g.level = g.volume;
+        }
     }
 
     /// The setting "original on mobile data".

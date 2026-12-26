@@ -66,6 +66,7 @@ crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
 crate::music: impl commonty_app_device::sitting::OfSitting for Going
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
+crate::music: impl commonty_app_device::sitting::OfSitting for PlayingFrom
 crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
 crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
@@ -73,6 +74,7 @@ crate::music: pub fn revoked()
 crate::music: pub trait MusicExt
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
+crate::music: pub trait MusicExt :: fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
