@@ -509,7 +509,7 @@ fn the_owner_merges_a_pull_request() {
     // rules that take a squash alone: the page says which way is taken, and
     // that it is ready by that way
     let mut c = Client::open(&storage).unwrap();
-    let set = serde_json::json!({ "name": "main", "enforcement": "active", "target": "branch", "include": ["main"],
+    let set = serde_json::json!({ "name": "main", "enforcement": "active", "include": ["main"],
         "rules": [{ "type": "pullRequest", "approvals": 0, "dismissStale": false, "codeOwners": false, "lastPush": false, "resolved": false, "methods": ["merge", "squash"] }, { "type": "linearHistory" }] });
     ann.run(&mut c, Action::RulesetSave { repo: "demo".into(), set: serde_json::from_value(set).unwrap() }).unwrap();
     drop(c);
