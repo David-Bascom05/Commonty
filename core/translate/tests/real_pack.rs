@@ -20,7 +20,7 @@ void *commonty_translate_open(const char *model, const char *cache, char *why, s
     fclose(f);
     return (void *)1;
 }
-int commonty_translate_line(void *m, const char *said, size_t n, int to_en, const char *held, size_t h, int last, void (*made)(void *, const char *, size_t), void *whom, char *out, size_t room) {
+int commonty_translate_line(void *m, const char *said, size_t n, int to_en, int brief, const char *held, size_t h, int last, void (*made)(void *, const char *, size_t), void *whom, char *out, size_t room) {
     made(whom, "Hello", 5);
     return snprintf(out, room, "Hello.");
 }

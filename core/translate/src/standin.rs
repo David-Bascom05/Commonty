@@ -4,7 +4,7 @@
 //! real sound at the pace of speech looks as the real thing does.
 
 use crate::audio::RATE;
-use crate::engine::{Models, Translator};
+use crate::engine::{Ask, Models, Translator};
 use crate::listen::Recogniser;
 use crate::{text, Engine, Error, Lang};
 use std::time::Duration;
@@ -107,7 +107,7 @@ struct Phrasebook {
 }
 
 impl Translator for Phrasebook {
-    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+    fn translate(&mut self, Ask { to, brief, last }: Ask, source: &str, committed: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
         if self.break_after.is_some_and(|n| self.made >= n) {
             return Err(Error::Broke { detail: "as planned".into() });
         }
@@ -117,7 +117,9 @@ impl Translator for Phrasebook {
         else {
             return Ok(committed.to_string());
         };
-        let units = text::units(translation);
+        // the line that can do with fewer words
+        let translation = if brief { translation.replace(" in the afternoon", "") } else { translation.to_string() };
+        let units = text::units(&translation);
         let upto = if last { units.len() } else { units.len() * source.len() / said.len() };
         // the newest word is often another one until more is heard
         let mut out = units[..upto].concat();

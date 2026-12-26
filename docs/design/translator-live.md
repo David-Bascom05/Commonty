@@ -497,15 +497,40 @@ needs more:
 
 - Of the slowest tenth's 29 s into English 1.6 s pass until a word is final;
   the rest is waiting for the voice and hearing the words before it.
-- **Shorter** is the same translator asked for concise speech: 77% of the words
-  into English and 83% into Mandarin for three lines together (12 and 7
-  samples; 80% is calculated with). It sometimes loses a detail, and left some
-  Mandarin untranslated, so its answer has to be checked. Not built.
+- **Asked in Chinese for concise speech** the translator used 77 to 83% of the
+  words, but left some Mandarin as it was. Asked in English for few words that
+  keep every fact it left none (109 and 115 lines): next section.
 - **Pauses at the marks inside a joined piece** are not in these figures. At
   0.2 s each the 28.0 s would be 47.1 s, and 32.4 s with them cut to 0.05 s.
   The phone's real pauses are not measured.
 - Leaving "um" and words said twice out before translating saves only 0.5%:
   the translator leaves them out already.
+
+### Fewer words for what is spoken
+
+What will be spoken is translated in few words from the line's start; what is
+only read keeps all of them. It costs no time on the phone: the translator is
+at work as long as before. The same four recordings through the app's own path
+on 2026-12-26, ten minutes each, with sound in steps of 80 ms. Median / slowest
+tenth, from a word said to its translation heard, without Bluetooth and
+without the pauses inside a piece:
+
+| | Before | Few words | Words | Within 2 s | First word after a pause |
+| --- | --- | --- | --- | --- | --- |
+| AISHELL-4 L_R003S01C02, to English | 11.3 / 28.2 s | 3.5 / 6.5 s | 77% | 11% | 7.1, now 2.5 s |
+| AISHELL-4 M_R003S01C01, to English | 5.2 / 10.7 s | 2.5 / 3.9 s | 71% | 25% | 3.1, now 1.6 s |
+| AMI IS1009b, to Mandarin | 3.7 / 6.0 s | 2.9 / 4.1 s | 83% | 16% | 2.1, now 2.1 s |
+| AMI ES2004a, to Mandarin | 3.0 / 4.5 s | 2.6 / 4.2 s | 82% | 32% | 1.9, now 1.8 s |
+
+- **Only while the voice is behind** was tried first and is worse: 4.4 / 8.4 s
+  and 3.6 / 5.4 s into English, because the voice has to fall behind first.
+- **What it costs.** Of 30 lines into English read side by side, 3 lost
+  something the longer one had ("no such serious accidents" became "don't make
+  it so big") and 2 were better. COMET has not judged it.
+- **Where the time goes now** (means): written 0.75 to 0.82 s, until final 0.93
+  to 1.11 s, waiting for the voice 0.29 to 0.94 s, the words before it in its
+  piece 0.50 to 1.15 s. The wait until a word is final is the largest part in
+  three of the four.
 
 ## Models and data: what their licences ask
 

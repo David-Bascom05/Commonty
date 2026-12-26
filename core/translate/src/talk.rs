@@ -4,10 +4,11 @@
 
 use crate::audio::RATE;
 use crate::commit::Committer;
-use crate::engine::{Begin, Models, Shared, Translator};
+use crate::engine::{Ask, Begin, Models, Shared, Translator};
 use crate::listen::{Follower, Phrase, Recogniser};
 use crate::{Error, Event, Lang, Talk};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -115,6 +116,8 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
 
 pub struct Running {
     pub sound: Arc<Sound>,
+    /// for each language: lines that begin now are translated into it in few words
+    pub brief: Arc<[AtomicBool; 2]>,
     phrases: Phrases,
 }
 
@@ -160,6 +163,8 @@ impl Running {
         let (events, receiver) = channel();
         let (s, p) = (sound.clone(), phrases.clone());
         let kept = phrases.clone();
+        let brief = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
+        let few = brief.clone();
         let lent = Lent { model: Some(models.recogniser), back: Shared::heard, to: shared.clone() };
         let ears = Box::new(move || {
             lent.work(|recogniser| {
@@ -174,7 +179,7 @@ impl Running {
         let lent = Lent { model: Some(models.translator), back: Shared::translated, to: shared.clone() };
         let mouth = Box::new(move || {
             lent.work(|translator| {
-                let said = caught(|| translate(&phrases, &events, translator, talk));
+                let said = caught(|| translate(&phrases, &events, translator, talk, &few));
                 if let Err(error) = &said {
                     s.abandon();
                     say(&phrases, &events, Event::Failed { error: error.clone(), say: error.to_string() });
@@ -182,7 +187,7 @@ impl Running {
                 said
             });
         });
-        (Running { sound, phrases: kept }, Halves { ears, mouth }, receiver)
+        (Running { sound, brief, phrases: kept }, Halves { ears, mouth }, receiver)
     }
 
     /// What waits to be heard or translated is dropped, and no event is sent
@@ -244,7 +249,7 @@ fn say(phrases: &Phrases, events: &Sender<Event>, event: Event) {
     }
 }
 
-fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn Translator>, talk: Talk) -> Result<Box<dyn Translator>, Error> {
+fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn Translator>, talk: Talk, few: &[AtomicBool; 2]) -> Result<Box<dyn Translator>, Error> {
     let send = |e| say(phrases, events, e);
     let mut line = Line::default();
     let mut behind = false;
@@ -290,7 +295,9 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
                 }
             };
             // what is final already does not wait for the rest to be made
-            let made = translator.translate(lang, to, &phrase.text, &before, phrase.last, &mut |made| {
+            // the words that are final were chosen for the line's first request
+            let brief = *line.brief.get_or_insert_with(|| few[to as usize].load(Ordering::Relaxed));
+            let made = translator.translate(Ask { to, brief, last: phrase.last }, &phrase.text, &before, &mut |made| {
                 line.committer.begin(made, phrase.last);
                 tell(&mut line, made, false);
             })?;
@@ -315,6 +322,7 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
 #[derive(Default)]
 struct Line {
     lang: Option<Lang>,
+    brief: Option<bool>,
     committer: Committer,
     /// when the first sound not yet in solid words was fed
     since: Option<Instant>,
