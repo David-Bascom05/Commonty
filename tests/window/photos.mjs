@@ -16,6 +16,8 @@ const APP = `(() => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
     const { do: what, month: m } = args.action;
+    if (what === "albums") return Promise.resolve(Array.from({ length: 9 }, (_, i) => ({ name: "Album " + (i + 1), count: i })));
+    if (what.startsWith("shared")) return Promise.resolve([]);
     return Promise.resolve(what === "month" ? month(m) : answers[what] ?? { ok: true });
   } } };
   const real = window.fetch;
@@ -65,6 +67,26 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     const after = await seenOnce(p, other);
     hold(other(after), `${where}: scrolled, ${after.n} photos on the glass`);
   }
+  await p.close();
+}
+// a page longer than the window: scrolled to its end, its menu's column still
+// stands beside the last album
+for (const [width, height] of [[800, 600], [1000, 500]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoAlbums");
+  const where = `the albums at ${width}x${height}`;
+  await p.until("document.querySelectorAll('.ph-album').length === 9", where);
+  await p.rest();
+  const end = await p.run(`(() => {
+    const view = document.querySelector("#view"), foot = (e) => Math.round(e.getBoundingClientRect().bottom);
+    view.scrollTop = view.scrollHeight;
+    return { scrolled: view.scrollTop, menu: foot(document.querySelector(".ph-nav")), last: foot([...document.querySelectorAll(".ph-album")].at(-1)) };
+  })()`);
+  hold(end.scrolled > 0, `${where}: longer than the window`);
+  hold(end.menu >= end.last, `${where}: the menu ends at ${end.menu}, the last album at ${end.last}`);
+  if (pictures) await writeFile(join(pictures, `albums-${width}.png`), await p.shot());
   await p.close();
 }
 await b.close();
