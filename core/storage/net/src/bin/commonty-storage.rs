@@ -291,25 +291,8 @@ fn public(args: &[String]) -> Result<(), String> {
         Some(how @ ("suspend" | "lift")) => {
             let what = rest.get(1).ok_or("public suspend|lift <name--member, or a file's chunk hash> --key <admin key.pub>")?;
             let key = key.ok_or("--key <admin key.pub>")?;
-            if how == "suspend" && !p::suspendable(what) {
-                return Err(format!("{what} is neither a site's name--member nor a file's chunk hash (64 small hex digits)"));
-            }
-            let (held, silent) = p::suspended(&admins()?, &boxes);
-            // a newer list may be on the one that did not say: signing over it
-            // would lift what it suspends
-            if !silent.is_empty() && !full {
-                return Err(format!("not every box said what is suspended now; --full goes on with what the others say\n{}", silent.join("\n")));
-            }
-            let mut list = held.map(|h| h.1).unwrap_or_default();
-            if !list.set(what, how == "suspend") {
-                return Err(format!("{what} is {} suspended", if how == "suspend" { "already" } else { "not" }));
-            }
-            // past any a box that did not say may hold
-            list.version = (list.version + 1).max(now);
-            let record = serde_json::to_string(&list).map_err(|e| e.to_string())?;
-            let signature = sign(&key, p::SUSPENDED_NAMESPACE)(record.as_bytes())?;
-            let away = p::put_suspended(&p::Signed { record, signature }, &boxes)?;
-            if away.len() == boxes.len() { return Err(format!("no box took it\n{}", away.join("\n"))); }
+            let away = p::change_suspended(what, how == "suspend", &admins()?, &boxes, now, &|_| full, &sign(&key, p::SUSPENDED_NAMESPACE))
+                .map_err(|e| if full { e } else { e.replace("suspended now\n", "suspended now; --full goes on with what the others say\n") })?;
             println!("{what}: told {} of {} boxes; the others take it from them", boxes.len() - away.len(), boxes.len());
             for a in away { eprintln!("{a}"); }
             Ok(())

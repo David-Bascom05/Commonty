@@ -3,17 +3,22 @@
 //! which hold it, and those given what is live. All of it works on a copy of
 //! the client, so nothing a person does waits for an upload.
 
+use crate::beside::GitStorage;
+use crate::domains::{words_of, Controller, Live};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_git::sites;
 use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::public;
+use commonty_storage_net::front::answerer;
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use commonty_storage_net::site_visits::{self, ByDay, Own};
 use commonty_sites::preview;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
+
+const NO_SITE: &str = "no site";
 
 /// Previews open on this device at once.
 const MOST_OPEN: usize = 20;
@@ -39,7 +44,7 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
         if let Some(label) = sites::gone(&mut c, repo).filter(|l| !commonty_git::siteapp::labels(&mut c).contains(l)) {
             take_down(&label, boxes.values());
         }
-        return Ok("no site".into());
+        return Ok(NO_SITE.into());
     };
     if at.live.production.is_none() && at.live.previews.is_empty() {
         return Ok("nothing to show yet".into());
@@ -55,12 +60,46 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
             }
             None => vec![],
         };
-        device.net.place_service(&placer, wanted, gen, held, &mut tokens)
+        device.net.place_service(&placer, wanted, gen, held, &at.site.out, &mut tokens)
     };
     let signers = c.signers();
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
-    bring_up(label, at.site.mine_only, &signers, commonty_app_device::device::now(), &boxes, ways)
+    bring_up(label, at.site.mine_only || device.sites_owner_only(), &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
+}
+
+/// What the controller was last told of the sites' names in this sitting.
+#[derive(Default)]
+struct Named(Option<BTreeMap<String, BTreeSet<String>>>);
+
+impl OfSitting for Named {
+    const APP: &'static str = "git";
+}
+
+/// Tells the controller which names in DNS the sites are to have, where each
+/// has a record of its own. Said again until all of them work; what is wrong
+/// with one, for a person.
+fn name_all(device: &Device) -> Result<Vec<String>, String> {
+    if !device.sites_owner_only() || device.sites_domain().is_none() {
+        return Ok(vec![]);
+    }
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let hosts = commonty_git::siteapp::hosts(&mut device.read_copy()?.read_copy())?;
+    if hosts.is_empty() || sitting.memory(|n: &mut Named| n.0.as_ref() == Some(&hosts)).unwrap_or(true) {
+        return Ok(vec![]);
+    }
+    let answer = Live(device).ask("site-names", serde_json::json!({ "sites": hosts })).map_err(words_of)?;
+    let (works, wrong) = named(&hosts, &answer);
+    sitting.memory(|n: &mut Named| n.0 = works.then_some(hosts));
+    Ok(wrong)
+}
+
+/// Whether every name leads to the boxes, and what the controller says of
+/// those that cannot.
+fn named(hosts: &BTreeMap<String, BTreeSet<String>>, answer: &serde_json::Value) -> (bool, Vec<String>) {
+    let all = || hosts.values().flatten();
+    let works = all().all(|n| answer[n]["works"] == true);
+    (works, all().filter_map(|n| answer[n]["why"].as_str()).filter(|w| !w.is_empty()).map(String::from).collect())
 }
 
 /// A kept deployment opened on this device for the member alone, and its
@@ -126,10 +165,22 @@ fn counted(boxes: &[ByDay], today: u64, away: usize) -> serde_json::Value {
 pub fn show_soon(device: &Device, repo: &str) {
     let repo = repo.to_string();
     device.behind("git", move |s| {
-        if let Err(e) = show(s.device(), &repo) {
-            eprintln!("the site of {repo}: {e}");
+        let shown = show(s.device(), &repo);
+        say_names(s.device());
+        match shown {
+            // its domains go with it
+            Ok(said) if said == NO_SITE => crate::domains::keep_up(s.device()).unwrap_or_else(|e| eprintln!("sites' domains: {e}")),
+            Ok(_) => {}
+            Err(e) => eprintln!("the site of {repo}: {e}"),
         }
     });
+}
+
+fn say_names(device: &Device) {
+    match name_all(device) {
+        Ok(wrong) => wrong.iter().for_each(|w| eprintln!("a site's address: {w}")),
+        Err(e) => eprintln!("sites' addresses: {e}"),
+    }
 }
 
 /// The same for each repository with a site, for what changed on another
@@ -140,6 +191,7 @@ pub fn show_all(device: &Device, repos: &[String]) {
             eprintln!("the site of {repo}: {e}");
         }
     }
+    say_names(device);
 }
 
 /// Whether the admins suspended a site, kept for its Site tab: their list, as
@@ -158,6 +210,20 @@ fn tell_suspended(device: &Device, local: &commonty_git::app::Local, repos: &[St
     repos.iter().try_for_each(|repo| commonty_git::siteapp::note_suspended(&mut c, local, repo, &sites))
 }
 
+/// The boxes a wrong answer is laid to taken out, and the site placed on
+/// others at once. One of a name this device does not know is a door that
+/// holds nothing of the member's: only an admin can close it.
+fn take_out(device: &Device, local: &commonty_git::app::Local, repo: &str, by: &[String]) -> Result<(), String> {
+    let mut c = device.read_copy()?.read_copy();
+    let Some(at) = sites::now(&mut c, repo)? else { return Ok(()) };
+    let boxes: Vec<[u8; 32]> = c.cat.boxes.iter().filter_map(|b| Some(parse_spec(&b.path)?.0)).filter(|k| by.contains(&answerer(&at.site.label, k))).collect();
+    if boxes.is_empty() {
+        return Ok(());
+    }
+    device.git_behind(|c| commonty_git::siteapp::take_out(c, local, repo, &boxes)).ok_or("locked, or a sync has the device")??;
+    show(device, repo).map(|_| ())
+}
+
 /// Each live site held against what was signed, as a visitor gets it
 /// (docs/design/sites.md, A box is not trusted). What is wrong is kept for the
 /// Site tab.
@@ -173,11 +239,16 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
         let done = getrandom::getrandom(&mut pick).map_err(|e| e.to_string()).and_then(|()| {
             // on a copy: nothing waits for a site that is slow to answer
             let mut c = device.read_copy()?.read_copy();
-            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick))
+            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick), &|label| device.net.site_doubts(label))
         });
         match done {
             Ok(None) => {}
-            Ok(Some(path)) => eprintln!("the site of {repo} answered {path} with something else than was deployed"),
+            Ok(Some(w)) => {
+                eprintln!("the site of {repo} answered {} with something else than was deployed", w.path);
+                if let Err(e) = take_out(device, local, repo, &w.by) {
+                    eprintln!("the site of {repo}: no box taken out: {e}");
+                }
+            }
             Err(e) => eprintln!("the site of {repo} not checked: {e}"),
         }
     }
@@ -186,6 +257,15 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_said_again_until_all_work() {
+        let hosts = BTreeMap::from([("blog--ada".to_string(), BTreeSet::from(["blog--ada".to_string(), "pr-1--blog--ada".into()])), ("old--ada".into(), BTreeSet::new())]);
+        let answer = |why: &str| serde_json::json!({ "blog--ada": { "works": true, "why": "" }, "pr-1--blog--ada": { "works": why.is_empty(), "why": why } });
+        assert_eq!(named(&hosts, &answer("")), (true, vec![]));
+        assert_eq!(named(&hosts, &answer("in use")), (false, vec!["in use".to_string()]));
+        assert_eq!(named(&hosts, &serde_json::json!({})), (false, vec![]));
+    }
 
     #[test]
     fn visits_add_up_over_boxes_by_how_long_ago() {

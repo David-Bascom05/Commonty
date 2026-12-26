@@ -466,6 +466,13 @@ pub struct MemberSites {
     pub domain: String,
     pub local: String,
     pub doors: PathBuf,
+    // where the sites' tunnel comes in (front.rs, `listen_sites`)
+    #[serde(default)]
+    pub front: Option<String>,
+    // the domain is Commonty's own, so what is no site's name in it is one of
+    // Commonty's services (sites.md, Under commonty.org for now)
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -750,6 +757,12 @@ impl Copies {
     pub fn round(&self) -> Vec<String> {
         let t = now();
         self.sign_room(t);
+        if let Some(sites) = &self.cfg.member_sites {
+            let seen = crate::doubts::read(&sites.doors);
+            if !seen.is_empty() {
+                self.listed.take_doubts(seen.into_iter().map(|s| crate::doubts::Doubt::signed(&self.key, s)).collect());
+            }
+        }
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {

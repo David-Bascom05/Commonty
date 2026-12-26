@@ -9,7 +9,7 @@ use crate::repo::{self, Fresh, Update};
 use crate::sites::{self, Now};
 use crate::storage::Storage;
 use commonty_git_view::Repo;
-use commonty_sites::build::workflow;
+use commonty_sites::build::{with_schedule, workflow, Every};
 use commonty_sites::detect::{detect, Not, Plan, LOCKS};
 use commonty_sites::rules::Rules;
 use commonty_storage::kept;
@@ -42,7 +42,11 @@ pub enum Change {
     Live { id: String, hold: bool },
     Previews { open: bool },
     MineOnly { on: bool },
+    /// Boxes that were taken out may hold the site again.
+    LetBack,
     Forget { id: String },
+    /// How often it is built again without a push.
+    Again { every: Every },
     /// Takes the site down. The repository stays, its build too.
     Remove,
 }
@@ -212,6 +216,23 @@ pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>
     }
 }
 
+/// The cron lines of a site's workflow.
+fn crons(text: &str) -> Vec<String> {
+    let w = commonty_ci_workflow::workflow::parse(FILE, text.as_bytes());
+    w.ok().and_then(|w| w.trigger("schedule").map(|on| on.crons.clone())).unwrap_or_default()
+}
+
+// how often the file on the site's branch says: a word of ours, "own" for
+// lines the member wrote
+fn again(local: &Local, repo: &str, site: &sites::Site) -> &'static str {
+    let name = format!("refs/heads/{}:{FILE}", site.branch);
+    let o = Git::at(&local.bare(repo)).cmd().args(["cat-file", "blob", &name]).output();
+    let text = o.ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
+    let crons = crons(&text);
+    let is = |e: Every| e.cron(&site.label).into_iter().collect::<Vec<_>>() == crons;
+    [(Every::Never, "never"), (Every::Hour, "hour"), (Every::Day, "day"), (Every::Week, "week")].into_iter().find(|(e, _)| is(*e)).map_or("own", |(_, n)| n)
+}
+
 fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
     let Some(at) = at else {
         let all = Repo::open(&local.bare(repo)).map_err(view).and_then(|r| plans(&r, branch));
@@ -244,9 +265,11 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
         "wrong": wrong(local, repo)?,
+        "out": s.out.len(),
+        "again": again(local, repo, &s),
         "refused": refused,
         "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
-        "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits })),
+        "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits, "workflow": FILE })),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
         "suspended": suspended_file(local, repo).exists(),
     } }))
@@ -281,15 +304,42 @@ fn wrong(local: &Local, repo: &str) -> Result<Option<Wrong>, String> {
 
 /// Holds the live site against what the member signed, and keeps what is
 /// wrong for the member to see. A site on My hardware only has no public
-/// address yet.
-pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String> {
+/// address yet. `doubted`: the files of a site other boxes saw answered
+/// wrongly.
+pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String> {
     let Some(domain) = &local.sites else { return Ok(None) };
     let Some(at) = sites::now(c, repo)?.filter(|n| !n.site.mine_only) else { return Ok(None) };
-    let found = sites::check(c, repo, &format!("https://{}.{domain}", at.site.label), pick, commonty_sites::way::TUNNEL)?;
-    if let Some(path) = &found {
-        note_wrong(local, repo, path)?;
+    let doubted = doubted(&at.site.label);
+    let doubted = if doubted.is_empty() || !doubt_due(local, repo)? { None } else { doubted.get(pick as usize % doubted.len()) };
+    let found = sites::check(c, repo, &format!("https://{}.{domain}", at.site.label), pick, doubted.map(String::as_str), commonty_sites::way::TUNNEL)?;
+    if let Some(w) = &found {
+        note_wrong(local, repo, &w.path)?;
     }
     Ok(found)
+}
+
+const DOUBT_EVERY: u64 = 6 * 60 * 60;
+
+/// Whether a file another box doubts is looked into now, which is then noted:
+/// one a site each [`DOUBT_EVERY`], so a box that lies about them costs little.
+fn doubt_due(local: &Local, repo: &str) -> Result<bool, String> {
+    let dir = local.dir.join("site-doubts");
+    let last = kept::read(&dir.join(repo)).map_err(|e| e.to_string())?;
+    let last: u64 = last.and_then(|b| String::from_utf8(b).ok()?.parse().ok()).unwrap_or(0);
+    let now = crate::repo::now();
+    // one dated ahead was written by a clock since put right
+    if (last..last.saturating_add(DOUBT_EVERY)).contains(&now) {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    kept::write(&dir.join(repo), now.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Takes boxes that changed the site out of it.
+pub fn take_out(c: &mut dyn Storage, local: &Local, repo: &str, boxes: &[[u8; 32]]) -> Result<(), String> {
+    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
+    sites::take_out(c, repo, boxes, &fresh)
 }
 
 fn suspended_file(local: &Local, repo: &str) -> std::path::PathBuf {
@@ -361,10 +411,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
             if sites::now(c, repo)?.is_some() {
                 return Err("this repository has a site already".into());
             }
-            let label = format!("{name}--{}", local.username);
-            if !commonty_sites::record::site_ok(&label) {
-                return Err("a site's name is lower-case letters, digits and single dashes, and short".into());
-            }
+            commonty_sites::names::name_ok(name.as_bytes(), local.username.as_bytes()).map_err(|r| format!("a site's name: {}", r.why()))?;
+            let label = commonty_sites::names::label(&name, &local.username);
             if labels(c).contains(&label) {
                 return Err(format!("another repository of yours has the site {name}"));
             }
@@ -407,7 +455,22 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         }
         Change::Previews { open } => sites::open_previews(c, repo, open, &fresh)?,
         Change::MineOnly { on } => sites::mine_only(c, repo, on, &fresh)?,
+        Change::LetBack => sites::let_back(c, repo, &fresh)?,
         Change::Forget { id } => sites::forget(c, repo, &id, &fresh)?,
+        Change::Again { every } => {
+            let site = sites::now(c, repo)?.ok_or("this repository has no site")?.site;
+            let main = repo::locate(c, repo).0.map(|(_, m)| m.default_branch).ok_or("no such repository")?;
+            if site.branch != main {
+                return Err(format!("a schedule runs on {main} only, and the site is built from {}", site.branch));
+            }
+            let tip = Tip::of(c, local, repo, &site.branch)?;
+            let old = tip.file()?.ok_or_else(|| format!("{FILE} is gone from {}: add it back first", site.branch))?;
+            let cron = every.cron(&site.label);
+            let ours = with_schedule(&old, cron.as_deref()).filter(|new| crons(new) == cron.iter().cloned().collect::<Vec<_>>());
+            let text = ours.ok_or_else(|| format!("{FILE} has a schedule of its own: change it there"))?;
+            let said = if cron.is_some() { "Build the site again on a schedule" } else { "Build the site at pushes only" };
+            tip.push(c, local, repo, (&old, &text), said, &fresh)?;
+        }
         Change::Remove => {
             sites::remove(c, repo, &fresh)?;
             let _ = std::fs::remove_file(wrong_file(local, repo));
@@ -489,6 +552,41 @@ pub fn labels(c: &mut dyn Storage) -> Vec<String> {
     repos.iter().filter_map(|r| sites::now(c, r).ok().flatten()).map(|n| n.site.label).collect()
 }
 
+/// The addresses of the member's sites, and those of sites that were taken
+/// down; an error where one does not read.
+pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    let (mut up, mut down) = (BTreeSet::new(), BTreeSet::new());
+    for repo in repo::list(c).into_iter().map(|m| m.repo) {
+        match sites::now(c, &repo)? {
+            Some(n) => up.insert(n.site.label),
+            None => sites::gone(c, &repo).is_some_and(|l| down.insert(l)),
+        };
+    }
+    Ok((up, down))
+}
+
+/// Every name in DNS each of the member's sites is to have, its open previews'
+/// too, while each has a record of its own (docs/design/sites.md, Under
+/// commonty.org for now). A site taken down, not live yet or on My hardware
+/// only has none; an error where one does not read.
+pub fn hosts(c: &mut dyn Storage) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let (mut up, mut down) = (BTreeMap::new(), BTreeSet::new());
+    for repo in repo::list(c).into_iter().map(|m| m.repo) {
+        match sites::now(c, &repo)? {
+            Some(n) => {
+                let open = n.live.previews.keys().filter(|_| n.site.open_previews).map(|pr| format!("pr-{pr}--{}", n.site.label));
+                let all = n.live.production.iter().map(|_| n.site.label.clone()).chain(open).filter(|_| !n.site.mine_only).collect();
+                up.insert(n.site.label, all);
+            }
+            None => down.extend(sites::gone(c, &repo)),
+        }
+    }
+    for label in down {
+        up.entry(label).or_default();
+    }
+    Ok(up)
+}
+
 /// Ends the previews of pull requests that are closed or merged.
 pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String> {
     let Some(at) = sites::now(c, repo)? else { return Ok(()) };
@@ -510,27 +608,59 @@ pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<()
 // are raised by it. One that is there already is the member's own: it is left,
 // and built again.
 fn add(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, text: &[u8], fresh: &Fresh) -> Result<(), String> {
-    let (loaded, _) = local.fill(c, repo)?;
-    let git = Git::at(&local.bare(repo));
-    let dst = format!("refs/heads/{branch}");
-    let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
-    let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
-    let there = git.cmd().args(["cat-file", "-e", &format!("{tip}:{FILE}")]).output().map_err(|e| e.to_string())?.status.success();
-    let before = if there { git.rev_parse(&format!("{tip}^1")).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into()) } else { tip.clone() };
-    let after = if there { tip } else { commit(&git, local, &tip, text)? };
-    if !there {
+    let at = Tip::of(c, local, repo, branch)?;
+    if at.file()?.is_none() {
+        return at.push(c, local, repo, ("", std::str::from_utf8(text).map_err(|e| e.to_string())?), "Build the site at each push", fresh);
+    }
+    let before = at.git.rev_parse(&format!("{}^1", at.tip)).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into());
+    crate::queue::raise(c, local, repo, &[(at.dst, before, at.tip)], &[])
+}
+
+/// A branch as it is now, for the site's workflow in it to be changed.
+struct Tip {
+    git: Git,
+    dst: String,
+    tip: String,
+    listed: BTreeMap<String, String>,
+}
+
+impl Tip {
+    fn of(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str) -> Result<Tip, String> {
+        let (loaded, _) = local.fill(c, repo)?;
+        let dst = format!("refs/heads/{branch}");
+        let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
+        let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
+        Ok(Tip { git: Git::at(&local.bare(repo)), dst, tip, listed })
+    }
+
+    fn file(&self) -> Result<Option<String>, String> {
+        let name = format!("{}:{FILE}", self.tip);
+        if !self.git.cmd().args(["cat-file", "-e", &name]).output().map_err(|e| e.to_string())?.status.success() {
+            return Ok(None);
+        }
+        let o = self.git.cmd().args(["cat-file", "blob", &name]).output().map_err(|e| e.to_string())?;
+        String::from_utf8(o.stdout).map(Some).map_err(|_| format!("{FILE} is not text"))
+    }
+
+    /// The file as `new` in a commit on top, pushed as any push is, so its
+    /// jobs are raised by it; nothing when it is so already.
+    fn push(self, c: &mut dyn Storage, local: &Local, repo: &str, (old, new): (&str, &str), message: &str, fresh: &Fresh) -> Result<(), String> {
+        if old == new {
+            return Ok(());
+        }
+        let after = commit(&self.git, local, &self.tip, new.as_bytes(), message)?;
         let kept = local.kept(repo);
-        let updates = [Update { src: Some(after.clone()), dst: dst.clone(), force: false }];
-        let (answers, _) = repo::push(c, &git, repo, &local.username, &updates, &listed, fresh, &kept, &|_, _: Option<u64>| false);
+        let updates = [Update { src: Some(after.clone()), dst: self.dst.clone(), force: false }];
+        let (answers, _) = repo::push(c, &self.git, repo, &local.username, &updates, &self.listed, fresh, &kept, &|_, _: Option<u64>| false);
         for (_, a) in answers {
             a?;
         }
         local.fill(c, repo)?;
+        crate::queue::raise(c, local, repo, &[(self.dst, self.tip, after)], &[])
     }
-    crate::queue::raise(c, local, repo, &[(dst, before, after)], &[])
 }
 
-fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, String> {
+fn commit(git: &Git, local: &Local, tip: &str, text: &[u8], message: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let index = local.dir.join(format!("site-index-{}", std::process::id()));
@@ -555,7 +685,7 @@ fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, St
         run(&["read-tree", tip], b"")?;
         run(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{FILE}")], b"")?;
         let tree = run(&["write-tree"], b"")?;
-        run(&["commit-tree", &tree, "-p", tip, "-m", "Build the site at each push"], b"")
+        run(&["commit-tree", &tree, "-p", tip, "-m", message], b"")
     })();
     let _ = std::fs::remove_file(&index);
     made
@@ -564,6 +694,19 @@ fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_doubt_is_looked_into_every_six_hours_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local::new(dir.path(), "ann");
+        let due = |repo: &str| doubt_due(&local, repo).unwrap();
+        assert!(due("blog") && !due("blog") && due("other"));
+        let now = crate::repo::now();
+        for at in [now - DOUBT_EVERY, now + 3600] {
+            kept::write(&local.dir.join("site-doubts/blog"), at.to_string().as_bytes()).unwrap();
+            assert!(due("blog") && !due("blog"), "{at}");
+        }
+    }
 
     #[test]
     fn what_a_check_found_is_told_for_a_month() {

@@ -51,11 +51,14 @@ struct Site {
 pub struct Sites {
     domain: String,
     sites: RwLock<HashMap<String, Site>>,
+    /// Members' own domains: the site each shows, and the name its visitors
+    /// are sent on to instead.
+    names: RwLock<BTreeMap<String, (String, Option<String>)>>,
+    /// Pages browsers opened, by site and day since 1970: how many, never
+    /// by whom.
+    visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
     /// Suspended sites, and files by a chunk's hash.
     down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
-    /// Pages browsers opened, by site and day since 1970: how many, never by
-    /// whom.
-    visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
     counts: Mutex<Counts>,
 }
 
@@ -177,7 +180,7 @@ fn takes_gzip(req: &Request) -> bool {
 
 impl Sites {
     pub fn new(domain: &str) -> Sites {
-        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), down: RwLock::default(), visits: Mutex::default(), counts: Mutex::default() }
+        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), names: RwLock::default(), down: RwLock::default(), visits: Mutex::default(), counts: Mutex::default() }
     }
 
     /// `label` is `owner`'s, and what this box serves there carries a
@@ -273,22 +276,53 @@ impl Sites {
         *self.visits.lock().unwrap_or_else(PoisonError::into_inner) = kept;
     }
 
+    /// The domains of members' own there are now: each with the site it shows
+    /// and, if it only leads there, the name it leads to.
+    pub fn name(&self, names: BTreeMap<String, (String, Option<String>)>) {
+        *write(&self.names) = names;
+    }
+
+    /// The domain a site is best known by, if it has one.
+    fn known_as(&self, label: &str) -> Option<String> {
+        read(&self.names).iter().find(|(_, (l, to))| l == label && to.is_none()).map(|(n, _)| n.clone())
+    }
+
+    /// The sites that have something live here and are not suspended.
+    pub fn live(&self) -> Vec<String> {
+        let (down, sites) = (read(&self.down), read(&self.sites));
+        let live = |s: &Site| s.live.as_ref().is_some_and(|l| l.production.is_some());
+        sites.iter().filter(|(l, s)| live(s) && !down.0.contains(*l)).map(|(l, _)| l.clone()).collect()
+    }
+
+    /// What the site's own address may show, what is live first: the earlier
+    /// ones a box that was away may still show.
+    pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>> {
+        let sites = read(&self.sites);
+        let Some(site) = sites.get(label) else { return vec![] };
+        let Some(live) = &site.live else { return vec![] };
+        let Some(first) = &live.production else { return vec![] };
+        let ids = std::iter::once(first).chain(live.recent.iter().filter(|id| *id != first));
+        ids.filter_map(|id| site.held.get(id).cloned()).collect()
+    }
+
     /// The deployment a host name shows.
     fn shown(&self, host: &str) -> Option<Shown> {
         let host = host.to_ascii_lowercase();
         let host = host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(host.as_str(), |(h, _)| h);
         let host = host.strip_suffix('.').unwrap_or(host);
-        let at = sites::parse(host.strip_suffix(&self.domain)?.strip_suffix('.')?)?;
-        let label = sites::label(at.name, at.member);
+        let (label, preview) = match host.strip_suffix(&self.domain).and_then(|h| h.strip_suffix('.')) {
+            Some(label) => sites::parse(label).map(|at| (sites::label(at.name, at.member), at.preview))?,
+            None => (read(&self.names).get(host)?.0.clone(), None),
+        };
         let sites = read(&self.sites);
         let site = sites.get(&label)?;
         let live = site.live.as_ref()?;
-        let id = match at.preview {
+        let id = match preview {
             Some(n) => live.previews.get(&n)?,
             None => live.production.as_ref()?,
         };
         let deployment = site.held.get(id)?.clone();
-        Some(Shown { label, id: id.clone(), deployment, preview: at.preview.is_some() })
+        Some(Shown { label, id: id.clone(), deployment, preview: preview.is_some() })
     }
 
     /// The kept deployment that still has the script or style a page opened
@@ -347,12 +381,18 @@ impl Sites {
         if down.0.contains(&label) {
             return Ok(says(451, "This site is suspended"));
         }
+        let host = req.host.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+        let to = read(&self.names).get(&host).map(|(_, to)| to.clone());
         let query = |to: String| if req.query.is_empty() || to.contains('?') { to } else { format!("{to}?{}", req.query) };
         let moved = |status, to: String| {
             let mut a = says(status, "Moved");
             set(&mut a, "location", query(to));
             a
         };
+        // the other name of the two: every page of it is at the first
+        if let Some(Some(first)) = &to {
+            return Ok(moved(308, format!("https://{first}{}", req.path)));
+        }
         let mut answer = if let Some((status, to)) = d.rules.redirect(req.path).filter(|_| reads) {
             moved(status, to)
         } else {
@@ -382,6 +422,11 @@ impl Sites {
                     // every build stamps every file anew: only the hash says
                     // whether one changed
                     a.headers.retain(|(n, _)| n != "last-modified");
+                    // one page at two addresses: search engines keep the domain
+                    let page = status == 200 && f.kind.starts_with("text/html") && !preview && to.is_none();
+                    if let Some(first) = page.then(|| self.known_as(&label)).flatten() {
+                        set(&mut a, "link", format!("<https://{first}{}>; rel=\"canonical\"", req.path));
+                    }
                     if small.is_some() {
                         set(&mut a, "vary", "accept-encoding".into());
                     }

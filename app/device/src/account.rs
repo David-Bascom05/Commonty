@@ -233,6 +233,27 @@ impl Device {
         Ok(st)
     }
 
+    /// The domain this member's sites stand under; none where there are none
+    /// for them. While only the fleet's owner has any, that is by the users
+    /// log as this device last checked it (a box checks it again).
+    pub fn sites_domain(&self) -> Option<String> {
+        let sites = &crate::signin::fleet()["sites"];
+        let domain = sites["domain"].as_str()?.to_string();
+        if self.sites_owner_only() {
+            let me = self.account_key().ok()?;
+            let owner = self.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.names.owner);
+            (owner == Some(me)).then_some(domain)
+        } else {
+            Some(domain)
+        }
+    }
+
+    /// Sites are the fleet owner's alone, and on their own boxes alone
+    /// (docs/design/sites.md, Under commonty.org for now).
+    pub fn sites_owner_only(&self) -> bool {
+        crate::signin::fleet()["sites"]["ownerOnly"] == true
+    }
+
     pub fn bound(&self) -> Option<Bound> {
         // account.json is written only through keep_bound: read once, then
         // from memory, its absence too (a device not yet signed in read the
@@ -505,6 +526,8 @@ impl Device {
                 users.cancel_invite(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 Ok(serde_json::json!({ "ok": true }))
             }
+            // the app's Git answers these before they come here
+            Admin::Sites | Admin::SuspendSite { .. } => Err("no sites here".into()),
             Admin::MakeMember { key } => {
                 users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 let _ = self.fresh_state();

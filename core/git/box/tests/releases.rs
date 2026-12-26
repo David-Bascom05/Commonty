@@ -365,7 +365,7 @@ fn sites_in_storage() {
 
     let deploy = |c: &mut Client, turn: u64, branch: &str, pull: Option<u32>, files: &[(&str, &[u8])]| {
         let f = fresh(c);
-        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, at_home: true };
+        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, at_home: true, after: Default::default(), again: false };
         sites::deploy(c, "blog", &built, &mut &archive(files)[..], TUNNEL, &f)
     };
     let page = |text: &'static str| [("commonty-site/index.html", text.as_bytes()), ("logs/x.txt", b"not the site's")];
@@ -386,9 +386,15 @@ fn sites_in_storage() {
     assert!(deploy(&mut c, 3, "main", None, &[("commonty-site/a.txt", b"x")]).unwrap_err().contains("index.html"));
     // nor what a box of someone else's gave back; a run there that left no site is no fault
     let f = fresh(&mut c);
-    let mut away = |files: &[(&str, &[u8])]| sites::deploy(&mut c, "blog", &Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: false }, &mut &archive(files)[..], TUNNEL, &f);
+    let mut away = |files: &[(&str, &[u8])]| sites::deploy(&mut c, "blog", &Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: false, after: Default::default(), again: false }, &mut &archive(files)[..], TUNNEL, &f);
     assert!(away(&page("changed on the way")).unwrap_err().contains("someone else's box"));
     assert_eq!(away(&[("logs/x.txt", b"x")]), Ok(None));
+
+    // nor what a job at home made of files a box of someone else's gave it
+    let f = fresh(&mut c);
+    let after = Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: true, after: ["build".to_string()].into(), again: false };
+    let said = sites::deploy(&mut c, "blog", &after, &mut &archive(&page("changed on the way"))[..], TUNNEL, &f).unwrap_err();
+    assert!(said.contains("the job build before it ran on someone else's box"), "{said}");
 
     // the other device tells the box, which lacks everything
     let key = |c: &Client| c.device_key().public();
@@ -415,7 +421,55 @@ fn sites_in_storage() {
         });
         at
     };
-    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, TUNNEL).unwrap();
+    // two boxes behind one address by turns, the first of which lies
+    let turns = |second: &'static str| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n % 2 == 0 { ("b1", "a lie") } else { ("b2", second) });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncommonty-box: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let laid = |d: &mut Client, at: &str| sites::check(d, "blog", at, 0, None, TUNNEL).unwrap().unwrap().by;
+    assert_eq!(laid(&mut d, &turns("the first page of all")), ["b1"]);
+    assert!(laid(&mut d, &turns("another lie")).is_empty(), "nobody is right: the way there may change it");
+    assert!(laid(&mut d, &answers("200 OK", "a lie, by nobody named")).is_empty());
+    // one box in ten changes one file: another box's word finds it
+    let rarely = |lie: u64| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n as u64 % 10 == lie { ("b1", "a lie") } else { ("b2", "the first page of all") });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let told = |d: &mut Client, file: Option<&str>| sites::check(d, "blog", &rarely(7), 0, file, TUNNEL).unwrap().map(|w| w.by);
+    assert_eq!(told(&mut d, None), None);
+    assert_eq!(told(&mut d, Some("not-there.js")), None, "a box's word alone is nothing");
+    assert_eq!(told(&mut d, Some("index.html")), Some(vec!["b1".to_string()]));
+    let out = |c: &mut Client| sites::now(c, "blog").unwrap().unwrap().site.out;
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32]], &f).unwrap();
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32], [8; 32]], &f).unwrap();
+    d.sync().unwrap();
+    assert_eq!(out(&mut d).into_iter().collect::<Vec<_>>(), [[7; 32], [8; 32]], "the member's other devices know");
+    let f = fresh(&mut d);
+    sites::let_back(&mut d, "blog", &f).unwrap();
+    assert!(out(&mut d).is_empty());
+    c.sync().unwrap();
+
+    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, None, TUNNEL).unwrap().map(|w| w.path);
     assert_eq!(check(&answers("200 OK", "the first page of all")), None);
     assert_eq!(check(&answers("200 OK", "the first page of alL")).as_deref(), Some("/"));
     assert_eq!(check(&answers("302 Found", "")).as_deref(), Some("/"), "sent elsewhere");
@@ -521,7 +575,7 @@ fn sites_in_storage() {
     for _ in 0..2 {
         sites::tell(&mut c, "journal", &on).unwrap();
     }
-    let shown = Shown::new(store, "sites.example", vec![]);
+    let shown = Shown::new(store, "sites.example", vec![], None);
     shown.look(&[("ann".into(), owner)]);
     let a = shown.sites.serve(&commonty_buckets::public::Request { method: "GET", host: HOST, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() });
     assert_eq!(a.status, 200);

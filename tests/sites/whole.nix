@@ -59,6 +59,25 @@ in
               s.shutdown(socket.SHUT_WR)
               print(s.makefile("rb").read().decode(errors="replace"))
             '')
+            # so many connections to a port here, held and never used; from
+            # several addresses, as one has fewer ports than that
+            (pkgs.writers.writePython3Bin "hold-open" { flakeIgnore = [ "E501" ]; } ''
+              import errno
+              import socket
+              import sys
+              import time
+
+              held = []
+              for i in range(int(sys.argv[1])):
+                  s = socket.socket()
+                  s.setblocking(False)
+                  s.bind((f"127.0.1.{1 + i % 8}", 0))
+                  if s.connect_ex(("127.0.0.1", int(sys.argv[2]))) not in (0, errno.EINPROGRESS):
+                      sys.exit("not connected")
+                  held.append(s)
+              print("held", flush=True)
+              time.sleep(600)
+            '')
           ];
           # looks up one name, as a home's router does
           services.dnsmasq = {

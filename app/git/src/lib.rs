@@ -14,8 +14,10 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+pub mod all_sites;
 pub mod beside;
 pub mod ci;
+pub mod domains;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;

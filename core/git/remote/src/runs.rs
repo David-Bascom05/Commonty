@@ -53,6 +53,9 @@ struct Run {
     /// queued legs nothing can be sent to: they hold no group
     #[serde(default)]
     never: BTreeSet<String>,
+    /// jobs that ran on somebody else's box, as their checks name them
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    away: BTreeSet<String>,
 }
 
 // A leg no box is ever given (ci.rs's goes_home and goes_public)
@@ -290,6 +293,27 @@ impl Runs {
         Ok(self.dir.with_file_name("artifacts").join(key))
     }
 
+    /// Notes that a job ran on somebody else's box, before anything it left
+    /// is kept
+    pub fn ran_away(&self, spec: &JobSpec) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return Ok(()) };
+        let Some(mut run) = self.load(key)? else { return Ok(()) };
+        if run.away.insert(spec.name.clone().unwrap_or_else(|| spec.job_name.clone())) {
+            self.save(key, &run)?;
+        }
+        Ok(())
+    }
+
+    /// The jobs whose files or words this one may have been given and that ran
+    /// on somebody else's box. All jobs of a run put their files in one place,
+    /// so for a job after others that is any of the run. One whose run cannot
+    /// be read is not known to be clean
+    pub fn from_away(&self, spec: &JobSpec) -> Result<BTreeSet<String>, String> {
+        let after = spec.resolved.as_ref().is_some_and(|r| !r.needs.is_empty());
+        let Some(key) = spec.run_key.as_ref().filter(|_| after) else { return Ok(BTreeSet::new()) };
+        Ok(self.load(key)?.ok_or("the record of its run is gone")?.away)
+    }
+
     /// Keeps what a job uploaded for the jobs after it, while its run is
     /// going: regular files under their artifact's folder, nothing else
     pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String> {
@@ -451,6 +475,7 @@ impl Runs {
             dropped: BTreeSet::new(),
             approved: BTreeSet::new(),
             never: BTreeSet::new(),
+            away: BTreeSet::new(),
         };
         let mut run = run;
         let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
@@ -1156,6 +1181,30 @@ jobs:
         let moved = done(&queue, &first[0], Conclusion::Failure, &[]);
         assert_eq!(names(&moved.queued), ["done"]);
         assert_eq!(moved.queued[0].resolved.as_ref().unwrap().needs["test"]["result"], "skipped");
+    }
+
+    #[test]
+    fn a_job_after_one_on_somebody_elses_box_knows_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let four = "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {needs: a, runs-on: nixos, steps: [{run: b}]}\n  site: {needs: b, runs-on: nixos, steps: [{run: s}]}\n  alone: {runs-on: nixos, steps: [{run: l}]}\n";
+        let (queue, first) = of(tmp.path(), four);
+        let runs = queue.runs();
+        assert!(runs.from_away(job(&first, "a")).unwrap().is_empty());
+        runs.ran_away(job(&first, "a")).unwrap();
+        // the job itself is judged by where it ran
+        assert!(runs.from_away(job(&first, "a")).unwrap().is_empty());
+        let b = done(&queue, job(&first, "a"), Conclusion::Success, &[]).queued;
+        assert_eq!(runs.from_away(&b[0]).unwrap(), ["a".to_string()].into());
+        // and one further on, though b ran at home
+        let site = done(&queue, &b[0], Conclusion::Success, &[]).queued;
+        assert_eq!(runs.from_away(&site[0]).unwrap(), ["a".to_string()].into());
+        assert!(runs.from_away(job(&first, "alone")).unwrap().is_empty());
+        std::fs::remove_dir_all(tmp.path().join("ci/runs")).unwrap();
+        assert!(runs.from_away(&site[0]).is_err());
+
+        let (queue, first) = of(tmp.path(), four);
+        let b = done(&queue, job(&first, "a"), Conclusion::Success, &[]).queued;
+        assert!(queue.runs().from_away(&b[0]).unwrap().is_empty());
     }
 
     #[test]

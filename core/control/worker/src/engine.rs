@@ -103,6 +103,21 @@ pub struct Engine {
     /// an unknown field here alone, and must open this state to be gone back to
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_battery: BTreeMap<u64, Option<u8>>,
+    /// the tunnels members' sites are reached through (doors.rs); here for
+    /// the same reason
+    #[serde(default, skip_serializing_if = "crate::doors::Doors::is_empty")]
+    pub doors: crate::doors::Doors,
+    /// members' own domains for their sites (domains.rs); here for the same
+    /// reason
+    #[serde(default, skip_serializing_if = "crate::domains::Domains::is_empty")]
+    pub domains: crate::domains::Domains,
+    /// where sites are and how many domains there may be (Deployment::pin
+    /// sets it each load)
+    #[serde(skip)]
+    pub sites_under: Option<crate::doors::Sites>,
+    /// Commonty's own domains, which are nobody's (the same)
+    #[serde(skip)]
+    pub own_domains: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +190,10 @@ impl Engine {
         Ok(Self {
             probe_cursor: 0,
             on_battery: BTreeMap::new(),
+            doors: Default::default(),
+            domains: Default::default(),
+            sites_under: None,
+            own_domains: Vec::new(),
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],
@@ -312,6 +331,11 @@ impl Engine {
                     }
                     engine.accounts_count = count;
                 }
+                // whether it stays open to a device whose removal waits
+                let open = authority::stays_open(&req.operation, &req.payload);
+                if let Some((accounts, _)) = accounts {
+                    authority::not_removed(accounts, &authority::key(&req.subject)?, open)?;
+                }
                 match req.operation.as_str() {
                     // a box asks for the code it shows on its screen
                     "pair-code" => {
@@ -414,9 +438,7 @@ impl Engine {
                             ("game-chip-in", _) if chip.as_ref().is_some_and(|c| c.cpu_millis != 0 || c.memory != 0) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
-                        let account = accounts.signin.accounts.iter()
-                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, purpose, now))
-                            .map(|w| w.account)
+                        let account = authority::account_of(accounts, &device, purpose, open, now)
                             .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
                         let owner = hex::encode(account);
                         engine.set_allowances(Some(&account), now, &tagger(signer));
@@ -516,7 +538,7 @@ impl Engine {
                                         return Err("its owner is not a member".into());
                                     }
                                     crate::games::invited(list, &c.server, &owner, |d| {
-                                        accounts.signin.accounts.iter().any(|w| w.account == owner_key && commonty_accounts_core::signin::speaks(w, d))
+                                        authority::current(accounts, &owner_key, d).is_ok()
                                     })
                                 };
                                 let policy = engine.compute_policy.clone();
@@ -612,6 +634,70 @@ impl Engine {
                             }
                         }
                     }
+                    // the names of the owner's sites under Commonty's own
+                    // domain (names.rs)
+                    "site-names" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let who = accounts.signin.accounts.iter()
+                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, Purpose::ContentWrite, now))
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                        if !engine.sites_under.as_ref().is_some_and(|s| s.owner_only) {
+                            return Err(refuse(409, "no-names", "sites have no names of their own here"));
+                        }
+                        if accounts.names.owner != who.account {
+                            return Err(refuse(403, "owner-only", "only the fleet's owner has sites yet"));
+                        }
+                        let member = accounts.names.accounts.iter().find(|a| a.key == who.account).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned()).unwrap_or_default();
+                        let say: crate::names::Say = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the sites do not read"))?;
+                        engine.doors.names.say(&say, &member).map_err(|e| refuse(400, "bad-site", &e))?;
+                        engine.doors.names.told(engine.doors.live_id()).to_string()
+                    }
+                    // a member's own domains for their sites (domains.rs)
+                    "site-domain-add" | "site-domain-remove" | "site-domains" => {
+                        use crate::admin::refuse;
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct Wish {
+                            domain: String,
+                            #[serde(default)]
+                            site: String,
+                        }
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let add = req.operation == "site-domain-add";
+                        // one winding down may look and take away
+                        let purpose = if add { Purpose::ContentWrite } else { Purpose::ReadExisting };
+                        let who = accounts.signin.accounts.iter()
+                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, purpose, now))
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                        let (account, storage) = (hex::encode(who.account), hex::encode(who.storage));
+                        let Some((sites, limits)) = engine.sites_under.clone().and_then(|s| Some((s.clone(), s.own?))) else {
+                            return Err(refuse(409, "no-domains", "sites have no domains of their own yet"));
+                        };
+                        if add && sites.owner_only && accounts.names.owner != who.account {
+                            return Err(refuse(403, "owner-only", "only the fleet's owner has sites yet"));
+                        }
+                        if req.operation != "site-domains" {
+                            let wish: Wish = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the domain does not read"))?;
+                            let domain = commonty_site_names::Domain::read(&wish.domain).map_err(|e| refuse(400, "bad-domain", e))?;
+                            let done = if add {
+                                // a site is of the member whose name it ends with
+                                let name = accounts.names.accounts.iter().find(|a| a.key == who.account).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned());
+                                let theirs = commonty_compute_core::sites::parse(&wish.site).is_some_and(|s| s.preview.is_none() && Some(s.member) == name.as_deref());
+                                if !theirs {
+                                    return Err(refuse(400, "bad-site", "that is no site of yours"));
+                                }
+                                let ours: Vec<&str> = engine.own_domains.iter().map(String::as_str).chain([sites.domain.as_str()]).collect();
+                                engine.domains.add((&account, &storage), &wish.site, &domain, &ours, &limits, now)
+                            } else {
+                                engine.domains.remove(&account, &domain, now)
+                            };
+                            done.map_err(|e| refuse(409, "no-domain", &e))?;
+                        }
+                        serde_json::to_string(&engine.domains.of(&account, &sites.target(), &limits, &|w| w.sign(signer))).map_err(|e| e.to_string())?
+                    }
                     // a box asks whether it has joined, and the key its owner controls it with
                     "pair-status" => {
                         let joined = engine.fleet.boxes.get(&req.subject);
@@ -654,7 +740,7 @@ impl Engine {
                         let (proof, body) = proven(&req.payload)?;
                         let notice: crate::jobs::JobNotice = serde_json::from_str(&body).map_err(|_| "notice encoding")?;
                         engine.owner_check(&config.fleet, &notice.box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), Purpose::JobSubmit, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), Purpose::JobSubmit, open, now, &tagger(signer))?;
                         let joined = engine.fleet.boxes.get(&notice.box_key).ok_or("no such box")?;
                         if joined.owner_key != req.subject || !engine.fleet.participating(&notice.box_key) {
                             return Err("only the box's owner sends it jobs, and only while it takes part".into());
@@ -674,7 +760,7 @@ impl Engine {
                         let (proof, body) = proven(&req.payload)?;
                         let (box_key, job): (String, String) = serde_json::from_str(&body).map_err(|_| "stop encoding")?;
                         engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), Purpose::JobSubmit, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), Purpose::JobSubmit, open, now, &tagger(signer))?;
                         if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
                             return Err("no such box of yours".into());
                         }
@@ -758,7 +844,7 @@ impl Engine {
                         let box_key: String = serde_json::from_str(&body).map_err(|_| "box encoding")?;
                         // a banned member still reads what its jobs left
                         engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, open, now, &tagger(signer))?;
                         if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
                             return Err("no such box of yours".into());
                         }
@@ -776,6 +862,7 @@ impl Engine {
                         if job.scope.result_key != req.subject {
                             return Err("not this job's subject".into());
                         }
+                        authority::own_job(accounts, &engine.state, &id, &req.subject)?;
                         let placed = engine.placed(&id);
                         // a report only of the placement there is now
                         let report = placed.as_ref().and_then(|(a, k)| {
@@ -847,7 +934,7 @@ impl Engine {
                         let (proof, body) = proven(&req.payload)?;
                         let box_key: String = serde_json::from_str(&body).map_err(|_| "box encoding")?;
                         engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, open, now, &tagger(signer))?;
                         let joined = engine.fleet.boxes.get(&box_key).filter(|j| j.owner_key == req.subject)
                             .ok_or("no such box of yours")?;
                         let node = engine.state.nodes.values().find(|n| n.key == box_key);
@@ -877,7 +964,7 @@ impl Engine {
                         let seal: crate::boxowner::Backfill = serde_json::from_str(&body)
                             .map_err(|_| refuse(400, "bad-request", "the copy does not read"))?;
                         engine.owner_check(&config.fleet, &seal.box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, open, now, &tagger(signer))?;
                         engine.fleet.seal_to_box(&seal, &req.subject).map_err(|e| refuse(409, "not-sealed", &e))?;
                         "\"sealed\"".into()
                     }
@@ -888,8 +975,7 @@ impl Engine {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let device = authority::key(&req.subject)?;
-                        let member = accounts.signin.accounts.iter().any(|w| commonty_accounts_core::signin::speaks(w, &device)
-                            && accounts.access(&w.account, Purpose::ReadExisting, now));
+                        let member = authority::account_of(accounts, &device, Purpose::ReadExisting, open, now).is_some();
                         let a_box = engine.state.nodes.values().any(|n| n.key == req.subject) || engine.fleet.participating(&req.subject);
                         if !member && !a_box {
                             return Err(refuse(403, "not-member", "only members' devices and the fleet's boxes ask this"));
@@ -923,8 +1009,7 @@ impl Engine {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let device = authority::key(&req.subject)?;
-                        let member = accounts.signin.accounts.iter().any(|w| commonty_accounts_core::signin::speaks(w, &device)
-                            && accounts.access(&w.account, Purpose::ReadExisting, now));
+                        let member = authority::account_of(accounts, &device, Purpose::ReadExisting, open, now).is_some();
                         if !member {
                             return Err(refuse(403, "not-member", "only members' devices ask this"));
                         }
@@ -1023,7 +1108,7 @@ impl Engine {
                     "pin-unowned" => {
                         let (accounts, _) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let account: String = serde_json::from_str(&req.payload).map_err(|_| crate::admin::refuse(400, "bad-request", "account encoding"))?;
-                        engine.fleet_owner_check(accounts, &account, &req.subject, now)?;
+                        engine.fleet_owner_check(accounts, &account, &req.subject, open, now)?;
                         let unowned: Vec<&String> = engine.pinned.iter().filter(|k| !engine.fleet.boxes.contains_key(*k)).collect();
                         // each pinned box's name (home1), for the owner's own list of boxes
                         let names: BTreeMap<&String, &String> = engine.state.nodes.values()
@@ -1037,7 +1122,7 @@ impl Engine {
                     "pin-claim" => {
                         let (accounts, count) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let claim: PinClaim = serde_json::from_str(&req.payload).map_err(|_| crate::admin::refuse(400, "bad-request", "claim encoding"))?;
-                        let speaks = engine.fleet_owner_check(accounts, &claim.record.account, &req.subject, now).is_ok();
+                        let speaks = engine.fleet_owner_check(accounts, &claim.record.account, &req.subject, open, now).is_ok();
                         let box_key = authority::key(&claim.box_key)?;
                         let record_current = authority::key(&claim.record.device)? == authority::key(&req.subject)?
                             && claim.record.check_current(accounts, count, &fleet, &box_key).is_ok();
@@ -1067,7 +1152,7 @@ impl Engine {
                         // coming back needs the account in good standing
                         let purpose = if order.change == "resume" { Purpose::FleetParticipation } else { Purpose::ReadExisting };
                         engine.owner_check(&config.fleet, &order.box_key, &req.subject, &req.nonce, &proof,
-                            accounts.map(|(a, _)| a), purpose, now, &tagger(signer))?;
+                            accounts.map(|(a, _)| a), purpose, open, now, &tagger(signer))?;
                         let lifecycle = engine.fleet.owner(&order, &req.subject)?;
                         engine.apply_registry(&order.box_key)?;
                         // resumed: the box takes work again at once
@@ -1292,6 +1377,7 @@ impl Engine {
                         {
                             return Err("not this effect subject".into());
                         }
+                        authority::own_job(accounts, &engine.state, &commit.job, &req.subject)?;
                         serde_json::to_string(commit).map_err(|e| e.to_string())?
                     }
                     "approve" => {
@@ -1341,6 +1427,7 @@ impl Engine {
                         let a=engine.state.assignments.get(&id).ok_or("assignment absent")?;
                         let job=a.job.as_ref().ok_or("not a job assignment")?;
                         if job.subject!=req.subject{return Err("not this job subject".into())}
+                        authority::own_job(accounts, &engine.state, &job.job, &req.subject)?;
                         let node=engine.state.nodes.get(&a.box_id).ok_or("target absent")?;
                         serde_json::to_string(&serde_json::json!({"assignment":job,"box_key":node.key})).map_err(|e|e.to_string())?
                     }
@@ -1351,6 +1438,7 @@ impl Engine {
                         if job.scope.result_key != req.subject {
                             return Err("not this job's subject".into());
                         }
+                        authority::own_job(accounts, &engine.state, &id, &req.subject)?;
                         // A banned uploader may still read/download their data.
                         if req.operation == "cancel" {
                             let queued = job.status == JobStatus::Queued;
@@ -1968,8 +2056,8 @@ pub struct PinClaim {
 impl Engine {
     /// `device` speaks for `account` now, and `account` is the fleet owner
     /// (the names log's owner) in good standing
-    pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, now: u64) -> Result<(), String> {
-        authority::member(accounts, account, device, Purpose::FleetParticipation, now)
+    pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, open: bool, now: u64) -> Result<(), String> {
+        authority::member_asks(accounts, account, device, Purpose::FleetParticipation, open, now)
             .map_err(|e| crate::admin::refuse(403, "not-member", &e))?;
         if accounts.names.owner != authority::key(account)? {
             return Err(crate::admin::refuse(403, "not-fleet-owner", "only the fleet owner claims pinned boxes"));

@@ -159,6 +159,8 @@ pub enum Action {
     RunSummary { repo: String, run: String },
     // the end of a run's log, to show
     RunLog { repo: String, run: String },
+    // the log so far of a workflow's job still running for a commit, to follow
+    RunLive { repo: String, commit: String, workflow: String },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -706,7 +708,7 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
-    // the domain members' sites stand under (fleet sitesDomain); none: no
+    // the domain members' sites stand under (fleet.json `sites`); none: no
     // site can be set up
     pub sites: Option<String>,
     // where GitHub's actions are copied from (https://github.com; a test's
@@ -2039,6 +2041,8 @@ impl Local {
                 let (text, cut) = text?;
                 Ok(serde_json::json!({ "text": text, "cut": cut }))
             }
+            // followed by the device that sent the job (commonty-app-git, ci.rs)
+            Action::RunLive { .. } => Err("only the device that sent the job can follow it".into()),
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
             Action::SecretSet { repo, name, value, branches, workflows, environment } => {
                 let value = zeroize::Zeroizing::new(value);

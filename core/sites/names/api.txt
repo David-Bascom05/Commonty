@@ -1,0 +1,24 @@
+# commonty-site-names: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Domain
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Domain :: pub base: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Domain :: pub www: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub signature: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub word: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub number: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub owner: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub site: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub to: Option<String>
+crate: impl Domain
+crate: impl Domain :: pub fn main(&self) -> String
+crate: impl Domain :: pub fn other(&self) -> String
+crate: impl Domain :: pub fn read(typed: &str) -> Result<Domain, &'static str>
+crate: impl Signed
+crate: impl Signed :: pub fn open(&self, controller: &[u8; 32]) -> Option<Word>
+crate: impl Word
+crate: impl Word :: pub fn sign(&self, key: &SigningKey) -> Signed
+crate: pub fn proof(account: &str, base: &str) -> String
+crate: pub fn proof_at(base: &str) -> String
+crate: pub fn within(name: &str, domain: &str) -> bool

@@ -21,12 +21,14 @@ let
       inherit (cfg) domain every;
       inherit (storage.copies.member_sites) doors;
       kept = "/var/lib/commonty-sites/visits.json";
+      owner_only = cfg.ownerOnly;
       listen = storage.copies.member_sites.local;
       data = storage.dataDir;
       users_url = fleet.usersUrl or null;
       users_owner = fleet.usersOwner or null;
       names_key = fleet.usersNamesKey or null;
       admins = fleet.adminKeys or [ ];
+      control_key = fleet.controlKey or null;
     }
   );
 in
@@ -39,7 +41,15 @@ in
     };
     domain = lib.mkOption {
       type = lib.types.strMatching "[a-z0-9-]+(\\.[a-z0-9-]+)+";
-      description = "The domain sites are under, never the one Commonty's own pages are on.";
+      default = fleet.sites.domain;
+      defaultText = lib.literalExpression "config.commonty.fleet.sites.domain";
+      description = "The domain sites are under: never the one Commonty's own pages are on, unless ownerOnly.";
+    };
+    ownerOnly = lib.mkOption {
+      type = lib.types.bool;
+      default = (fleet.sites or null) != null && fleet.sites.ownerOnly or false;
+      defaultText = lib.literalExpression "config.commonty.fleet.sites.ownerOnly";
+      description = "Only the fleet's owner has sites, on the owner's own boxes. Then, and only then, the domain may be Commonty's own.";
     };
     port = lib.mkOption {
       type = lib.types.port;
@@ -135,6 +145,12 @@ in
           "-/run/secrets.d"
         ]
         ++ lib.optional (storage.networkAttach != null) "-${dirOf storage.networkAttach}";
+        # past this it is stopped and started again: the box's storage and
+        # its owner's own work come first
+        MemoryMax = "1G";
+        MemorySwapMax = 0;
+        TasksMax = 256;
+        LimitNOFILE = 4096;
         # hidden in /proc too
         PrivateUsers = true;
         PrivateTmp = true;

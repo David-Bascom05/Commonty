@@ -13,10 +13,14 @@
 //! read here ([`Door`]); a box answers only for a copy it agreed to hold. Each
 //! request goes its own way, for the tunnel's connector may send requests for
 //! many sites down one connection; a box that does not answer is passed over.
+//! Each answer says which box gave it and which door passed it on
+//! ([`answerer`]), for the member's devices to find one that changes a site.
+//! The sites' tunnel comes in by a listener of its own ([`listen_sites`]).
 use crate::copies::{Copies, FleetService, MemberSites};
 use crate::replica::{addr_of, path_ok};
 use commonty_transport::{Conn, Kind, Transport};
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -31,6 +35,11 @@ const DIAL: Duration = Duration::from_secs(6);
 const REACH: Duration = Duration::from_secs(2);
 const BEGIN: Duration = Duration::from_secs(8);
 const PASSED_OVER: Duration = Duration::from_secs(60);
+// visitors served at a time by one listener, how long one may take to ask,
+// and how long nothing may pass before the connection ends
+const VISITORS: usize = 512;
+const ASK: Duration = Duration::from_secs(10);
+const IDLE: Duration = Duration::from_secs(120);
 
 // Which boxes hold a member's site
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,6 +51,9 @@ pub struct Door {
     pub mine_only: bool,
     // whether this box's program has it whole
     pub here: bool,
+    // the domains of its member's own that show it, by the controller's word
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl Door {
@@ -52,7 +64,20 @@ impl Door {
     }
 }
 
-type All = Arc<BTreeMap<String, Door>>;
+#[derive(Default)]
+struct Sites {
+    doors: BTreeMap<String, Door>,
+    // each domain of a member's own, and the site it shows
+    names: HashMap<String, String>,
+}
+
+impl Sites {
+    fn site<'a>(&'a self, host: &'a str, domain: &str) -> Option<&'a str> {
+        site_of(host, domain).or_else(|| self.names.get(host).map(String::as_str))
+    }
+}
+
+type All = Arc<Sites>;
 
 #[derive(Default)]
 pub struct Doors {
@@ -66,8 +91,9 @@ impl Doors {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = std::fs::metadata(at).and_then(|m| m.modified()).ok();
         if let Some(t) = changed.filter(|t| read.as_ref().is_none_or(|(was, _)| was != t)) {
-            if let Some(all) = commonty_storage::kept::read(at).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok()) {
-                *read = Some((t, Arc::new(all)));
+            if let Some(all) = commonty_storage::kept::read(at).ok().flatten().and_then(|b| serde_json::from_slice::<BTreeMap<String, Door>>(&b).ok()) {
+                let names = all.iter().flat_map(|(label, d)| d.names.iter().map(move |n| (n.clone(), label.clone()))).collect();
+                *read = Some((t, Arc::new(Sites { doors: all, names })));
             }
         }
         read.as_ref().map(|(_, all)| all.clone()).unwrap_or_default()
@@ -94,6 +120,20 @@ pub fn site_of<'a>(host: &'a str, domain: &str) -> Option<&'a str> {
         Some((n, site)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && site.contains("--") => site,
         _ => label,
     })
+}
+
+/// A box as a site's answers name it: its owner's devices know it by its key,
+/// visitors only that it is the same one, and not across sites.
+pub fn answerer(label: &str, key: &[u8; 32]) -> String {
+    let mut h = blake3::Hasher::new_derive_key("commonty 2026-12-25 site answerer");
+    h.update(key).update(label.as_bytes());
+    hex::encode(&h.finalize().as_bytes()[..8])
+}
+
+// said first of all headers: one the box sent itself comes after, and does
+// not count
+fn named(label: &str, by: &[u8; 32], door: &[u8; 32]) -> Vec<u8> {
+    format!("commonty-box: {}\r\ncommonty-door: {}\r\n", answerer(label, by), answerer(label, door)).into_bytes()
 }
 
 fn is_header(line: &[u8], name: &[u8]) -> bool {
@@ -131,20 +171,34 @@ fn one_reading(head: &[u8]) -> bool {
     !bare && hosts == 1
 }
 
-// Asks one box. The visitor's connection comes back when nothing was answered
-async fn ask(first: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<(), TcpStream> {
-    let mut begun = vec![0u8; 16 * 1024];
+// Asks one box, and adds `named` to its answer. The visitor's connection comes
+// back when nothing was answered
+async fn ask(first: &[u8], named: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<(), TcpStream> {
+    let mut begun = Vec::with_capacity(16 * 1024);
     let begin = async {
         w.write_all(first).await?;
         w.flush().await?;
-        r.read(&mut begun).await
+        loop {
+            if r.read_buf(&mut begun).await? == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+            }
+            if let Some(i) = begun.windows(2).position(|b| b == b"\r\n") {
+                return Ok(i + 2);
+            }
+            if begun.len() > MOST_HEAD {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
     };
-    let n = match tokio::time::timeout(BEGIN, begin).await {
-        Ok(Ok(n)) if n > 0 => n,
+    let line = match tokio::time::timeout(BEGIN, begin).await {
+        // an answer before the answer (100 and its like) would take the names
+        // in place of the one that counts
+        Ok(Ok(n)) if begun.starts_with(b"HTTP/1.1 ") && begun.get(9) != Some(&b'1') => n,
         _ => return Err(client),
     };
     let (cr, mut cw) = client.into_split();
-    if cw.write_all(&begun[..n]).await.is_ok() {
+    let head = [&begun[..line], named, &begun[line..]].concat();
+    if cw.write_all(&head).await.is_ok() {
         splice(cr, cw, r, w).await;
     }
     Ok(())
@@ -152,14 +206,14 @@ async fn ask(first: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut
 
 async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transport: Option<Arc<dyn Transport>>, head: &[u8], mut client: TcpStream) {
     let head = last_request(head);
-    let door = copies.doors.all(&sites.doors).get(label).cloned();
+    let door = copies.doors.all(&sites.doors).doors.get(label).cloned();
     let copy = door.as_ref().and_then(|d| key(&d.copy));
     let held = door.as_ref().is_some_and(|d| d.names(&copies.me)) && copy.is_some_and(|c| copies.placement(&c).is_some());
     // one nobody holds: the program says so
     if held || door.is_none() {
         if let Ok(to) = TcpStream::connect(&sites.local).await {
             let (r, w) = to.into_split();
-            match ask(&head, client, r, w).await {
+            match ask(&head, &named(label, &copies.me, &copies.me), client, r, w).await {
                 Ok(()) => return,
                 Err(c) => client = c,
             }
@@ -181,7 +235,7 @@ async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transpor
                 Some((conn, s))
             });
             if let Ok(Some((_conn, s))) = reached.await {
-                match ask(&first, client, s.recv, s.send).await {
+                match ask(&first, &named(label, &to, &copies.me), client, s.recv, s.send).await {
                     Ok(()) => return,
                     Err(c) => client = c,
                 }
@@ -242,23 +296,41 @@ async fn read_head(s: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>>
     }
 }
 
-// both ways until either side ends
-async fn splice<R1, W1, R2, W2>(mut r1: R1, mut w1: W1, mut r2: R2, mut w2: W2)
+// both ways until either side ends, or nothing has passed for IDLE
+async fn splice<R1, W1, R2, W2>(r1: R1, w1: W1, r2: R2, w2: W2)
 where
     R1: AsyncRead + Unpin,
     W1: AsyncWrite + Unpin,
     R2: AsyncRead + Unpin,
     W2: AsyncWrite + Unpin,
 {
-    let a = async {
-        let _ = tokio::io::copy(&mut r1, &mut w2).await;
-        let _ = w2.shutdown().await;
+    async fn one(mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, passed: &Mutex<tokio::time::Instant>) {
+        let mut some = vec![0; 16 * 1024];
+        while let Ok(n @ 1..) = r.read(&mut some).await {
+            if w.write_all(&some[..n]).await.is_err() || w.flush().await.is_err() {
+                break;
+            }
+            *passed.lock().unwrap_or_else(PoisonError::into_inner) = tokio::time::Instant::now();
+        }
+        let _ = w.shutdown().await;
+    }
+    let passed = Mutex::new(tokio::time::Instant::now());
+    let last = || *passed.lock().unwrap_or_else(PoisonError::into_inner);
+    let still = async {
+        while last().elapsed() < IDLE {
+            tokio::time::sleep_until(last() + IDLE).await;
+        }
     };
-    let b = async {
-        let _ = tokio::io::copy(&mut r2, &mut w1).await;
-        let _ = w1.shutdown().await;
-    };
-    tokio::join!(a, b);
+    tokio::select! {
+        _ = async { tokio::join!(one(r1, w2, &passed), one(r2, w1, &passed)) } => {}
+        () = still => {}
+    }
+}
+
+async fn nothing(mut s: TcpStream) {
+    let _ = s
+        .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: 22\r\nconnection: close\r\n\r\nThere is no site here\n")
+        .await;
 }
 
 async fn unavailable(mut s: TcpStream) {
@@ -281,12 +353,14 @@ async fn local(service: &FleetService, head: &[u8], client: TcpStream) -> Result
 
 // One connection from the tunnel
 pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
-    let Ok(head) = read_head(&mut client).await else { return };
+    let Ok(Ok(head)) = tokio::time::timeout(ASK, read_head(&mut client)).await else { return };
     let host = host_of(&head);
     let member = copies.cfg.member_sites.as_ref().and_then(|m| {
         let host = host.as_deref()?;
-        // the domain itself is nobody's site, and no other service's name
-        Some((m, if host == m.domain { "" } else { site_of(host, &m.domain)? }))
+        // the domain itself is nobody's site, and no other service's name.
+        // Commonty's own domain has names of both: a site's has "--"
+        let label = if host == m.domain { "" } else { site_of(host, &m.domain)? };
+        (!m.owner_only || label.contains("--")).then_some((m, label))
     });
     if let Some((sites, label)) = member {
         return member_site(&copies, sites, label, transport, &head, client).await;
@@ -332,10 +406,45 @@ pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, 
     unavailable(client).await;
 }
 
+// One connection from the sites' tunnel: a site by its address or by a domain
+// of its member's own, and nothing else. Any name may be made to lead here, and
+// none of them may show what Commonty itself serves
+async fn handle_site(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
+    let Ok(Ok(head)) = tokio::time::timeout(ASK, read_head(&mut client)).await else { return };
+    let found = copies.cfg.member_sites.as_ref().zip(host_of(&head)).and_then(|(sites, host)| {
+        Some((sites, copies.doors.all(&sites.doors).site(&host, &sites.domain)?.to_string()))
+    });
+    match found {
+        Some((sites, label)) => member_site(&copies, sites, &label, transport, &head, client).await,
+        None => nothing(client).await,
+    }
+}
+
+pub async fn listen_sites(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
+    visitors(listener, move |s| handle_site(copies.clone(), transport.clone(), s)).await;
+}
+
 pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
+    visitors(listener, move |s| handle(copies.clone(), transport.clone(), s)).await;
+}
+
+// Each visitor's connection served, so many at a time. This is the storage
+// service, which members save through: those past the most wait in the
+// system's own queue, where they take no handle of it
+async fn visitors<F: Future<Output = ()> + Send + 'static>(listener: TcpListener, serve: impl Fn(TcpStream) -> F) {
+    let room = Arc::new(tokio::sync::Semaphore::new(VISITORS));
     loop {
-        let Ok((s, _)) = listener.accept().await else { continue };
-        tokio::spawn(handle(copies.clone(), transport.clone(), s));
+        let Ok(place) = room.clone().acquire_owned().await else { return };
+        let Ok((s, _)) = listener.accept().await else {
+            // out of handles, or a visitor gone already: not asked in a spin
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        let served = serve(s);
+        tokio::spawn(async move {
+            served.await;
+            drop(place);
+        });
     }
 }
 
@@ -365,7 +474,7 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
             let member = copies.cfg.member_sites.as_ref().filter(|_| name.len() == 64);
             let mut first = Vec::new();
             let at = if let Some(sites) = member {
-                let agreed = key(&name).and_then(|c| copies.placement(&c)).is_some_and(|p| !p.mine_only);
+                let agreed = key(&name).and_then(|c| copies.placement(&c)).is_some_and(|p| sites.owner_only || !p.mine_only);
                 if !agreed {
                     return;
                 }
@@ -374,9 +483,9 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
                 let Ok(Ok(head)) = tokio::time::timeout(BEGIN, read_head(&mut s.recv)).await else { return };
                 let doors = copies.doors.all(&sites.doors);
                 let named = host_of(&head).filter(|_| one_reading(&head));
-                let door = named.as_deref().and_then(|h| doors.get(site_of(h, &sites.domain)?));
+                let door = named.as_deref().and_then(|h| doors.doors.get(doors.site(h, &sites.domain)?));
                 first = last_request(&head);
-                door.is_some_and(|d| d.copy == name && !d.mine_only && d.names(&copies.me)).then_some(&sites.local)
+                door.is_some_and(|d| d.copy == name && (sites.owner_only || !d.mine_only) && d.names(&copies.me)).then_some(&sites.local)
             } else {
                 copies.cfg.fleet.iter().find(|f| f.name == name).filter(|f| copies.runs(&f.name)).and_then(|f| f.local.as_ref())
             };

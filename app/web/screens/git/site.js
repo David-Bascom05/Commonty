@@ -9,7 +9,8 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
-import { logOf } from "./ci.js";
+import { followLog, logOf } from "./ci.js";
+import { domainsCard } from "./domains.js";
 
 export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
@@ -19,6 +20,7 @@ export function siteData(call, k, at, me) {
     // the public address in the person's browser: the app makes it
     visitSite: (r, pull) => call({ do: "site", repo: r, visit: pull ? { pull } : {} }),
     siteVisits: (r) => call({ do: "site", repo: r, visits: true }),
+    siteDomains: (r, wish) => call({ do: "site", repo: r, domains: wish }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
@@ -68,6 +70,7 @@ const nothing = (title) => el("c-empty", { title, quiet: true });
 const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
 
 export function sitePage(p, host, main, show) {
+  const domains = domainsCard(p, host, show);
   // read once a page, behind it: boxes that are away answer late
   const visits = el("section", { className: "card set site-visits", hidden: true });
   const drawVisits = (n) => {
@@ -137,6 +140,20 @@ export function sitePage(p, host, main, show) {
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
 
+  function schedule(site) {
+    const own = site.again === "own";
+    const pick = el("c-select", { label: "Build again", bare: true, size: "small", disabled: own, options: [
+      ...(own ? [{ value: "own", label: "As site.yml says" }] : []),
+      { value: "never", label: "At pushes only" }, { value: "hour", label: "Every hour" }, { value: "day", label: "Every day" }, { value: "week", label: "Every week" }] });
+    pick.value = site.again ?? "never";
+    pick.addEventListener("change", async () => {
+      pick.disabled = true;
+      try { await change({ to: "again", every: pick.value }, "Saved"); } catch { pick.value = site.again ?? "never"; pick.disabled = false; }
+    });
+    return el("section", { className: "card set inline site-again" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: "Build again without a push" }),
+      note("For a site that fetches what it shows. A device of yours has to be on; one missed is made up for when it is. A build that changes nothing is not kept.")), pick);
+  }
+
   function theSite({ site, domain }) {
     const pushes = site.deployments.filter((d) => !d.pull);
     const previews = site.deployments.filter((d) => d.pull);
@@ -149,11 +166,8 @@ export function sitePage(p, host, main, show) {
         text: back ? "New pushes are built, but wait until you put one live." : "New pushes go live again.",
         onyes: () => change({ to: "live", id: d.id, hold: back }, back ? "Went back" : "Live") });
     };
-    const log = (run) => {
-      if (!run) return [];
-      const [press, body] = logOf(p, host, run);
-      return [el("div", { className: "outs" }, press), body];
-    };
+    const under = ([press, body]) => [el("div", { className: "outs" }, press), body];
+    const log = (run) => (run ? under(logOf(p, host, run)) : []);
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
       el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d), ...log(d.run)), el("span", { className: "end" }, ...end));
     const open = (d) => asks("Open", () => host.data.openDeployment(p.repo, d.id), host);
@@ -177,6 +191,9 @@ export function sitePage(p, host, main, show) {
     return [
       site.suspended ? el("c-notice", { tone: "warn", text: "Commonty's admins suspended this site after a report. Visitors get a page that says so. Your repository and deployments are not touched. Write to abuse@commonty.org if you think this is a mistake." }) : null,
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
+      site.out ? el("c-notice", { tone: "warn", text: `${site.out === 1 ? "A box was" : `${site.out} boxes were`} taken out of this site: ${site.out === 1 ? "it" : "they"} sent visitors something you did not deploy. The other boxes go on serving it.` },
+        button("Let back in", () => confirmPopup({ title: "Let it hold the site again?", danger: false, yes: "Let back in",
+          text: "Do this only if you know why the answer was wrong. If it happens again, it is taken out again.", onyes: () => change({ to: "letBack" }, "Let back in") }))) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
         note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run), now ? null : el("div", { className: "buttons" }, again())) : null,
@@ -189,11 +206,14 @@ export function sitePage(p, host, main, show) {
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" }), pushes.length > 0 && !bad && !now && !site.unbuilt ? again() : null),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
-        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box of yours is free" }) : null)),
+        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box of yours is free" }) : null),
+        ...(now.waits ? [] : under(followLog(p, host, now)))),
       el("span", { className: "end" }, link(show.actions, { className: "gbtn", text: "See the run" }))) : null, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
         : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      domains(site),
+      schedule(site),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Take this site down" }),

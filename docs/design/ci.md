@@ -84,7 +84,9 @@ matrix leg at a time.
 
 The dispatcher keeps a run beside its queue (`<app dir>/ci/runs/`,
 `core/git/remote/src/runs.rs`) and queues each leg once what it needs is
-done. The app's sender takes the queue:
+done. The app's sender takes the queue, at once when a job is queued or a
+followed log says its job ended (`Followed`), and otherwise every 30 seconds
+while there are any:
 
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
@@ -931,8 +933,12 @@ Threats, and the test for each:
   itself; git's `url.<copy>.insteadOf` sends each pinned action to its
   Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
   unmodified engine runs exactly the locked code.
+- `actions/checkout`, `upload-artifact`, `download-artifact` and `cache` the
+  engine does itself, whatever version is named: nothing is fetched or pinned
+  for them, and a workflow that uses only these starts with no lock.
 - GitHub's own actions that talk to github.com are answered by Commonty's
-  core actions (`core/ci/actions`): `actions/checkout` is `commonty/checkout`,
+  core actions (`core/ci/actions`): `actions/checkout` of another repository is
+  `commonty/checkout`,
   which leaves the job's own commit as the guest checked it out and fetches
   anything else from Commonty Git.
 
@@ -1130,6 +1136,11 @@ A fault only they show is found before the release and not before the merge.
 Every gate job (`app-required`, `os-required`, `proofs-required`,
 `cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
 and no job failed or was cancelled; a skipped job is one the plan left out.
+But for `cargo-deny`, which is the test itself, a gate job runs only to say
+what is wrong, and fails. Where all passed it is skipped, and the run ends
+without waiting for one more machine; so it is the run that says it passed
+(`success`), and a skipped gate counts only in such a run: a cancelled run
+skips it too.
 No workflow listens to pull requests but the label's, so a push to one starts
 nothing, and a pull request from outside starts nothing at all. No workflow
 uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
@@ -1190,6 +1201,10 @@ index's.
   sources, so a merge that changed no Rust builds nothing. It holds the whole
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
+- Main builds on its last cache while the outside crates, the profiles and the
+  toolchain are the same, and from nothing when one of them changed. Where only
+  a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
+  built afresh and the outside ones kept.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
   scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
@@ -1298,7 +1313,7 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+A test is a job, `vm (<name>)`, fifteen at a time, the longest first: it
 evaluates its test, builds what is not there yet, and runs it away from the
 network (`.github/vm-plan.py`). Where the test's machines are the same as at a
 commit where it passed, it runs nothing. A test whose cases need nothing of
@@ -1357,6 +1372,20 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
+A step is an act in the page and a check of what it must show. It is looked at
+when the page is at rest (`walk_look.js`): no call to the app unanswered, no
+timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
+rests (a film) is looked at from 1.4 s on. The check must have been false
+before the act, or once it began; a check that holds all along proves nothing
+of its act, and the step fails. A step for what an act must leave as it is says
+why (`still`), and is looked at after 1.4 s, so what must not happen has time
+to.
+
+Four sections still wait those 1.4 s at every step, and may hold before their
+act: Games, Git, Computers and Pages (`UNSTEPPED` in walk.rs). The log says
+which of their steps held before ("held before its act"). A section leaves the
+list when its steps pass without it.
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented
@@ -1408,6 +1437,22 @@ delivery's output key (`result`, `log`, `artifacts`), in the owner's space on
 itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
+
+### Following a job
+
+The log of a private or public job can be read while it runs. The guest has
+the engine say what each step prints (`--stream-output`), keeps the last
+64 KB, masks it as the log is, and sends it at most every two seconds, sealed
+with the delivery's output key (`private::seal_live`), ahead of its result
+(guest protocol 5). The host writes the newest every two seconds at most,
+however often a guest sends, and `commonty-ci-executor
+local-live` gives it to the box's agent, which looks every three seconds
+while jobs run and writes it to `ci/live/<job>` in the sender's space on this
+box. One name, written over, deleted when the job is over: the whole log is
+in the result. The sender's device reads it from there while its page shows
+it (`runLive`); the control Worker is not asked. The box and the storage see
+only sealed bytes, and only the device that sent the job has its key. A
+Windows guest does not say: its result is a disk read when the job is over.
 
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
@@ -1712,7 +1757,7 @@ Not yet:
 - Triggers wired to the records that raise them (the dispatcher);
   publishing the core actions under the `commonty` account (`commonty` is a
   reserved username no one can claim, so the system's own account needs a
-  way to be made; until then `actions/checkout` cannot be pinned); boxes signing
+  way to be made; until then `actions/checkout` of another repository cannot be pinned); boxes signing
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to while they run
   (the store below is the device's side); uploading release files from the

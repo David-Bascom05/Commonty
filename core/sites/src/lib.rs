@@ -22,3 +22,5 @@ pub mod record;
 pub mod rules;
 pub mod serve;
 pub mod way;
+
+pub use commonty_compute_core::sites as names;

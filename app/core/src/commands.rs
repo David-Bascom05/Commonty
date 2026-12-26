@@ -141,7 +141,7 @@ pub struct Status {
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
     pub git_read_only: bool,
-    /// a repository can have a site (fleet.json `sitesDomain`)
+    /// a repository can have a site (fleet.json `sites`)
     pub sites: bool,
     /// organisations and spaces are shown (`org::ORGANISATIONS`)
     pub organisations: bool,
@@ -742,6 +742,10 @@ pub enum Admin {
     /// a declared (test) account removed at once: its name stays held, it
     /// acts no more (accounts.md, Declared accounts)
     RemoveDeclared { key: String },
+    /// every member's site that is up (app/git's all_sites.rs)
+    Sites,
+    /// a site suspended, or lifted again
+    SuspendSite { site: String, on: bool },
 }
 
 /// An open invite, for admins

@@ -12,10 +12,19 @@ crate: pub mod record
 crate: pub mod rules
 crate: pub mod serve
 crate: pub mod way
+crate: pub use commonty_compute_core::sites as names
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Day
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Hour
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Never
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Week
+crate::build: impl Every
+crate::build: impl Every :: pub fn cron(self, label: &str) -> Option<String>
 crate::build: pub const ARTIFACT: &str
 crate::build: pub const MINUTES: u32
 crate::build: pub const SERVER_ARTIFACT: &str
 crate::build: pub const SERVER_FILE: &str
+crate::build: pub fn with_schedule(text: &str, cron: Option<&str>) -> Option<String>
 crate::build: pub fn workflow(plan: &Plan, production: &str) -> Result<String, String>
 crate::bundle: impl Bundle
 crate::bundle: impl Bundle :: pub fn open(path: &Path) -> std::io::Result<Bundle>
@@ -32,10 +41,17 @@ crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: None
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Right
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Wrong
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub by: String
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub door: String
 crate::checks: pub fn ask(d: &Deployment, pick: u64) -> Vec<(String, String)>
+crate::checks: pub fn ask_for(d: &Deployment, name: &str) -> Option<(String, String)>
+crate::checks: pub fn fetch(url: &str, most: u64) -> Result<Got, String>
 crate::checks: pub fn verdict<'a>(name: &str, got: &Got, mut kept: impl Iterator<Item = &'a Deployment>) -> Verdict
+crate::checks: pub fn who(wrong: &By, right: &[By]) -> Vec<String>
 crate::checks: pub struct Got
 crate::checks: pub struct Got :: pub body: Vec<u8>
+crate::checks: pub struct Got :: pub by: Option<By>
 crate::checks: pub struct Got :: pub kind: String
 crate::checks: pub struct Got :: pub status: u16
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Not
@@ -194,6 +210,9 @@ crate::serve: impl Sites
 crate::serve: impl Sites :: pub fn add(&self, label: &str, owner: [u8; 32], keys: Vec<[u8; 32]>)
 crate::serve: impl Sites :: pub fn count_on(&self, kept: HashMap<String, BTreeMap<u64, u64>>)
 crate::serve: impl Sites :: pub fn keep_only(&self, labels: &HashSet<String>)
+crate::serve: impl Sites :: pub fn live(&self) -> Vec<String>
+crate::serve: impl Sites :: pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>>
+crate::serve: impl Sites :: pub fn name(&self, names: BTreeMap<String, (String, Option<String>)>)
 crate::serve: impl Sites :: pub fn new(domain: &str) -> Sites
 crate::serve: impl Sites :: pub fn opened(&self, label: &str, preview: bool, req: &Request, status: u16, time: u64)
 crate::serve: impl Sites :: pub fn passes(&self, req: &Request) -> Option<Passed>

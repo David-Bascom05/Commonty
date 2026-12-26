@@ -18,7 +18,7 @@ pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, 
     c.sync().map_err(|e| e.to_string())?;
     let mut archive = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let fresh = Fresh::sync(&mut c, 0);
-    let built = Built { commit, branch, pull: None, turn, now: now(), at_home: true };
+    let built = Built { commit, branch, pull: None, turn, now: now(), at_home: true, after: Default::default(), again: false };
     let kept = sites::deploy(&mut c, repo, &built, &mut archive, commonty_sites::way::TUNNEL, &fresh)?;
     kept.map(|d| d.id).ok_or("the run left nothing for a site".into())
 }
@@ -49,6 +49,7 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
                 Err(e) => eprintln!("no reach book from a box: {e}"),
             }
         }
+        at.site.out.iter().for_each(|k| if let Some(r) = book.records.get_mut(k) { r.room = None });
         let keys: Vec<[u8; 32]> = reached.iter().map(|r| r.key).collect();
         let mine: BTreeSet<[u8; 32]> = keys.iter().copied().collect();
         let p = place_member(key.clone(), owner, wanted, gen, &book, &reached, &keys, &mine, held, None, &mut |_, _| vec![])?;
@@ -57,5 +58,5 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
     };
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &|_| true, place: &mut place, tell: &mut tell };
-    bring_up(&at.site.label, at.site.mine_only, &signers, now(), &boxes, ways)
+    bring_up(&at.site.label, at.site.mine_only, &at.site.out, &signers, now(), &boxes, ways)
 }

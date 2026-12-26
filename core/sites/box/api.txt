@@ -1,8 +1,12 @@
 # commonty-sites-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn service(label: &str) -> [u8; 32]
+crate: pub mod checks
 crate: pub mod forward
 crate: pub mod given
 crate: pub mod shown
+crate::checks: pub fn keep(all: &mut Vec<Seen>, new: Seen)
+crate::checks: pub fn look(shown: &Shown, label: &str, pick: u64, fetch: &dyn Fn(&str) -> Option<Got>, wait: &dyn Fn()) -> Option<String>
+crate::checks: pub fn run(shown: &Shown, domain: &str, doors: &Path)
 crate::forward: impl Forward
 crate::forward: impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T
 crate::forward: pub const ALL_AT_ONCE: usize
@@ -16,9 +20,10 @@ crate::forward: pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send
 crate::forward: pub type Connecting = Pin<Box<dyn Future<Output = io::Result<Box<dyn Stream>>> + Send>>
 crate::given: impl Host for OnBox
 crate::given: impl OnBox
+crate::given: impl OnBox :: pub fn name(&self, label: &str, words: &[Named]) -> Result<(), String>
 crate::given: impl OnBox :: pub fn place(&self, label: &str, p: &Placement) -> Result<(), String>
 crate::given: impl OnBox :: pub fn remove(&self, label: &str) -> Result<(), String>
-crate::given: pub fn bring_up(label: &str, mine_only: bool, signers: &Signers, now: u64, boxes: &HashMap<[u8; 32], OnBox>, ways: Ways) -> Result<String, String>
+crate::given: pub fn bring_up(label: &str, mine_only: bool, out: &BTreeSet<[u8; 32]>, signers: &Signers, now: u64, boxes: &HashMap<[u8; 32], OnBox>, ways: Ways) -> Result<String, String>
 crate::given: pub fn take_down<'a>(label: &str, boxes: impl IntoIterator<Item = &'a OnBox>)
 crate::given: pub struct OnBox(pub Arc<dyn PieceStore>)
 crate::given: pub struct Ways<'a>
@@ -27,6 +32,7 @@ crate::given: pub struct Ways<'a> :: pub tell: &'a mut dyn FnMut(&OnBox) -> Resu
 crate::given: pub struct Ways<'a> :: pub there: &'a dyn Fn(&[u8; 32]) -> bool
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub control_key: Option<String>
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub data: PathBuf
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub domain: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub doors: PathBuf
@@ -34,6 +40,7 @@ crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub ever
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub kept: Option<PathBuf>
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub owner_only: bool
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_owner: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
 crate::shown: impl Chunks for Shown
@@ -41,13 +48,17 @@ crate::shown: impl Drop for Turn<'_>
 crate::shown: impl Share
 crate::shown: impl Shown
 crate::shown: impl Shown :: pub fn count_on(&self, kept: &Path)
+crate::shown: impl Shown :: pub fn here(&self, readers: &[Key]) -> Here
 crate::shown: impl Shown :: pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door>
-crate::shown: impl Shown :: pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>) -> Shown
+crate::shown: impl Shown :: pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>, controller: Option<Key>) -> Shown
+crate::shown: impl Shown :: pub fn owner_only(mut self, on: bool) -> Shown
 crate::shown: impl Shown :: pub fn suspend(&self) -> bool
 crate::shown: impl Shown :: pub fn visits(&self) -> All
 crate::shown: impl Turns
 crate::shown: pub async fn run(c: Config) -> Result<(), String>
 crate::shown: pub const MOST_LISTS: usize
 crate::shown: pub const MOST_SITES: usize
+crate::shown: pub fn members(users: &Users, owner_only: bool) -> Result<Known, String>
 crate::shown: pub struct Shown
 crate::shown: pub struct Shown :: pub sites: Arc<Sites>
+crate::shown: pub type Known = (Vec<(String, Key)>, Vec<Key>)

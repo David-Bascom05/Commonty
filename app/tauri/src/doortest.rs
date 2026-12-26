@@ -300,6 +300,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "remove", "key": key }),
         json!({ "do": "extendExport", "key": key, "deadline": 1 }),
         json!({ "do": "removeDeclared", "key": key }),
+        json!({ "do": "sites" }),
+        json!({ "do": "suspendSite", "site": "blog--ann", "on": true }),
     ];
     all.extend(admin.into_iter().map(|a| ("admin", json!({ "action": a }))));
     let agent = [
@@ -451,6 +453,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     git.extend([
         repo("runSummary", r#","run":"a1""#),
         repo("runLog", r#","run":"a1""#),
+        repo("runLive", r#","commit":"cccccccccccccccccccccccccccccccccccccccc","workflow":"site.yml""#),
         repo("secrets", ""),
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),

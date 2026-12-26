@@ -27,6 +27,7 @@ pub trait CiExt {
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>;
     fn stop_private_job(&self, job: &str) -> Result<(), String>;
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String>;
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String>;
     fn ci_tick(&self, scan: bool) -> Result<(), String>;
 }
 
@@ -39,6 +40,9 @@ impl CiExt for Device {
     }
     fn stop_private_job(&self, job: &str) -> Result<(), String> {
         Ci(self).stop_private_job(job)
+    }
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        Ci(self).follow_run(repo, commit, workflow)
     }
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
         Ci(self).collect_private_jobs()
@@ -395,6 +399,43 @@ impl Ci<'_> {
         Ok(())
     }
 
+    /// The log so far of a job this device sent and still waits on, read from
+    /// the box running it and opened with the job's own key. `text` is null
+    /// while there is none: it waits for a box, printed nothing yet, or its
+    /// box is of a release that does not say; `here` is false for a job
+    /// another device sent, whose key only that device has
+    pub fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        let its = |s: &commonty_git::dispatch::JobSpec| s.repo == repo && s.commit == commit && s.workflow == workflow;
+        let private = self.pending()?.into_iter().find(|p| p.spec.as_ref().is_some_and(its)).map(|p| (p.kept, None));
+        let job = match private {
+            Some(j) => Some(j),
+            None => self.public_pending()?.into_iter().find(|p| its(&p.spec)).and_then(|p| {
+                let (assignment, _, name) = p.placed?;
+                Some((p.made.kept(&assignment), Some(name)))
+            }),
+        };
+        let Some((kept, name)) = job else { return Ok(serde_json::json!({ "here": false, "text": null, "cut": false })) };
+        // a public job's box is known by name; one's own may be any of one's
+        // boxes. The client is let go before they are asked
+        let stores: Vec<_> = self.with_client(|c| {
+            Ok(c.cat.boxes.iter().filter(|b| name.as_ref().is_none_or(|n| *n == b.name)).filter_map(|b| c.store(b.place).cloned()).collect())
+        })?;
+        let at = commonty_ci_client::objects::live(&kept.job);
+        let said: Vec<_> = stores.iter().map(|s| s.get(&at)).collect();
+        let live = said.iter().flatten().find_map(|b| commonty_ci_client::private::open_live(&kept, b).ok());
+        let gone = said.iter().any(|r| r.as_ref().is_err_and(commonty_storage::boxes::says_absent));
+        // a box takes the log away once it has reported the job's end: the
+        // results are fetched now, not with the sender's next look
+        let ended = self.this_sitting().and_then(|s| s.memory(|f: &mut Followed| f.ended(&kept.job, live.is_some(), gone)));
+        if ended == Some(true) {
+            commonty_git::changes::tell_queued();
+        }
+        Ok(match live {
+            Some(l) => serde_json::json!({ "here": true, "text": l.text, "cut": l.cut }),
+            None => serde_json::json!({ "here": true, "text": null, "cut": false }),
+        })
+    }
+
     /// The private jobs this device waits on: each one the box reported done
     /// is opened and stored as a CI run of its repository (its log and
     /// artifacts, encrypted like the repository); returns what is still out
@@ -647,6 +688,10 @@ impl Ci<'_> {
     fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8], at_home: bool) -> (String, Option<String>) {
         let Some(mut built) = built_for_site(spec) else { return Default::default() };
         built.at_home = at_home;
+        built.after = match self.run_queue().and_then(|q| q.runs().from_away(spec)) {
+            Ok(away) => away,
+            Err(e) => return (format!("\ncommonty: the site was not deployed: {e}\n"), Some(e)),
+        };
         self.git_ahead(&spec.repo, false);
         let kept = self.git_change(|c| {
             if commonty_git::sites::now(c, &spec.repo)?.is_none() {
@@ -723,11 +768,11 @@ impl Ci<'_> {
 fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git::sites::Built<'_>> {
     let git_ref = spec.context.github["ref"].as_str().unwrap_or("");
     let pull = match (spec.event.as_str(), spec.pull) {
-        ("push", None) if !git_ref.starts_with("refs/tags/") => None,
+        ("push" | "schedule", None) if !git_ref.starts_with("refs/tags/") => None,
         ("pull_request", Some(n)) => Some(n.try_into().ok()?),
         _ => return None,
     };
-    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false, after: Default::default(), again: spec.event == "schedule" };
     (!spec.fork).then_some(built)
 }
 
@@ -1010,6 +1055,9 @@ impl Ci<'_> {
             }
             crate::sites::show_all(self, &repos);
             crate::sites::check_all(self, &local, &repos);
+            if let Err(e) = crate::domains::keep_up(self) {
+                eprintln!("sites' domains: {e}");
+            }
             for repo in repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
                     eprintln!("pull requests of {repo}: {e}");
@@ -1248,6 +1296,7 @@ impl Ci<'_> {
         commonty_ci_client::approve_candidate(&mut attempt, key)?;
         let approval = commonty_control_worker::engine::Approval { result: attempt };
         control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
+        self.run_queue()?.runs().ran_away(&p.spec)?;
         self.keep_artifacts(&p.spec, &artifacts)?;
         self.report_run(&p.spec, passed, commonty_git::runs::report_of(&artifacts).outputs)
     }
@@ -1255,6 +1304,24 @@ impl Ci<'_> {
 
 fn assignment_runner(p: &PublicPending) -> String {
     p.placed.as_ref().map(|(_, k, _)| k.clone()).unwrap_or_default()
+}
+
+/// The jobs whose log so far was read on this device while they ran
+#[derive(Default)]
+struct Followed(std::collections::BTreeSet<String>);
+impl commonty_app_device::sitting::OfSitting for Followed {
+    const APP: &'static str = "git";
+}
+
+impl Followed {
+    /// Whether the job ended, by what its boxes said of its log: it was there
+    /// and is `gone`. Said once; a box that does not answer says nothing
+    fn ended(&mut self, job: &str, there: bool, gone: bool) -> bool {
+        if there {
+            self.0.insert(job.into());
+        }
+        !there && gone && self.0.remove(job)
+    }
 }
 
 static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1274,11 +1341,70 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// The jobs queued on this device, for the loop that sends them
+pub struct Queued {
+    seen: u64,
+    /// some are queued, and the turn was not free yet
+    waits: bool,
+}
+
+impl Queued {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Queued {
+        Queued { seen: commonty_git::changes::wait_queued(None, std::time::Duration::ZERO), waits: false }
+    }
+
+    /// Waits for `most`, or till a job is queued and can be sent: then true,
+    /// with the sender's turn taken, once for all that was queued by then
+    pub fn wait(&mut self, most: std::time::Duration) -> bool {
+        use commonty_git::changes::wait_queued;
+        let ends = std::time::Instant::now() + most;
+        loop {
+            let left = ends.saturating_duration_since(std::time::Instant::now());
+            if !self.waits {
+                let count = wait_queued(Some(self.seen), left);
+                self.waits = count != self.seen;
+            }
+            // a round under way may have looked before the job was there
+            if self.waits && ci_turn(now()) {
+                self.waits = false;
+                self.seen = wait_queued(None, std::time::Duration::ZERO);
+                return true;
+            }
+            if left.is_zero() {
+                return false;
+            }
+            if self.waits {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(200)));
+            }
+        }
+    }
+}
+
+/// A round of the sender for this sitting, its turn taken by `Queued::wait`
+pub fn send_now(device: &Device) {
+    let began = device.behind("git", |s| {
+        if let Err(e) = s.device().ci_tick(false) {
+            eprintln!("CI: {e}");
+        }
+        ci_done();
+    });
+    if !began {
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1304,19 +1430,19 @@ mod sender_tests {
     }
 
     #[test]
-    fn only_the_repositorys_own_pushes_and_pull_requests_deploy_a_site() {
+    fn only_the_repositorys_own_pushes_schedule_and_pull_requests_deploy_a_site() {
         let of = |event: &str, git_ref: &str, pull: Option<u64>, fork: bool| {
             let mut s = spec(&["ubuntu-24.04"]);
             (s.event, s.pull, s.fork) = (event.into(), pull, fork);
             s.context.github = serde_json::json!({ "ref": git_ref });
-            built_for_site(&s).map(|b| b.pull)
+            built_for_site(&s).map(|b| (b.pull, b.again))
         };
-        assert_eq!(of("push", "refs/heads/main", None, false), Some(None));
-        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some(Some(7)));
+        assert_eq!(of("push", "refs/heads/main", None, false), Some((None, false)));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some((Some(7), false)));
         assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), true), None, "a fork's");
         assert_eq!(of("push", "refs/tags/main", None, false), None, "a tag named as the branch");
         assert_eq!(of("release", "refs/tags/v1", None, false), None);
-        assert_eq!(of("schedule", "refs/heads/main", None, false), None);
+        assert_eq!(of("schedule", "refs/heads/main", None, false), Some((None, true)));
     }
 
     #[test]
@@ -1368,6 +1494,40 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_job_has_ended_once_the_log_it_had_is_gone() {
+        let mut f = Followed::default();
+        assert!(!f.ended("a", false, true), "nothing printed yet");
+        assert!(!f.ended("a", true, true), "one box has it, another never did");
+        assert!(!f.ended("a", false, false), "its box did not answer");
+        assert!(!f.ended("b", false, true), "another job's");
+        assert!(f.ended("a", false, true));
+        assert!(!f.ended("a", false, true), "said once");
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::time::{Duration, Instant};
+        let long = Duration::from_secs(60);
+        let mut queued = Queued::new();
+        assert!(ci_turn(now()), "a round is under way");
+        commonty_git::changes::tell_queued();
+        assert!(!queued.wait(Duration::from_millis(300)), "not beside another round");
+        ci_done();
+        let began = Instant::now();
+        assert!(queued.wait(long), "sent once the round is over, though told before");
+        ci_done();
+        assert!(!ci_due(now()), "and the next look is a while away");
+        // while it waits, however short ago the last was
+        let waits = std::thread::spawn(move || (queued.wait(long), queued));
+        std::thread::sleep(Duration::from_millis(100));
+        commonty_git::changes::tell_queued();
+        let (sent, mut queued) = waits.join().unwrap();
+        assert!(sent && began.elapsed() < long);
+        ci_done();
+        assert!(!queued.wait(Duration::from_millis(50)), "once for each");
     }
 
     #[test]

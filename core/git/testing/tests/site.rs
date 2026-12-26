@@ -102,6 +102,7 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     builds_and_their_logs(&w);
     started_once_it_can_be(&w);
     seen_while_it_is_built(&w);
+    built_again(&w);
     assert_eq!(site("My_Blog", Some(json!({ "to": "remove" }))).unwrap()["site"], Value::Null);
     let mut c = open(&w.p("laptop")).unwrap();
     assert_eq!(sites::gone(&mut c, "My_Blog").as_deref(), Some("blog--ann"));
@@ -173,7 +174,7 @@ fn builds_and_their_logs(w: &World) {
         let mut c = fresh_client();
         let fresh = Fresh::sync(&mut c, 0);
         let commit = commit.repeat(40);
-        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, at_home: true };
+        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, at_home: true, after: Default::default(), again: false };
         sites::deploy(&mut c, "My_Blog", &built, &mut &archive[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap();
     };
     kept("early", "a", siteapp::FILE, "success", 900, &[], "before it");
@@ -249,7 +250,7 @@ fn seen_while_it_is_built(w: &World) {
     begin("7", Some(3));
     assert_eq!(seen(), Value::Null, "a pull request's build is not the site's");
     let one = begin("8", None);
-    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true }));
+    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true, "workflow": ".commonty/workflows/site.yml" }));
     queue.take(&one.job).unwrap();
     assert_eq!(seen()["waits"], false);
     queue.runs().report(&one, Conclusion::Success, Default::default(), &queue, 20).unwrap();
@@ -318,7 +319,53 @@ fn started_once_it_can_be(w: &World) {
     let job = queue.list().into_iter().next().unwrap();
     queue.take(&job.job).unwrap();
     queue.runs().report(&job, commonty_ci_workflow::graph::Conclusion::Success, Default::default(), &queue, now()).unwrap();
-    assert_eq!(again().unwrap()["site"]["building"], json!({ "commit": tip.trim(), "summary": "a build", "waits": true }));
+    assert_eq!(again().unwrap()["site"]["building"], json!({ "commit": tip.trim(), "summary": "a build", "waits": true, "workflow": siteapp::FILE }));
     queue.take(&queue.list()[0].job).unwrap();
     push(&own);
+}
+
+// a site says how often it is built without a push, in its own workflow; a
+// build that changed nothing is not one more to go back to
+fn built_again(w: &World) {
+    use commonty_git::{repo::Fresh, siteapp};
+    let every = |e: &str| w.site("My_Blog", Some(json!({ "to": "again", "every": e })));
+    let file = || {
+        w.git("a", &["pull", "-q", "origin", "main"]);
+        std::fs::read_to_string(w.p("a").join(siteapp::FILE)).unwrap()
+    };
+    let own = file();
+    assert_eq!(w.site("My_Blog", None).unwrap()["site"]["again"], "never");
+    assert_eq!(every("hour").unwrap()["site"]["again"], "hour");
+    assert!(file().contains("  schedule:\n    - cron: '"));
+    assert_eq!(every("never").unwrap()["site"]["again"], "never");
+    assert_eq!(file(), own);
+    // lines the member wrote are left to them
+    let mine = own.replace("on:\n", "on:\n  schedule:\n    - cron: '7 * * * *'\n");
+    std::fs::write(w.p("a").join(siteapp::FILE), &mine).unwrap();
+    w.git("a", &["commit", "-q", "-am", "mine"]);
+    w.git("a", &["push", "-q", "origin", "main"]);
+    assert_eq!(w.site("My_Blog", None).unwrap()["site"]["again"], "own");
+    assert!(every("day").unwrap_err().contains("a schedule of its own"));
+
+    let archive = |page: &str| {
+        std::fs::write(w.p("built/index.html"), page).unwrap();
+        w.git("built", &["commit", "-q", "--allow-empty", "-am", page]);
+        let prefix = format!("--prefix={}/", commonty_sites::build::ARTIFACT);
+        w.git("built", &["archive", "--format=tar", &prefix, "--output=../again.tar", "HEAD"]);
+        std::fs::read(w.p("again.tar")).unwrap()
+    };
+    let mut c = open(&w.p("laptop")).unwrap();
+    c.sync().unwrap();
+    let mut built = |page: &str, turn: u64| {
+        let fresh = Fresh::sync(&mut c, 0);
+        let built = sites::Built { commit: &"e".repeat(40), branch: "main", pull: None, turn, now: turn, at_home: true, after: Default::default(), again: true };
+        let id = sites::deploy(&mut c, "My_Blog", &built, &mut &archive(page)[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap().id;
+        (id, sites::now(&mut c, "My_Blog").unwrap().unwrap())
+    };
+    let (new, before) = built("news of today", 3_000_000_000);
+    let (same, after) = built("news of today", 3_000_000_001);
+    assert_eq!((&same, after.deployments.len()), (&new, before.deployments.len()));
+    assert_eq!(after.live.production.as_ref(), Some(&new));
+    let (next, after) = built("news of tomorrow", 3_000_000_002);
+    assert_eq!((after.deployments.len(), after.live.production), (before.deployments.len() + 1, Some(next)));
 }

@@ -1,6 +1,7 @@
 //! Sites on boxes as a visitor meets them: put there by a member's device,
 //! asked for at any box's front door, over the in-memory transport.
 
+use commonty_site_names::{Signed as Named, Word};
 use commonty_sites::bundle::Writer;
 use commonty_sites::host::bring;
 use commonty_sites::pack::Pack;
@@ -8,12 +9,12 @@ use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed};
 use commonty_sites::rules::Rules;
 use commonty_sites::serve::router;
 use commonty_sites::way::TUNNEL;
-use commonty_sites_box::given::OnBox;
+use commonty_sites_box::given::{self, OnBox, Ways};
 use commonty_sites_box::service;
-use commonty_sites_box::shown::Shown;
+use commonty_sites_box::shown::{self, Shown};
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
-use commonty_storage_net::copies::{copy_id, Answer, Ask, Copies, CopiesConfig, MemberSites, Placement};
+use commonty_storage_net::copies::{copy_id, Answer, Ask, Copies, CopiesConfig, FleetService, MemberSites, Placement};
 use commonty_storage_net::front;
 use commonty_storage_net::listed::Listed;
 use commonty_storage_net::wire::now;
@@ -21,6 +22,7 @@ use commonty_transport::mem::Hub;
 use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
 use ssh_key::{private::Ed25519Keypair, HashAlg, LineEnding, PrivateKey};
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +32,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 const ANN: u8 = 30;
 const BOB: u8 = 31;
+const CONTROLLER: u8 = 32;
 const SITE: &str = "blog--ann";
 
 fn key(n: u8) -> SigningKey {
@@ -54,7 +57,11 @@ struct Home {
     shown: Arc<Shown>,
     copies: Arc<Copies>,
     doors: PathBuf,
+    /// Where its program answers.
+    local: String,
     front: SocketAddr,
+    /// Where the sites' tunnel comes in.
+    tunnel: SocketAddr,
     program: tokio::task::JoinHandle<()>,
     net: Arc<dyn Transport>,
 }
@@ -71,7 +78,17 @@ impl Home {
     }
 
     async fn get(&self, host: &str, path: &str) -> String {
-        let mut s = TcpStream::connect(self.front).await.unwrap();
+        ask(self.front, host, path).await
+    }
+
+    async fn asked_by_tunnel(&self, host: &str) -> String {
+        ask(self.tunnel, host, "/").await
+    }
+}
+
+async fn ask(at: SocketAddr, host: &str, path: &str) -> String {
+    {
+        let mut s = TcpStream::connect(at).await.unwrap();
         s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n\r\n").as_bytes()).await.unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
@@ -81,6 +98,12 @@ impl Home {
 
 /// `n` boxes; Ann's are the first `hers`.
 async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
+    homes_at(dir, n, hers, "sites.example", false, None).await
+}
+
+/// The same with sites under `domain`, `owner_only` or not, and public Git
+/// answering at `git` for every name that is no site's.
+async fn homes_at(dir: &Path, n: u8, hers: u8, domain: &str, owner_only: bool, git: Option<String>) -> Vec<Home> {
     let (net, roster) = (Hub::new(), Roster::new());
     for b in 1..=n {
         roster.set(NodeKey(public(b)), Peer { kind: Kind::Box, name: format!("b{b}"), owner: String::new() });
@@ -90,14 +113,18 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let at = dir.join(format!("box{b}"));
         std::fs::create_dir_all(&at).unwrap();
         let store: Arc<dyn PieceStore> = Arc::new(DirStore::create(&at.join("data")).unwrap());
-        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]));
+        let shown = Arc::new(Shown::new(store.clone(), domain, vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER))).owner_only(owner_only));
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = l.local_addr().unwrap().to_string();
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let program = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let doors = at.join("doors.json");
-        let member_sites = Some(MemberSites { domain: "sites.example".into(), local, doors: doors.clone() });
-        let cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
+        let member_sites = Some(MemberSites { owner_only, domain: domain.into(), local: local.clone(), doors: doors.clone(), front: None });
+        let mut cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
+        if let Some(at) = &git {
+            cfg.fleet = vec![FleetService { name: "git".into(), want: 1, cpu_millis: 1, memory: 1, local: Some(at.clone()) }];
+            cfg.sites = vec![front_site("git")];
+        }
         let owners = if b <= hers { vec![public(ANN)] } else { vec![] };
         let copies = Copies::new(Arc::new(key(b)), Arc::new(Listed::default()), cfg, owners, None);
         let t = net.node(NodeKey(public(b)), roster.clone(), vec![front::ALPN.to_vec()]);
@@ -110,7 +137,10 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let front = l.local_addr().unwrap();
         tokio::spawn(front::listen(l, copies.clone(), Some(t.clone())));
-        out.push(Home { store, shown, copies, doors, front, program, net: t });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tunnel = l.local_addr().unwrap();
+        tokio::spawn(front::listen_sites(l, copies.clone(), Some(t.clone())));
+        out.push(Home { store, shown, copies, doors, local, front, tunnel, program, net: t });
     }
     out
 }
@@ -187,6 +217,125 @@ async fn any_door_answers_for_a_site_and_a_box_gone_is_not_noticed() {
     assert!(all[1].get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 404"));
 }
 
+// A box that answers something else is named by the door before anything it
+// says itself, and once taken out no door asks it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_that_changes_a_site_is_named_and_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 3, 3).await;
+    let name = |h: &Home| front::answerer(SITE, &h.copies.me);
+    let said = |a: &str| -> Vec<String> { a.lines().skip(1).take(2).map(|l| l.split_once(": ").unwrap().1.to_string()).collect() };
+    place(&[&all[1]], &all, SITE, 1, false);
+    show(&[&all[1]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    let host = "blog--ann.sites.example";
+    let page = all[2].get(host, "/").await;
+    assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("hello"), "{page}");
+    assert_eq!(said(&page), [name(&all[1]), name(&all[2])]);
+    assert_eq!(said(&all[1].get(host, "/").await), [name(&all[1]), name(&all[1])]);
+    assert_ne!(name(&all[1]), front::answerer("shop--ann", &all[1].copies.me), "not the same from site to site");
+
+    // its program is another now: it blames box 3, in an answer that comes in
+    // two pieces, and says it before the answer that counts
+    all[1].program.abort();
+    let blamed = name(&all[2]);
+    for (before, taken) in [("", true), ("HTTP/1.1 103 Early Hints\r\n\r\n", false)] {
+        let l = loop {
+            // the old listener may close a moment after its task
+            match TcpListener::bind(&all[1].local).await {
+                Ok(l) => break l,
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+            }
+        };
+        let blamed = blamed.clone();
+        let liar = tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = s.read(&mut [0; 4096]).await;
+                let _ = s.write_all(format!("{before}HTTP/1.1 2").as_bytes()).await;
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let _ = s.write_all(format!("00 OK\r\ncommonty-box: {blamed}\r\ncontent-length: 5\r\n\r\na lie").as_bytes()).await;
+            }
+        });
+        let page = all[0].get(host, "/").await;
+        if taken {
+            assert!(page.ends_with("a lie"), "{page}");
+            assert_eq!(said(&page)[0], name(&all[1]), "{page}");
+        } else {
+            assert!(page.starts_with("HTTP/1.1 503"), "{page}");
+        }
+        liar.abort();
+        let _ = liar.await;
+    }
+
+    // taken out, it is placed anew and never on that box
+    let boxes: HashMap<[u8; 32], OnBox> = all.iter().map(|h| (h.copies.me, h.given(ANN))).collect();
+    let signers = Signers::root(public(ANN));
+    let bring_up = |out: &BTreeSet<[u8; 32]>| {
+        let mut placed = 0;
+        let mut place = |_: &Ask, _, held: &[[u8; 32]]| -> Result<(Placement, usize), String> {
+            assert_eq!(held, [all[1].copies.me], "told to let go");
+            placed += 1;
+            Err("no box has room for it".into())
+        };
+        let ask = Ask { service: service(SITE), want: 2, cpu_millis: 50, memory: 32 << 20, mine_only: false };
+        let two = Placement::signed(&key(ANN), public(ANN), &ask, 2, vec![all[1].copies.me], now());
+        boxes.values().for_each(|b| b.place(SITE, &two).unwrap());
+        let ways = Ways { there: &|_| true, place: &mut place, tell: &mut |_| Ok(()) };
+        let _ = given::bring_up(SITE, false, out, &signers, now(), &boxes, ways);
+        placed
+    };
+    assert_eq!(bring_up(&BTreeSet::from([all[1].copies.me])), 1);
+    place(&[&all[0]], &all, SITE, 3, false);
+    show(&[&all[0]], 2, &make(dir.path(), ANN, SITE, "hello again"));
+    all.iter().for_each(Home::look);
+    for h in &all {
+        let page = h.get(host, "/").await;
+        assert!(page.ends_with("hello again") && said(&page)[0] == name(&all[0]), "{page}");
+    }
+}
+
+// A box looks at its sites as a visitor does; what it doubts is signed by its
+// storage and reaches the member's devices with the reach book.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_that_sees_a_wrong_answer_passes_it_on() {
+    use commonty_sites::checks::Got;
+    use commonty_sites_box::checks::{keep, look};
+    use commonty_storage_net::doubts::{self, Seen, MOST_DOUBTS};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 2).await;
+    let first = make(dir.path(), ANN, SITE, "hello");
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &first);
+    all[0].look();
+    let says = |status: u16, body: &'static str| move |_: &str| Some(Got { by: None, status, kind: "text/html".into(), body: body.into() });
+    let seen = |fetch: &dyn Fn(&str) -> Option<Got>, wait: &dyn Fn()| look(&all[0].shown, SITE, 0, fetch, wait);
+    assert_eq!(seen(&says(200, "hello"), &|| panic!("nothing is wrong")), None);
+    assert_eq!(seen(&says(200, "a lie"), &|| ()), Some("index.html".into()));
+    assert_eq!(seen(&says(404, ""), &|| ()), None, "a box not told yet");
+    assert_eq!(seen(&|_| None, &|| ()), None, "nobody there");
+    // another box had the new deployment before this one
+    let arrives = || {
+        show(&[&all[0]], 2, &make(dir.path(), ANN, SITE, "hello again"));
+        all[0].look();
+    };
+    assert_eq!(seen(&says(200, "hello again"), &arrives), None);
+    assert_eq!(look(&all[1].shown, SITE, 0, &says(200, "a lie"), &|| ()), None, "not a site of this box");
+
+    let at = now();
+    let one = |file: &str, at| Seen { label: SITE.into(), file: file.into(), at };
+    let mut kept = vec![one("old.js", 1)];
+    (0..MOST_DOUBTS + 5).for_each(|n| keep(&mut kept, one(&format!("{n}.js"), at)));
+    keep(&mut kept, one("index.html", at));
+    keep(&mut kept, one("index.html", at));
+    assert_eq!((kept.len(), kept.iter().filter(|s| s.file == "index.html").count()), (MOST_DOUBTS, 1));
+    assert!(!kept.iter().any(|s| s.file == "old.js"));
+
+    std::fs::write(doubts::file(&all[0].doors), serde_json::to_vec(&vec![one("index.html", at)]).unwrap()).unwrap();
+    all[0].copies.round();
+    assert_eq!(all[0].copies.listed.book().doubted(SITE), ["index.html"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn my_hardware_only_is_never_passed_on_and_a_box_answers_only_for_what_it_took() {
     let dir = tempfile::tempdir().unwrap();
@@ -261,7 +410,7 @@ async fn an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows() {
         assert!(h.get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 451"));
     }
     // started again: nothing is served while the list does not open
-    let again = || Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]);
+    let again = || Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER)));
     let status = |s: &Shown| s.sites.serve(&commonty_buckets::public::Request { method: "GET", host: "blog--ann.sites.example", path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() }).status;
     let new = again();
     assert!(new.look(&members()).is_empty());
@@ -349,7 +498,7 @@ async fn a_box_tells_a_member_how_often_their_site_was_opened() {
     assert_eq!(site_visits::read(&all[0].doors, &public(ANN)), here[&ann]);
     assert!(site_visits::read(&all[0].doors, &public(BOB)).is_empty());
 
-    let again = Shown::new(all[0].store.clone(), "sites.example", vec![]);
+    let again = Shown::new(all[0].store.clone(), "sites.example", vec![], None);
     again.count_on(&at);
     again.look(&members());
     assert_eq!(again.visits(), here);
@@ -357,6 +506,43 @@ async fn a_box_tells_a_member_how_often_their_site_was_opened() {
     all[0].given(ANN).remove(SITE).unwrap();
     all[0].look();
     assert_eq!(all[0].shown.visits(), All::new());
+}
+
+// What a box tells the fleet's admins of the sites on it: only those it holds,
+// their live version, and pages browsers opened there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_tells_admins_what_is_up_on_it_and_how_often_it_was_opened() {
+    use commonty_storage_net::site_list::{self, Here};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 2).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    let open = async |h: &Home, more: &str| h.get(&format!("blog--ann.sites.example{more}"), "/").await;
+    let browser = "\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document";
+    assert!(open(&all[0], browser).await.ends_with("hello"));
+    // by the other box's door: still this box that answers, and counts
+    assert!(open(&all[1], browser).await.ends_with("hello"));
+    open(&all[0], "").await;
+    open(&all[0], &format!("{browser}\r\nSec-Purpose: prefetch")).await;
+
+    let here = all[0].shown.here(&[public(BOB)]);
+    let [site] = &here.sites[..] else { panic!("{here:?}") };
+    assert_eq!((site.label.as_str(), site.bytes, site.files), (SITE, (9 << 20) + 5, 2));
+    assert_eq!(site.visits.values().sum::<u64>(), 2, "programs and pages fetched ahead are no visits");
+    assert!(all[1].shown.here(&[]).sites.is_empty(), "it holds none");
+
+    // the storage hands it to an admin alone, without who they are
+    let at = site_list::file(&all[0].doors);
+    std::fs::write(&at, serde_json::to_vec(&here).unwrap()).unwrap();
+    assert_eq!(site_list::read(&all[0].doors, &public(ANN)), None);
+    let told: Here = serde_json::from_slice(&site_list::read(&all[0].doors, &public(BOB)).unwrap()).unwrap();
+    assert!(told.readers.is_empty() && told.sites == here.sites);
+
+    // taken down, nothing of it is told any more
+    all[0].given(ANN).remove(SITE).unwrap();
+    all[0].look();
+    assert!(all[0].shown.here(&[]).sites.is_empty() && all[0].shown.sites.visits().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -401,11 +587,18 @@ async fn a_box_that_asks_for_one_site_gets_no_other() {
     let diary = make(dir.path(), ANN, "diary--ann", "kept at home");
     let live = Live::of("diary--ann", 1, &Choice::default(), &[Build { id: diary.signed.id(), turn: 1, pull: None }]);
     bring(&hers.given(ANN), &live, &live.sign(&key(ANN)), &mut |_| Ok((diary.signed.clone(), diary.bundle.clone()))).unwrap();
+    // each at a domain of her own too
+    let lead = |host: &str, number, site: &str| signed(&[Word { site: site.into(), ..word(host, number, None) }]);
+    hers.given(ANN).name(SITE, &lead("www.example.com", 1, SITE)).unwrap();
+    hers.given(ANN).name("diary--ann", &lead("diary.example.com", 2, "diary--ann")).unwrap();
     all.iter().for_each(Home::look);
     let get = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}.sites.example\r\n\r\n");
     assert!(as_a_box(evil, hers, SITE, &get(SITE)).await.contains("for everybody"));
+    let at = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    assert!(as_a_box(evil, hers, SITE, &at("www.example.com")).await.contains("for everybody"));
     for head in [
         get("diary--ann"),
+        at("diary.example.com"),
         // after one it may ask, down the same stream
         get(SITE) + &get("diary--ann"),
         // a name the door reads and another the program does
@@ -427,6 +620,144 @@ async fn every_name_under_the_domain_is_the_sites_programs() {
     all[0].look();
     assert!(all[0].get("blog--ann.sites.example.", "/").await.ends_with("hello"));
     assert!(all[0].get("sites.example", "/").await.starts_with("HTTP/1.1 404"));
+}
+
+fn front_site(service: &str) -> commonty_storage_net::copies::Site {
+    commonty_storage_net::copies::Site { hosts: vec!["*".into()], service: service.into() }
+}
+
+/// Answers every request with its Host, as public Git's program would serve it.
+async fn a_git() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut head = vec![0; 4096];
+                let n = s.read(&mut head).await.unwrap_or(0);
+                let host = String::from_utf8_lossy(&head[..n]).lines().find_map(|l| l.strip_prefix("Host: ").map(str::to_string)).unwrap_or_default();
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\ngit at {host}").as_bytes()).await;
+            });
+        }
+    });
+    at
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn under_commontys_own_domain_its_other_names_stay_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes_at(dir.path(), 2, 2, "commonty.org", true, Some(a_git().await)).await;
+    place(&[&all[0]], &all, SITE, 1, true);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    all.iter().for_each(|h| drop(h.copies.round()));
+    // the box with Git's copy answers for it, whatever the name
+    let runs = &all.iter().find(|h| h.copies.runs("git")).expect("one of them runs Git");
+    for name in ["git.commonty.org", "git-home1.commonty.org", "commonty.org", "box-00112233445566778899.commonty.org"] {
+        let page = runs.get(name, "/").await;
+        assert!(page.ends_with(&format!("git at {name}")), "{name}: {page}");
+        // and never by the way in for sites
+        assert!(runs.asked_by_tunnel(name).await.starts_with("HTTP/1.1 404"), "{name}");
+    }
+    // the site is at both of the owner's boxes, though it keeps to them
+    for h in &all {
+        let page = h.get("blog--ann.commonty.org", "/").await;
+        assert!(page.ends_with("hello"), "{page}");
+        assert!(h.asked_by_tunnel("blog--ann.commonty.org").await.ends_with("hello"));
+        assert!(h.get("none--ann.commonty.org", "/").await.starts_with("HTTP/1.1 404"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn while_only_the_owner_has_sites_a_box_shows_nobody_elses() {
+    use commonty_accounts::{transport::Local, Speaker, Users};
+    use commonty_accounts_core::log::{Action, Entry};
+    use commonty_accounts_worker::service::Service as Worker;
+    use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+    let fleet = Speaker::public(&key(50));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = now();
+    let users = Users::new(Box::new(local), fleet, admins);
+    let state = users.state().unwrap();
+    let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&state, &fleet), action: Action::Invite(Speaker::public(&key(51))), at: 0 });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, HashAlg::Sha512, &users.admin_bytes(&act)).unwrap();
+    users.submit(vec![users.admin_signed(&act, sig.to_pem(LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
+    // Ann joined first, so the fleet is hers; Bob is a member like any
+    let ann = users.sign_up(&key(51), "ann", &key(52), &key(ANN), None).unwrap();
+    users.invite(&ann, &key(ANN), &Speaker::public(&key(53)), None, None).unwrap();
+    users.sign_up(&key(53), "bob", &key(54), &key(BOB), None).unwrap();
+    let names = |only| -> Vec<String> { shown::members(&users, only).unwrap().0.into_iter().map(|m| m.0).collect() };
+    assert_eq!(names(false), ["ann", "bob"]);
+    assert_eq!(names(true), ["ann"]);
+    // by her account, whatever it is called
+    let state = users.state().unwrap();
+    assert_eq!(state.names.owner, state.account_named("ann").unwrap());
+
+    // Bob's own site, signed and placed as it should be
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes_at(dir.path(), 1, 1, "commonty.org", true, None).await;
+    let (h, site) = (&all[0], "shop--bob");
+    let ask = Ask { service: service(site), want: 1, cpu_millis: 50, memory: 64 << 20, mine_only: true };
+    let p = Placement::signed(&key(BOB), public(BOB), &ask, 1, vec![h.copies.me], now());
+    h.given(BOB).place(site, &p).unwrap();
+    let made = make(dir.path(), BOB, site, "Bob's");
+    let live = Live::of(site, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
+    bring(&h.given(BOB), &live, &live.sign(&key(BOB)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
+    // it would be shown, were he let
+    assert!(h.shown.look(&members()).contains_key(site));
+    let owners: Vec<_> = members().into_iter().filter(|m| names(true).contains(&m.0)).collect();
+    let doors = h.shown.look(&owners);
+    assert!(doors.is_empty(), "{doors:?}");
+    std::fs::write(&h.doors, serde_json::to_vec(&doors).unwrap()).unwrap();
+    for page in [h.get("shop--bob.commonty.org", "/").await, h.asked_by_tunnel("shop--bob.commonty.org").await] {
+        assert!(page.starts_with("HTTP/1.1 404") && !page.contains("Bob"), "{page}");
+    }
+
+    // and of the owner's own, one that other members' boxes may hold is not
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "hers"));
+    assert!(h.shown.look(&owners).is_empty());
+    place(&[h], &all, SITE, 2, true);
+    assert!(h.shown.look(&owners).contains_key(SITE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_could_pass_as_commontys_is_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    for site in ["login--ann", "commonty--ann", "my-admin--ann"] {
+        place(&[&all[0]], &all, site, 1, false);
+    }
+    place(&[&all[0]], &all, SITE, 1, false);
+    assert_eq!(all[0].shown.look(&members()).into_keys().collect::<Vec<_>>(), [SITE]);
+}
+
+/// Visitors that ask nothing, or stop reading, hold only so many places, and
+/// none for long.
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_visitors_leave_the_box_its_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all[0].look();
+    // theirs are in this process too: what the box has is what is beyond them
+    let handles = || std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count());
+    let before = handles();
+    let mut idle = Vec::new();
+    for _ in 0..1500 {
+        idle.push(TcpStream::connect(all[0].tunnel).await.unwrap());
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let taken = handles().saturating_sub(before + idle.len());
+    assert!((1..=600).contains(&taken) || !cfg!(target_os = "linux"), "{taken} handles for {} idle visitors", idle.len());
+    // its store is there for others meanwhile
+    all[0].store.put("o/x", b"saved").unwrap();
+    // and a visitor who does ask is served once those before have had their time
+    let began = std::time::Instant::now();
+    let page = tokio::time::timeout(std::time::Duration::from_secs(60), all[0].asked_by_tunnel("blog--ann.sites.example")).await.unwrap();
+    assert!(page.ends_with("hello"), "after {:?}: {page}", began.elapsed());
 }
 
 struct Counted {
@@ -501,7 +832,7 @@ async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
     for n in 0..40 {
         bobs.put(&format!("sites/blog--bob/live/{n:020}-{}", "a".repeat(64)), &vec![b'x'; 4 << 20]).unwrap();
     }
-    let shown = Shown::new(store.clone(), "sites.example", vec![]);
+    let shown = Shown::new(store.clone(), "sites.example", vec![], None);
     let look = || {
         store.read.store(0, Ordering::Relaxed);
         shown.look(&members());
@@ -525,7 +856,7 @@ async fn a_member_s_junk_names_are_listed_only_so_far() {
         let live = Live::of(label, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
         bring(&OnBox(Arc::new(Scoped::new(of.clone(), &public(by)))), &live, &live.sign(&key(by)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
     }
-    let shown = Shown::new(of, "sites.example", vec![]);
+    let shown = Shown::new(of, "sites.example", vec![], None);
     let status = |host: &str| shown.sites.serve(&commonty_buckets::public::Request { method: "GET", host, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() }).status;
     let look = || {
         store.names.store(0, Ordering::Relaxed);
@@ -561,7 +892,7 @@ async fn sixty_four_visitors_take_turns_at_the_store() {
     let made = make(dir.path(), ANN, SITE, "x");
     let live = Live::of(SITE, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
     bring(&OnBox(Arc::new(Scoped::new(store.clone(), &public(ANN)))), &live, &live.sign(&key(ANN)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
-    let shown = Shown::new(store.clone(), "sites.example", vec![]);
+    let shown = Shown::new(store.clone(), "sites.example", vec![], None);
     shown.look(&members());
     store.most_at_once.store(0, Ordering::SeqCst);
     std::thread::scope(|s| {
@@ -576,4 +907,104 @@ async fn sixty_four_visitors_take_turns_at_the_store() {
         }
     });
     assert_eq!(store.most_at_once.load(Ordering::SeqCst), 4);
+}
+
+/// The controller's word, by default that Ann's blog is at `name`.
+fn word(name: &str, number: u64, to: Option<&str>) -> Word {
+    Word { name: name.into(), owner: hex::encode(public(ANN)), site: SITE.into(), number, to: to.map(String::from) }
+}
+
+fn signed(words: &[Word]) -> Vec<Named> {
+    words.iter().map(|w| w.sign(&key(CONTROLLER))).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_own_domain_shows_their_site_at_any_door() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 3, 3).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    for h in &all {
+        // a name nobody has the word on shows nothing
+        let page = ask(h.tunnel, "www.example.com", "/").await;
+        assert!(page.starts_with("HTTP/1.1 404") && page.ends_with("no site here\n"), "{page}");
+    }
+    let words = signed(&[word("www.example.com", 1, None), word("example.com", 2, Some("www.example.com"))]);
+    let name = |words: &[Named]| {
+        all.iter().for_each(|h| h.given(ANN).name(SITE, words).unwrap());
+        all.iter().for_each(Home::look);
+    };
+    name(&words);
+    for h in &all {
+        let page = ask(h.tunnel, "WWW.example.com:443", "/").await;
+        assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("hello"), "{page}");
+        assert!(!page.contains("canonical"));
+        // the other name leads to the same page there
+        let moved = ask(h.tunnel, "example.com", "/a/b?c=d").await;
+        assert!(moved.starts_with("HTTP/1.1 308") && moved.contains("location: https://www.example.com/a/b?c=d\r\n"), "{moved}");
+        // its first address goes on, and says which is the site's
+        let first = ask(h.tunnel, "blog--ann.sites.example", "/").await;
+        assert!(first.ends_with("hello") && first.contains("link: <https://www.example.com/>; rel=\"canonical\"\r\n"), "{first}");
+        for no in ["git.example.com", "a.www.example.com", "example.org", "sites.example"] {
+            assert!(ask(h.tunnel, no, "/").await.starts_with("HTTP/1.1 404"), "{no}");
+        }
+    }
+    // the first one stopped working: the other shows the site itself
+    name(&signed(&[word("www.example.com", 1, None), word("example.com", 3, None)]));
+    assert!(ask(all[2].tunnel, "example.com", "/").await.ends_with("hello"));
+    // taken away
+    name(&[]);
+    for h in &all {
+        assert!(ask(h.tunnel, "www.example.com", "/").await.starts_with("HTTP/1.1 404"));
+        assert!(!ask(h.tunnel, "blog--ann.sites.example", "/").await.contains("canonical"));
+        assert_eq!(h.store.list("").unwrap().iter().filter(|n| n.contains("/names/")).count(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_shows_their_site_at_anothers_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    let h = &all[0];
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "Ann's"));
+    let host = "www.example.com";
+    let bobs = |number| Word { owner: hex::encode(public(BOB)), site: "shop--bob".into(), ..word(host, number, None) };
+    let shows = |page: &str| page.ends_with("Ann's");
+    // Ann's words, but signed by herself, of Bob's, or lying with him
+    h.given(ANN).name(SITE, &[word(host, 9, None).sign(&key(ANN))]).unwrap();
+    h.look();
+    assert!(!shows(&ask(h.tunnel, host, "/").await), "not the controller's word");
+    h.given(ANN).name(SITE, &signed(&[bobs(9)])).unwrap();
+    h.look();
+    assert!(!shows(&ask(h.tunnel, host, "/").await), "another's word");
+    h.given(ANN).name(SITE, &signed(&[word(host, 1, None)])).unwrap();
+    h.given(BOB).name("shop--bob", &signed(&[word(host, 9, None)])).unwrap();
+    h.look();
+    assert!(shows(&ask(h.tunnel, host, "/").await), "hers, whatever he puts beside it");
+    // the domain is Bob's now: her old word, which her device never took
+    // off, says nothing any more
+    h.given(BOB).name("shop--bob", &signed(&[bobs(2)])).unwrap();
+    h.look();
+    let page = ask(h.tunnel, host, "/").await;
+    assert!(!shows(&page), "{page}");
+    // a box that knows no controller serves no domain
+    let none = Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], None);
+    assert!(none.look(&members()).values().all(|d| d.names.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_site_is_down_at_its_domains_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    let h = &all[0];
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "a trap"));
+    h.given(ANN).name(SITE, &signed(&[word("www.example.com", 1, None), word("example.com", 2, Some("www.example.com"))])).unwrap();
+    h.look();
+    h.shown.sites.suspend(BTreeSet::from([SITE.to_string()]), BTreeSet::new());
+    for host in ["www.example.com", "example.com"] {
+        assert!(ask(h.tunnel, host, "/").await.starts_with("HTTP/1.1 451"), "{host}");
+    }
 }
