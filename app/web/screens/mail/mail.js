@@ -766,9 +766,12 @@ function drawMessage() {
     ], { label: "More", align: "end" })));
   r.replaceChildren(el("div", { className: "reader-in" }, ...parts));
   if (m.html !== null) {
-    r.querySelector(".html-body").append(frame);
+    // filled where it waits, and only then moved: what it shows loads once, as
+    // it comes in. Moved first it loads twice, and Chromium can leave it blank
+    $("frames").append(frame);
     $("mail-html").srcdoc = m.html ?? "";
     frame.hidden = false;
+    r.querySelector(".html-body").append(frame);
   }
 }
 

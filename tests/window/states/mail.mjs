@@ -255,10 +255,14 @@ await look({
         // press there still moves along the list
         await p.run(`window.__html = ${JSON.stringify(`<!DOCTYPE html><html><head><script>${FRAME_SCRIPT}</script></head><body><p style="height:80px">Words</p></body></html>`)}`);
         await mail();
-        await p.run(`document.getElementById("mail-html").addEventListener("load", (e) => { if (e.target.srcdoc) window.__there = true; })`);
+        await p.run(`document.getElementById("mail-html").addEventListener("load", (e) => { if (e.target.srcdoc) { window.__there = true; window.__loads = (window.__loads ?? 0) + 1; } })`);
         await row("30");
         await see("window.__there", "an HTML message does not load");
         await see(`document.getElementById("mail-html").checkVisibility()`, "no HTML message");
+        await pause();
+        // loaded a second time, Chromium can leave it blank
+        const loads = await p.run("window.__loads");
+        if (loads !== 1) found.push(`an HTML message is loaded ${loads} times as it opens, not once`);
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
