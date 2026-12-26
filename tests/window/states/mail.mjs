@@ -165,16 +165,16 @@ await look({
       await drops(`"dropped"`);
       await see(`document.querySelectorAll(".reply .attached button").length === 2`, "a second drop does not add to the first");
       await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Discard").click()`);
-      // a file with a viewer is looked at in place; one without is only saved
+      // a file with a viewer is looked at in place, a PDF over the mail; one without is only saved
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
-      await see(`${views} === "View"`, "the picture, and only it, does not offer View");
-      const look = `[...document.querySelectorAll(".file-chip c-button")].find((b) => b.label !== "Save").button.click()`;
+      await see(`${views} === "View,View"`, "the PDF and the picture, and only they, do not offer View");
+      const look = `[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("roof.png")).querySelector("c-button").button.click()`;
       await p.run(look);
-      await see(`document.querySelector(".looked c-preview")?.dataset.state === "done" && ${views} === "Hide"`, "an attached picture is not shown");
+      await see(`document.querySelector(".looked c-preview")?.dataset.state === "done" && ${views} === "View,Hide"`, "an attached picture is not shown");
       if (await p.run(`window.__mail.filter((a) => a.do === "look").map((a) => a.from).join()`) !== "0,30") found.push("a file is not read in its pieces");
       await p.run(look);
-      if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View"`)) found.push("the picture does not close");
+      if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View,View"`)) found.push("the picture does not close");
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
