@@ -119,6 +119,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   viewer ([previews.md](previews.md)) can be looked at in its message: only
   when the person asks, read in the viewer's worker as every file there, and
   held by the app no longer than its last piece or the lock.
+- Files are attached from the system's dialog or dropped on the window while a
+  mail is written; the app keeps their paths, the window never names one.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.

@@ -18,6 +18,7 @@ const APP = `(() => {
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes("archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
+      attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
@@ -110,6 +111,20 @@ await look({
       await see(`${heads} === "Youtrue,bobtrue"`, "a message of the conversation does not open");
       await p.run(`document.querySelector(".turn .link").click()`);
       await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "a link in an earlier message does not ask");
+      // files dropped on the window go into the answer being written
+      const drops = (d) => p.run(`window.dispatchEvent(new CustomEvent("commonty-drop", { detail: ${d} }))`);
+      const dropped = `window.__mail.filter((a) => a.do === "attachDropped").length`;
+      await drops(`"dropped"`);
+      if (await p.run(dropped)) found.push("files dropped with nothing being written are taken");
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
+      await see(`document.querySelector(".reply textarea")`, "no answer to drop files into");
+      await drops("true");
+      if (!await p.run(`document.querySelector(".reply").matches(".over")`)) found.push("files held over an answer do not show where they go");
+      await drops(`"dropped"`);
+      await see(`!document.querySelector(".reply").matches(".over") && document.querySelector(".reply .attached").textContent.includes("dropped 0.txt")`, "a dropped file is not in the answer");
+      await drops(`"dropped"`);
+      await see(`document.querySelectorAll(".reply .attached button").length === 2`, "a second drop does not add to the first");
+      await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Discard").click()`);
       // a file with a viewer is looked at in place; one without is only saved
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;

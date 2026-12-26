@@ -124,6 +124,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin 
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachDropped { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftKeepOpen { open: Option<serde_json::Value> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftLastOpen
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftOpen { id: String }

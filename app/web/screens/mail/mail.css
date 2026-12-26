@@ -99,6 +99,8 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
+/* files held over what is written */
+.compose.over, .reply.over { background: var(--picked); outline: 2px dashed var(--accent); outline-offset: -6px; }
 .quiet { font-size: 13px; color: var(--ink-2); }
 .reader .none { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink-off); }
 .reader .none .icon { width: 48px; height: 48px; }

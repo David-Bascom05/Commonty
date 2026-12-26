@@ -551,6 +551,9 @@ pub enum Mail {
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with the files last dropped on the window, whose paths the
+    /// app keeps to itself
+    AttachDropped { #[serde(default)] files: Vec<DraftFile> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },

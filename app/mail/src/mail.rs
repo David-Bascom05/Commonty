@@ -712,7 +712,7 @@ impl MailExt for Device {
             Mail::DraftLastOpen => crate::drafts::last_open(&self.dir)?,
             Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
             Mail::Look { id, index, from } => self.look(id, *index, *from)?,
-            Mail::Attach { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
+            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),

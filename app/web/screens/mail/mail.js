@@ -1147,10 +1147,10 @@ function writer(p, over, under = null) {
       if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
       sendAs(null);
     });
-    const attach = btn("Attach", async () => {
+    const addFiles = async (how) => {
       try {
         const had = files.length;
-        const all = await mailDo({ do: "attach", files });
+        const all = await mailDo({ do: how, files });
         if (!Array.isArray(all)) return;
         // the new ones, beside those there are by now
         files = [...files, ...all.slice(had)];
@@ -1158,7 +1158,8 @@ function writer(p, over, under = null) {
         changed();
         keeper.now();
       } catch (e) { fail(e); }
-    }, { icon: "clip" });
+    };
+    const attach = btn("Attach", () => addFiles("attach"), { icon: "clip" });
     // what is quoted stands in the text, so that it can be seen and cut
     let quoted = false;
     const quoting = btn("Quote", () => {
@@ -1190,7 +1191,8 @@ function writer(p, over, under = null) {
       go("compose", has ? { draft: id, at } : p);
     };
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp };
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp,
+      drop: () => { if (!attach.disabled) addFiles("attachDropped"); } };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
@@ -1232,6 +1234,14 @@ function writer(p, over, under = null) {
         attached, problem, confirm, others, body));
     return mine;
 }
+
+// files dropped on the window go into what is being written, if anything is.
+// The app has them, the page is told only that they came (app/tauri/src/lib.rs)
+window.addEventListener("commonty-drop", (e) => {
+  const on = writing?.el?.isConnected ? writing : null;
+  on?.el.classList.toggle("over", e.detail === true);
+  if (e.detail === "dropped") on?.drop();
+});
 
 // what is being written goes (another screen, or the lock): saved at once, and
 // where the person was
