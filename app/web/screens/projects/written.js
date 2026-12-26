@@ -45,8 +45,7 @@ const base64 = (file) => new Promise((done, not) => {
   r.readAsDataURL(file);
 });
 const chosen = () => new Promise((done) => {
-  // (never on the page: it opens the system's own window to choose)
-  const f = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true });
+  const f = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true }); // never on the page: it opens the system's window to choose
   f.addEventListener("change", () => done([...f.files]));
   f.addEventListener("cancel", () => done([]));
   f.click();
