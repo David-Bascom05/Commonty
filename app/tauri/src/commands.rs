@@ -783,12 +783,45 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 #[tauri::command(async)]
 pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
+    // a link in a page, pressed: in the system's browser, web addresses only
+    if action["do"].as_str() == Some("open_link") {
+        use tauri_plugin_opener::OpenerExt;
+        let url = action["url"].as_str().filter(|u| commonty_app_pages::web_address(u)).ok_or("not a web address")?;
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
+    // an export goes where the person says, in the system's own dialog
+    if action["do"].as_str() == Some("export") {
+        return save_export(&app, &out);
+    }
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
     }
     Ok(out)
 })}
+
+// a page's export written where the person picks; `ok` false when they pick nowhere
+#[cfg_attr(target_os = "android", allow(unused_variables))]
+fn save_export(app: &tauri::AppHandle, out: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let (name, bytes) = commonty_app_pages::exported(out)?;
+    #[cfg(target_os = "android")]
+    return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+        Ok(()) => Ok(serde_json::json!({ "ok": true })),
+        Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+        Err(e) => Err(e),
+    };
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(place) = app.dialog().file().set_title("Export the page").set_file_name(&name).blocking_save_file() else {
+            return Ok(serde_json::json!({ "ok": false }));
+        };
+        let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+        std::fs::write(&path, bytes).map_err(|e| format!("the export could not be written: {e}"))?;
+        Ok(serde_json::json!({ "ok": true }))
+    }
+}
 
 /// What a page asks of the system's dialogs. The window never names a file to
 /// read, nor a place to write
@@ -935,6 +968,13 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         _ => device.movies(&action),
     }
+})}
+
+/// The person's own emoji, for every app (docs/design/app.md, Emoji)
+#[tauri::command(async)]
+pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    device.emoji(&action)
 })}
 
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the

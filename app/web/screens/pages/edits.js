@@ -65,14 +65,15 @@ export function sender(ask, show, later = setTimeout) {
   }
   return {
     flush,
-    // `on`: as what the page was drawn when the person did it; `was`: a block's text before it
-    push(page, edit, on, was) {
+    // `on`: as what the page was drawn when the person did it; `was`: a block's text before it;
+    // `apart`: never one with the edit before it (in a line with marks it says which letter is new)
+    push(page, edit, on, was, apart = false) {
       made++;
       const last = queue.length > going ? queue.at(-1) : null;
-      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block;
+      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block && last.edit.step === edit.step;
       // typing on at one place while nothing is taken: the newest text is enough. At
       // another place it is an edit of its own: as one, the text between was written anew
-      if (same && goesOn(last, was, edit.text)) last.edit = edit;
+      if (same && !apart && goesOn(last, was, edit.text)) last.edit = edit;
       else queue.push({ page, edit, on, was });
     },
     pages: () => [...new Set(queue.map((q) => q.page))],
