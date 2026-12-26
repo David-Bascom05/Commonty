@@ -1159,7 +1159,11 @@ in
         }
         export -f one
         ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
-        ! ls *.failed 2> /dev/null
+        failed=$(find . -maxdepth 1 -name '*.failed')
+        if [ -n "$failed" ]; then
+          echo "not as they should be: $failed"
+          exit 1
+        fi
         cat *.log > $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
