@@ -29,7 +29,7 @@ files are published (`apps::TRANSLATE_FILES` is empty) no phone has it.
   phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
   data is chosen; a cut download goes on from where it stopped; a lock cuts it,
   and it goes on by itself when Translate is next opened; each file is
-  checked against the pack's sha256 before it is used. Settings, Translate,
+  checked against the pack's sha256 before it is used. Translate settings,
   deletes them. The address is one constant, `apps::TRANSLATE_FILES`
   (app/core), still empty.
 - **The other way in.** Choose folder takes the files from a folder the person
