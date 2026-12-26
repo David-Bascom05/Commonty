@@ -4,7 +4,7 @@
 //! server's invite list, which is what the network goes by. Turning a server
 //! off, or no longer being friends, takes them off that list again.
 use crate::kept::{Kept, Out, Told};
-use crate::{changing, name_of, person, reading, Held, PeopleExt};
+use crate::{changing, name_of, person, reading, Held};
 use commonty_accounts_worker::service::State as Names;
 use commonty_app_device::device::now;
 use commonty_app_device::sitting::Sitting;
@@ -160,10 +160,9 @@ fn one(sitting: &Sitting, me: &Key, name: &str) -> Result<(), String> {
             if since.elapsed() < LIST_COMES {
                 if first {
                     // whoever joins is let in when that is over, not at the next sync
-                    let device = device.clone();
-                    std::thread::spawn(move || {
+                    device.behind(crate::APP, |s| {
                         std::thread::sleep(LIST_COMES);
-                        device.people_post();
+                        crate::post::run(s);
                     });
                 }
                 return Err("its list may be on its way here".into());
