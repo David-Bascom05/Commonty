@@ -1003,3 +1003,30 @@ latest by the whole wait, whatever the windows' widths. Assumptions: the signed 
 the time, and the signature on a request or refusal was checked first. No Mathlib; each theorem depends on
 `propext` at most (checked with Lean 4.35 alone; `lake build` with the pinned 4.36 and Mathlib has not been
 run here).
+
+## Music: who sees a library, private records, rights in a shared library (`Music/`; music.md)
+
+Who sees a library (`Music/Access.lean`): a person's own library only they see
+(`personal_only_owner`); an organisation's, the organisation and accounts holding a rung on it
+now, never a guest (`shared_iff`, `guest_never`), and an account whose rung is taken away stops
+seeing it (`removed_loses`); the rungs nest (`store_sees`, `free_stores`). The rules are
+`can_see`, `can_store` and `can_free` in `core/music/core/src/access.rs`.
+
+Private records (`Music/Private.lean`): a person's playlists, history, stars, subscriptions,
+stations, settings and queue are written to their own space, a library change to the library's.
+Any run keeps every personal record in its writer's own space (`run_inv`, `private_from_start`),
+so a family library holds none (`shared_has_none`) and one read from a personal space was
+written by its owner, the only one who can read it (`read_only_own`). The code makes those names
+only with `names::Personal`, which the store writes only to personal storage; `names::Library`
+never names anything under `music/p/`.
+
+Rights (`Music/Rights.lean`): a track's signed versions are folded taking a version only when
+its writer held every right its change needs (`actions`: add, edit, trash, restore) both at the
+position it names and at the position storage recorded when it took the version in, the named one
+never after that nor before the last version taken: a revoked writer naming an old position
+changes nothing (`revoked_at_ingest_no_change`, `misplaced_no_change`). Whatever the fold ends on is a version given, written by someone with a role
+and Write (`fold_taken_wrote`); a writer without Write or a role, or a guest, changes nothing
+(`no_write_no_change`, `guest_no_change`); owners and admins with Write may everything
+(`managers_may`); under the default rights a member adds and nothing else (`default_member`); a
+right given to named members is held only by them (`named_only`). The rules are `may`, `actions`
+and `fold` in `core/music/core/src/rights.rs`.
