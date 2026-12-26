@@ -86,7 +86,8 @@ function read(d, moof, tracks) {
       if (tf & 1) from = moof.at + (next() | 0);
       if (from === null) return null;
       const first = tf & 4 ? next() : null, width = [0x100, 0x200, 0x400, 0x800].reduce((w, bit) => w + (tf & bit ? 4 : 0), 0);
-      if (p + n * width > trun.end) return null;
+      // (samples of no width in the table can claim any number)
+      if (p + n * width > trun.end || n > d.byteLength) return null;
       for (let i = 0; i < n; i++) {
         const s = { duration, size, flags: i === 0 && first !== null ? first : flags, dts, from };
         if (tf & 0x100) s.duration = next();

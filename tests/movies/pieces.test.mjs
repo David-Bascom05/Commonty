@@ -190,3 +190,10 @@ test("a later piece of it follows on without a gap", () => {
   const same = piece(LAG);
   assert.equal(sooner(same, 0), same);
 });
+
+test("a piece that claims more samples than it has bytes is no piece, at once", () => {
+  const traf = box("traf", box("tfhd", u32(0x20000, 1)), box("tfdt", u32(0, 0)), box("trun", u32(1, 0x7fffffff, 100)));
+  const b = Buffer.concat([box("moof", traf), box("mdat", Buffer.alloc(8))]), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+  assert.equal(hasLeading(ab), false);
+  assert.equal(edgeAt(ab, new Map([[1, { ticks: 1 }]]), 0), false);
+});
