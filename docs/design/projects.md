@@ -1068,6 +1068,11 @@ sections above:
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive
   all that is said of the open issue, and the next opens; archiving has Undo.
+- Descriptions, comments, updates and a new issue's text are written in the
+  editor every app shares (app.md, The editor): "/" commands, headings,
+  checklists, tables, and an address is a link by itself. What is stored stays
+  plain Markdown. A description is one text, written where it stands and saved
+  when it is left, or before the page is drawn anew, locked or closed.
 - Mentions are `@account` in plain text descriptions and comments until
   Pages' mention atoms replace them.
 - A project's updates reach its lead unless they unfollow, and whoever
