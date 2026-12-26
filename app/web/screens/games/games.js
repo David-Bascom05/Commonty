@@ -19,7 +19,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
+  sitting++; warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -45,13 +45,22 @@ const pictures = (() => {
 const came = new Set();
 const held = new Map();
 const HELD = 40, AT_ONCE = 6;
-let warming = null;
+let warming = null, sitting = 0;
 const source = (g) => g.cover ? `${pictures}games/gc/${g.cover}` : `screens/games/art/${g.id}.svg`;
 
 // every cover asked for ahead of the page that shows it, a few at a time: the
 // app keeps them on the device
 export function warm() {
   warming ??= loadLibrary().then(async (l) => {
+    // the person's servers too, their covers first: they stand above the
+    // library, and one that came later would push it down
+    const mine = sitting;
+    await ask({ do: "servers" }).then((s) => {
+      if (mine !== sitting) return null;
+      servers ??= s;
+      return Promise.all([...s.mine, ...s.invited].map((x) => byId.get(x.game)).filter(Boolean)
+        .map((g) => el("img", { alt: "", src: source(g) }).decode().then(() => came.add(g.id))));
+    }).catch(() => {}); // the page asks again
     // in the grid's order, so the first screenful is there first
     const all = l;
     let n = 0;

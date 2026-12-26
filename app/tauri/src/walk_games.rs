@@ -150,9 +150,12 @@ impl Source for Stand {
     fn controller(&self, op: &str, p: &Value) -> Result<Value, String> {
         let mut w = world();
         match op {
-            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips,
+                // three boxes of one's own that offer a quarter of themselves
+                "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
+                "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
             // as the controllers up to 0.48 say it (`gamesOld`)
-            "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("409: no-box: past your allowance on other people's boxes, with what was chipped in".into()),
+            "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("409: no-box: no box that may run it has room for it now".into()),
             "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 6 GB of memory and 8 cores on other people's. No box is large enough: it needs a larger one added.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();
