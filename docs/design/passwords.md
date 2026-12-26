@@ -731,6 +731,28 @@ draft of an entry another device deleted is not lost: it comes back as a new
 entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
 
+### Copying
+
+A password, code or other secret copied in the app, or from the browser
+extension's popup, stays on the clipboard for 90 seconds and is then taken
+away, if it is still the one put there; it goes when the app is closed too. A
+user name or a link stays. What others copied is never read: the system says
+whether the clipboard is still ours (`clipboard.rs`).
+
+```
+Linux, X11          by who owns the clipboard
+GNOME on Wayland    the same, through its X11 side: by its own way GNOME keeps
+                    a copy, and takes none from a window behind
+KDE and others on   the same, while Commonty is in front; from the browser's
+Wayland             popup it is not possible, and that is said
+Windows, macOS      by the clipboard's count of changes; kept out of its
+                    history, and on Windows off the person's other computers
+Android             copied by the page, and not taken away
+```
+
+Tried on X11, and on GNOME 46 and KDE 5.27 under Wayland. A clipboard history that
+ignores the mark password managers use may keep it.
+
 ### Passwords made
 
 A password made by the generator and used in a form is kept for a while, for

@@ -510,6 +510,8 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
 // browser's site, and one's values after a press, only while Passwords is open
 fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     use commonty_app_passwords::passwords::PasswordsExt;
+    // copied by the app itself: the browser never has the secret, nor could it take it away again
+    let mut copied = None;
     let action = match req {
         Request::PasswordsOpen => {
             show(app);
@@ -523,7 +525,18 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
         Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
         Request::PasswordsMake { length, symbols, digits } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits }),
-        Request::PasswordsUsed { password } => json!({ "do": "madeUsed", "password": password }),
+        Request::PasswordsCopy { origin, id, what } => {
+            let what = what.word();
+            copied = Some(what);
+            // the site the app itself named for it, and nothing is put on a page
+            json!({ "do": what.0, "origin": origin, "id": id, "near": true })
+        }
+        Request::PasswordsUsed { password, copy } => {
+            if copy {
+                copied = Some(("", ""));
+            }
+            json!({ "do": "madeUsed", "password": password })
+        }
         Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
         Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
         _ => return Err("not a passwords request".into()),
@@ -531,7 +544,25 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {
         return Err(commonty_agent::proto::PASSWORDS_CLOSED.into());
     }
-    commonty_agent::browser::asking(&action, &mut |a| device.passwords(a), confirm).map(Reply::Json)
+    let mut serve = |a: &Value| device.passwords(a);
+    #[cfg(desktop)]
+    if let Some((_, key)) = copied {
+        // a made one is kept first, so that it is in the app if it cannot be copied
+        let made = action["password"].as_str().map(str::to_string);
+        if made.is_some() {
+            serve(&action)?;
+        }
+        crate::copying::can(app)?;
+        let secret = zeroize::Zeroizing::new(match made {
+            Some(m) => m,
+            None => commonty_agent::browser::asking(&action, &mut serve, confirm)?[key].as_str().ok_or("nothing to copy")?.to_string(),
+        });
+        crate::copying::copy(app, secret, crate::copying::STAYS)?;
+        return Ok(Reply::Json(Value::Null));
+    }
+    #[cfg(not(desktop))]
+    let _ = copied;
+    commonty_agent::browser::asking(&action, &mut serve, confirm).map(Reply::Json)
 }
 
 // this user's browsers told of the app's command, or told no more, as the

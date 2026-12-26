@@ -613,7 +613,8 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
 test("copied from the popup", async () => {
   await freshCounts();
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const p = await visit("/"), pop = await popupOver(p);
+  const p = await visit("/");
+  let pop = await popupOver(p);
   await pop.bringToFront();
   const take = async (name, part) => {
     const l = pop.locator(".login", { hasText: name });
@@ -622,18 +623,26 @@ test("copied from the popup", async () => {
     await until(async () => (await pop.locator("#told").textContent()) === `${part} copied`, `${part} copied`);
     return pop.evaluate(() => navigator.clipboard.readText());
   };
+  // a secret is copied by the app, which can take it away again: the browser never has it
+  const byApp = async (name, part) => {
+    seen = [];
+    assert.equal(await take(name, part), "ana.moreno", "the browser's own copy is the user name still");
+    const said = seen.filter((l) => l.startsWith("copied "));
+    assert.equal(said.length, 1);
+    return said[0].slice(7);
+  };
   seen = [];
   assert.equal(await take("Library, Ana", "User name"), "ana.moreno");
   assert.deepEqual(seen, [], "the app is not asked for what is shown");
-  assert.equal(await take("Library, Ana", "Password"), "made-up-ana");
-  assert.equal(await take("Library, Ana", "One-time code"), "287082");
+  assert.equal(await byApp("Library, Ana", "Password"), "made-up-ana");
+  assert.equal(await byApp("Library, Ana", "One-time code"), "287082");
   if (shots) await pop.screenshot({ path: join(shots, "copy.png") });
   assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
   assert.equal(await pop.locator(".login", { hasText: "family" }).locator(".parts button").count(), 2, "no code where there is none");
   // one of another site, by its own; nothing is filled or opened
   await pop.fill("#find", "bank"); await pop.locator(".row", { hasText: "Bank" }).waitFor();
   const tabs = ctx.pages().length;
-  assert.equal(await take("Bank", "Password"), "made-up-bank");
+  assert.equal(await byApp("Bank", "Password"), "made-up-bank");
   assert.deepEqual([await values(p), ctx.pages().length], [["", ""], tabs]);
   // one that asks for the PIN is copied in the app alone
   await pop.fill("#find", "safe"); await pop.locator(".row", { hasText: "Safe" }).waitFor();
@@ -646,6 +655,16 @@ test("copied from the popup", async () => {
   await until(async () => /locked/.test(await pop.locator(".note").textContent().catch(() => "")), "locked, said");
   assert.ok(!seen.includes("unlock window"));
   await say("unlock");
+  // Passwords closed in the app, and a desktop where only the window in front may copy: said too
+  await pop.close(); pop = await popupOver(p); await pop.bringToFront();
+  const press = async () => { const l = pop.locator(".login", { hasText: "Library, Ana" }); await l.locator(".copies").click(); await l.locator(".parts button", { hasText: "Password" }).click(); };
+  seen = [];
+  await say("behind"); await press();
+  await until(async () => (await pop.locator("#told").textContent()) === "This desktop lets only the window in front copy. Copy it in Commonty", "said");
+  assert.ok(!seen.some((l) => l.startsWith("copied ")));
+  await say("in front"); await say("close"); await pop.locator(".login", { hasText: "Library, Ana" }).locator(".parts button", { hasText: "Password" }).click();
+  await until(async () => (await pop.locator(".note").count()) === 1, "closed, said");
+  await say("open");
 });
 
 test("the code after a login comes up by itself", async () => {
@@ -800,8 +819,7 @@ test("a new password from the popup", async () => {
   await other.click("#copy");
   await until(async () => (await other.locator("#said").textContent()) === "Copied");
   const copied = await other.locator("#pw").textContent();
-  assert.equal(await other.evaluate(() => navigator.clipboard.readText()), copied);
-  await until(() => seen.includes(`used ${copied}`), "kept in the app");
+  await until(() => seen.includes(`used ${copied}`) && seen.includes(`copied ${copied}`), "kept in the app, and copied by it");
   assert.deepEqual(await values(q), ["", ""], "nothing in the login");
   await other.click("#new");
   assert.ok(await other.locator("#find").isVisible() && await other.locator(".row").count());

@@ -1107,6 +1107,12 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
     }
+    // a secret copied, gone from the clipboard after a while; on a phone the page copies
+    #[cfg(desktop)]
+    if action["do"].as_str() == Some("copy") {
+        let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
+        return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
+    }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
         return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));

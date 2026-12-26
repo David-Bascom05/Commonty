@@ -190,8 +190,13 @@ async function popup(p) {
     } else if (m.do === "copied" || m.do === "put") {
       // the one shown there; the app keeps it a while, if it made it
       const now = String(m.password);
+      if (m.do === "copied") {
+        const v = await ask({ do: "passwords.used", password: now, copy: true });
+        say(v.why === "locked" || v.why === "closed" || v.why === "away" ? v : { copy: "made", did: !v.why && !v.error, front: v.why === "front", error: v.error });
+        return;
+      }
       ask({ do: "passwords.used", password: now });
-      if (m.do === "put") say({ put: await page({ do: "fill", fresh: true, values: { fresh: now } }).catch(() => null) === true });
+      say({ put: await page({ do: "fill", fresh: true, values: { fresh: now } }).catch(() => null) === true });
     } else if (m.do === "find") {
       const text = String(m.text);
       const v = await ask({ do: "passwords.find", text, ...(site && { origin: site }) });
@@ -210,10 +215,10 @@ async function popup(p) {
       const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
       const what = m.what === "code" ? "code" : "password";
       if (!of || l.asks) return say({ copy: what });
-      // onto the clipboard, not onto a page: another host of the site, or one
-      // without encryption, gets nothing by it
-      const v = await ask({ do: `passwords.${what === "code" ? "code" : "fill"}`, origin: of, id: l.id, near: true });
-      say(v.ok ? { copy: what, text: v.ok[what] } : v.why === "locked" || v.why === "closed" ? v : { copy: what, error: v.error });
+      // by the app, which takes it away again: it does not come here, and no
+      // page gets it
+      const v = await ask({ do: "passwords.copy", origin: of, id: l.id, what });
+      say(v.why === "locked" || v.why === "closed" || v.why === "away" ? v : { copy: what, did: !v.why && !v.error, front: v.why === "front", error: v.error });
     }
   });
   serve(p, () => site, false, page, { tab: tab?.id, document: () => top }, look);

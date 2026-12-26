@@ -12,10 +12,11 @@ const show = (v) => {
   if (v.site === null && v.ok) return list.replaceChildren(note("Open a site to fill a login there"));
   draw(list, v, copy, true);
 };
-// a part of a login onto the clipboard: a user name is here already, the
-// rest is asked for now, and kept nowhere
+// a part of a login onto the clipboard: a user name is here already; a
+// password or code the app copies, and takes away again after a while
 let told;
 const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
+const FRONT = "This desktop lets only the window in front copy. Copy it in Commonty";
 const PARTS = { user: "User name", password: "Password", code: "One-time code" };
 const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
 function copy(e, m) {
@@ -24,7 +25,10 @@ function copy(e, m) {
   if (m.what === "user") onto(m.user, "user"); else port.postMessage({ do: "copy", what: m.what, id: m.id });
 }
 port.onMessage.addListener((v) => {
-  if (v.copy) return v.text ? onto(v.text, v.copy) : say(v.error ?? "It could not be copied");
+  if (v.copy) {
+    const words = v.did ? (v.copy === "made" ? "Copied" : `${PARTS[v.copy]} copied`) : v.front ? FRONT : v.error ?? "It could not be copied";
+    return v.copy === "made" ? void ($("said").textContent = words) : say(words);
+  }
   if (v.filled || v.put) return window.close();
   if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
   if (v.made !== undefined) return made(v);
@@ -82,12 +86,9 @@ function made(v) {
 $("new").onclick = () => making(gen.hidden);
 $("length").oninput = () => { $("long").textContent = $("length").value; clearTimeout(soon); soon = setTimeout(make, 80); };
 for (const id of ["digits", "symbols", "another"]) $(id).addEventListener(id === "another" ? "click" : "change", () => { $("said").textContent = ""; make(); });
-$("copy").onclick = async (e) => {
+$("copy").onclick = (e) => {
   const password = $("pw").textContent;
-  if (!e.isTrusted || !password) return;
-  try { await navigator.clipboard.writeText(password); } catch { $("said").textContent = "It could not be copied"; return; }
-  port.postMessage({ do: "copied", password });
-  $("said").textContent = "Copied";
+  if (e.isTrusted && password) port.postMessage({ do: "copied", password });
 };
 // ---- settings ----
 function setting(on) {

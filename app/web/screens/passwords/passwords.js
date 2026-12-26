@@ -101,8 +101,14 @@ function generate(length = 20, symbols = true) {
   return [...r].map((x) => a[x % a.length]).join("");
 }
 
+// a secret by the app, which takes it off the clipboard again after a while (copying.rs); a user name
+// or a link, and all of it on a phone, by the page
+const PLAIN = ["Username", "Link"];
 async function copy(text, what) {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  try {
+    if (PLAIN.includes(what) || !(await ask({ do: "copy", text }))?.copied) await navigator.clipboard.writeText(text);
+    toast(`${what} copied`);
+  }
   catch { toast(`${what} could not be copied`, "error"); }
 }
 

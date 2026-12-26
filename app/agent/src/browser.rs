@@ -94,7 +94,7 @@ pub fn host(r: &mut dyn Read, w: &mut dyn Write, address: &Path) -> io::Result<(
             Ok(v) => json!({ "n": m["n"], "ok": v }),
             // what the extension draws differently, by a word of its own
             Err(e) => {
-                let why = if e == LOCKED { "locked" } else if e == client::NOT_RUNNING { "away" } else if e == proto::PASSWORDS_CLOSED { "closed" } else { "no" };
+                let why = if e == LOCKED { "locked" } else if e == client::NOT_RUNNING { "away" } else if e == proto::PASSWORDS_CLOSED { "closed" } else if e == proto::COPY_IN_FRONT { "front" } else { "no" };
                 json!({ "n": m["n"], "error": e, "why": why })
             }
         };

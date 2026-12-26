@@ -15,6 +15,8 @@ pub const IN_THE_APP: &str = "Do this in the Commonty app";
 
 /// Passwords' own PIN step is due (passwords.md): only the app's window takes it
 pub const PASSWORDS_CLOSED: &str = "Passwords is closed: open it in the Commonty app";
+/// What copying says where the desktop lets only the window in front copy
+pub const COPY_IN_FRONT: &str = "this desktop lets only the window in front copy: copy it in the Commonty app";
 
 /// The services a program may use. Adding one: its requests below, its name
 /// here, its answers in the app (app/tauri/src/agent.rs)
@@ -119,6 +121,24 @@ fn ref_name(r: &str) -> Result<(), String> {
 pub const MOST_WAIT: u32 = 600;
 
 /// Every request there is. Nothing else parses
+/// What of a login is copied
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Password,
+    Code,
+}
+
+impl Part {
+    /// what Passwords is asked for it, and where that stands in the answer
+    pub fn word(self) -> (&'static str, &'static str) {
+        match self {
+            Part::Password => ("fill", "password"),
+            Part::Code => ("code", "code"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
 pub enum Request {
@@ -435,6 +455,10 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// that login's password or code put on the clipboard by the app, which
+    /// takes it away again after a while. The browser is not told it
+    #[serde(rename = "passwords.copy")]
+    PasswordsCopy { origin: String, id: String, what: Part },
     /// a new strong password
     #[serde(rename = "passwords.make")]
     PasswordsMake {
@@ -446,7 +470,12 @@ pub enum Request {
     /// one just made was put in a form: the app keeps it a while on this
     /// device, for the login may never be saved. Nothing is answered
     #[serde(rename = "passwords.used")]
-    PasswordsUsed { password: String },
+    PasswordsUsed {
+        password: String,
+        /// and put on the clipboard, as `passwords.copy` does
+        #[serde(default)]
+        copy: bool,
+    },
     /// whether a login just sent on that site is new, changed or kept already
     #[serde(rename = "passwords.known")]
     PasswordsKnown { origin: String, user: String, password: String },
@@ -801,7 +830,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -824,7 +853,7 @@ impl Request {
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -893,6 +922,7 @@ impl Request {
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
+            PasswordsCopy { .. } => "passwords.copy",
             PasswordsFind { .. } => "passwords.find",
             PasswordsMake { .. } => "passwords.make",
             PasswordsUsed { .. } => "passwords.used",
@@ -1248,9 +1278,9 @@ impl Request {
                 }
                 origin.as_deref().map_or(Ok(()), site)
             }
-            PasswordsUsed { password } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
             PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
-            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } => {
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
             }

@@ -1,11 +1,12 @@
 //! A stand-in app for the browser extension's tests (tests/extension/fill.mjs):
 //! made-up logins behind the app's real door and its real rule for which
 //! login fits a site. `passwords_stand_in <socket> <commonty-cli>`; "lock",
-//! "unlock", "allow", "deny", "wait", "close" and "open" on its input, what a person
+//! "unlock", "allow", "deny", "wait", "close", "open" and "behind" (a desktop that
+//! lets only the window in front copy) on its input, what a person
 //! would see on its output. No account, no key, no real login
 use commonty_agent::ipc::Listener;
 use commonty_agent::peer::{self, Known};
-use commonty_agent::proto::{Request, Risk, PASSWORDS_CLOSED};
+use commonty_agent::proto::{Request, Risk, COPY_IN_FRONT, PASSWORDS_CLOSED};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_passwords::fit::{self, Site};
 use commonty_passwords::rush::{self, Many, Rush};
@@ -22,6 +23,7 @@ struct StandIn {
     allow: AtomicBool,
     wait: AtomicBool,
     open: AtomicBool,
+    behind: AtomicBool,
     items: Mutex<Vec<Value>>,
     rush: Mutex<Rush>,
 }
@@ -52,6 +54,7 @@ impl Backend for StandIn {
             return Err(PASSWORDS_CLOSED.into());
         }
         // the app's own way: its counts, its questions, its rule for a site
+        let mut copy = None;
         let action = match req {
             Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
             Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
@@ -59,13 +62,21 @@ impl Backend for StandIn {
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            // as the app's own (app/tauri/src/agent.rs)
+            Request::PasswordsCopy { origin, id, what } => {
+                copy = Some(what.word().1);
+                json!({ "do": what.word().0, "origin": origin, "id": id, "near": true })
+            }
             // nothing of the vault, and nothing to ask
             Request::PasswordsMake { length, symbols, digits } => {
                 println!("make {length} {symbols} {digits}");
                 return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
             }
-            Request::PasswordsUsed { password } => {
+            Request::PasswordsUsed { password, copy } => {
                 println!("used {password}");
+                if copy {
+                    self.copied(&password)?;
+                }
                 return Ok(Reply::Json(Value::Null));
             }
             _ => return Err("not in this stand-in".into()),
@@ -76,11 +87,24 @@ impl Backend for StandIn {
             Some("keep") => println!("keep {} {} {} {:?} {:?}", said("origin").unwrap_or_default(), said("user").unwrap_or_default(), said("password").unwrap_or_default(), said("name").unwrap_or_default(), said("id")),
             _ => println!("{}", ["do", "origin", "id", "text"].iter().filter_map(|k| said(k)).collect::<Vec<_>>().join(" ")),
         }
-        commonty_agent::browser::asking(&action, &mut |a| self.screen(a), confirm).map(Reply::Json)
+        let v = commonty_agent::browser::asking(&action, &mut |a| self.screen(a), confirm)?;
+        if let Some(what) = copy {
+            self.copied(v[what].as_str().ok_or("nothing to copy")?)?;
+            return Ok(Reply::Json(Value::Null));
+        }
+        Ok(Reply::Json(v))
     }
 }
 
 impl StandIn {
+    // the clipboard is this program's output
+    fn copied(&self, text: &str) -> Result<(), String> {
+        if self.behind.load(SeqCst) {
+            return Err(COPY_IN_FRONT.into());
+        }
+        println!("copied {text}");
+        Ok(())
+    }
     fn screen(&self, a: &Value) -> Result<Value, String> {
         let page = a["origin"].as_str().map(|s| Site::origin(s).ok_or("not a site")).transpose()?;
         let (id, now) = (a["id"].as_str().unwrap_or_default(), Instant::now());
@@ -180,6 +204,7 @@ fn main() -> io::Result<()> {
         allow: AtomicBool::new(true),
         wait: AtomicBool::new(false),
         open: AtomicBool::new(true),
+        behind: AtomicBool::new(false),
         rush: Mutex::default(),
         items: Mutex::new(vec![
             ana,
@@ -216,6 +241,8 @@ fn main() -> io::Result<()> {
             "deny" => b.allow.store(false, SeqCst),
             "open" => b.open.store(true, SeqCst),
             "close" => b.open.store(false, SeqCst),
+            "behind" => b.behind.store(true, SeqCst),
+            "in front" => b.behind.store(false, SeqCst),
             _ => break,
         }
         println!("done");
