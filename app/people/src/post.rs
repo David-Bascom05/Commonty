@@ -40,6 +40,8 @@ pub(crate) struct Memory {
     looked: Option<Instant>,
     // the month whose asks are used up, as the users service said
     pub(crate) used_up: Option<u32>,
+    // something waits for the newest key of the one it goes to
+    pub(crate) no_key: bool,
 }
 
 /// The names log this device holds, asked whether a signature is a member's
@@ -352,6 +354,7 @@ pub(crate) fn waits(out: &[Out]) -> Vec<&Out> {
 // key holds up only what goes under the same one
 fn send(sitting: &Sitting) -> Result<(), String> {
     let (mut held, mut unknown): (BTreeSet<Key>, BTreeSet<Key>) = Default::default();
+    let mut no_key = false;
     for o in crate::reading(sitting)?.mine.out {
         let to = o.send.item.to;
         let by = key(&o)?.verifying_key().to_bytes();
@@ -361,7 +364,16 @@ fn send(sitting: &Sitting) -> Result<(), String> {
         if !sitting.now() {
             return Err("locked".into());
         }
-        match deliver(sitting, &o) {
+        let theirs = match their_key(sitting, &to) {
+            Ok(k) => k,
+            Err(why) => {
+                eprintln!("people: something waits for their key: {why}");
+                no_key = true;
+                held.insert(to);
+                continue;
+            }
+        };
+        match deliver(sitting, &o, &theirs) {
             Ok(Left::Taken) => done(sitting, &o, false)?,
             Ok(Left::Gone) => done(sitting, &o, true)?,
             Ok(Left::Unknown) => {
@@ -373,6 +385,9 @@ fn send(sitting: &Sitting) -> Result<(), String> {
                 held.insert(to);
             }
         }
+    }
+    if sitting.memory(|h: &mut Held| std::mem::replace(&mut h.post.no_key, no_key)) == Some(!no_key) {
+        sitting.device().tell_page(crate::APP);
     }
     Ok(())
 }
@@ -405,12 +420,6 @@ fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
     Ok(())
 }
 
-// After a device is taken off, the others move the account's key on when they
-// next sync, and the log does not say when: for this long the key is read again
-// before each message, and after it at most this often, for as long as a newer
-// one is owed
-const MOVES: u64 = 7 * DAY;
-
 // Of the account `to`, what the names log says of keys that count no more: its
 // recovery key and the devices taken off, from the day that is asked, which is
 // when the key moves; done a day or more later, it says the same. Also how many
@@ -431,7 +440,9 @@ fn taken_off(st: &Names, to: &Key) -> Option<(String, Option<u64>)> {
 // it that this account writes to that one, so it is kept, and asked for only
 // where there is none, theirs may have changed, or a message was not delivered.
 // Each device taken off owes a newer key: which one a newer key was for, nothing
-// says, so none is final before as many came
+// says, so none is final before as many came, and until then it is asked for before
+// each message. Without an answer that message waits: a device taken off may have
+// the key read last
 fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let device = sitting.device();
     let names = device.fresh_state()?;
@@ -439,7 +450,7 @@ fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let (who, t) = (hex::encode(to), now());
     let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
     let same = had.as_ref().filter(|h| h.ways == ways);
-    if let Some(h) = same.filter(|h| !h.doubt && (h.owed == 0 || (t.abs_diff(h.since) >= MOVES && t.abs_diff(h.at) < MOVES))) {
+    if let Some(h) = same.filter(|h| !h.doubt && h.owed == 0) {
         return commonty_accounts::users::hex32(&h.key);
     }
     let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
@@ -453,7 +464,7 @@ fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let owed = owed.saturating_sub(had.as_ref().map_or(0, |h| gen.saturating_sub(h.gen)));
     let new = crate::kept::Theirs {
         key: hex::encode(key), gen, ways, gone: n, owed, doubt: false,
-        since: same.map_or(t, |h| h.since), at: had.as_ref().map_or(t, |h| t.max(h.at + 1)),
+        at: had.as_ref().map_or(t, |h| t.max(h.at + 1)),
     };
     changing(sitting, |r| {
         r.mine.keys.insert(who, new);
@@ -470,7 +481,7 @@ fn key(o: &Out) -> Result<ed25519_dalek::SigningKey, String> {
     })
 }
 
-fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
+fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
     let device = sitting.device();
     let to = o.send.item.to;
     let by = key(o)?;
@@ -482,7 +493,9 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
         None => space(&device.fresh_state()?).ok_or("that person has no space on the boxes")?,
     };
     let mut o = o.clone();
-    if o.sealed.is_none() {
+    // one that did not go yet is sealed anew when their key moved meanwhile
+    let to_key = hex::encode(theirs);
+    if o.sealed.as_ref().is_none_or(|s| s.to != to_key) {
         let text = match (&o.text, o.send.item.say) {
             (Some(t), _) => t.clone().into_bytes(),
             (None, Say::Face(hash)) => match crate::faces::beside(sitting, &hash)? {
@@ -492,9 +505,9 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
             },
             _ => vec![],
         };
-        let key = their_key(sitting, &to)?;
         let signer = device.with_client(|c| Ok(c.device_key()))?;
-        o.sealed = Some(STANDARD.encode(o.send.item.seal_with(&text, &key, &signer.public(), &|m| signer.sign(m))?));
+        let item = STANDARD.encode(o.send.item.seal_with(&text, theirs, &signer.public(), &|m| signer.sign(m))?);
+        o.sealed = Some(crate::kept::Sealed { to: to_key, item });
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {
@@ -510,7 +523,7 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
         }
         Ok(())
     })?;
-    let sealed = STANDARD.decode(o.sealed.as_deref().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let sealed = STANDARD.decode(o.sealed.as_ref().map_or("", |s| &s.item)).map_err(|e| e.to_string())?;
     let door = match o.send.with {
         With::Stamp(_) | With::Sent(_) => By::Stamp,
         With::Pass(_) => By::Pass,

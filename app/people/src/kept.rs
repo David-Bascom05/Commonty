@@ -28,11 +28,18 @@ pub struct Out {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sealed: Option<String>,
+    pub sealed: Option<Sealed>,
     /// since when no box known here knew its key, by the first that said so. It
     /// is sent again until that is over, and holds up nothing under another key
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_since: Option<u64>,
+}
+
+/// An item as it goes, and the key of theirs it is sealed to
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sealed {
+    pub to: String,
+    pub item: String,
 }
 
 impl Out {
@@ -81,8 +88,6 @@ pub struct Theirs {
     pub gone: u64,
     /// how many newer keys are still to come for those; 0: this one stands
     pub owed: u64,
-    /// since when the names log says that, as seen here
-    pub since: u64,
     /// when this was last read, or found to be in doubt
     pub at: u64,
     /// a message under it was not delivered: read again before the next one
