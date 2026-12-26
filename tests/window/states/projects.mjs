@@ -361,11 +361,35 @@ async function beside(p, width) {
     await key("Escape"); no("Esc does not shut the issue", !$(".pj-issue") && seen(".pj-inbox"));
     return found; })()`);
 }
+// A project's properties open their lists where projects are listed, and the
+// rest of the row opens the project; Triage's four answers are symbols, on the
+// issue's own page too
+async function rowsOfProjects(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
+      m.go("projects", { place }); await wait(300);
+      const row = '.pj-project-row[data-id="P"] ', state = $(row + "[data-prop=State]");
+      state?.click(); await wait(200);
+      const paused = [...document.querySelectorAll(".pj-opt, .c-picker [role=option]")].find((o) => o.textContent.includes("Paused"));
+      no(place.kind + ": the state opens no list", paused); if (!paused) continue;
+      paused.click(); await wait(200);
+      no(place.kind + ": the state is not set where it was opened", window.__sent.some((a) => a.do === "setProject" && a.id === "P" && a.value === "paused") && $(row));
+      no(place.kind + ": the lead is not a symbol with a name", $(row + "[data-prop=Lead]")?.ariaLabel.startsWith("Lead: "));
+      $(row + ".name").click(); await wait(200); no(place.kind + ": the row does not open the project", $(".pj-project"));
+    }
+    m.go("projects", { place: { kind: "list", team: "T", scope: "triage" } }); await wait(300);
+    const acts = [...document.querySelectorAll(".pj-row .acts")][0]?.querySelectorAll("button") ?? [];
+    no("Triage's answers have no names", [...acts].map((b) => b.ariaLabel).join() === "Accept,Decline,Duplicate,Snooze");
+    m.go("projects", { place: { kind: "mine" } }); await wait(300);
+    no("My issues shows groups of nothing", ![...document.querySelectorAll(".pj-group .n")].some((n) => n.textContent === "0"));
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

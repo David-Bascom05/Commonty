@@ -19,9 +19,8 @@ c-button.pj-act.tiny > button { height: 28px; padding: 0 10px; font-size: 13px; 
 c-button.pj-act.quiet > button { padding: 0 var(--s1); }
 c-button.pj-act > button .icon { width: 14px; height: 14px; }
 c-button.pj-new { margin-bottom: var(--s3); flex-shrink: 0; }
-c-button.pj-branch { margin-left: auto; min-width: 0; max-width: 100%; }
-c-button.pj-branch > button { font-family: var(--mono); min-width: 0; }
-c-button.pj-branch span:not(.icon), c-button.pj-parent span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-branch, .pj-bar > .pj-make { margin-left: auto; } .pj-bar > .pj-follow ~ .pj-make { margin-left: 0; }
+c-button.pj-parent span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 c-button.pj-parent { min-width: 0; max-width: 320px; }
 c-tabs.pj-seg { width: auto; gap: var(--s4); border-bottom: 0; }
 c-tabs.pj-seg button { padding: 6px 0; font-size: 14px; margin: 0; }
@@ -258,15 +257,15 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-initiative .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); } .pj-initiative h2 { flex: 1; min-width: 120px; margin: 0; font-size: var(--t-md); overflow-wrap: anywhere; }
 .pj-initiative p { margin: var(--s2) 0; color: var(--ink-3); white-space: pre-wrap; overflow-wrap: anywhere; } .pj-initiative .date { color: var(--ink-4); font-size: var(--t-sm); }
 .pj-projects, .pj-cycles { padding: var(--s3) var(--s6); display: flex; flex-direction: column; gap: 2px; }
-.pj-project-row, .pj-cycle { display: grid; grid-template-columns: minmax(0, 2fr) 100px 90px 160px 120px 90px; align-items: center; gap: var(--s3); padding: 10px var(--s3); border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; cursor: pointer; font-size: 14px; }
-.pj-cycle { grid-template-columns: 120px 220px 160px auto; }
+.pj-project-row, .pj-cycle { display: grid; grid-template-columns: 28px minmax(0, 1fr) 110px 150px 110px 28px; align-items: center; gap: var(--s3); padding: 10px var(--s3); border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; cursor: pointer; font-size: 14px; }
+.pj-cycle { grid-template-columns: 120px 220px 160px auto; } .pj-cycle > c-badge { justify-self: start; }
 .pj-project-row:hover, .pj-cycle:hover { background: var(--bar); }
 .pj-project-row .name, .pj-cycle .name { font-weight: 600; color: var(--navy); }
-.pj-project-row .name { display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-project-row .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.pj-project-row .name { padding: 0; border: 0; background: none; font-size: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-project-row .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .pj-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--s2); }
 .pj-cycle.now { background: var(--picked); }
 .pj-cycle.past { color: var(--ink-4); }
-.pj-cycle .dates, .pj-project-row .target, .pj-project-row .lead { color: var(--ink-4); font-size: 13px; }
+.pj-cycle .dates { color: var(--ink-4); font-size: 13px; }
 .pj-progress { display: inline-flex; align-items: center; gap: var(--s2); }
 .pj-progress .bar { width: 100px; height: 6px; background: var(--grey-bg); border-radius: 3px; overflow: hidden; }
 .pj-progress .fill { display: block; height: 100%; background: var(--green); }
@@ -319,8 +318,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 
 @media (max-width: 1100px) {
   .pj-row .labels, .pj-row .cycle, .pj-row .estimate, .pj-subs .pj-syms { display: none; }
-  .pj-project-row { grid-template-columns: minmax(0, 1fr) 100px 90px 160px; }
-  .pj-project-row > :nth-child(n+5) { display: none; }
+  .pj-project-row { grid-template-columns: 28px minmax(0, 1fr) 110px 150px 28px; }
+  .pj-project-row > :nth-child(5) { display: none; }
 }
 
 @media (max-width: 1400px) { .pj-page.picking .pj-row :is(.labels, .cycle, .estimate) { display: none; } }
@@ -355,8 +354,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-props { position: static; order: -1; flex-flow: row wrap; gap: 0 var(--s1); padding: var(--s2); }
   .pj-props > .pj-prop:not(.sym) { flex: 1 0 100%; }
   .pj-doc { padding: var(--s4) var(--s3) var(--s8); gap: var(--s5); }
-  .pj-project-row { grid-template-columns: 1fr auto; }
-  .pj-project-row > :nth-child(n+3) { display: none; }
+  .pj-project-row { grid-template-columns: 28px minmax(0, 1fr) auto 28px; }
+  .pj-project-row > :nth-child(4), .pj-project-row > :nth-child(5) { display: none; }
 }
 
 /* the app's own settings: one column, a team's or the person's */

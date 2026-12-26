@@ -63,9 +63,9 @@ export function loading() {
 // the nav items the extras add under a team
 export function navItems(t, navItem) {
   return [
-    navItem("Gantt", { kind: "gantt", team: t.id }, { ic: "pull", sub: true }),
+    navItem("Gantt", { kind: "gantt", team: t.id }, { ic: "gantt", sub: true }),
     navItem("Time and money", { kind: "time", team: t.id }, { ic: "clock", sub: true }),
-    navItem("Reports", { kind: "reports", team: t.id }, { ic: "filter", sub: true }),
+    navItem("Reports", { kind: "reports", team: t.id }, { ic: "chart", sub: true }),
     navItem("Import", { kind: "import", team: t.id }, { ic: "upload", sub: true }),
   ];
 }

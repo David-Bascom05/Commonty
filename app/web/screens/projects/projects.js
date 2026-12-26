@@ -418,7 +418,7 @@ function drawNav() {
     el("c-button", { className: "pj-new", label: "New issue", icon: "plus", variant: "secondary", size: "tiny", full: true, title: "New issue (C)", onclick: () => createIssue() }),
     navItem("Inbox", { kind: "inbox" }, { ic: "inbox", count: home?.unread }),
     navItem("My issues", { kind: "mine" }, { ic: "person", count: home?.mine }),
-    navItem("Roadmap", { kind: "roadmap" }, { ic: "clock" }),
+    navItem("Roadmap", { kind: "roadmap" }, { ic: "calendar" }),
     navItem("Initiatives", { kind: "initiatives" }, { ic: "globe" }),
   );
   if (home?.favourites.length) {
@@ -429,16 +429,16 @@ function drawNav() {
     nav.append(el("div", { className: "pj-team", text: t.name, title: `${t.name} (${t.prefix})` }),
       navItem("Triage", { kind: "list", team: t.id, scope: "triage" }, { ic: "inbox", count: t.triage, sub: true }),
       navItem("Issues", { kind: "list", team: t.id, scope: "" }, { ic: "issue", sub: true }),
-      ...(t.cycle ? [navItem(`Cycle ${t.cycle}`, { kind: "list", team: t.id, scope: "cycle" }, { ic: "pull", sub: true })] : []),
-      navItem("Backlog", { kind: "list", team: t.id, scope: "backlog" }, { ic: "label", sub: true }),
+      ...(t.cycle ? [navItem(`Cycle ${t.cycle}`, { kind: "list", team: t.id, scope: "cycle" }, { ic: "play", sub: true })] : []),
+      navItem("Backlog", { kind: "list", team: t.id, scope: "backlog" }, { ic: "status-backlog", sub: true }),
       navItem("Projects", { kind: "projects", team: t.id }, { ic: "repo", sub: true }),
-      navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "clock", sub: true }),
+      navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "cycle", sub: true }),
       ...ex.navItems(t, navItem),
       ...t.views.map((v) => navItem(v.name, { kind: "list", team: t.id, scope: "", view: v.id }, { ic: "filter", sub: true })));
   }
   nav.append(el("div", { className: "pj-team-you", text: "You" }), navItem("Notifications", { kind: "notify" }, { ic: "bell", sub: true }));
   nav.append(el("button", { type: "button", className: "pj-nav-item quiet", onclick: () => newTeam() }, icon("plus", 16), el("span", { className: "label", text: "New team" })),
-    el("button", { type: "button", className: `pj-nav-item quiet${place.kind === "settings" ? " on" : ""}`, ariaCurrent: place.kind === "settings" ? "page" : undefined, onclick: () => openSettings() }, icon("menu", 16), el("span", { className: "label", text: "Settings" })));
+    el("button", { type: "button", className: `pj-nav-item quiet${place.kind === "settings" ? " on" : ""}`, ariaCurrent: place.kind === "settings" ? "page" : undefined, onclick: () => openSettings() }, icon("gear", 16), el("span", { className: "label", text: "Settings" })));
   return nav;
 }
 
@@ -692,9 +692,11 @@ function rowSymbols(r, m, still) {
   });
 }
 // what a group or a column stands for, as its issues would show it
-function groupMark(m, key) {
+function groupMark(m, key, row = null) {
   const name = Object.keys(GROUPED).find((n) => GROUPED[n] === shape().group);
-  return m && name ? SYMBOLS[name].mark(m, name === "Priority" ? Number(key) : key || null) : null;
+  if (m || !row) return m && name ? SYMBOLS[name].mark(m, name === "Priority" ? Number(key) : key || null) : null;
+  // of several teams: as its first issue has it
+  return ["Status", "Priority", "Assignee", "Project"].includes(name) ? SYMBOLS[name].mark(meta(row.team), row[SYMBOLS[name].key]) : null;
 }
 const isLate = (r) => r.due < dayFrom(0) && !["completed", "cancelled"].includes(statusOf(meta(r.team), r.status)?.kind);
 
@@ -706,6 +708,10 @@ function pressed(e, id) {
   pickSymbol(b.dataset.prop, selected.has(id) ? [...selected] : [id], id);
   return true;
 }
+
+// what is done with an issue in Triage, in its row and on its page
+const triageButtons = (r) => [["accept", "check", "Accept"], ["decline", "x", "Decline"], ["duplicate", "copy", "Duplicate"], ["snooze", "clock", "Snooze"]]
+  .map(([does, name, label]) => el("c-iconbutton", { className: does, icon: name, label, size: "small", onclick: () => triageDo(r, does) }));
 
 function rowEl(r, depth, triage) {
   const m = meta(r.team);
@@ -729,8 +735,7 @@ function rowEl(r, depth, triage) {
   if (r.deleted) row.append(el("span", { className: "pj-cell acts" }, act("Restore", () => restoreIssues([r.id]))));
   if (triage) {
     row.append(el("span", { className: "pj-cell acts" },
-      act("Accept", () => triageDo(r, "accept"), { variant: "primary" }), act("Decline", () => triageDo(r, "decline")),
-      act("Duplicate", () => triageDo(r, "duplicate")), act("Snooze", () => triageDo(r, "snooze"))));
+      ...triageButtons(r)));
   }
   return row;
 }
@@ -748,12 +753,12 @@ function buildRows(ans, triage, had, used) {
   const drags = !triage && place.scope !== "deleted" && ["list", "project"].includes(place.kind);
   if (drags) dragRows(list, ans);
   for (const [gi, g] of ans.groups.entries()) {
-    if (!g.rows.length && g.key === "") continue;
+    if (!g.rows.length && (g.key === "" || place.kind === "mine")) continue;
     // Triage has its own page: its empty column is not a group of the list
     if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
     if (shape().group !== "none") {
       frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi } },
-        groupMark(m, g.key), el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
+        groupMark(m, g.key, ans.rows[g.rows[0]?.[0]]), el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
         place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
     }
@@ -1649,11 +1654,11 @@ function drawIssue() {
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
-    act(v.branch, () => copyBranch(), { ic: "branch", cls: "pj-branch", title: "Copy branch name (Ctrl B)" }),
+    el("c-iconbutton", { className: "pj-branch", icon: "branch", label: `Copy branch name ${v.branch} (Ctrl B)`, size: "small", onclick: () => copyBranch() }),
     ...links.issueButtons(r.id));
   const notes = [];
   if (r.deleted) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "This issue is deleted" }), act("Restore", () => restoreIssues(ids))));
-  if (r.triage) notes.push(el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }));
+  if (r.triage) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }), ...(["write", "manage", "owner"].includes(m.rung) ? triageButtons(r) : [])));
   if (r.clash) notes.push(el("c-notice", { text: `Another issue made at the same time is ${r.key} too. This one gets a new number once the device it was made on syncs; ${r.key} will still find it.` }));
   if (r.was?.length) notes.push(el("p", { className: "pj-was", text: `Was ${r.was.join(", ")}. The old number still finds it.` }));
   if (v.declineReason) notes.push(el("c-notice", { text: `Declined: ${v.declineReason}` }));
@@ -1807,18 +1812,23 @@ const HEALTH_TONE = { onTrack: "green", atRisk: "amber", offTrack: "red" };
 const healthBadge = (h) => el("c-badge", { className: "pj-health", tone: HEALTH_TONE[h], text: HEALTH_WORD[h] });
 
 // a project as the lists of them show it; `from`: where Back leads
+// a project among others: its properties are symbols, each opening its list,
+// and the rest of the row opens the project
+const HEALTH = { mark: (m, h) => healthMark(h), word: (m, h) => HEALTH_WORD[h] ?? "" };
 function projectRow(p, from) {
-  return el("button", { type: "button", className: "pj-project-row", onclick: () => { if (p.id !== "new") moveTo({ kind: "project", team: p.team, project: p.id, from }); } },
-    el("span", { className: "name" }, icon(projectIcon(p), 16), el("span", { text: p.name })), el("c-badge", { className: "pj-state", tone: STATE_TONE[p.state] ?? "grey", text: STATE_WORD[p.state] }),
-    p.health ? healthBadge(p.health) : el("span"),
-    progress(p.done, p.issues), el("span", { className: "lead", text: p.lead ? personName(meta(p.team), p.lead) : "" }),
-    el("span", { className: "target", text: p.target ? shortDate(p.target) : "" }));
+  const m = meta(p.team), open = () => { if (p.id !== "new") moveTo({ kind: "project", team: p.team, project: p.id, from }); };
+  const sym = (name, words) => (m ? symbol(name, m, p[PROJECT_SYMBOLS[name].key], { p: { ...PROJECT_SYMBOLS[name], short: null }, words, still: p.id === "new",
+    onclick: () => pickForProject(name, p, m, () => root.querySelector(`.pj-project-row[data-id="${p.id}"] [data-prop="${name}"]`)) }) : el("span"));
+  return el("div", { className: "pj-project-row", dataset: { id: p.id }, onclick: (e) => { if (!e.target.closest(".pj-sym")) open(); } },
+    sym("State", ""), el("button", { type: "button", className: "name" }, icon(projectIcon(p), 16), el("span", { text: p.name })), // hundreds in a list: not the kit's
+    p.health ? symbol("Health", m, p.health, { p: HEALTH, still: true }) : el("span"),
+    progress(p.done, p.issues), sym("Target", "set"), sym("Lead", ""));
 }
 
 function drawProjects() {
   const m = meta(place.team);
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Projects` }),
-    el("c-button", { label: "New project", size: "small", onclick: () => newProject() })));
+    el("c-button", { className: "pj-make", label: "New project", icon: "plus", size: "tiny", onclick: () => newProject() })));
   if (!m) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const rows = (roadmapAns?.projects ?? []).filter((p) => p.team === place.team);
   const known = m?.projects ?? [];
@@ -1873,8 +1883,8 @@ function drawProject() {
   } });
   const bar = el("div", { className: "pj-bar" }, backTo(), el("span", { className: "pj-crumb", text: m.name }), starButton("project", p.id, m.id, p.name), links.projectFollow(p.id),
     more,
-    el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
-  const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name) }));
+    el("c-button", { className: "pj-make", label: "New issue", icon: "plus", variant: "secondary", size: "tiny", onclick: () => createIssue({ team: m.id, project: p.id }) }));
+  const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name, p, m, () => root.querySelector(`.pj-doc-syms [data-prop="${name}"]`)) }));
   const head = el("header", { className: "pj-doc-head" },
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "large", variant: "edge", onclick: () => pickProjectIcon(p) }),
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
@@ -1897,15 +1907,13 @@ function drawProject() {
 }
 
 // one of a project's properties, set from its list
-function pickForProject(name) {
-  const v = projectAns.get(place.project), x = PROJECT_SYMBOLS[name], p = v.project;
-  openList(() => root.querySelector(`.pj-doc-syms [data-prop="${name}"]`) ?? root, { label: name, items: itemsOf(x, v.team, p), value: p[x.key] ?? (x.many ? [] : null), many: x.many,
+function pickForProject(name, p, m, at) {
+  const x = PROJECT_SYMBOLS[name];
+  openList(() => at() ?? root, { label: name, items: itemsOf(x, m, p), value: p[x.key] ?? (x.many ? [] : null), many: x.many,
     onpick: (to, on) => {
-      if (x.many) {
-        p.members = on ? [...p.members, to] : p.members.filter((y) => y !== to);
-        setProject(`member:${to}`, on);
-      } else if (to === OTHER_DAY) askDay(p[x.key], (d) => setProject(x.key, d), name);
-      else setProject(x.key, to);
+      if (x.many) setProject(`member:${to}`, on, p.id);
+      else if (to === OTHER_DAY) askDay(p[x.key], (d) => setProject(x.key, d, p.id), name);
+      else setProject(x.key, to, p.id);
     } });
 }
 
@@ -1915,7 +1923,6 @@ function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
   const text = longText({ className: "pj-comment-in", placeholder: "Write an update", ariaLabel: "Update", rows: 2, value: half.text, oninput: () => keep({ text: text.value }) });
-  const HEALTH = { mark: (m, h) => healthMark(h), word: (m, h) => HEALTH_WORD[h] };
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
   const post = async () => {
@@ -1937,11 +1944,16 @@ function pickProjectIcon(p) {
     el("c-iconbutton", { icon: n, label: n, size: "large", variant: "edge", pressed: n === at, onclick: () => { pp.close(); setProject("icon", n); } }))) });
 }
 
-async function setProject(field_, value) {
-  const v = projectAns.get(place.project);
-  if (v) { v.project[field_] = value; draw(); }
-  try { await ask({ do: "setProject", id: place.project, field: field_, value }); } catch (e) { fail(e); }
-  roadmapAns = null;
+async function setProject(field_, value, id = place.project) {
+  const who = field_.startsWith("member:") ? field_.slice(7) : null;
+  // wherever it is shown
+  for (const p of [projectAns.get(id)?.project, roadmapAns?.projects.find((x) => x.id === id), ...[...metas.values()].map((m) => m.projects.find((x) => x.id === id))].filter(Boolean)) {
+    if (who === null) p[field_] = value;
+    else if (p.members) p.members = value ? [...new Set([...p.members, who])] : p.members.filter((y) => y !== who);
+  }
+  draw();
+  try { await ask({ do: "setProject", id, field: field_, value }); } catch (e) { fail(e); }
+  if (!["initiatives", "projects"].includes(place.kind)) roadmapAns = null;
   refresh();
 }
 

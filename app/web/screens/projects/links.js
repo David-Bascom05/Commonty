@@ -156,13 +156,15 @@ export function toggleSubscribe(issue) {
   ctx.ask({ do: "subscribe", issue, on: v.subscribed }).then(() => ctx.toast(v.subscribed ? "Subscribed" : "Unsubscribed"), ctx.fail);
 }
 
+const small = (name, label, pressed, onclick) => el("c-iconbutton", { className: "pj-follow", icon: name, label, pressed: Boolean(pressed), size: "small", onclick });
+
 // in the issue's head: follow and mute, the person's own
 export function issueButtons(issue) {
   const v = issueLinks.get(issue);
   if (!v) return [];
   return [
-    act(v.subscribed ? "Subscribed" : "Subscribe", () => toggleSubscribe(issue), { ic: "bell", cls: "pj-follow", title: "Notifications for this issue" }),
-    act(v.muted ? "Muted" : "Mute", () => { v.muted = !v.muted; ctx.draw(); ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail); }, { ic: "mute", cls: "pj-follow" }),
+    small("bell", v.subscribed ? "Subscribed" : "Subscribe", v.subscribed, () => toggleSubscribe(issue)),
+    small("mute", v.muted ? "Muted" : "Mute", v.muted, () => { v.muted = !v.muted; ctx.draw(); ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail); }),
   ];
 }
 
@@ -194,5 +196,5 @@ export function projectSection(project, team) {
 // in the project's bar: its updates followed or not
 export function projectFollow(project) {
   const v = projectLinks.get(project);
-  return v ? act(v.subscribed ? "Following updates" : "Follow updates", () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); }, { ic: "bell", cls: "pj-follow" }) : null;
+  return v ? small("bell", v.subscribed ? "Following updates" : "Follow updates", v.subscribed, () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); }) : null;
 }

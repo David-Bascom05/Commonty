@@ -1053,6 +1053,10 @@ sections above:
   filtered by behind another (F): the bar itself has no words but the page's
   name and the layouts. A list that is filtered can be saved as a view from the
   line of its filters.
+- Projects in a list have their state, target and lead as symbols that open
+  their lists, as an issue's row has; the rest of the row opens the project.
+  Triage's four answers are symbols, in the row and on the issue's page, where
+  a phone has them. My issues shows only the groups that hold something.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive
