@@ -20,7 +20,7 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import "../../kit/field.js";
 import { strength, ageWords, tileTone } from "../../kit/strength.js";
-import { sections, firstScreen, emptyList } from "./views.js";
+import { sections, firstScreen, emptyList, passwordCheck } from "./views.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
@@ -86,7 +86,7 @@ const here = () => document.querySelector(".pw");
 // a lock: nothing read from the vault stays in the page
 export function forgetSession() {
   document.querySelector(".locked.over")?.remove();
-  data = null; kind = "all"; picked = null; shown = new Set(); query = "";
+  data = checks = null; kind = "all"; picked = null; shown = new Set(); query = "";
   sends = null; sendPicked = null;
   drafts = []; draftsRead = false;
   endEdit("both", true);
@@ -155,10 +155,21 @@ const inKind = (r) => ({
   card: () => r.type === 3,
   note: () => r.type === 2,
   identity: () => r.type === 4,
+  weak: () => Boolean(checked(r)),
 })[kind]?.() ?? (kind.startsWith("folder:") ? r.folderId === kind.slice(7) : false);
 const live = () => everyItem().filter((r) => !r.deletedDate);
 const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
 let query = "";
+// which passwords are weak or used twice, as the app found them; read behind the list, never waited for
+let checks = null;
+const checked = (r) => (r.deletedDate || !r.editable && !r._shared ? null : passwordCheck(checks, r.id, (id) => live().find((x) => x.id === id)?.name));
+async function readChecks(page) {
+  const of = data, found = await ask({ do: "checks" }).catch(() => null); // no marks: the entries are all there without
+  if (of !== data) return;
+  const same = JSON.stringify(found) === JSON.stringify(checks);
+  checks = found;
+  if (!same && !editing && !sendEditing && page.isConnected) redraw(page);
+}
 // what the list shows: the section's entries, less those the search leaves out. The keys go along these too
 const found = () => {
   const q = query.trim().toLowerCase();
@@ -193,7 +204,7 @@ function sidebar(page) {
   const counts = { all: items.length, login: items.filter((r) => r.type === 1).length, passkey: items.filter((r) => (r.login?.fido2Credentials ?? []).length).length,
     card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
-  const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
+  const sects = sections({ counts, folders, weak: items.filter(checked).length, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
   // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
@@ -224,7 +235,7 @@ function listRows(page) {
   }
   const open = (d) => el("c-listitem", { className: "pw-unfinished", title: d.item.name || "New item", meta: "Not saved yet", badge: "Unfinished", tone: "amber",
     onpick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } });
-  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? editing.id : picked) === r.id,
+  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [kind === "weak" ? checked(r)?.short : null, r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: (editing ? editing.id : picked) === r.id,
     onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }))];
 }
 
@@ -452,12 +463,14 @@ function detail(page, r) {
       try { await ask({ do: "attachmentAdd", id: r.id, name: f.name, data: await fileB64(f) }); await load(page); toast("Attached"); } catch (err) { fail(err); }
     } })) : null;
   const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
+  const weak = checked(r);
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" }, toList(page, () => { picked = null; }),
     el("div", { className: "pw-ihead" }, tile(r),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+    weak ? el("c-notice", { tone: "warn", text: weak.text }) : null,
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
     leaving(page, r));
@@ -655,6 +668,7 @@ async function load(page) {
   if (!picked && !editing) picked = first();
   redraw(page);
   await readDrafts(page);
+  await readChecks(page);
 }
 
 // ---- Sends: text shared by a link anyone can open ----
@@ -762,11 +776,11 @@ export const passwords = {
   },
   // going to another screen keeps an entry or a Send being typed (it is asked about when it would be lost:
   // at a lock, a close or a quit, or closing it); everything else is dropped
-  leave() { document.querySelector(".locked.over")?.remove(); data = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } kind = sendEditing ? "links" : "all"; query = ""; picked = null; if (!sendEditing) sends = null; document.removeEventListener("keydown", keys); },
+  leave() { document.querySelector(".locked.over")?.remove(); data = checks = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } kind = sendEditing ? "links" : "all"; query = ""; picked = null; if (!sendEditing) sends = null; document.removeEventListener("keydown", keys); },
   holds,
   settleEdits,
   drop,
 };
 
 export const screens = { passwords, passwordsSettings };
-window.addEventListener("commonty-passwords-closed", () => { data = null; drop(); if (document.querySelector(".pw")) go("home"); });
+window.addEventListener("commonty-passwords-closed", () => { data = checks = null; drop(); if (document.querySelector(".pw")) go("home"); });

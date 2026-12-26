@@ -455,6 +455,8 @@ impl PasswordsExt for Device {
                 self.passwords_unlock(action["pin"].as_str())?;
                 view(p, true)
             }
+            // which passwords are weak or used twice (checks.rs)
+            Some("checks") => Ok(crate::checks::of(&p.api().ok_or("the app is still starting")?.screen(&serde_json::json!({ "do": "items" }))?)),
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;

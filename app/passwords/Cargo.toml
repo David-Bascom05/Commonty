@@ -7,6 +7,8 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+# what is easy to guess, as for the account's own password
+commonty-accounts = { path = "../../core/accounts/client" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-app-keystore = { path = "../keystore" }

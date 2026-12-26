@@ -38,8 +38,14 @@ fn fifty() -> Value {
         items.push(item);
     };
     for (i, name) in LOGINS.split(',').enumerate() {
+        // one easy to guess, and one on two sites
+        let password = match i {
+            1 => "made-up-1".into(),
+            2 | 3 => "made-up-violet-tractor-unwinds".into(),
+            _ => format!("made-up-{}-quartz-lantern", 7919 * (i + 11)),
+        };
         let folder = if i % 5 == 0 { Some("f1") } else if i % 7 == 0 { Some("f2") } else { None };
-        add(1, name, folder, false, json!({ "login": { "username": format!("ana{i}@mail.example"), "password": format!("made-up-{i}"), "totp": null,
+        add(1, name, folder, false, json!({ "login": { "username": format!("ana{i}@mail.example"), "password": password, "totp": null,
             "uris": [{ "uri": format!("https://{}.example", name.to_lowercase().replace(' ', "-")), "match": null }] } }));
     }
     for name in ["Everyday card", "Travel card", "Work card", "Old card", "Gift card"] {
@@ -121,6 +127,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             "text": "made up", "link": "https://links.example/#made-up", "deletionDate": "2027-01-02T10:00:00.000Z", "accessCount": 1, "maxAccessCount": 3 }] })),
         // the first use holds nothing; a login saved is the walk's one item, Bank
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
+        "checks" => Ok(commonty_app_passwords::checks::of(&passwords(&json!({ "do": "items" }))?)),
         "fifty" => {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
             Ok(json!({}))

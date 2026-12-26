@@ -19,6 +19,12 @@ pub fn leaked(password: &str) -> bool {
     list().binary_search(&password.to_lowercase().as_str()).is_ok()
 }
 
+/// Easy to guess, for a password somewhere else (Passwords marks those): on the
+/// list, or fewer than 10^10 guesses. The account's own must be better (`check`)
+pub fn easy(password: &str, about: &[&str]) -> bool {
+    leaked(password) || zxcvbn::zxcvbn(password, about).guesses() < 10_000_000_000
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Weak {
     TooShort,
@@ -53,6 +59,16 @@ pub fn check(password: &str, about: &[&str]) -> Result<(), Weak> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn easy_ones() {
+        for pw in ["1234", "password1", "passwordpassword", "davidexample"] {
+            assert!(easy(pw, &["davidexample"]), "{pw}");
+        }
+        for pw in ["q7#Vw!z2", "violet-tractor-unwinds"] {
+            assert!(!easy(pw, &[]), "{pw}");
+        }
+    }
 
     #[test]
     fn the_rules() {
