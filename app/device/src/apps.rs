@@ -4,37 +4,12 @@
 //! settings so Home draws from it at once. A change is kept here first and
 //! written behind; each sync merges the two, the later choice per app
 use crate::device::{now, Device};
-use commonty_app_core::apps::{self, Choice, Choices, FILE};
+use commonty_app_core::apps::{self, Choice, FILE, ORDER_FILE};
+use commonty_app_core::settings::Settings;
 use crate::sitting::OfSitting;
-use commonty_storage::{Client, VersionId};
+use commonty_storage::merged::{self, Join, Made};
+use commonty_storage::Client;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-
-/// What was read of the files with the client free: which version, and that
-type Read = BTreeMap<&'static str, (VersionId, Vec<u8>)>;
-
-/// The storage's copy of `file`
-enum Stored {
-    /// none if it was never saved
-    Is(Option<Vec<u8>>),
-    /// only on the boxes
-    ToCome,
-}
-
-/// No box is asked: what is not here is given in `read`, or still to come
-fn stored(client: &Client, file: &str, read: &Read) -> Result<Stored, String> {
-    let v = match client.resolve(file) {
-        Err(commonty_storage::Error::NotFound(_)) => return Ok(Stored::Is(None)),
-        v => v.map_err(|e| e.to_string())?,
-    };
-    if let Some((_, bytes)) = read.get(file).filter(|r| r.0 == v.id) {
-        return Ok(Stored::Is(Some(bytes.clone())));
-    }
-    if !client.is_here(file) {
-        return Ok(Stored::ToCome);
-    }
-    client.get(file).map(|b| Stored::Is(Some(b))).map_err(|e| e.to_string())
-}
 
 /// The files are being fetched from the boxes
 #[derive(Default)]
@@ -43,30 +18,30 @@ impl OfSitting for Fetching {
     const APP: &'static str = "apps";
 }
 
-/// The storage's copy and `mine` made one, saved to storage when it changed;
-/// a copy that cannot be read now is left as it is. None while it is only on
-/// the boxes
-fn store_apps(client: &mut Client, mine: &Choices, read: &Read) -> Result<Option<Choices>, String> {
-    let Stored::Is(is) = stored(client, FILE, read)? else { return Ok(None) };
-    let stored = is.map(|b| apps::parse(&b, now())).unwrap_or_default();
-    let merged = apps::merge(&stored, mine);
-    if merged != stored {
-        client.put(FILE, &apps::bytes(&merged)).map_err(|e| e.to_string())?;
-        client.save().map_err(|e| e.to_string())?;
-    }
-    Ok(Some(merged))
+fn join_choices(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    Some(apps::bytes(&apps::merge(&apps::parse(a, now()), &apps::parse(b, now()))))
+}
+fn join_orders(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    Some(apps::order_bytes(&apps::merge_order(&apps::parse_order(a, now()), &apps::parse_order(b, now()))))
 }
 
-/// The same for Home's order: the later of the two kept in storage
-fn store_order(client: &mut Client, mine: &apps::Order, read: &Read) -> Result<Option<apps::Order>, String> {
-    let Stored::Is(is) = stored(client, apps::ORDER_FILE, read)? else { return Ok(None) };
-    let stored = is.map(|b| apps::parse_order(&b, now())).unwrap_or_default();
-    let merged = apps::merge_order(&stored, mine);
-    if merged != stored {
-        client.put(apps::ORDER_FILE, &apps::order_bytes(&merged)).map_err(|e| e.to_string())?;
-        client.save().map_err(|e| e.to_string())?;
-    }
-    Ok(Some(merged))
+/// Every version of `file` in storage made one with this device's own `mine`,
+/// ready to be written: also what another device saved before this one had
+/// heard of any
+fn made(client: &Client, file: &str, mine: &Settings) -> Result<Made, String> {
+    let join: Join = if file == FILE { join_choices } else { join_orders };
+    merged::prepare(client, file, join, &mut |is| {
+        let is = is.unwrap_or_default();
+        Ok(if file == FILE {
+            let is = apps::parse(is, now());
+            let all = apps::merge(&is, &mine.apps);
+            (all != is).then(|| apps::bytes(&all))
+        } else {
+            let is = apps::parse_order(is, now());
+            let later = apps::merge_order(&is, &mine.home_order);
+            (later != is).then(|| apps::order_bytes(&later))
+        })
+    })
 }
 
 impl Device {
@@ -82,23 +57,41 @@ impl Device {
     /// free, and made one then; one that cannot be read now is left for the
     /// next sync
     pub fn sync_apps(&self, client: &mut Client) {
-        if self.merge_apps(client, &Read::new()) {
+        let mut to_come = false;
+        for file in [FILE, ORDER_FILE] {
+            to_come |= !self.store(client, file).unwrap_or_else(|e| {
+                eprintln!("apps: {file} left for the next sync: {e}");
+                true
+            });
+        }
+        if to_come {
             self.fetch_apps();
         }
     }
 
-    // each of the two made one; true when one of them is only on the boxes
-    fn merge_apps(&self, client: &mut Client, read: &Read) -> bool {
-        let mut to_come = false;
-        match store_apps(client, &self.settings().apps, read).and_then(|m| m.map(|m| self.join_apps(m)).transpose()) {
-            Ok(done) => to_come |= done.is_none(),
-            Err(e) => eprintln!("apps: left for the next sync: {e}"),
+    // `file` in storage and this device's own made one, no box asked: false
+    // while it is only on the boxes
+    fn store(&self, client: &mut Client, file: &str) -> Result<bool, String> {
+        if !merged::here(client, file) {
+            return Ok(false);
         }
-        match store_order(client, &self.settings().home_order, read).and_then(|m| m.map(|m| self.join_order(m)).transpose()) {
-            Ok(done) => to_come |= done.is_none(),
-            Err(e) => eprintln!("Home's order: left for the next sync: {e}"),
+        let made = made(client, file, &self.settings())?;
+        self.write_apps(client, file, &made)?;
+        Ok(true)
+    }
+
+    fn write_apps(&self, client: &mut Client, file: &str, made: &Made) -> Result<(), String> {
+        if made.write(client, file)?.is_none() && made.writes() {
+            return Err("it changed meanwhile".into());
         }
-        to_come
+        if made.writes() {
+            client.save().map_err(|e| e.to_string())?;
+        }
+        match &made.now {
+            Some(b) if file == FILE => self.join_apps(apps::parse(b, now())),
+            Some(b) => self.join_order(apps::parse_order(b, now())),
+            None => Ok(()),
+        }
     }
 
     // Once: what is still to come after it (a newer one arrived meanwhile) is
@@ -109,40 +102,41 @@ impl Device {
             return;
         }
         let begun = self.behind("apps", |s| {
-            let d = s.device();
-            let read = |f: &'static str| {
-                d.with_client(|c| match c.resolve(f) {
-                    Ok(v) => c.read_version(v).map(|b| Some((f, (v.id, b)))).map_err(|e| e.to_string()),
-                    Err(commonty_storage::Error::NotFound(_)) => Ok(None),
-                    Err(e) => Err(e.to_string()),
-                })
-            };
-            let came: Result<Read, String> = [FILE, apps::ORDER_FILE].into_iter().filter_map(|f| read(f).transpose()).collect();
+            let (d, mine) = (s.device(), s.device().settings());
+            let came = [FILE, ORDER_FILE].map(|f| (f, d.with_client(|c| made(c, f, &mine))));
             s.memory(|f: &mut Fetching| f.0 = false);
-            match came {
-                Ok(read) if s.now() => {
-                    d.with_client_away(|c| d.merge_apps(c, &read));
-                    d.tell_page("home");
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("apps: left for the next sync: {e}"),
+            if !s.now() {
+                return;
             }
+            d.with_client_away(|c| {
+                for (file, made) in &came {
+                    // what was chosen meanwhile goes in too, if it can be read here now
+                    let done = d.store(c, file).and_then(|done| match made {
+                        _ if done => Ok(()),
+                        Ok(made) => d.write_apps(c, file, made),
+                        Err(e) => Err(e.clone()),
+                    });
+                    if let Err(e) = done {
+                        eprintln!("apps: {file} left for the next sync: {e}");
+                    }
+                }
+            });
+            d.tell_page("home");
         });
         if !begun {
             s.memory(|f: &mut Fetching| f.0 = false);
         }
     }
 
-    /// `mine` made one with the storage's copy now, if that is on this
-    /// device; else it stays kept here, and is made one once that is fetched
-    fn store_now<T>(&self, file: &str, store: impl FnOnce(&mut Client) -> Result<Option<T>, String>) -> Option<T> {
-        match self.with_client_away(store) {
-            Some(Ok(Some(merged))) => return Some(merged),
-            Some(Ok(None)) => self.fetch_apps(),
+    /// This device's own made one with the storage's copy now, if that is
+    /// here; else it stays kept here, and is made one once that is fetched
+    fn store_now(&self, file: &str) {
+        match self.with_client_away(|c| self.store(c, file)) {
+            Some(Ok(true)) => {}
+            Some(Ok(false)) => self.fetch_apps(),
             Some(Err(e)) => eprintln!("apps: {file} kept here, saved at the next sync: {e}"),
             None => eprintln!("apps: {file} kept here, saved at the next sync"),
         }
-        None
     }
 
     /// The window's `apps` command: read, set, stop
@@ -163,21 +157,17 @@ impl Device {
                     return Err("more apps than there are".into());
                 }
                 let mine = apps::merge_order(&self.settings().home_order, &apps::order_of(&keys, now()));
-                self.keep_order(mine.clone())?;
-                if let Some(merged) = self.store_now(apps::ORDER_FILE, |c| store_order(c, &mine, &Read::new())) {
-                    self.join_order(merged)?;
-                }
+                self.keep_order(mine)?;
+                self.store_now(ORDER_FILE);
                 Ok(json!({ "homeOrder": self.settings().home_order }))
             }
             Some("set") => {
                 let (app, on) = (app()?, action["on"].as_bool().ok_or("on is yes or no")?);
                 let mine = apps::merge(&self.settings().apps, &[(app, Choice { on, at: now() })].into());
-                self.keep_apps(mine.clone())?;
+                self.keep_apps(mine)?;
                 // into storage now, the client out of the state so the
                 // window's status never waits; else the next sync does it
-                if let Some(merged) = self.store_now(FILE, |c| store_apps(c, &mine, &Read::new())) {
-                    self.join_apps(merged)?;
-                }
+                self.store_now(FILE);
                 Ok(json!({ "apps": self.settings().apps }))
             }
             Some("stop") => {
@@ -200,13 +190,15 @@ impl Device {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use apps::Choices;
     use crate::testing::{let_go, second, until_whole, with_slow_box};
     use std::time::{Duration, Instant};
 
     // a choice made on another device, which has read the list there is
     fn chosen(other: &mut Client, theirs: &Choices) {
-        other.get(FILE).unwrap();
-        assert!(store_apps(other, theirs, &Read::new()).unwrap().is_some(), "it was not saved");
+        let mine = Settings { apps: theirs.clone(), ..Settings::default() };
+        let made = made(other, FILE, &mine).unwrap();
+        assert!(made.writes() && made.write(other, FILE).unwrap().is_some(), "it was not saved");
     }
 
     // a box that takes the call and says nothing: an app is turned off and Home
@@ -245,9 +237,45 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(20), "{:?}, {:?}", d.settings().apps, stored());
             std::thread::sleep(Duration::from_millis(50));
         }
-        let order = d.with_client(|c| Ok(apps::parse_order(&c.get(apps::ORDER_FILE).map_err(|e| e.to_string())?, now()))).unwrap();
+        let order = d.with_client(|c| Ok(apps::parse_order(&c.get(ORDER_FILE).map_err(|e| e.to_string())?, now()))).unwrap();
         assert_eq!(order.keys, ["files", "photos"]);
     }
+
+    // a new device, and one away since: what is pressed before it heard of any
+    // list shows at once, and is laid over the others' choices once those come
+    #[test]
+    fn a_choice_before_the_list_was_heard_of_is_laid_over_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(&tmp.path().join("d"));
+        let mut other = second(&d, &tmp.path().join("other"), &slow);
+        let theirs: Choices = ["music", "games"].map(|a| (a.to_string(), Choice { on: false, at: now() - 60 })).into();
+        chosen(&mut other, &theirs);
+        other.put(ORDER_FILE, &apps::order_bytes(&apps::order_of(&["photos".to_string()], now() - 60))).unwrap();
+        other.sync().unwrap();
+        slow.hold();
+        assert!(d.with_client(|c| Ok(c.versions_of(FILE).is_empty())).unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        let at = d.clone();
+        std::thread::spawn(move || {
+            for (app, on) in [("mail", false), ("games", true)] {
+                at.apps(&json!({ "do": "set", "app": app, "on": on })).unwrap();
+            }
+            let _ = tell.send((at.app_on("mail"), at.app_on("games")));
+        });
+        let shown = told.recv_timeout(Duration::from_millis(500));
+        slow.release();
+        assert_eq!(shown.expect("it waits for the box"), (false, true));
+        let began = Instant::now();
+        let is = |c: &Choices| ["mail", "music", "games"].map(|a| apps::on(c, a));
+        let stored = || d.with_client(|c| Ok((c.heads_of(FILE).len(), apps::parse(&c.get(FILE).map_err(|e| e.to_string())?, now())))).unwrap();
+        while is(&d.settings().apps) != [false, false, true] || is(&stored().1) != [false, false, true] || stored().0 != 1 {
+            assert!(began.elapsed() < Duration::from_secs(20), "{:?}, {:?}", d.settings().apps, stored());
+            until_whole(&d);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(d.settings().home_order.keys, ["photos"]);
+    }
+
     // nothing read can be kept here (a full disk): each file is read once and
     // made one all the same, and no box is asked again and again
     #[test]
@@ -269,7 +297,7 @@ mod tests {
         let may = |mode| std::fs::set_permissions(&keep, std::fs::Permissions::from_mode(mode)).unwrap();
         may(0o500);
         d.with_client_away(|c| {
-            assert!(matches!(stored(c, FILE, &Read::new()), Ok(Stored::ToCome)));
+            assert!(!merged::here(c, FILE));
             d.sync_apps(c);
         });
         let began = Instant::now();
