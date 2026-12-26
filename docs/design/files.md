@@ -1,0 +1,133 @@
+# Files
+
+The Files app: the person's own files, in folders. It sits on storage
+(storage.md) for the bytes, versions and conflicts, on layers.md for what an
+app may do, and beside files-drive.md, the same files in the system's own
+file manager.
+
+## Names
+
+The apps and the person keep their files in one storage, under one flat set
+of names. `app/core/src/names.rs` alone says whose a name is, and everything
+that shows, reads or writes the person's files goes through it.
+
+- An app writes only names it declares in `KEEPS`, there, each with the exact
+  shape of its ids. Those are its own (`apps::own_file`), left out of Files,
+  search and programs (`apps::hidden_from_files`). It reads and frees no other.
+- Everything else is the person's. A folder of theirs may be called anything:
+  `photos`, `music` or `projects` is an ordinary folder at its own name.
+- Only a person's file whose very name an app would take for its own
+  (`photos/state`, or anything under `mail/`, `git/` or `.commonty/`) is kept
+  with a `~` before it, and shown without.
+- A device that knows nothing of this shows those few with the `~`.
+- Shared spaces need none of this: their files have a storage of their own.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a person's file takes the name of an app's | it is kept at the reserved name | `a_folder_called_like_any_app_is_the_persons`; `a_folder_called_like_an_app_is_the_persons_on_every_device` |
+| a person's file is hidden as an app's | only a declared name is an app's | `a_file_an_earlier_version_put_in_an_apps_folder_is_the_persons` |
+| a person's file in a folder called `photos` is freed as Photos' own | the app lists its own names only | `an_app_lists_its_own_files_alone` |
+| an app's file is read, changed or deleted as a person's | a name finds only the person's | `an_apps_own_names_are_not_the_persons` |
+| an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it` |
+| two files show under one name | a name has one place | `every_name_comes_back_as_it_was_given` |
+
+## Changes
+
+`app/device/src/files.rs` makes them, in the names the person sees; a folder
+is named with a slash after it.
+
+- `ARRANGES` is off: earlier versions store no folder's own entry, no version
+  that goes on under another name and no reserved name (Names), so none is
+  written until David has agreed to them. Then New folder, rename and move are
+  not offered, a folder is there as long as a file is in it, a new file whose
+  name would be reserved is refused, and a file put back beside one that took
+  its name is a new file. What another device wrote of them is read, and never
+  changed: such a folder or reserved file is not deleted, replaced or put back here.
+  The rest of this part is how it is with `ARRANGES` on.
+- New folder, rename, move, delete and put back are each one change in
+  storage: all of it or none.
+- A change goes before the rest of a sync and is never refused for one.
+  Reading never waits.
+- Nothing is written over. A name that is taken becomes "name (2)".
+- A file and a folder may have the same name, when two devices made one each:
+  both show, and each is renamed, moved and deleted by itself.
+- A folder whose last file is moved out or deleted stays.
+- Delete answers with what brings it all back, folders too: Undo hands it in
+  again as it is; a move does too. Trash is storage's own history: a file whose newest version
+  is a deletion, until the history rules let it go.
+- Only the person's own files, for now; not those in a shared space.
+
+| What could go wrong | What holds it | Test (`files.rs`) |
+|---|---|---|
+| something earlier versions never stored is written before it is agreed on | `ARRANGES`, asked at every such place | `with_arranging_off_nothing_is_written_in_the_new_form`, `without_arranging_only_files_and_deletions_are_stored` |
+| a device with it off spoils what one with it on wrote | such an entry is only read | `with_arranging_off_another_devices_new_form_is_read_and_left_as_it_is` |
+| a folder shares its place with an app's files, which move or go with it | exactly the person's files are named to storage | `an_apps_files_stay_when_the_persons_folder_of_its_name_moves` |
+| a move or a put back writes over another file | a free name is found first | `nothing_is_written_over_by_a_move_or_a_rename`, `what_was_deleted_is_in_trash_and_comes_back` |
+| half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
+| a name that climbs out of a folder | storage refuses it | the same |
+| a file and a folder of one name meet, from two devices | both are kept, each whole, under that name; a picked one is told apart by its slash | `a_file_and_a_folder_of_one_name_from_two_devices_are_both_kept_whole` |
+| a change is lost to a sync under way, or waits for a box | the sync gives way | `a_change_asked_during_a_sync_is_made`, `a_change_goes_before_the_rest_of_a_sync` |
+| a change the device has not answered is lost when the app closes, quits or is locked | the window says what it holds (`leaving.js`), waits, then asks | `files-test.js` |
+| what is done next meets another file than the one shown | the page names a file as the device does, and follows what it answers | `files-test.js` |
+| a file too large to show is read whole | its size is looked at first | `a_file_too_large_to_show_is_not_read` |
+
+## Screen
+
+`app/web/screens/files/`: `files.js` draws, `store.js` holds what is shown and
+sends the changes, `kinds.js` says which viewer opens what, `view.js` opens one
+file. A new viewer is one line in `kinds.js`.
+
+- A change shows as done at once. The device is asked one change at a time, in
+  the order made; what is read meanwhile is shown with the changes still
+  waiting. One that is refused is taken back and said.
+- Undo works before the device has answered the delete.
+- The apps' own files are a place of their own in the sidebar, shown by a
+  switch in Files' settings (`filesApps`, kept on this device). They can be
+  looked through, not changed.
+- Names and lists are dropped at a lock.
+- Nothing is drawn over a name being typed or things being carried.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
+| a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
+| a locked app answers | every action is refused | `doortest.rs`, rows `files` |
+
+## Uploads
+
+`app/device/src/uploads.rs` keeps the queue; the files go in one after another
+behind the window, each step by step (storage.md, Taking in a large file).
+
+- The paths come from the system's own dialog or a drop. The page names none.
+- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
+- A name already there asks in its own row: keep both, a new version, or skip.
+  The others go on.
+- One that fails says why in its row, and can be tried again. So does one
+  that changed while it was read.
+- With no room, on this computer or in the account, the queue pauses and says
+  it once. A file of 64 MB or more is held against the room left first; the
+  person may go on with it all the same, as some of it may be here already.
+- A sync holds nothing up: what is dropped shows at once, and goes in when the
+  storage is free.
+- A lock ends the queue and forgets its names. What was in stays, and Files
+  says after the unlock how many came in: numbers, no names. Before a
+  person locks, closes or quits with files still to come in, they are asked;
+  the app locks by itself all the same.
+- The page looks at the queue by itself, and that counts as nobody's doing.
+  A look changes the uploads' own rows and the line below, no other.
+- A phone's picker gives whole files in memory: 500 MB at once.
+
+| What could go wrong | What holds it | Test (`uploads.rs`) |
+|---|---|---|
+| a page reads a file of the computer by naming it | no action takes a path | `Action` in `files.rs` has none |
+| a link in a dropped folder brings in a file from elsewhere | links in it are left out | `a_folder_goes_in_whole_with_its_empty_ones_and_without_links` |
+| a dropped folder called `photos` lands among an app's files | it is kept at the person's place | the same |
+| a file is written over | it asks first; a new version keeps the one before | `a_name_that_is_taken_asks_and_holds_up_nothing` |
+| a sync that an upload waits for brings in a file of its name | it is saved as a new file, beside that, unless a new version was asked for | `a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over` |
+| a step that waited past a lock saves in the next sitting | the sitting is compared again once it has the storage | `a_step_that_waited_past_a_lock_does_nothing_in_the_next_sitting` (`e2e_take.rs`) |
+| some of the old and some of the new of a file is saved | its size and time are compared before it is saved | `a_file_that_changes_while_it_is_read_does_not_go_in` |
+| every file left fails one by one on a full disk | the queue waits at the first | `with_no_room_the_queue_waits_and_goes_on_when_there_is_some` |
+| Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
+| the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
+| a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
