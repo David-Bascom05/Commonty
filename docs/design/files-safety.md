@@ -260,8 +260,9 @@ called complete.
   is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
   on that branch.
-- Putting a file back "where it was" replaces what is there now, which may be
-  in no backup. b asks for the present file to be kept beside it.
+- A file put back "where it was" never replaces the one that stands there: that
+  one is kept beside it (`beside_touches_nothing_and_back_keeps_what_stood_there`,
+  `a_folder_put_back_keeps_every_file_that_changed`).
 - Proved: nothing. Whole computers on Windows: the reader of a live disk (VSS)
   is not written, on any branch.
 

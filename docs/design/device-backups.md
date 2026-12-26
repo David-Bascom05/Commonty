@@ -625,7 +625,8 @@ skipped as known).
   blocks in file order, naming every file with its size, times and where
   its blocks lie in the image's streams.
 - A file or folder can be: restored to where it was (only on the device it
-  came from), saved to a chosen folder, or "Saved to Files", which stores
+  came from; the file that stands there now is never replaced, it stays beside
+  as "letter (before restore).txt", unless it is the same), saved to a chosen folder, or "Saved to Files", which stores
   no bytes again when the file's chunks are its own (files of 64 KiB and
   more, and every file of a file-level backup), and copies otherwise.
 - Search by name across a device's backups, and "Versions" of a path:
@@ -860,6 +861,14 @@ the backup engine, the sign-in and the transport already.
   checked, the check's result over every chunk, and this boot's random
   session id. It is sealed with a key made at boot and kept in memory, so
   a permit from another boot, another USB or a file cannot be used.
+- The disk is compared last, after the read-back from the boxes, which may take
+  hours (`a_disk_written_to_during_the_read_back_gets_no_permit`).
+- **Before any page offers to erase a disk** it must keep this too: the permit it
+  acts on comes from a comparison made after the read-back, or a disk with
+  anything mounted from it is refused. Nothing in the engine sees mounts, and
+  what is written between the comparison and the erase is seen only at the
+  disk's edges and at each partition's start. So a page that runs on the system
+  it would erase from refuses a mounted disk.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.
@@ -1114,9 +1123,10 @@ through its `BackupStore` trait, with an in-memory store for tests):
   `RetrievalPointers` trait for the Windows part.
 - Putting files back (`files.rs`), the one way in for the app, the USB and the
   restore test: `restore_backup` puts every folder of a backup under a folder
-  that is there, `restore_entry` one file or folder, beside what is there or in
-  its place. The answer says what came back, what under another name, and what
-  not; only `Restored::whole` says that all did. It writes through no link,
+  that is there, `restore_entry` one file or folder, beside what is there or
+  where it was. What stood there is kept (`kept`), never replaced, in the app,
+  from the USB and in the restore test alike. The answer says what came back,
+  what under another name, and what not; only `Restored::whole` says that all did. It writes through no link,
   never two files to one name (on Windows `a.txt` beside `A.txt` comes back as
   `a (2).txt`), and changes a name the system cannot hold. Owners, extended
   attributes and ACLs are recorded and not put back yet.
