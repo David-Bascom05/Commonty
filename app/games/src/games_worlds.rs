@@ -173,6 +173,10 @@ pub(crate) fn to_come(worlds: &Value) -> Vec<String> {
 /// it; the lists read just now stand
 pub(crate) fn keep_shown(now: &mut Value, old: &Value, id: &str) {
     let to_come = to_come(now);
+    // a look that read no lists says none: it stays as it is
+    if to_come.is_empty() {
+        return;
+    }
     if to_come.iter().any(|t| t == id) && old["kept"].is_array() {
         now["kept"] = old["kept"].clone();
     }

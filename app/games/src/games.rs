@@ -2324,6 +2324,16 @@ mod tests {
         assert_eq!((&now["kept"], &now["others"]), (&json!(["one"]), &json!([other(third, 2)])));
     }
 
+    // a look that read no lists of kept worlds says nothing of them
+    #[test]
+    fn a_look_without_kept_worlds_leaves_them_unsaid() {
+        let old = || Heard { worlds: json!({ "kept": ["one"], "others": [], "toCome": [] }), ..Heard::default() };
+        let status = Heard::default().after("00000000000000a1", old(), false);
+        assert_eq!(status.worlds, old().worlds, "a status alone keeps what was shown");
+        let page = Heard::default().after("00000000000000a1", old(), true);
+        assert_eq!(page.worlds, Value::Null, "the page shows no lists, not broken ones");
+    }
+
     // a box that stops answering takes who is on with it, never what it said
     // before; Try again asks it at once
     #[test]
