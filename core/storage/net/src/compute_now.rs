@@ -5,8 +5,11 @@
 // of JSON. Only the owner's own devices are answered: the asker's proven key
 // must carry a device of the member whose network the computer is on, by the
 // private networks' signed records this box already holds, and the computer
-// must be on this box. Nothing is changed by an ask.
-use commonty_network::rules::{Kind, Network};
+// must be on this box. An ask with `key` changes which SSH keys the computer
+// lets in (commonty-compute-box keys.rs, which checks the key); nothing else
+// is changed by one.
+use commonty_network::addr::NetId;
+use commonty_network::rules::{Kind, Network, Role};
 use commonty_network::Router;
 use commonty_transport::{Conn, Kind as PeerKind, NodeKey};
 use std::path::PathBuf;
@@ -16,7 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const ALPN: &[u8] = b"commonty/compute-now/1";
 /// an ask at most
-const ASK_MAX: u64 = 1024;
+const ASK_MAX: u64 = 1536;
 /// the compute service's answer at most
 #[cfg(unix)]
 const ANSWER_MAX: u64 = 64 << 10;
@@ -30,6 +33,17 @@ pub fn may_ask(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bo
         n.nodes.iter().any(|c| c.hosted && c.carrier == *me && c.key() == node)
             && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.carrier != *me)
     })
+}
+
+/// The member's network on which `peer` may change which keys `node` lets
+/// in: by the record `peer` is there as the member's own device in full,
+/// never one that another member brought. Its id goes with the change, and
+/// the box checks whose computer it is by it
+pub fn may_change(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> Option<NetId> {
+    nets.iter().filter(|n| n.kind == Kind::Member).find(|n| {
+        n.nodes.iter().any(|c| c.hosted && c.carrier == *me && c.key() == node && c.owner == n.label)
+            && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.carrier != *me && d.owner == n.label && d.role == Role::Full)
+    }).map(|n| n.id)
 }
 
 pub struct ComputeNow {
@@ -75,12 +89,23 @@ impl ComputeNow {
         #[serde(deny_unknown_fields)]
         struct Ask {
             node: String,
+            #[serde(default)]
+            key: Option<serde_json::Map<String, serde_json::Value>>,
         }
         let a: Ask = serde_json::from_slice(ask).map_err(|_| "not an ask".to_string())?;
         if !may_ask(&self.router.networks(), &self.router.key(), peer, &a.node) {
             return Err("no computer of yours on this box".into());
         }
-        Ok(serde_json::json!({ "node": a.node }).to_string())
+        // a box before keys could be changed reads no `key`, so none is sent
+        // unless one was asked
+        let mut line = serde_json::json!({ "node": a.node });
+        if let Some(key) = a.key {
+            let on = may_change(&self.router.networks(), &self.router.key(), peer, &a.node)
+                .ok_or("only its owner's own devices change who it lets in")?;
+            line["key"] = key.into();
+            line["network"] = hex::encode(on.0).into();
+        }
+        Ok(line.to_string())
     }
 
     #[cfg(not(unix))]
@@ -138,5 +163,10 @@ mod tests {
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "laptop.alice"), "a device, not a computer");
         assert!(!may_ask(&nets, &me, &me, "dev.alice"), "the box itself");
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "nothing.alice"));
+        // a key is changed on the network of the member whose device asks
+        assert_eq!(may_change(&nets, &me, &NodeKey([2; 32]), "dev.alice"), Some(NetId([7; 32])));
+        for (peer, node) in [(3, "dev.alice"), (4, "mc.alice"), (2, "far.alice"), (2, "laptop.alice"), (1, "dev.alice")] {
+            assert_eq!(may_change(&nets, &me, &NodeKey([peer; 32]), node), None, "{peer} {node}");
+        }
     }
 }

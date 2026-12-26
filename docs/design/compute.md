@@ -826,20 +826,50 @@ Built:
   then each box's as it answers, waiting for neither the controller nor
   another box. A share under 1 % is said as such, never 0, and a number
   the box did not give is said to be unknown. Each call to the controller is signed by the
-  device. The SSH key a computer lets in is the creating device's own,
+  device. The SSH key a new computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
+- A new name (`computer-change` with `rename`; the box's `Order::Rename`)
+  is the computer's host name and its name on its owner's network, and both
+  are set as it starts, so its box restarts one that runs. The controller
+  puts it on the network by the new name at once and keeps the old one
+  beside it until the box answers: taken, the old name goes; refused, or
+  not started by the new name, the new one goes and the box starts it as
+  before. The box stops nothing before the new name's place on the network
+  has reached it. An order it cannot answer for is asked again after five
+  minutes, and neither name is another computer's meanwhile. Offered only
+  where the box's release says `compute-rename`.
+- The SSH keys a computer lets in change on its box, asked by one of its
+  owner's devices over the same ALPN as Now (`key` in the ask;
+  commonty-compute-box `keys.rs`). The box's network service takes it only
+  from a device whose key the connection proved and the owner's account chain
+  lists, and hands on the id of that owner's network, made from their account
+  key; the box checks whose computer it is on every order. The controller has no part in it, and so
+  no way to let a key in. The box's record holds the keys and their names,
+  one to 16; the computer is told through its guest agent, at once when it
+  runs, else every ten seconds until it has taken the change, which the
+  page shows as on its way. Only keys put there this way, or as it was made,
+  are taken out: what its owner wrote in `authorized_keys` inside stays.
+  Someone signed in with a removed key stays so until they leave.
+- Planned, not built: another size for a computer that is there.
+  1. Cores and memory are fixed as it starts, so a change needs a restart;
+     boxes take the order already (`resize`, which game servers use).
+  2. Disks only grow, and the file system inside follows at the next start.
+  3. Its box must have the room and the owner the allowance, counted by the
+     larger of the old and new size until the box answers.
+  4. Its disks are on its own box and nothing copies them, so a size that
+     does not fit there is refused; moving to another box is its own work.
+  5. To build: the controller's part and the page, and no box release.
 - Computers settings and a computer's own (`screens/computers/settings.js`),
   in Settings' layout: sections on the left, the picked one's rows on the
   right over the window's width. New computers: the size, system and place
   the form starts with, kept as the device setting `newComputer`. Access:
   where a terminal opens, this device's SSH key, and when each computer was
-  last opened from here (the controller does not say whose key one lets
-  in). Allowance: what is free on other people's boxes, from the
+  last opened from here. Allowance: what is free on other people's boxes, from the
   controller's `games` answer, and each thing that takes of it: computers,
   running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
-  box, whose hardware, its size with what is in use, its addresses, reset,
-  and Delete or, from Trash, Restore and Purge. The controller takes no
-  change of a computer's name, size or keys, so the page shows them only.
+  box, whose hardware, its size with what is in use, its addresses, the
+  keys it lets in, reset, and Delete or, from Trash, Restore and Purge. The
+  controller takes no change of a computer's size, so the page shows it only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
@@ -916,7 +946,7 @@ Built:
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
+shutdown) told to the controller, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.

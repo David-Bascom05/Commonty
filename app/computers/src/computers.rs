@@ -110,6 +110,11 @@ pub fn shown(c: &Value, username: &str) -> Value {
         // the order its box has yet to answer, if any
         "pending": c["pending"],
         "failed": c["failed"],
+        // whether it can take another name, the one before while its box
+        // puts that on, and why the last one was refused
+        "canRename": c["canRename"] == true,
+        "renaming": c["renaming"],
+        "renameFailed": c["renameFailed"].as_str().unwrap_or(""),
         // on one of the member's own boxes, or someone else's
         "ours": c["ours"] == true,
         "address": format!("{name}.{me}.internal"),
@@ -175,7 +180,43 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     json!({
         "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
         "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
+        // null from a box that cannot change them yet
+        "keys": keys_shown(&v["keys"]), "leaving": keys_shown(&v["leaving"]),
     })
+}
+
+/// The SSH keys a box says a computer lets in, each with its fingerprint
+fn keys_shown(list: &Value) -> Value {
+    let Some(list) = list.as_array() else { return Value::Null };
+    list.iter().map(|k| {
+        let key = k["key"].as_str().unwrap_or_default();
+        json!({ "key": key, "name": k["name"].as_str().unwrap_or(""), "due": k["due"] == true, "fingerprint": fingerprint(key) })
+    }).collect()
+}
+
+/// A public key's fingerprint, as ssh prints it
+fn fingerprint(key: &str) -> String {
+    let blob = key.split(' ').nth(1).and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok()).unwrap_or_default();
+    let sum = <sha2::Sha256 as sha2::Digest>::digest(&blob);
+    format!("SHA256:{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, sum))
+}
+
+/// What the box is asked for the page's key change: `mine` is this device's
+/// key with its name, for the page's "Let this device in"
+pub fn key_change(action: &Value, mine: impl FnOnce() -> Result<(String, String), String>) -> Result<Value, String> {
+    let line = |v: &Value| v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or("which key");
+    if !action["remove"].is_null() {
+        return Ok(json!({ "remove": { "key": line(&action["remove"])? } }));
+    }
+    let (key, name) = if action["here"] == true { mine()? } else { (line(&action["add"])?, action["name"].as_str().unwrap_or("").trim().to_string()) };
+    // a pasted private key goes nowhere
+    let kind = key.split(' ').next().unwrap_or_default();
+    if key.lines().count() != 1 || !(kind == "ssh-ed25519" || kind.starts_with("ecdsa-sha2-")) || key.split(' ').nth(1).is_none_or(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).is_err()) {
+        return Err("That is not an Ed25519 or ECDSA public key: copy the one line of a file like id_ed25519.pub".into());
+    }
+    // its comment often names who made it: not the box's to know
+    let key = key.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    Ok(json!({ "add": { "key": key, "name": name } }))
 }
 
 /// What an AppImage's own launcher sets for the app's libraries, Python,
@@ -466,6 +507,16 @@ fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
     }
 }
 
+/// A computer's new name: when it was last opened from here goes with it
+fn connects_renamed(dir: &std::path::Path, who: &str, from: &str, to: &str) {
+    let mut all = connects(dir);
+    let Some(l) = all.remove(&format!("{who}/{from}")) else { return };
+    all.insert(format!("{who}/{to}"), l);
+    if let Ok(b) = serde_json::to_vec(&all) {
+        let _ = std::fs::write(dir.join(CONNECTS_FILE), b);
+    }
+}
+
 /// What computers.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait ComputersExt {
     fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>;
@@ -481,6 +532,7 @@ pub trait ComputersExt {
     fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
+    fn ask_its_box(&self, username: &str, c: &Value, key: Option<&Value>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
 }
@@ -610,6 +662,25 @@ impl ComputersExt for Device {
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 Err(NOT_HERE.into())
             }
+            // another name: its box puts it on, restarting one that runs
+            "rename" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let name = action["name"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+                let before = self.computer_by_id(sitting, &username, id)?;
+                let c = self.computer_call("computer-change", json!({ "id": id, "do": "rename", "name": name }).to_string())?;
+                connects_renamed(&self.dir, &username, before["name"].as_str().unwrap_or_default(), &name);
+                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                Ok(shown(&c, &username))
+            }
+            // the SSH keys it lets in, changed on its box: the box asks no
+            // one but this account's devices, and the controller never hears
+            "key" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let c = self.computer_by_id(sitting, &username, id)?;
+                let change = key_change(action, || Ok((openssh_public(&self.ssh_key()?.verifying_key().to_bytes()), commonty_app_device::signin::device_name())))?;
+                let v = self.ask_its_box(&username, &c, Some(&change))?;
+                Ok(json!({ "keys": keys_shown(&v["keys"]), "leaving": keys_shown(&v["leaving"]) }))
+            }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
@@ -702,30 +773,47 @@ impl ComputersExt for Device {
             Some(c) => c,
             None => self.computer_by_id(sitting, username, id)?,
         };
-        let name = c["name"].as_str().unwrap_or_default().to_string();
+        let name = c["name"].as_str().unwrap_or_default();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
+        Ok(now_shown(&self.ask_its_box(username, &c, None)?, &mine))
+    }
+
+    // the box one of the member's computers runs on, asked over the
+    // transport what it is doing now, or to change a key it lets in
+    fn ask_its_box(&self, username: &str, c: &Value, change: Option<&Value>) -> Result<Value, String> {
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
-        let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| away::no_answer("not connected to the fleet")))?;
-        let ask = json!({ "node": node }).to_string();
-        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
+        let me = commonty_control_worker::compute::label(username);
+        // by its new name, and until its box has put that on by the old one
+        let names = [&c["name"], &c["renaming"]];
+        let asks: Vec<String> = names.iter().filter_map(|n| n.as_str()).map(|name| {
+            let mut ask = json!({ "node": format!("{name}.{me}") });
+            if let Some(change) = change {
+                ask["key"] = change.clone();
+            }
+            ask.to_string()
+        }).collect();
+        commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {
                 let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(away::no_answer)?;
-                let mut s = conn.open().await.map_err(away::no_answer)?;
-                s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
-                s.send.shutdown().await.map_err(|e| e.to_string())?;
-                let mut out = Vec::new();
-                (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
-                Ok::<_, String>(out)
+                let mut refused = "its box refused".to_string();
+                for ask in asks {
+                    let mut s = conn.open().await.map_err(away::no_answer)?;
+                    s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
+                    s.send.shutdown().await.map_err(|e| e.to_string())?;
+                    let mut out = Vec::new();
+                    (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
+                    let v: Value = serde_json::from_slice(&out).map_err(|_| "its box said something else".to_string())?;
+                    match v["error"].as_str() {
+                        None => return Ok(v),
+                        Some(e) => refused = e.to_string(),
+                    }
+                }
+                Err(refused)
             }).await.map_err(|_| away::no_answer("its box did not answer"))?
-        }))?;
-        let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
-        if let Some(e) = v.get("error") {
-            return Err(e.as_str().unwrap_or("its box refused").to_string());
-        }
-        Ok(now_shown(&v, &mine))
+        }))
     }
 
     // one of the member's computers by name: its `.internal` address and login
@@ -1029,10 +1117,7 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
 pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value {
     let raw = key.verifying_key().to_bytes();
     let key = openssh_public(&raw);
-    // as ssh prints it
-    let blob = key.split(' ').nth(1).and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok()).unwrap_or_default();
-    let sum = <sha2::Sha256 as sha2::Digest>::digest(&blob);
-    let print = format!("SHA256:{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, sum));
+    let print = fingerprint(&key);
     json!({ "key": key, "raw": hex::encode(raw), "fingerprint": print })
 }
 
@@ -1053,6 +1138,34 @@ const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
+
+    // a key change as its box is asked for it: a public key in one line,
+    // its comment left out, and never anything else that was pasted
+    #[test]
+    fn a_key_change_is_one_public_key() {
+        let mine = || Ok(("ssh-ed25519 AAAA commonty".to_string(), "Laptop".to_string()));
+        assert_eq!(key_change(&json!({ "here": true }), mine).unwrap(), json!({ "add": { "key": "ssh-ed25519 AAAA", "name": "Laptop" } }));
+        assert_eq!(key_change(&json!({ "add": " ssh-ed25519 AAAA ann@work\n", "name": " Work " }), mine).unwrap(), json!({ "add": { "key": "ssh-ed25519 AAAA", "name": "Work" } }));
+        assert_eq!(key_change(&json!({ "remove": "ssh-ed25519 AAAA" }), mine).unwrap(), json!({ "remove": { "key": "ssh-ed25519 AAAA" } }));
+        for bad in ["", "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----", "ssh-rsa AAAA", "ssh-ed25519", "ssh-ed25519 AAAA\nssh-ed25519 AAAA"] {
+            assert!(key_change(&json!({ "add": bad }), mine).is_err(), "{bad}");
+        }
+        // a box that cannot change them says none, and the page shows none
+        assert_eq!(now_shown(&json!({ "running": true }), &[])["keys"], Value::Null);
+        let v = now_shown(&json!({ "keys": [{ "key": "ssh-ed25519 AAAA", "name": null, "due": false }], "leaving": [] }), &[]);
+        assert_eq!((&v["keys"][0]["name"], v["keys"][0]["fingerprint"].as_str().unwrap().starts_with("SHA256:")), (&json!(""), true));
+    }
+
+    #[test]
+    fn a_new_name_keeps_when_it_was_opened() {
+        let dir = std::env::temp_dir().join(format!("computers-renamed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        connected(&dir, "ann", "dev", 5);
+        connects_renamed(&dir, "ann", "dev", "work");
+        connects_renamed(&dir, "ann", "none", "other");
+        assert_eq!(connects(&dir), BTreeMap::from([("ann/work".to_string(), vec![5])]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // what takes of the allowance is what the controller charges to it
     #[test]

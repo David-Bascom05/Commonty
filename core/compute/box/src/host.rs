@@ -71,6 +71,14 @@ pub struct Config {
     /// `now.sock` without one
     #[serde(default)]
     pub now_gid: Option<u32>,
+    /// how long, in seconds, a new name's place on the networks may take to
+    /// be known here
+    #[serde(default = "placed_within")]
+    pub placed_within: u64,
+}
+
+fn placed_within() -> u64 {
+    60
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +107,12 @@ pub struct Record {
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_start: Option<u64>,
+    /// what its owner calls each key, by the key as it is let in (keys.rs)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub key_names: BTreeMap<String, String>,
+    /// key changes the computer itself has not taken yet, oldest first
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys_due: Vec<crate::keys::Due>,
 }
 
 /// Where signed time comes from: the pinned Roughtime operators, or a
@@ -250,6 +264,8 @@ pub struct Host {
     pub state: State,
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
+    /// computers being told of their key changes (keys.rs `settle`)
+    pub(crate) settling: std::collections::BTreeSet<String>,
     time: TimeFn,
 }
 
@@ -269,7 +285,7 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, busy: BTreeMap::new(), settling: Default::default(), time: roughtime() })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
@@ -278,7 +294,7 @@ impl Host {
         self
     }
 
-    fn save(&self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
         replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)
     }
@@ -346,6 +362,12 @@ impl Host {
                 }
                 room = (need.cpu_millis, need.memory);
             }
+            (Order::Rename { name, networks, .. }, Some(r)) => {
+                if r.settings.os == Os::Games {
+                    return Err("a game server keeps its name".into());
+                }
+                r.settings.renamed(name, networks)?;
+            }
             (Order::Resize { settings }, Some(r)) => {
                 r.settings.resize(settings)?;
                 if settings.nested && !self.config.nested {
@@ -374,6 +396,12 @@ impl Host {
         };
         match change {
             Change::Set(mut r) => {
+                // keys changed while the order was at work are the record's
+                if let Some(now) = self.state.computers.get(id) {
+                    r.ssh_keys.clone_from(&now.ssh_keys);
+                    r.key_names.clone_from(&now.key_names);
+                    r.keys_due.clone_from(&now.keys_due);
+                }
                 // a start of one already running changed nothing
                 if let Some(w) = what.filter(|_| answer["already"] != true) {
                     crate::now::push(&mut r, w, None);
@@ -442,6 +470,7 @@ impl Host {
             .map(|r| {
                 json!({
                     "id": r.settings.id,
+                    "name": r.settings.name,
                     "os": r.settings.os,
                     "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
                     "wanted": r.running,
@@ -573,6 +602,7 @@ impl Job {
             }
             Order::SaveNow { .. } => self.save_now(self.known()?),
             Order::Resize { settings } => self.resize(self.known()?, settings),
+            Order::Rename { name, networks, .. } => self.rename(self.known()?, name, networks),
             Order::Rebuild { os, wipe, .. } => self.rebuild(self.known()?, *os, *wipe),
             Order::Delete { closing, .. } => {
                 let mut r = self.known()?;
@@ -739,6 +769,8 @@ impl Job {
             events: vec![],
             asleep: false,
             closing_start: None,
+            key_names: BTreeMap::new(),
+            keys_due: vec![],
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -858,6 +890,43 @@ impl Job {
         }
         r.settings = to.clone();
         Ok((Change::Set(r), json!({"resized": to.id})))
+    }
+
+    /// Its new name. A computer takes its host name and its address on each
+    /// network as it starts, from its seed: a running one is shut down and
+    /// started again, and only once its new place on the networks is known
+    /// here, so it is not stopped for a name it cannot have yet. One that
+    /// does not start by its new name is started by the old one
+    fn rename(&self, r: Record, name: &str, networks: &[crate::computer::Nic]) -> Result<(Change, Value), String> {
+        let answer = json!({"renamed": self.id(), "name": name});
+        let settings = r.settings.renamed(name, networks)?;
+        if settings == r.settings {
+            return Ok((Change::Set(r), answer));
+        }
+        // a new instance to the guest, which sets itself up again
+        let to = Record { settings, generation: r.generation + 1, ..r.clone() };
+        if !self.running() {
+            return Ok((Change::Set(to), answer));
+        }
+        let until = Instant::now() + Duration::from_secs(self.config.placed_within);
+        for n in networks {
+            while let Err(e) = attach::request(&self.config.attach, n) {
+                if Instant::now() > until {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        self.shut_down(&r, 90);
+        match self.start(to) {
+            Ok((c, _)) => Ok((c, answer)),
+            Err(e) => {
+                if let Err(again) = self.start(r) {
+                    eprintln!("{}: not started by its old name either: {again}", self.id());
+                }
+                Err(e)
+            }
+        }
     }
 
     fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {

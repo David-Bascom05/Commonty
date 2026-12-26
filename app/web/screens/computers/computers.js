@@ -450,7 +450,8 @@ export const computers = {
 };
 
 const EVENTS = {
-  created: "Created", started: "Started", stopped: "Stopped", rebuilt: "System reset, files kept", resized: "Resized",
+  created: "Created", started: "Started", stopped: "Stopped", rebuilt: "System reset, files kept", resized: "Resized", renamed: "Renamed",
+  "key-added": "Key added", "key-removed": "Key removed",
   trashed: "Moved to Trash", restored: "Restored from Trash", "box-restarted": "Started again after its box restarted",
   "box-updated": "Restarted after a box update", connected: "Connected from this device", failed: "Failed",
 };

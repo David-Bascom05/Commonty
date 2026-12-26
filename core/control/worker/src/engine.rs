@@ -355,6 +355,13 @@ impl Engine {
                             let policy = engine.compute_policy.clone();
                             engine.set_allowances(None, now, &tagger(signer));
                             engine.compute.settle_games(&policy, now);
+                            // the name a computer has no more leaves the network
+                            for r in engine.compute.settle_names(now) {
+                                engine.net.remove(&r.owner, &r.gone, now);
+                                if !r.trashed {
+                                    engine.net.place(&r.owner, &r.name, crate::compute::KIND_COMPUTER, &r.box_key, now)?;
+                                }
+                            }
                         }
                         let node = &engine.state.nodes[&id];
                         let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
@@ -379,6 +386,9 @@ impl Engine {
                             memory: Option<u64>,
                             #[serde(default)]
                             disk: Option<u64>,
+                            // a computer's new name
+                            #[serde(default)]
+                            name: Option<String>,
                         }
                         // a member gives a game server part of their
                         // allowance, or takes it back (games.md, Chip in)
@@ -393,6 +403,9 @@ impl Engine {
                         }
                         let change: Option<Change> = if matches!(req.operation.as_str(), "computer-change" | "game-change") {
                             let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
+                            if c.name.is_some() != (req.operation == "computer-change" && c.what == "rename") {
+                                return Err(refuse(400, "bad-request", "the change does not read"));
+                            }
                             if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some()) {
                                 return Err(refuse(400, "bad-request", "the change does not read"));
                             }
@@ -410,7 +423,7 @@ impl Engine {
                         // member winding down (export only), so nothing keeps
                         // running for them
                         let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
-                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize")) => Purpose::JobSubmit,
+                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize" | "rename")) => Purpose::JobSubmit,
                             ("game-chip-in", _) if chip.as_ref().is_some_and(|c| c.cpu_millis != 0 || c.memory != 0) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
@@ -433,6 +446,10 @@ impl Engine {
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
+                            // whether its box takes a new name, the one before while
+                            // that is under way, and why the last was refused
+                            "canRename": e.state.nodes.get(&k.box_id).is_some_and(|n| crate::compute::takes_names(&n.capabilities)),
+                            "renaming": k.renaming, "renameFailed": k.rename_failed,
                             // its image has a newer version on its box (images.md, Computers)
                             "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
                         });
@@ -567,17 +584,32 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
-                                engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "not-changed", &e))?;
-                                let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
-                                // in Trash it is off the network; back, on it again
-                                match c.what.as_str() {
-                                    "delete" => engine.net.remove(&owner, &k.name, now),
-                                    "restore" => {
-                                        engine.net.place(&owner, &k.name, "computer", &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
+                                if let Some(name) = &c.name {
+                                    let member = member()?;
+                                    if engine.compute.kept.get(&c.id).is_some_and(|k| k.owner == owner && !boxes.iter().any(|b| b.id == k.box_id && crate::compute::takes_names(&b.capabilities))) {
+                                        return Err(refuse(409, "not-changed", "its box takes new names after its next update"));
                                     }
-                                    _ => {}
+                                    let k = engine.compute.rename(&account, &member, &c.id, name, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                    engine.net.place(&owner, &k.name, crate::compute::KIND_COMPUTER, &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
+                                    serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
+                                } else {
+                                    engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "not-changed", &e))?;
+                                    let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                    // in Trash it is off the network; back, on it again
+                                    match c.what.as_str() {
+                                        "delete" => {
+                                            engine.net.remove(&owner, &k.name, now);
+                                            if let Some(before) = &k.renaming {
+                                                engine.net.remove(&owner, before, now);
+                                            }
+                                        }
+                                        "restore" => {
+                                            engine.net.place(&owner, &k.name, "computer", &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
+                                        }
+                                        _ => {}
+                                    }
+                                    serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
                                 }
-                                serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
                             }
                             // how the library's images stand on boxes (images.md,
                             // Building): on the member's own boxes by name, and

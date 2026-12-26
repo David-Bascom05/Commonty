@@ -134,7 +134,31 @@ impl Computer {
         if to.root_bytes < self.root_bytes || to.home_bytes < self.home_bytes {
             return Err("a disk only grows".into());
         }
+        if !self.same_owner(&to.networks) {
+            return Err("a resize keeps the computer's networks and its owner's name".into());
+        }
         Ok(())
+    }
+
+    /// The same networks, and on each the same owner's name behind its own:
+    /// whose a computer is never changes. A game server, which lets nobody
+    /// in, follows its owner to a new username
+    fn same_owner(&self, to: &[Nic]) -> bool {
+        let of = |nics: &[Nic]| -> Vec<(String, String)> {
+            let owner = |n: &Nic| if self.os == Os::Games { "" } else { n.node.rsplit('.').next().unwrap_or("") }.to_string();
+            nics.iter().map(|n| (n.network.clone(), owner(n))).collect()
+        };
+        of(to) == of(&self.networks)
+    }
+
+    /// The settings under another name, on the same networks
+    pub fn renamed(&self, name: &str, networks: &[Nic]) -> Result<Computer, String> {
+        let to = Computer { name: name.into(), networks: networks.to_vec(), ..self.clone() };
+        to.check()?;
+        if !self.same_owner(networks) {
+            return Err("a new name keeps the computer's networks and its owner's name".into());
+        }
+        Ok(to)
     }
 
     /// what the box must have free for it: the VM's cores, and its memory

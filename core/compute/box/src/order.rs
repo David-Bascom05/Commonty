@@ -3,7 +3,7 @@
 // controller's key, for this fleet, this box and this controller epoch, with
 // a sequence above every order taken before (so none is taken twice).
 
-use crate::computer::{Computer, Os};
+use crate::computer::{Computer, Nic, Os};
 use commonty_control_worker::wire::Envelope;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,9 @@ pub enum Order {
     SaveNow { id: String },
     /// new cores, memory or disk sizes: disks only grow
     Resize { settings: Computer },
+    /// another name: its host name inside and its node on each private
+    /// network, which it takes when it starts (one running is restarted)
+    Rename { id: String, name: String, networks: Vec<Nic> },
     /// a new system disk from the image (another OS if named); /home kept
     /// unless `wipe`
     Rebuild {
@@ -73,6 +76,7 @@ impl Order {
             Order::Stop { .. } => "stop",
             Order::SaveNow { .. } => "save-now",
             Order::Resize { .. } => "resize",
+            Order::Rename { .. } => "rename",
             Order::Rebuild { .. } => "rebuild",
             Order::Delete { .. } => "delete",
             Order::Restore { .. } => "restore",
@@ -86,6 +90,7 @@ impl Order {
             Order::Start { id }
             | Order::Stop { id }
             | Order::SaveNow { id }
+            | Order::Rename { id, .. }
             | Order::Rebuild { id, .. }
             | Order::Delete { id, .. }
             | Order::Restore { id }
