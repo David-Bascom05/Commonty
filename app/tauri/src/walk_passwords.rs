@@ -60,7 +60,10 @@ fn fifty() -> Value {
         add(4, name, None, false, json!({ "identity": { "firstName": "Ana", "lastName": "Example", "city": "Town" } }));
     }
     add(1, "Old forum", None, true, json!({ "login": { "username": "old", "password": "made-up", "totp": null, "uris": [] } }));
-    json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }], "shared": SHARED.lock().map(|s| s.clone()).unwrap_or_default(), "revision": 1 })
+    // what was moved into a shared folder is no longer the person's own
+    let shared = SHARED.lock().map(|s| s.clone()).unwrap_or_default();
+    items.retain(|i| !shared.iter().any(|f| f["items"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == i["id"]))));
+    json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }], "shared": shared, "revision": 1 })
 }
 
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
@@ -146,6 +149,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "sharedPeople" => Ok(json!({ "me": "ana", "canManage": true, "members": [{ "key": "a", "username": "ana", "me": true, "rung": "write", "invited": false }, { "key": "b", "username": "ben", "rung": "read", "invited": true, "canRemove": true }], "others": [{ "key": "c", "username": "cleo" }] })),
         "fifty" => {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
+            SHARED.lock().map_err(|e| e.to_string())?.clear();
             Ok(json!({}))
         }
         "more" => {
