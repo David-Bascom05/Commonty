@@ -114,8 +114,8 @@ const TESTS = {
     const seen = [];
     const p = await page(files, { host: { changed: (f) => { seen.push(f); return null; } } });
     await seen[0].shapes.old(); await seen[0].shapes.now();
-    await seen[0].beside("beds/north.kicad_sch", "old"); await seen[0].beside("beds/north.kicad_sch", "now");
-    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === [`garden,${from},beds.txt,true`, `garden,${head},beds.txt,true`, `garden,${from},beds/north.kicad_sch,`, `garden,${head},beds/north.kicad_sch,`].join("|"), JSON.stringify(p.asked("bytes")));
+    await seen[0].beside("beds/paint.mtl", "old"); await seen[0].beside("beds/paint.mtl", "now");
+    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === [`garden,${from},beds.txt,true`, `garden,${head},beds.txt,true`, `garden,${from},beds/paint.mtl,`, `garden,${head},beds/paint.mtl,`].join("|"), JSON.stringify(p.asked("bytes")));
   },
   async "every type with a viewer opens in it here too"() {
     const names = ["stl", "3mf", "obj", "step", "stp", "iges", "x_t", "fg", "dwg", "dxf", "gbr", "drl", "kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym", "svg", "csv", "urdf", "png"].map((end) => `a.${end}`);
