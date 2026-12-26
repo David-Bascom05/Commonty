@@ -91,6 +91,7 @@ crate::games: pub trait Source: Send + Sync :: fn names(&self) -> BTreeMap<Strin
 crate::games: pub trait Source: Send + Sync :: fn now(&self) -> u64
 crate::games: pub trait Source: Send + Sync :: fn players_of(&self, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub trait Source: Send + Sync :: fn poke(&self, address: &str, port: u16) -> Result<(), String>
+crate::games: pub trait Source: Send + Sync :: fn rebuilds(&self) -> bool
 crate::games: pub trait Source: Send + Sync :: fn scratch(&self) -> Result<PathBuf, String>
 crate::games: pub trait Source: Send + Sync :: fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn sleep(&self, d: Duration)

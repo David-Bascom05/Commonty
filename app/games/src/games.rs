@@ -99,6 +99,9 @@ pub trait Source: Send + Sync {
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>;
     /// what Steam says of a Workshop item (commonty_games_mods::named)
     fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> { Err("Steam did not answer".into()) }
+    /// Whether servers may be rebuilt from here: not until the VM test of a
+    /// rebuild (tests/games/games-rebuild-vm.nix) has passed
+    fn rebuilds(&self) -> bool { false }
     /// what was just dropped on the window, taken once
     fn dropped(&self) -> Vec<std::path::PathBuf> { vec![] }
     /// the last answers as kept on this device, readable to it alone and only
@@ -818,7 +821,7 @@ impl Games {
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         // a runner is as old as its server: one from before knows no mods for
-        // this game, or not how its files lie: they come with a new server
+        // this game, or not how its files lie, until the server is rebuilt
         let source = catalogue().game(p["game"].as_str().unwrap_or_default()).and_then(|g| g.mods.as_ref()).map(|m| m.source);
         let word = match source {
             Some(ModSource::Files) => Some("files"),
@@ -826,6 +829,9 @@ impl Games {
             _ => None,
         };
         p["modsOlder"] = json!(heard.mods["older"] == true || word.is_some_and(|w| heard.mods.is_object() && heard.mods[w] != true));
+        // its box has a newer system for it
+        p["renew"] = json!(src.rebuilds() && heard.status["renew"] == true);
+        p["rebuildFailed"] = heard.status["rebuildFailed"].clone();
         p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true && source != Some(ModSource::Ids));
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // one tap for someone already on another server of theirs; anyone else
@@ -1021,6 +1027,30 @@ impl Games {
                 let k = self.known(&*src, id)?;
                 k.entry.as_ref().ok_or("only the server's owner may")?;
                 self.change(&*src, id, json!({ "id": id, "do": what }), a["anyway"] == true)
+            }
+            // its box does this itself, and starts it again if it ran
+            "rebuild" => {
+                if !src.rebuilds() {
+                    return Err("a server can't be rebuilt here yet".into());
+                }
+                let k = self.known(&*src, id)?;
+                let running = k.entry.as_ref().ok_or("only the server's owner may")?["running"] == true;
+                let anyway = a["anyway"] == true;
+                if anyway {
+                    self.let_go(id);
+                } else if running {
+                    if let Some(late) = self.unsaved(&*src, &k, id) {
+                        return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
+                    }
+                }
+                self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "rebuild" })), LOOK_WAIT).inspect_err(|_| {
+                    // it stays as it was, and so does its game
+                    if running {
+                        let _ = self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
+                    }
+                })?;
+                self.at(&*src, |st| st.heard.remove(id))?;
+                Ok(json!({}))
             }
             // whether it was still waited for: if not, it is ending already
             "dont-wait" => Ok(json!({ "let": self.let_go(id) })),
@@ -1443,7 +1473,7 @@ impl Games {
     /// What the server's box says of its mods now
     fn mods_on(&self, src: &dyn Source, k: &Known) -> Result<Value, String> {
         self.ask(src, k, node_ask(&k.node, json!({ "do": "mods" })), LOOK_WAIT).map_err(|e| {
-            if e.contains(NO_MODS_THERE) { "this server was made before mods for this game: they come with a new server, once its box is up to date".into() } else { e }
+            if e.contains(NO_MODS_THERE) { "this server was made before mods for this game: its Mods tab says how it gets them".into() } else { e }
         })
     }
 
@@ -1525,7 +1555,7 @@ impl Games {
         let (k, m, on) = self.mods_open(src, id)?;
         let site = m.ids.as_ref().ok_or("this game's mods are not added by id")?.site;
         if on["ids"] != true {
-            return Err("this server was made before mods for this game: they come with a new server, once its box is up to date".into());
+            return Err("this server was made before mods for this game: its Mods tab says how it gets them".into());
         }
         let (mod_id, mut title) = named::read(site, text)?;
         let mut names = vec![];
@@ -2248,7 +2278,7 @@ mod tests {
         for (says, why) in [
             (Ok(json!({ "mods": [], "build": "500000", "pieces": true })), "Smart has no version for a server of this game version"),
             (Ok(json!({ "mods": [], "build": null, "pieces": true })), "nothing on it changed"),
-            (Err("this game takes no mods".to_string()), "come with a new server"),
+            (Err("this game takes no mods".to_string()), "its Mods tab says how"),
         ] {
             let (r, sent) = add(says);
             let e = r.unwrap_err();
@@ -2276,7 +2306,7 @@ mod tests {
         let (r, sent) = put(new, "gone.zip");
         assert!(r.is_err() && sent == 0);
         let (r, sent) = put(json!({ "mods": [], "pieces": true }), "a.zip");
-        assert!(r.unwrap_err().contains("come with a new server") && sent == 0);
+        assert!(r.unwrap_err().contains("its Mods tab says how") && sent == 0);
     }
 
     #[test]
@@ -2300,7 +2330,7 @@ mod tests {
         let (r, sent) = add(new, "Tools");
         assert!(r.unwrap_err().contains("a number") && sent.is_empty());
         let (r, sent) = add(json!({ "mods": [], "files": true }), "222");
-        assert!(r.unwrap_err().contains("come with a new server") && sent.is_empty());
+        assert!(r.unwrap_err().contains("its Mods tab says how") && sent.is_empty());
         let shown = mods_shown(catalogue().game("project-zomboid"), &json!({ "mods": [{ "name": "222" }] }));
         assert_eq!(shown[0]["page"], "https://steamcommunity.com/sharedfiles/filedetails/?id=222");
     }

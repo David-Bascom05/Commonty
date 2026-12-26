@@ -132,8 +132,9 @@ pub fn set(value: &Value) {
             w.games.push(entry("00000000000000f6", "knox", "project-zomboid", 6144));
             let mut s = server("project-zomboid", &[], vec![]);
             s.settings = json!({});
+            s.old = true;
             w.boxes.insert("knox.david".into(), s);
-            // and one made by an older box release
+            // and one whose box has no newer system for it
             w.games.push(entry("00000000000000a7", "county", "project-zomboid", 6144));
             let mut s = server("project-zomboid", &[], vec![]);
             s.settings = json!({});
@@ -281,6 +282,10 @@ impl Source for Stand {
                 Some("settings") => Ok(shown(s)),
                 Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": 14, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
+                Some("rebuild") if s.old => {
+                    s.old = false;
+                    Ok(json!({ "rebuilding": true }))
+                }
                 Some("backup-put") => Ok(json!({ "save": 9, "files": 1 })),
                 _ => Err("not something a server is asked".into()),
             };
@@ -292,7 +297,7 @@ impl Source for Stand {
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
-            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david" }),
             // a game that does not say who is on
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
@@ -409,6 +414,7 @@ impl Source for Stand {
         Ok("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri".into())
     }
 
+    fn rebuilds(&self) -> bool { true }
     fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
     fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())

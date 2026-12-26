@@ -518,7 +518,29 @@ Built:
   oldest runner in use, and what came later goes beside it (`spec.rs`,
   `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
   of every game with 0.48's own code. Where that runner knows no mods for a
-  game, the Mods tab says in one line that mods come with a new server.
+  game, the Mods tab says that mods come with a new server.
+- Rebuild (`Job::rebuild` in `core/compute/box/src/host.rs`, the box's verb
+  in `core/games/box`): the box puts a server on its newest games image, with
+  that image's runner. /home stays, so the game, its world, backups, settings
+  and mods do. The box does it by itself, for the server's owner only, and
+  only while it has a newer image (`renew` in the status); the controller
+  takes no rebuild of a game server. The app has the game save and stop first.
+  In the app it is hidden (`Source::rebuilds`) until `games-rebuild-vm`, which
+  rebuilds a server made by 0.48, has passed: until then the Mods tab says the
+  line above. What could go wrong, and what keeps it from doing so:
+  - The power goes, or the new system does not come up: the new disk is made
+    beside the old one, then the record is written with it, then the old one
+    goes, then the server starts. A box that comes back goes by its record.
+    `again.rs`: a VM that does not come up then does when asked, and the power
+    lost on either side of the record.
+  - No room for the image, or a copy that fails: free space is looked at
+    before the copy, no piece of it stays, the VM is never turned off and its
+    game is started again. The owner is told why (`rebuildFailed`).
+  - No new disk can be made, or the record can't be written: the server runs
+    again on its old disk.
+  - The server's files belong to nobody it knows: the `container` user is
+    number 999 in the image (`guest.nix`), as 0.46 to 0.48 gave it.
+  - Someone else asks: the box takes the verb from the server's owner alone.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
