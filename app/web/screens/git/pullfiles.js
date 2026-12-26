@@ -65,9 +65,10 @@ export function pullFiles({ p, host, t, d, comment, act, at, bytes }) {
       at: (old, line) => here.filter((c) => c.old === old && c.line === line).map(conversation),
       ask: canTalk ? (old, line, close) => form("Comment", (text) => host.data.lineComment(p.owner, p.repo, p.number, { path: old ? f.oldPath ?? f.path : f.path, line, old, text }), close) : null,
     } });
-    // a file with a viewer of its own, before and after, as in a commit
-    const shown = host.changed?.({ id: d.head, name: f.path, from: f.oldPath, text: !f.binary, plain,
-      old: f.status === "added" || !d.from ? null : bytes(d.from, f.oldPath ?? f.path, false), now: f.status === "deleted" ? null : bytes(d.head, f.path, true) }) ?? plain();
+    // a file with a viewer of its own, before and after, as in a commit: in
+    // a repository of the member's own
+    const shown = (p.owner === host.me?.() ? host.changed : null)?.({ id: d.head, name: f.path, from: f.oldPath, text: !f.binary, plain,
+      old: f.status === "added" || !d.from ? null : bytes(d.from, f.oldPath ?? f.path), now: f.status === "deleted" ? null : bytes(d.head, f.path) }) ?? plain();
     return el("section", { className: "pull-file" }, shown,
       apart.length ? el("div", { className: "card line-apart" }, ...apart.map((c) => el("div", {},
         el("span", { className: "note", text: c.rev === rev ? `Line ${c.line}` : `Line ${c.line} of revision ${c.rev}` }), conversation(c)))) : null);
