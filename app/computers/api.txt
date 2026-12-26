@@ -5,6 +5,7 @@ crate: pub fn register()
 crate: pub mod computers
 crate: pub mod images
 crate: pub mod prelude
+crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn command_here(name: &str) -> Result<std::process::Command, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos", windows))] pub fn started(mut child: std::process::Child, within: std::time::Duration) -> Result<(), String>
 crate::computers: #[cfg(target_os = "linux")] pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
@@ -29,9 +30,11 @@ crate::computers: pub fn computers_only(list: &Value, username: &str) -> Vec<Val
 crate::computers: pub fn forget(ended: u64)
 crate::computers: pub fn images() -> Value
 crate::computers: pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client)
+crate::computers: pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value
 crate::computers: pub fn list_shown(all: &Value, username: &str) -> Value
 crate::computers: pub fn login(username: &str) -> String
 crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String>
+crate::computers: pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String>
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
 crate::computers: pub fn open_terminal(name: &str) -> Result<bool, String>
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
