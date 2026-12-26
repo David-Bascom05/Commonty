@@ -1083,6 +1083,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn opening_passwords_looks_through_trash() {
+        crate::register();
         use super::PasswordsExt;
         use commonty_app_device::testing::{alone, told_the_time, PIN};
         let tmp = tempfile::tempdir().unwrap();
