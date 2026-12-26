@@ -7,6 +7,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
+import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
 import { kindOf, iconOf } from "./kinds.js";
 import { catalog } from "../../apps.js";
@@ -232,7 +233,7 @@ export const files = {
     const said = (u) => {
       const ask = (action) => () => store.upload({ ...action, id: u.id });
       if (u.state === "exists") return el("span", { className: "fs-ask" }, small("Keep both", ask({ do: "answer", how: "both" })), small("New version", ask({ do: "answer", how: "version" })), small("Skip", ask({ do: "answer", how: "skip" })));
-      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
+      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), copyDetails(keep(failure(u.why))), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
       return progress(base(u.name), u.size ? (u.sent / u.size) * 100 : 0);
     };
     const progress = (label, pct) => {
