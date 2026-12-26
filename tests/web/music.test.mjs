@@ -1,5 +1,6 @@
 // Music's page: an answer that comes for a song or a panel no longer there
-// draws nothing; lyrics without a player's status stand from the start
+// draws nothing; lyrics without a player's status stand from the start;
+// the player's bar keeps its buttons while a song plays
 //   node --test tests/web/music.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,12 +17,19 @@ function cut(from) {
 // a page of stand-ins: what is appended is connected until removed
 function node(tag, props = {}) {
   const n = { tag, ...props, children: [], parent: null, isConnected: false };
-  n.append = (...cs) => { for (const c of cs.filter(Boolean)) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
+  // words between elements are a text node, as in a page
+  n.append = (...cs) => { for (const c of cs.filter(Boolean).map((c) => (typeof c === "string" ? node("#text", { text: c }) : c))) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
   n.remove = () => { if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n); n.parent = null; n.isConnected = false; };
-  n.querySelector = (sel) => {
+  n.replaceChildren = (...cs) => { for (const c of [...n.children]) c.remove(); n.append(...cs); };
+  n.querySelectorAll = (sel) => {
     const all = (x) => x.children.flatMap((c) => [c, ...all(c)]);
-    return all(n).find((c) => (sel === "p" ? c.tag === "p" : sel.startsWith(".") && (c.className ?? "").split(" ").includes(sel.slice(1)))) ?? null;
+    return all(n).filter((c) => (sel === "p" ? c.tag === "p" : sel.startsWith(".") && (c.className ?? "").split(" ").includes(sel.slice(1))));
   };
+  n.querySelector = (sel) => n.querySelectorAll(sel)[0] ?? null;
+  n.contains = (x) => n === x || n.children.some((c) => c.contains(x));
+  Object.defineProperty(n, "firstChild", { get: () => n.children[0] ?? null });
+  n.style = { setProperty: (k, v) => { n.style[k] = v; } };
+  n.classList = { toggle: (c, on) => { n.className = [...(n.className ?? "").split(" ").filter((x) => x && x !== c), ...(on ? [c] : [])].join(" "); } };
   return n;
 }
 const el = (tag, props = {}, ...children) => { const n = node(tag, props); n.append(...children); return n; };
@@ -31,7 +39,7 @@ function music() {
   page.isConnected = true;
   let answer;
   const ask = () => new Promise((ok) => { answer = ok; });
-  const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null;
+  const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {};
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
   return { ...m, page, lyrics: (l) => answer(l) };
@@ -68,4 +76,80 @@ test("lyrics for the song playing are drawn, the lines already sung marked", asy
   await settled();
   const lines = m.page.querySelector(".mu-panel-over").children.filter((c) => c.tag === "p");
   assert.deepEqual(lines.map((l) => [l.text, l.className]), [["one", "past"], ["two", "past"]]);
+});
+
+function bar(castTo = "") {
+  const page = node("div");
+  page.isConnected = true;
+  page.append(el("div", { className: "mu-bar" }));
+  const asked = [];
+  const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false;
+    const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
+    const names = () => ({}), show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
+    const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
+    ${cut("function drawBar() {")}
+    ${cut("function control(")}
+    ${cut("function toggle(")}
+    ${cut("function drawPanel() {")}
+    return { drawBar, control, set: (s) => { status = s; }, get: () => status };`);
+  const failed = [];
+  const songs = () => new Map([["t1", { title: "One", artist: "A", lyrics: true }], ["t2", { title: "Two", artist: "B" }]]);
+  const b = m(el, page, ask, (name) => el("span", { name }), songs, failed, castTo);
+  const big = () => page.querySelector(".big");
+  return { ...b, page, asked, failed, big, sign: () => [big().ariaLabel, big().children.at(-1).name] };
+}
+const playing = (more = {}) => ({ track: "t1", ms: 1000, length: 10000, playing: true, order: [0, 1], queue: ["t1", "t2"], at: 0, ...more });
+
+test("a second played moves the place and leaves every button the same one, so a press over it counts", () => {
+  const b = bar();
+  b.set(playing()); b.drawBar();
+  const buttons = () => [b.big(), ...b.page.querySelectorAll(".round"), ...b.page.querySelectorAll(".mu-tab")];
+  const [was, seek] = [buttons(), b.page.querySelector(".mu-seek")];
+  assert.equal(seek.value, "100");
+  b.set(playing({ ms: 2000 })); b.drawBar();
+  assert.equal(seek.value, "200");
+  // the person's while they hold it
+  seek.onpointerdown();
+  b.set(playing({ ms: 3000 })); b.drawBar();
+  assert.equal(seek.value, "200");
+  assert.ok(buttons().every((x, i) => x === was[i]) && was.length > 5);
+  b.set(playing({ track: "t2", at: 1 })); b.drawBar();
+  assert.notEqual(b.page.querySelector(".mu-seek"), seek);
+});
+
+test("Pause shows at the press, before the player has answered; two quick presses end where the last one says", async () => {
+  const b = bar();
+  b.set(playing()); b.drawBar();
+  assert.deepEqual(b.sign(), ["Pause", "pause"]);
+  b.big().onclick();
+  assert.deepEqual(b.sign(), ["Play", "play"]);
+  b.big().onclick();
+  assert.deepEqual(b.sign(), ["Pause", "pause"]);
+  assert.deepEqual(b.asked.map((a) => a.op), ["pause", "play"]);
+  b.asked[0].ok(playing({ playing: false }));
+  await settled();
+  assert.deepEqual(b.sign(), ["Pause", "pause"], "the first press's answer is old");
+  b.asked[1].ok(playing({ ms: 1500 }));
+  await settled();
+  assert.equal(b.get().ms, 1500);
+});
+
+test("a press the player refuses is said, and the sign goes back to what the player does", async () => {
+  const b = bar();
+  b.set(playing()); b.drawBar();
+  b.big().onclick();
+  b.asked[0].no("no");
+  await settled();
+  b.asked[1].ok(playing());
+  await settled();
+  assert.deepEqual([b.failed, b.sign()], [["no"], ["Pause", "pause"]]);
+});
+
+test("Pause pauses the speaker that is played to, and Play plays it", () => {
+  const b = bar("Kitchen");
+  b.set(playing()); b.drawBar();
+  b.big().onclick();
+  b.big().onclick();
+  assert.deepEqual(b.asked.map((a) => [a.do, a.op]), [["castDo", "pause"], ["castDo", "play"]]);
 });

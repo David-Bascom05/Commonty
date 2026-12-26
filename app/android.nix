@@ -90,38 +90,8 @@ let
     toString ((builtins.elemAt p 0) * 1000000 + (builtins.elemAt p 1) * 1000 + (builtins.elemAt p 2));
 
   rustPkgs = import ../core/rust.nix { inherit pkgs lib; };
-  # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, and fleet.json, as the Linux app's
-  src = rustPkgs.cargoSource [
-    ./tauri/build.rs
-    # the build scripts of the device's and the services' crates (desktop and
-    # mobile, the app's version)
-    ./device/build.rs
-    ./org/build.rs
-    ./photos/build.rs
-    ./movies/build.rs
-    ./mail/build.rs
-    ./git/build.rs
-    ./computers/build.rs
-    ./games/build.rs
-    ./dictation/build.rs
-    # the speech engine's, which builds nothing for a phone
-    ../core/ai/engine/build.rs
-    ./passwords/build.rs
-    ./updater/build.rs
-    ./tauri/tauri.conf.json
-    ./tauri/capabilities
-    ./tauri/icons
-    ./web
-    ./isolation
-    ../fleet/fleet.json
-    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
-    ./photos/map
-    # the export renderer's font, compiled in (photos-render text.rs)
-    ../core/photos/render/fonts
-    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
-    ../core/passwords/pages
-  ];
+  # the workspace and what every app build takes (sources.nix), as the Linux app's
+  src = rustPkgs.cargoSource (import ./sources.nix);
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
   # the crates whose Android code goes into the APK: Gradle's project name,
@@ -202,7 +172,11 @@ let
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
+        # Music's opus crate builds libopus with CMake, for the phone with the NDK's toolchain
+        pkgs.cmake
       ];
+      # cmake is for that build script only, not this derivation's own configure step
+      dontUseCmakeConfigure = true;
       # minSdk in app/android/app/build.gradle.kts
       buildPhase = ''
         runHook preBuild
@@ -210,6 +184,12 @@ let
         tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
         export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
         export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
+        # the NDK's toolchain takes its ABI as a CMake setting, never from the environment
+        mkdir -p $TMPDIR/cmake
+        printf 'set(ANDROID_ABI ${abi})\nset(ANDROID_PLATFORM android-28)\ninclude(${ndk}/build/cmake/android.toolchain.cmake)\n' > $TMPDIR/cmake/android.toolchain.cmake
+        export CMAKE_TOOLCHAIN_FILE_${under}=$TMPDIR/cmake/android.toolchain.cmake
+        # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
+        export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
         export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
         mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
