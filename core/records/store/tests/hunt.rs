@@ -1455,3 +1455,55 @@ fn a_place_between_two_that_differ_in_zeros() {
         assert!(place[..] > *after, "{place:?} between {after:?} and {before:?}");
     }
 }
+
+/// A device's folder is put back from a copy older than its first write, a
+/// checkpoint having settled over that write meanwhile. What it then writes
+/// before it next syncs is shown, or put to the person: never just gone
+#[test]
+fn written_on_a_folder_put_back_before_it_synced() {
+    let mut said = Vec::new();
+    for settles in [false, true] {
+        for same in [false, true] {
+            let d = tempfile::TempDir::new().unwrap();
+            let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+            let boxes: [&dyn PieceStore; 1] = [&place];
+            let (home, old) = (d.path().join("a"), d.path().join("old"));
+            let mut b = open(&d.path().join("b"), 12);
+            drop(open(&home, 11));
+            copy(&home, &old);
+            let mut a = open(&home, 11);
+            add(&mut a, "first");
+            for _ in 0..2 {
+                sync(&mut a, &boxes, days(1));
+                sync(&mut b, &boxes, days(1));
+            }
+            if settles {
+                b.checkpoint(&boxes).unwrap();
+                for _ in 0..2 {
+                    sync(&mut a, &boxes, days(1));
+                    sync(&mut b, &boxes, days(1));
+                }
+                assert!(b.store().unwrap().replica.settled().is_some());
+            }
+            drop(a);
+            copy(&old, &home);
+            let mut a = open(&home, 11);
+            // one change, or as many as there were
+            let own = b.store().unwrap().replica.applied().get(&a.store().unwrap().log()).map_or(0, |h| h.count);
+            let wrote = if same { own } else { 1 };
+            for i in 0..wrote {
+                add(&mut a, &format!("second {i}"));
+            }
+            for _ in 0..3 {
+                sync(&mut a, &boxes, days(2));
+                sync(&mut b, &boxes, days(2));
+            }
+            let shown = |db: &Db| db.list(&T, 100).into_iter().filter(|id| db.text(&T, *id, A).is_some_and(|t| t.starts_with("second"))).count() as u64;
+            let (on_a, on_b, waits) = (shown(&a), shown(&b), a.store().unwrap().unsent().iter().filter(|u| u.field == "a").count() as u64);
+            if on_a != on_b || on_a + waits != wrote {
+                said.push(format!("settled {settles}: {wrote} written, {on_a} shown there, {on_b} elsewhere, {waits} put to the person"));
+            }
+        }
+    }
+    assert!(said.is_empty(), "{said:#?}");
+}
