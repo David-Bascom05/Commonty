@@ -3,7 +3,11 @@ title: Change the settings for Movies
 description: Posters, subtitles and what happens to downloads.
 ---
 
-Open **Settings**, then **Movies**. Your choices are kept for all your devices.
+1. Open **Movies**.
+2. Click the round button with your initial at the top right.
+3. Click Movies settings, the first line of the menu.
+
+Your choices are kept for all your devices. The button with the arrow at the top left goes back to Movies.
 
 ## Posters and details
 

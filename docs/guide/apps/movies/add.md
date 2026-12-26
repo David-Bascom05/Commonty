@@ -29,7 +29,7 @@ Subtitle files beside a film are added with it. See [Turn on subtitles](subtitle
 - An episode is listed as a film, or under the wrong show: click **Cancel**, [rename the file](name-files.md) and choose it again.
 - A message names a file and why it was not added: put that right, then import the file again.
 - A wrong poster: the name or year was read wrong. [Remove it](remove.md) and add it again with the right ones.
-- No posters at all: open **Settings**, then **Movies**, and check that **Look up posters and details** is on.
+- No posters at all: open [Movies settings](settings.md) and check that **Look up posters and details** is on.
 
 ## Related
 

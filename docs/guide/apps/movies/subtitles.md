@@ -11,7 +11,7 @@ description: Choose a language and a size, and add subtitle files with your film
 
 Movies remembers the language and the size. The next film that has that language starts with subtitles on.
 
-You can set both before you watch: open **Settings**, then **Movies**, and look under **Subtitles**.
+You can set both before you watch: open [Movies settings](settings.md) and look under **Subtitles**.
 
 ## Where subtitles come from
 
