@@ -895,6 +895,11 @@ JSON"):
 - Sent to OpenAI: the messages of the chats that use it, and the made-up
   id. `store: false` is asked for. No pictures and no tools: OpenAI takes
   none from apps this way.
+- It says that it is new. An answer of OpenAI's the app does not know, at the
+  sign-in or later, is one line with Copy details: which step, the status,
+  the names of what came and OpenAI's own error, with addresses, tokens and
+  anything that looks like one left out (`Why`, core/ai/core `chatgpt.rs`).
+  It is kept for this sitting only and sent nowhere.
 - A plan that is used up is said in one line and nothing is asked again by
   itself. A chat of ChatGPT's never goes on with a key or another model
   unless the person picks it. Programs on this computer do not get it.
