@@ -161,14 +161,26 @@ const live = () => everyItem().filter((r) => !r.deletedDate);
 const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
 let query = "";
 // which passwords are weak or used twice, as the app found them; read behind the list, never waited for
-let checks = null;
+let checks = null, looksForLeaks = false;
 const checked = (r) => (r.deletedDate || !r.editable && !r._shared ? null : passwordCheck(checks, r.id, (id) => live().find((x) => x.id === id)?.name));
 async function readChecks(page) {
   const of = data, found = await ask({ do: "checks" }).catch(() => null); // no marks: the entries are all there without
   if (of !== data) return;
-  const same = JSON.stringify(found) === JSON.stringify(checks);
-  checks = found;
-  if (!same && !editing && !sendEditing && page.isConnected) redraw(page);
+  const show = (now) => {
+    const same = JSON.stringify(now) === JSON.stringify(checks);
+    checks = now;
+    if (!same && !editing && !sendEditing && page.isConnected) redraw(page);
+  };
+  show({ ...found, leaked: checks?.leaked ?? [] });
+  // an outside service, only where it was turned on: some at a time, until all are known
+  if (!looksForLeaks) return;
+  for (let more = true; more;) {
+    const r = await ask({ do: "leaks" }).catch((e) => ({ failed: e }));
+    if (of !== data) return;
+    if (r.leaked) show({ ...checks, leaked: r.leaked });
+    if (r.failed) return fail(`Leaked passwords could not be looked up: ${r.failed}`);
+    more = r.more;
+  }
 }
 // what the list shows: the section's entries, less those the search leaves out. The keys go along these too
 const found = () => {
@@ -204,7 +216,7 @@ function sidebar(page) {
   const counts = { all: items.length, login: items.filter((r) => r.type === 1).length, passkey: items.filter((r) => (r.login?.fido2Credentials ?? []).length).length,
     card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
-  const sects = sections({ counts, folders, weak: items.filter(checked).length, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
+  const sects = sections({ counts, folders, weak: items.filter(checked).length, leaks: looksForLeaks, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
   // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
@@ -654,6 +666,7 @@ function begin(page) {
   redraw(page);
   const not = (e) => { if (data) return fail(e); failed = e; redraw(page); };
   ask({ do: "status" }).then((s) => {
+    looksForLeaks = Boolean(s.leaks);
     // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
     if (s.open) return load(page).then(async () => { if (kind === "links") { sends = await ask({ do: "sends" }); redraw(page); } });
     unlockOver(page, !s.on);
