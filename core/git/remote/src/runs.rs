@@ -1081,6 +1081,7 @@ jobs:
             let d = Dispatch {
                 repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
                 allowance_left: false, now: 10, actions: None, pull: None,
+                once: None,
             };
             let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow(cancel).into_bytes())], &event, &queue).unwrap();
             assert!(invalid.is_empty(), "{invalid:?}");
@@ -1138,6 +1139,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
+            once: None,
         };
         dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), true)]);
@@ -1153,6 +1155,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
+            once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
