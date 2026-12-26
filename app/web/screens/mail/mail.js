@@ -950,8 +950,11 @@ async function move(list, change, said) {
     if (screen) load();
     return;
   }
-  undo = async () => {
-    undo = null;
+  let note = null;
+  const back = async () => {
+    if (undo === back) undo = null;
+    // by Z too: nothing is left to take back
+    note?.then((shut) => shut?.());
     // where they were taken from, their rows are back before it is saved
     if (screen && view.folder !== "drafts" && screen.shown === of && place() === of) {
       screen.turn = (screen.turn ?? 0) + 1;
@@ -961,7 +964,8 @@ async function move(list, change, said) {
     try { await send({ [what]: !on }); } catch (err) { fail(err); }
     if (screen) load();
   };
-  toast(said, "", undo);
+  undo = back;
+  note = toast(said, "", back);
   if (screen === mine) await load();
 }
 // what Z takes back: the last message put elsewhere

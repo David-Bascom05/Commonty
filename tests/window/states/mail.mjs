@@ -311,6 +311,7 @@ await look({
         await see(shows("A subject that", "2"), "J after E does not open the message that took its place");
         await key("z");
         await see(there("1"), "Z does not take it back");
+        await see(`![...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "what Z took back still offers its Undo");
         await key("k");
         await see(shows("About the boiler", "1"), "K does not go back");
         await key("r");
