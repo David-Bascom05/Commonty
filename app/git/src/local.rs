@@ -12,11 +12,17 @@ pub fn site() -> String {
     fleet["gitUrl"].as_str().unwrap_or(if commonty_app_device::signin::refused() { "https://git.invalid" } else { "https://git.commonty.org" }).trim_end_matches('/').to_string()
 }
 
+/// The domain members' sites stand under (fleet.json `sitesDomain`); none
+/// before sites are open
+pub fn sites() -> Option<String> {
+    commonty_app_device::signin::fleet()["sitesDomain"].as_str().map(str::to_string)
+}
+
 /// The library for one member's repositories in `dir`, for the sitting the
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands());
+    let mut l = Local::new(dir, username).with_site(&site()).with_sites(sites()).within(move || sitting.as_ref()?.stands());
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;

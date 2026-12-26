@@ -1,6 +1,7 @@
 # commonty-control-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn save_value(path: &Path, journal: &impl Serialize) -> Result<(), String>
 crate: pub mod compute
+crate: pub mod doors
 crate: pub mod feed
 crate: pub mod observe
 crate: pub mod private
@@ -14,6 +15,11 @@ crate::compute: pub const SOCKET: &str
 crate::compute: pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done
 crate::compute: pub fn images(dir: &Path) -> Vec<String>
 crate::compute: pub fn judged(order: &str, status: &serde_json::Value) -> Judged
+crate::doors: pub const KEYS: &str
+crate::doors: pub fn have(keys: &Path) -> Result<BTreeSet<u64>, String>
+crate::doors: pub fn resume(keys: &Path, run: &mut dyn FnMut(&str, &str) -> Result<(), String>) -> Vec<String>
+crate::doors: pub fn settle(keys: &Path, answer: &Answer, run: &mut dyn FnMut(&str, &str) -> Result<(), String>) -> Vec<String>
+crate::doors: pub fn unit(tunnel: u64) -> String
 crate::feed: #[cfg(not(unix))] pub fn tell(_: &Path, _: &str)
 crate::feed: #[cfg(not(unix))] pub fn tell_records(_: &Path, _: &[Vec<u8>])
 crate::feed: #[cfg(unix)] pub fn tell(socket: &Path, name: &str)

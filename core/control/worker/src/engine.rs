@@ -103,6 +103,21 @@ pub struct Engine {
     /// an unknown field here alone, and must open this state to be gone back to
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_battery: BTreeMap<u64, Option<u8>>,
+    /// the tunnels members' sites are reached through (doors.rs); here for
+    /// the same reason
+    #[serde(default, skip_serializing_if = "crate::doors::Doors::is_empty")]
+    pub doors: crate::doors::Doors,
+    /// members' own domains for their sites (domains.rs); here for the same
+    /// reason
+    #[serde(default, skip_serializing_if = "crate::domains::Domains::is_empty")]
+    pub domains: crate::domains::Domains,
+    /// where sites are and how many domains there may be (Deployment::pin
+    /// sets it each load)
+    #[serde(skip)]
+    pub sites_under: Option<crate::doors::Sites>,
+    /// Commonty's own domains, which are nobody's (the same)
+    #[serde(skip)]
+    pub own_domains: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +190,10 @@ impl Engine {
         Ok(Self {
             probe_cursor: 0,
             on_battery: BTreeMap::new(),
+            doors: Default::default(),
+            domains: Default::default(),
+            sites_under: None,
+            own_domains: Vec::new(),
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],
@@ -613,6 +632,47 @@ impl Engine {
                                 serde_json::to_string(&serde_json::json!({ "computers": list, "room": { "any": room(false), "mine": room(true) } })).map_err(|e| e.to_string())?
                             }
                         }
+                    }
+                    // a member's own domains for their sites (domains.rs)
+                    "site-domain-add" | "site-domain-remove" | "site-domains" => {
+                        use crate::admin::refuse;
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct Wish {
+                            domain: String,
+                            #[serde(default)]
+                            site: String,
+                        }
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let add = req.operation == "site-domain-add";
+                        // one winding down may look and take away
+                        let purpose = if add { Purpose::ContentWrite } else { Purpose::ReadExisting };
+                        let who = accounts.signin.accounts.iter()
+                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, purpose, now))
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                        let (account, storage) = (hex::encode(who.account), hex::encode(who.storage));
+                        let Some((sites, limits)) = engine.sites_under.clone().and_then(|s| Some((s.clone(), s.own?))) else {
+                            return Err(refuse(409, "no-domains", "sites have no domains of their own yet"));
+                        };
+                        if req.operation != "site-domains" {
+                            let wish: Wish = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the domain does not read"))?;
+                            let domain = commonty_site_names::Domain::read(&wish.domain).map_err(|e| refuse(400, "bad-domain", e))?;
+                            let done = if add {
+                                // a site is of the member whose name it ends with
+                                let name = accounts.names.accounts.iter().find(|a| a.key == who.account).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned());
+                                let theirs = commonty_compute_core::sites::parse(&wish.site).is_some_and(|s| s.preview.is_none() && Some(s.member) == name.as_deref());
+                                if !theirs {
+                                    return Err(refuse(400, "bad-site", "that is no site of yours"));
+                                }
+                                let ours: Vec<&str> = engine.own_domains.iter().map(String::as_str).chain([sites.domain.as_str()]).collect();
+                                engine.domains.add(&account, &storage, &wish.site, &domain, &ours, &limits, now)
+                            } else {
+                                engine.domains.remove(&account, &domain, now)
+                            };
+                            done.map_err(|e| refuse(409, "no-domain", &e))?;
+                        }
+                        serde_json::to_string(&engine.domains.of(&account, &sites.target(), &limits, &|w| w.sign(signer))).map_err(|e| e.to_string())?
                     }
                     // a box asks whether it has joined, and the key its owner controls it with
                     "pair-status" => {

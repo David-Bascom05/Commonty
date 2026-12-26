@@ -9,7 +9,7 @@ use crate::boxes::PieceStore;
 use crate::erasure;
 use serde::{Deserialize, Serialize};
 use ssh_key::{PublicKey, SshSig};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -268,6 +268,81 @@ pub fn stagers(admins: &[String], boxes: &Boxes, now: u64) -> Option<Stagers> {
         .filter_map(|b| serde_json::from_slice::<Signed>(&b).ok())
         .filter_map(|s| open_stagers(&s, admins, now).ok())
         .max_by_key(|l| l.version)
+}
+
+/// What admins took off members' sites (sites.md, Suspended): the whole list,
+/// signed under its own namespace and replaced whole by a newer one.
+pub const SUSPENDED: &str = "public/suspended";
+pub const SUSPENDED_NAMESPACE: &str = "commonty-suspended";
+pub const MOST_SUSPENDED: usize = 1 << 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suspended {
+    pub version: u64,
+    /// Sites by label (`name--member`), their previews too.
+    pub sites: BTreeSet<String>,
+    /// Files by the SHA-256 of a chunk of theirs, whoever's they are.
+    pub files: BTreeSet<String>,
+}
+
+/// Whether this can name something to suspend: a site's label or a chunk's
+/// SHA-256. An address or a preview's label would match nothing.
+pub fn suspendable(what: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    hex32(what) || what.split_once("--").is_some_and(|(name, member)| part(name) && part(member) && !member.contains("--"))
+}
+
+impl Suspended {
+    /// Adds or takes off a site or a file; whether that changed the list.
+    pub fn set(&mut self, what: &str, on: bool) -> bool {
+        let list = if hex32(what) { &mut self.files } else { &mut self.sites };
+        if on { list.insert(what.into()) } else { list.remove(what) }
+    }
+}
+
+/// The list, when one of `admins` signed exactly these bytes.
+pub fn open_suspended(s: &Signed, admins: &[String]) -> Result<Suspended, String> {
+    let sig = SshSig::from_pem(s.signature.trim()).map_err(|_| "not a signature")?;
+    if !admins.iter().any(|line| PublicKey::from_openssh(line.trim()).is_ok_and(|k| k.verify(SUSPENDED_NAMESPACE, s.record.as_bytes(), &sig).is_ok())) {
+        return Err("no admin of this fleet signed this list".into());
+    }
+    let l: Suspended = serde_json::from_str(&s.record).map_err(|e| e.to_string())?;
+    if !l.files.iter().all(|f| hex32(f)) { return Err("a malformed list of what is suspended".into()); }
+    Ok(l)
+}
+
+/// The list a box holds; none when it has none. One that cannot be read is
+/// an error, never an empty list.
+pub fn suspended_at(store: &dyn PieceStore, admins: &[String]) -> Result<Option<(Signed, Suspended)>, String> {
+    let bytes = match store.get(SUSPENDED) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let signed: Signed = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let list = open_suspended(&signed, admins)?;
+    Ok(Some((signed, list)))
+}
+
+/// The newest list any of these boxes holds, and the boxes that did not say.
+pub fn suspended(admins: &[String], boxes: &Boxes) -> (Option<(Signed, Suspended)>, Vec<String>) {
+    let (mut newest, mut silent) = (None::<(Signed, Suspended)>, Vec::new());
+    for (key, store) in boxes {
+        match suspended_at(store.as_ref(), admins) {
+            Ok(Some(l)) if newest.as_ref().is_none_or(|n| l.1.version > n.1.version) => newest = Some(l),
+            Ok(_) => {}
+            Err(e) => silent.push(format!("box {}: {e}", &key[..8.min(key.len())])),
+        }
+    }
+    (newest, silent)
+}
+
+/// Gives every box the list; what went wrong, by box. One box that is away
+/// does not keep it from the others.
+pub fn put_suspended(signed: &Signed, boxes: &Boxes) -> Result<Vec<String>, String> {
+    let bytes = serde_json::to_vec(signed).map_err(|e| e.to_string())?;
+    Ok(boxes.iter().filter_map(|(key, store)| store.put(SUSPENDED, &bytes).err().map(|e| format!("box {}: {e}", &key[..8.min(key.len())]))).collect())
 }
 
 /// A staging record as its stager sends it: the record, the stager's key and
@@ -793,6 +868,15 @@ impl Pack {
 mod tests {
     use super::*;
     use ssh_key::{private::Ed25519Keypair, HashAlg, LineEnding, PrivateKey};
+
+    #[test]
+    fn only_a_sites_label_or_a_chunks_hash_can_be_suspended() {
+        let hash = "0a".repeat(32);
+        for yes in ["blog--ann", "my-shop--ann-lee", &hash] { assert!(suspendable(yes), "{yes}"); }
+        for no in ["", "blog", "--ann", "blog--", "https://blog--ann.example.org/", "blog--ann.example.org", "Blog--ann", "pr-5--blog--ann", &hash.to_uppercase()] {
+            assert!(!suspendable(no), "{no}");
+        }
+    }
 
     fn bytes(n: usize) -> Vec<u8> { (0..n).map(|i| (i * 7 + i / 300) as u8).collect() }
 

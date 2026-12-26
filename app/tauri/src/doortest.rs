@@ -401,10 +401,14 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     ]);
     git.extend([
         repo("runSummary", r#","run":"a1""#),
+        repo("runLog", r#","run":"a1""#),
         repo("secrets", ""),
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),
         repo("onFailure", ""),
+        repo("site", ""),
+        repo("site", r#","change":{"to":"remove"}"#),
+        repo("site", &format!(r#","open":"{}""#, "a".repeat(64))),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),

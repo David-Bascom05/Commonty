@@ -30,7 +30,7 @@ pub const AHEAD: u64 = 5 * 60;
 pub const MOST_RECORDS: usize = 4096;
 
 // signed at `at`, seen at `t`: not from the future, nor older than `most`
-fn timely(at: u64, t: u64, most: u64) -> bool {
+pub(crate) fn timely(at: u64, t: u64, most: u64) -> bool {
     at <= t.saturating_add(AHEAD) && t.saturating_sub(at) < most
 }
 
@@ -66,7 +66,7 @@ pub struct Relay {
     pub vouch_sig: [u8; 64],
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
     }
@@ -77,7 +77,7 @@ fn sig64(v: &Value) -> Option<[u8; 64]> {
     unhex(v.as_str()?)?.try_into().ok()
 }
 
-fn verify(key: &Key, message: &str, sig: &[u8; 64]) -> bool {
+pub(crate) fn verify(key: &Key, message: &str, sig: &[u8; 64]) -> bool {
     VerifyingKey::from_bytes(key)
         .and_then(|k| k.verify_strict(message.as_bytes(), &Signature::from_bytes(sig)))
         .is_ok()
@@ -199,6 +199,8 @@ pub struct Book {
     // boxes that will not run a copy the placement names them for, each
     // signed by its box (copies.rs): they are placed around
     pub declines: Vec<crate::copies::Decline>,
+    // what boxes saw of members' sites that was not deployed (doubts.rs)
+    pub doubts: Vec<crate::doubts::Doubt>,
 }
 
 // the most observer statements, and owners' names, a book holds
@@ -282,6 +284,13 @@ impl Book {
         }
     }
 
+    // the files of a site that boxes saw answered wrongly
+    pub fn doubted(&self, label: &str) -> Vec<String> {
+        let t = now();
+        let of = self.doubts.iter().filter(|d| d.seen.label == label && d.current(t)).map(|d| d.seen.file.clone());
+        of.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+
     // the ids of the fleet services the boxes' rooms say they can run
     pub fn fleet_ids(&self) -> std::collections::BTreeSet<[u8; 32]> {
         self.records.values().filter_map(|r| r.room.as_ref()).flat_map(|r| r.fleet.iter()).map(|n| crate::copies::fleet_service(n)).collect()
@@ -294,6 +303,7 @@ impl Book {
             homes: self.homes.iter().filter(|s| s.valid(t)).cloned().collect(),
             named: self.named.clone(),
             declines: self.declines.iter().filter(|d| d.current(t)).cloned().collect(),
+            doubts: self.doubts.iter().filter(|d| d.current(t)).cloned().collect(),
         }
     }
 
@@ -311,13 +321,16 @@ impl Book {
         let fleet = self.fleet_ids();
         self.declines = crate::copies::newest_declines(self.declines.drain(..).chain(other.declines), now(), &fleet);
         let declines = self.declines.iter().filter(|d| !declines_before.contains(*d)).count();
-        records + statements + names + declines
+        let doubts_before: std::collections::BTreeSet<crate::doubts::Doubt> = self.doubts.iter().cloned().collect();
+        self.doubts = crate::doubts::newest(self.doubts.drain(..).chain(other.doubts), now());
+        let doubts = self.doubts.iter().filter(|d| !doubts_before.contains(*d)).count();
+        records + statements + names + declines + doubts
     }
 
     // a statement this box made of what it saw, or a name an owner's device
     // gave it, into the book
     pub fn take_statements(&mut self, statements: Vec<Statement>, named: Vec<Named>) -> usize {
-        self.merge(Book { records: BTreeMap::new(), homes: statements, named, declines: Vec::new() })
+        self.merge(Book { records: BTreeMap::new(), homes: statements, named, ..Book::default() })
     }
 
     // only the boxes the signed boxes list names: a box gone from it is
@@ -328,6 +341,7 @@ impl Book {
         self.homes.retain(|s| s.names_only(&set));
         self.named.retain(|n| set.contains(&n.box_key));
         self.declines.retain(|d| set.contains(&d.box_key));
+        self.doubts.retain(|d| set.contains(&d.box_key));
     }
 
     // each listed box's home (commonty_storage::homes::compute), a group
@@ -343,6 +357,7 @@ impl Book {
         out.homes.clear();
         out.named.clear();
         out.declines.clear();
+        out.doubts.clear();
         out.records.retain(|_, r| r.relay.as_ref().is_some_and(|x| !x.spec.is_empty()));
         for r in out.records.values_mut() {
             r.addrs.clear();
@@ -361,6 +376,7 @@ impl Book {
             "homes": now.homes.iter().map(Statement::to_json).collect::<Vec<_>>(),
             "named": now.named.iter().map(named_json).collect::<Vec<_>>(),
             "declines": now.declines.iter().map(crate::copies::Decline::to_json).collect::<Vec<_>>(),
+            "doubts": now.doubts.iter().map(crate::doubts::Doubt::to_json).collect::<Vec<_>>(),
         })
     }
 
@@ -381,6 +397,7 @@ impl Book {
             t,
             &fleet,
         );
+        out.doubts = crate::doubts::newest(v["doubts"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(crate::doubts::Doubt::from_json), t);
         out
     }
 
@@ -758,7 +775,7 @@ mod named_tests {
         assert_eq!(book.named, vec![good.clone()]);
         // nor merged in from another box
         let mut held = book.clone();
-        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead], declines: vec![] });
+        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead], ..Book::default() });
         assert_eq!(held.named, vec![good]);
     }
 }

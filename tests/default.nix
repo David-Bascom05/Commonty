@@ -601,13 +601,60 @@ in
     in
     assert !(storageOf service { } none).commonty.buckets.enable;
     assert box.commonty.buckets.enable;
-    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    # not the front door's port: one box can be both
+    assert box.commonty.storage.copies.front == "127.0.0.1:7495";
+    assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
     assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
     assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
     assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
     assert !(box.systemd.services ? commonty-buckets-tunnel);
     assert reached.systemd.services ? commonty-buckets-tunnel;
     pkgs.writeText "buckets-config" "ok";
+
+  # a box serves members' sites only once its facts name their domain, behind
+  # the front door and nowhere else (docs/design/sites.md, On a box)
+  sites-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+      };
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      place.storage = {
+        region = "us-east";
+        home = "house";
+      };
+      without = storageOf service place none;
+      box = storageOf service (place // { sites.domain = "sites.example.invalid"; }) none;
+      settings = builtins.fromJSON box.environment.etc."commonty-sites/box.json".source.text;
+      front = box.commonty.storage.copies;
+      unit = box.systemd.services.commonty-sites.serviceConfig;
+      # with the control agent, which keeps the keys of the sites' tunnel
+      control = {
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        controlEpoch = 1;
+      };
+      door = storageOf (service // control) (place // { cpus = 4; sites.domain = "sites.example.invalid"; }) none;
+      noDoor = storageOf (service // control) (place // { cpus = 4; }) none;
+    in
+    assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
+    assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
+    assert front.member_sites.domain == settings.domain && front.member_sites.doors == settings.doors;
+    assert front.front == "127.0.0.1:7495";
+    assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
+    assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
+    assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
+    # a door for sites' visitors only where sites are on: the key of their
+    # tunnel is asked for and used nowhere else
+    assert builtins.elem "sites:door" door.commonty.control.capabilities;
+    assert door.systemd.services ? "commonty-sites-tunnel@";
+    assert noDoor.commonty.control.enable && !(builtins.elem "sites:door" noDoor.commonty.control.capabilities);
+    assert !(noDoor.systemd.services ? "commonty-sites-tunnel@");
+    pkgs.writeText "sites-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -878,6 +925,9 @@ in
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+  # sites: finding a build, packing it, what is live and serving it
+  # (docs/design/sites.md)
+  sites = pkgs.callPackage ../core/sites/package.nix { };
 
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
@@ -1283,6 +1333,11 @@ in
   # different homes, a site kept up through any front door while a copy's box
   # is stopped, copies beating with the Cloudflare relay blocked
   transport-copies = vm "transport" "copies" { timeout = 900; };
+  # a site on a box behind a home line: first byte and whole page, for a new
+  # and a returning visitor, and what compressing ahead saves (docs/design/sites.md)
+  sites-speed = vm "sites" "speed" { };
+  # a site from a push to being taken down, on two boxes
+  sites-whole = vm "sites" "whole" { };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };

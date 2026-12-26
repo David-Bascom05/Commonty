@@ -51,6 +51,11 @@ pub struct Deployment {
     /// secret TUNNEL_TOKEN
     #[serde(default)]
     pub tunnels: Option<Tunnels>,
+    /// where members' sites are (doors.rs): the domain, never Commonty's
+    /// own, and its zone in `tunnels`' account. None: no tunnel for sites is
+    /// made, and no box is given a key
+    #[serde(default)]
+    pub sites_under: Option<crate::doors::Sites>,
     /// fleet.json's `compute` numbers the controller places by
     #[serde(default)]
     pub compute: crate::compute::Policy,
@@ -92,6 +97,8 @@ impl Deployment {
         let mut added = false;
         engine.pinned = self.pins.iter().map(|p| p.node.key.clone()).collect();
         engine.compute_policy = self.compute.clone();
+        engine.sites_under = self.sites_under.clone();
+        engine.own_domains = self.box_domain.iter().chain(self.sites.keys()).cloned().collect();
         engine.tombstone();
         // a pin that does not read is passed over: one bad entry in a deploy
         // never stops the controller answering for every other box
