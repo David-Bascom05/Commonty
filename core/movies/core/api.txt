@@ -72,6 +72,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub title: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub tracks: Vec<Track>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub trashed: Option<i64>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub unread: Vec<(String, String)>
 crate::library: impl Library
 crate::library: impl Library :: pub fn after<'a>(&'a self, video: &Video) -> Option<&'a Video>
 crate::library: impl Library :: pub fn continuing<'a>(&'a self, records: &Records) -> Vec<Shown<'a>>
@@ -88,6 +89,7 @@ crate::library: impl Library :: pub fn seasons(&self, show: &str) -> Vec<u32>
 crate::library: impl Library :: pub fn shows(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn titles(&self) -> impl Iterator<Item = &Title>
 crate::library: impl Library :: pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn trashed(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn videos_of<'a>(&'a self, title: &str) -> impl Iterator<Item = &'a Video> + 'a
 crate::library: pub fn is_subtitle(name: &str) -> bool
 crate::library: pub fn is_video(name: &str) -> bool
@@ -215,6 +217,7 @@ crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack ::
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub cues: Vec<Cue>
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub language: String
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub number: u64
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub unread: Option<String>
 crate::subtitles: pub const MOST_FILE: usize
 crate::subtitles: pub fn is_image(codec: &str) -> bool
 crate::subtitles: pub fn is_text(codec: &str) -> bool
