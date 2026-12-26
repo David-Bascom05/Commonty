@@ -22,9 +22,11 @@ On Linux, 3D pictures of STEP files are made by commonty-shapes, which has
 parts of ForgeCAD built into it:
 
 ForgeCAD (David Bascom), under the Mozilla Public License 2.0
-  (MPL-2.0.txt): ten of its crates, unchanged, at commit
+  (MPL-2.0.txt): ten of its crates, at commit
   d0277cc43ef77bf4dd52d11368c38d38cdf0a236. Source:
   https://github.com/David-Bascom05/ForgeCAD
+  What is changed of it is core/shapes/forgecad.patch in Commonty's source,
+  under the same licence.
   Its sines, logarithms and the like follow FreeBSD's msun (fdlibm):
   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
   Developed at SunPro, a Sun Microsystems, Inc. business. Permission to use,

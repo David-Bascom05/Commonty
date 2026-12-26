@@ -5,15 +5,21 @@
   lib,
   rustPlatform,
   fetchgit,
+  applyPatches,
 }:
 let
   # one address, commit and list of folders, fetch.sh's
   said = name: builtins.head (builtins.match ".*\n${name}=\"?([^\"\n]*)\"?\n.*" (builtins.readFile ./fetch.sh));
-  forgecad = fetchgit {
+  fetched = fetchgit {
     url = said "FROM";
     rev = said "AT";
     sparseCheckout = map (c: "kernel/forge-${c}") (lib.splitString " " (said "HAS"));
     hash = "sha256-6zpwAmerDcIS9IECzCsn7QuuPXfQFEiNLM3oreS8rb8=";
+  };
+  forgecad = applyPatches {
+    name = "forgecad";
+    src = fetched;
+    patches = [ ./forgecad.patch ];
   };
 in
 rustPlatform.buildRustPackage {

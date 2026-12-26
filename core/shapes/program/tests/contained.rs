@@ -25,6 +25,21 @@ fn an_assembly_is_drawn() {
     assert_eq!(&o.stdout[o.stdout.len() - 4..], [0; 4], "every part is drawn");
 }
 
+// a file whose first shape is a curve on a surface, which has no units: its
+// parts stand where they stood. One of a place that can't be read is left out
+// and counted, and the others stand
+#[test]
+fn a_part_stands_in_its_place_or_nowhere() {
+    let text = std::str::from_utf8(STAND).unwrap();
+    // (first is the lowest number)
+    let flat = "DATA;\n#1=(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('2D',''));\n#2=DEFINITIONAL_REPRESENTATION('',(#900017),#1);\n";
+    let whole = run(&[], STAND);
+    assert_eq!(run(&[], text.replace('#', "#9000").replacen("DATA;\n", flat, 1).as_bytes()).stdout, whole.stdout);
+    let bad = |n: usize| ["#17,#25", "#21,#29", "#21,#33"].iter().take(n).fold(text.to_string(), |t, p| { assert!(t.contains(p)); t.replacen(p, "#1,#2", 1) });
+    let left = |n: usize| { let o = run(&[], bad(n).as_bytes()).stdout; (u32::from_le_bytes(*o.last_chunk().unwrap()), String::from_utf8_lossy(&o).contains("Right post")) };
+    assert_eq!((left(0), left(1), left(3)), ((0, true), (1, true), (2, false)));
+}
+
 // whatever is done to a file: an answer, or one of the ends its caller has
 // words for, and never a call it may not make
 #[test]

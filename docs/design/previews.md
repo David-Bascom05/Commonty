@@ -119,7 +119,10 @@ the text under it.
 makes the app for Linux calls it (.github/tests/test_shapes.py), and it fails on a
 machine that can't shut the program in.
 ForgeCAD's ten crates come from one commit of its public repository
-(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output).
+(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output),
+with `forgecad.patch` put on them: its reader took a file's units from the
+first shape it met, and where that was a curve on a surface, which has none, it
+lost the places of all parts.
 They are not in the workspace, so only who builds that program needs them. Were
 the repository no longer public, the build says so.
 
@@ -157,6 +160,7 @@ and `tests/window/previews.mjs` (a real browser).
 | a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together | why a file can't be shown is never in the file's own words |
 | a STEP file that takes its reader over | the program that reads it has shut itself in before it reads: no file, network, other program or process | it can do nothing else (each tried from inside, core/shapes/program/tests/contained.rs) |
 | a STEP file that never ends, or fills the memory | 20 s, 60 s of processor time, 3 GiB, one file at a time, 64 MiB in and out | its memory and its time end; one that goes on is ended (core/shapes/tests/contract.rs) |
+| parts of an assembly drawn where they don't stand | one whose place can't be read is left out, and counted beside the size | a file of lost places, of one and of all (core/shapes/program/tests/contained.rs) |
 | what that program writes, once taken over | read as a hostile file is, every number checked | what it can't be is refused; spoiled bytes are drawn or refused (tests/web/shapes.test.mjs) |
 | its source changed under us | fetched by its commit, which git and Nix check | the build stops |
 | a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |

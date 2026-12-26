@@ -44,7 +44,7 @@ fn painted(s: &Solid, triangles: &[u32], colours: &Colours) -> (Vec<[u8; 3]>, Ve
     (all, each)
 }
 
-pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
+pub fn written(read: Imported, colours: &Colours, lost: bool) -> Result<Vec<u8>, TooMuch> {
     let mut out = b"CSHP\x01\0\0\0".to_vec();
     let (mut at, mut each) = (BTreeMap::new(), Vec::new());
     let mut left = read.refusals.len();
@@ -66,7 +66,8 @@ pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
         out.extend(all.as_flattened());
         out.extend(&triangles);
     }
-    // where each stands: as the assembly has it, and a solid it does not name, as it is
+    // where each stands: as the assembly has it, and a solid it does not name, as
+    // it is; but where places are lost, that one is not shown to stand anywhere
     let used: std::collections::BTreeSet<u32> = read.occurrences.iter().map(|o| o.solid).collect();
     let mut placed: Vec<(usize, [f64; 12], Vec<&str>)> = Vec::new();
     let mut drawn = 0usize;
@@ -80,6 +81,7 @@ pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
     }
     for (s, _) in &each {
         if used.contains(&s.entity) { continue; }
+        if lost { left += 1; continue; }
         placed.push((at[&s.entity].0, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], vec![]));
     }
     number(&mut out, placed.len())?;
