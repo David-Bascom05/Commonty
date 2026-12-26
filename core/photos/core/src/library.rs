@@ -77,7 +77,9 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
-    // what a later version keeps here
+    // what a later version keeps here. A field that is added above is not in
+    // the entries a device kept until then: their stamps are dropped once, so
+    // that they are read again before a change writes the default over it
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }

@@ -101,6 +101,7 @@ crate::library: impl Made<'_> :: pub fn hash(&self) -> [u8; 32]
 crate::library: impl Made<'_> :: pub fn name(&self) -> &str
 crate::library: impl Note
 crate::library: impl Note :: pub fn keep(self) -> Result<(), String>
+crate::library: impl Order
 crate::library: impl Photos
 crate::library: impl Photos :: pub fn add(&mut self, b: &dyn Blobs, files: Vec<Upload>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn add_big(&mut self, b: &dyn Blobs, open: Opener, up: Upload, now: i64) -> Result<Added, String>
@@ -115,6 +116,7 @@ crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool)
 crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
+crate::library: impl Photos :: pub fn empty(&mut self, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
 crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
@@ -266,10 +268,10 @@ crate::shared: impl Read<'_>
 crate::shared: impl Shared
 crate::shared: impl Shared :: pub fn add_frame(&self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String>
 crate::shared: impl Shared :: pub fn add_raw(&self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
+crate::shared: impl Shared :: pub fn emptied(&self, b: &dyn Blobs, heard: Option<i64>, now: i64) -> Result<usize, String>
 crate::shared: impl Shared :: pub fn finish(&self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::shared: impl Shared :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
-crate::shared: impl Shared :: pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String>
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
 crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>

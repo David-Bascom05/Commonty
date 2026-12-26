@@ -274,3 +274,87 @@ fn a_photo_is_changed_with_its_entry_on_boxes_that_do_not_answer() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+// "Empty Trash" with a box that does not answer: done for the person at once.
+// The photos themselves go by a sync that comes after it
+#[test]
+fn trash_is_empty_at_once_and_deleted_by_a_later_sync() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = with_slow_box(tmp.path());
+    let ids = months(&d, 2);
+    d.photos(&json!({ "do": "trash", "id": ids[0] })).unwrap();
+    d.sync_now();
+    commonty_app_device::testing::until_whole(&d);
+    let there = |i: &str| d.photos(&json!({ "do": "details", "id": i })).is_ok();
+    let trash = || d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().len();
+    assert_eq!(trash(), 1);
+    slow.hold();
+    let asking = d.clone();
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = done.send(asking.photos(&json!({ "do": "emptyTrash" }))); });
+    assert_eq!(is_done.recv_timeout(Duration::from_secs(10)).expect("it waited for the box").unwrap()["gone"], 1);
+    assert_eq!(trash(), 0);
+    assert!(there(&ids[0]), "deleted before the others were heard");
+    slow.release();
+    let began = Instant::now();
+    while there(&ids[0]) {
+        assert!(began.elapsed() < Duration::from_secs(60), "never deleted");
+        d.sync_now();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(there(&ids[1]) && trash() == 0);
+}
+
+// Trash emptied while no box gives its list: however many syncs end then,
+// nothing of it is deleted. Once one is heard again, a photo put back on
+// another device meanwhile is there whole, and the others go
+#[test]
+fn a_sync_that_heard_no_box_deletes_nothing_of_trash() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = with_slow_box(tmp.path());
+    let ids = months(&d, 3);
+    // marks of a strength of their own, kept beside the entry
+    let faint = json!({ "kind": "rect", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "color": "#ff0000", "width": 0.01, "opacity": 0.25 });
+    for i in &ids[..2] {
+        d.photos(&json!({ "do": "edit", "id": i, "recipe": { "markup": [faint] } })).unwrap();
+        d.photos(&json!({ "do": "trash", "id": i })).unwrap();
+    }
+    commonty_app_device::testing::until_whole(&d);
+    let other = tempfile::tempdir().unwrap();
+    let mut second = commonty_app_device::testing::second(&d, other.path(), &slow);
+    let files = |i: &str| -> Vec<String> { d.with_client(|c| Ok(c.list_under("photos/").into_iter().map(|l| l.name).filter(|n| n.ends_with(i)).collect())).unwrap() };
+    let before: Vec<Vec<String>> = ids[..2].iter().map(|i| files(i)).collect();
+    for kind in ["photos/e/", "photos/s/", "photos/marks/"] { assert!(before[0].iter().any(|n| n.starts_with(kind)), "nothing tested: {before:?}"); }
+    // put back there, and this device has not heard of it
+    let name = format!("photos/e/{}", ids[0]);
+    let mut entry: serde_json::Value = serde_json::from_slice(&second.get(&name).unwrap()).unwrap();
+    assert!(!entry["trashed"].is_null(), "nothing tested");
+    entry["trashed"] = serde_json::Value::Null;
+    entry["changed"] = (entry["changed"].as_i64().unwrap() + 1).into();
+    second.put(&name, &serde_json::to_vec(&entry).unwrap()).unwrap();
+    second.sync().unwrap();
+    slow.refuse(Some("index/"));
+    assert_eq!(d.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 2);
+    for n in 0..3 {
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!d.sync_whole().unwrap(), "nothing tested");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(ids[..2].iter().map(|i| files(i)).collect::<Vec<_>>(), before, "after sync {n}");
+    }
+    slow.refuse(None);
+    let began = Instant::now();
+    while !files(&ids[1]).is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(60), "never deleted: {:?}", files(&ids[1]));
+        let _ = d.sync_whole().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let shown = d.photos(&json!({ "do": "details", "id": ids[0] })).unwrap();
+    assert!(shown["trashed"].is_null(), "{shown}");
+    assert_eq!(files(&ids[0]), before[0]);
+    let marks = d.photos(&json!({ "do": "edits", "id": ids[0] })).unwrap();
+    assert_eq!(marks["edits"]["markup"][0]["opacity"], 0.25, "{marks}");
+    let token = d.photos(&json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    for size in ["g", "s"] { assert!(d.photo_bytes(&format!("/{token}/{size}/{}", ids[0])).is_ok(), "{size}"); }
+}

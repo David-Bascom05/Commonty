@@ -185,7 +185,10 @@ fn trash_the_weekly_pass_and_new_thumbnails_keep_no_change_waiting() {
         let lib = Shared::new(Photos::open_with(dir.path(), [1; 32], [2; 32], 0).unwrap());
         let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
         match what {
-            "empty" => assert_eq!(lib.purge(&b, T + 2, true, false).unwrap(), 1),
+            "empty" => {
+                assert_eq!(lib.write().empty(T + 2, Some(T), false).unwrap(), 1);
+                assert_eq!(lib.emptied(&b, Some(T + 3), T + 3).unwrap(), 1);
+            }
             "weekly" => assert_eq!(lib.weekly(&b, later).unwrap().unwrap().left_trash, 1),
             "import" => {
                 let up = Upload { name: "c.jpg".into(), bytes: commonty_photos_render::sample(64, 48, 90), from: None, modified: T, given: Given::default() };
@@ -245,7 +248,15 @@ fn a_photo_that_changes_at_every_read_keeps_no_other_from_leaving() {
         let mut b = Restless { mem: &mem, busy: entry(&ids[1]), lost: None, times: Mutex::new(0) };
         let mut now = T + 60 * 86_400;
         if by_hand {
-            assert!(lib.purge(&b, now, true, false).unwrap_err().contains("stay in Trash"));
+            let trash = || lib.read().listed(commonty_photos_core::library::View::Trash, false).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+            assert_eq!(lib.write().empty(now, None, false).unwrap(), 2);
+            assert!(trash().is_empty(), "shown as empty at once");
+            assert_eq!(lib.emptied(&b, Some(now + 1), now + 1).unwrap(), 1);
+            assert!(mem.get(&entry(&ids[1])).is_ok(), "it changed since the order");
+            // the next look at storage finds it changed
+            lib.refresh(&mem).unwrap();
+            assert_eq!(trash(), [ids[1]], "the one that changed since shows again");
+            assert_eq!(lib.emptied(&mem, Some(now + 2), now + 2).unwrap(), 0, "it is not meant any more");
         } else {
             assert_eq!(lib.weekly(&b, now).unwrap().unwrap().left_trash, 1);
         }
@@ -366,7 +377,8 @@ fn a_photo_put_back_while_others_leave_trash_stays() {
     let lib = Shared::new(p);
     let entry = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
     let b = PutBack { mem: &mem, back: Mutex::new(ids.iter().map(entry).collect()) };
-    assert!(lib.purge(&b, T + 2, true, false).unwrap_err().contains("stay in Trash"));
+    assert_eq!(lib.write().empty(T + 2, Some(T), false).unwrap(), 2);
+    assert_eq!(lib.emptied(&b, Some(T + 3), T + 3).unwrap(), 1);
     let left: Vec<&[u8; 32]> = ids.iter().filter(|id| mem.get(&entry(id)).is_ok()).collect();
     assert_eq!(left.len(), 1);
     lib.refresh(&mem).unwrap();

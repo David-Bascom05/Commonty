@@ -91,11 +91,18 @@ lost to a bug.
   first, with the library held by nobody, so no change waits for a box then.
   A photo leaves Trash only if its entry and its months' packs were read as
   they are now, asked again right before each is deleted; one that was not
-  stays, and the others go. An original is
+  waits for a later sync, and the others go. An original is
   freed only if every entry was read: one that changes while the pass runs
   counts as last read in it, as an entry never refers to another original
   than its own; one that was never read stops the freeing.
-- Emptied photos' thumbnails leave their packs at once.
+- "Empty Trash" is an order kept on the device, sealed with the library's own
+  record: which photos were in Trash, and when each had last changed. Trash
+  shows none of them from then on, after a restart too. They are deleted
+  behind the person, once a sync that began after the order has taken in what
+  the other devices wrote, at every sync until all are gone; one no box gave
+  its list in does not count. A photo that was put back or changed since is not
+  deleted and shows again; one trashed after the order stays.
+- Emptied photos' thumbnails leave their packs with them.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
   original still referred to) and by the model `proofs/model/Photos/Dedup.lean`
