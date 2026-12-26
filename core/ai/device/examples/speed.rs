@@ -17,7 +17,7 @@ fn main() {
     let began = Instant::now();
     turn.load("", path.as_ref(), true).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
+    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None, shape: None, start: false };
     // about a page: 500 words
     let page = include_str!("../../../../docs/design/ai.md");
     let page = page.split_whitespace().take(500).collect::<Vec<_>>().join(" ");

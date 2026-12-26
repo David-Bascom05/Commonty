@@ -642,6 +642,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
+                if cfg.ai.is_some() {
+                    c.alpns.push(commonty_storage_net::ai::ALPN.to_vec());
+                }
                 if copies.is_some() {
                     c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
                     c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
@@ -795,6 +798,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(paths) = cfg.ai.clone() {
+                    eprintln!("AI: the owner's asks through {}", paths.answer.display());
+                    let of = disk_servers.clone();
+                    let ai = commonty_storage_net::ai::Ai::new(paths, Arc::new(move |space, device| of.iter().any(|s| s.may_read(space, device))));
+                    extra.push((commonty_storage_net::ai::ALPN, Arc::new(move |conn| Box::pin(ai.clone().answer(conn)))));
+                }
                 if let Some(c) = &copies {
                     // a newer placement passed on by another copy counts as
                     // the owner's device signed it, by the owner's account here

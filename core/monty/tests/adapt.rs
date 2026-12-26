@@ -26,7 +26,7 @@ fn the_fixture_registry_drives_a_decision() {
     let p = codes.places.iter().find(|(_, v)| **v == place).unwrap().0.clone();
     let b = Scripted::text(&format!("{{\"k\":\"go\",\"p\":\"{p}\"}}"));
     let inp = Input { registry: &r, state: &st, shortlist: &items, memory: &[], history: &[], routine: None, message: "open it", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
-    let o = decide(&b, Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp);
+    let o = decide(&b, Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp, &mut |_| true);
     assert!(matches!(o, Outcome::Decided { decision: Decision::Go { .. }, .. }), "{o:?}");
     // the grammar built from the real registry stays under the fleet cap
     assert!(b.seen.borrow()[0].grammar.len() < 64 * 1024);

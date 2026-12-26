@@ -102,7 +102,7 @@ impl Session {
     }
 
     /// A member's message. Any message pauses a running routine first.
-    pub fn send(&mut self, text: &str, e: &Env) -> Vec<Event> {
+    pub fn send(&mut self, text: &str, e: &Env, said: &mut dyn FnMut(&str) -> bool) -> Vec<Event> {
         let mid = self.chat.member_says(text, e.now);
         self.last_message = text.to_string();
         let paused = self.engine.interrupt(e.now);
@@ -123,7 +123,7 @@ impl Session {
             today: e.today,
             roll: e.roll,
         };
-        let out = decide::decide(e.backend, e.route, e.settings, &mut self.extras, e.reference, &input);
+        let out = decide::decide(e.backend, e.route, e.settings, &mut self.extras, e.reference, &input, said);
         let mut ev = vec![Event::Working];
         ev.extend(self.handle(out, AnswerTo::message(mid), e));
         if paused {
@@ -156,6 +156,12 @@ impl Session {
     fn handle(&mut self, out: Outcome, to: AnswerTo, e: &Env) -> Vec<Event> {
         match out {
             Outcome::NoRoute => vec![Event::NoModel],
+            Outcome::Stopped { said } => {
+                if !said.is_empty() {
+                    self.chat.answer(to, &said);
+                }
+                vec![Event::Done]
+            }
             Outcome::Unclear => {
                 self.chat.answer(to, "I couldn't work that out.");
                 vec![Event::Text("I couldn't work that out.".into()), Event::NoModel]
@@ -315,7 +321,7 @@ impl Session {
 /// model runs). The runtime's job replaces this when it lands.
 pub struct NoRuntime;
 impl Generate for NoRuntime {
-    fn generate(&self, _: &crate::backend::GenerateRequest) -> Result<crate::backend::Generation, crate::backend::GenerateError> {
+    fn generate(&self, _: &crate::backend::GenerateRequest, _: &mut dyn FnMut(&str) -> bool) -> Result<crate::backend::Generation, crate::backend::GenerateError> {
         Err(crate::backend::GenerateError::Unavailable)
     }
 }

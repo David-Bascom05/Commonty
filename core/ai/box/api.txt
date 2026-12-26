@@ -1,0 +1,29 @@
+# commonty-ai-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] pub mod answer
+crate: #[cfg(unix)] pub mod files
+crate: #[cfg(unix)] pub mod socket
+crate: pub mod ask
+crate: pub mod model
+crate::answer: impl Answers
+crate::answer: impl Answers :: pub fn answer(&self, ask: &[u8], asker: &Asker)
+crate::answer: impl Answers :: pub fn loaded(&self) -> bool
+crate::answer: impl Answers :: pub fn new(worker: Worker, models: &Path, room: Room, idle: Duration) -> std::io::Result<Arc<Answers>>
+crate::answer: impl Drop for Turn<'_>
+crate::answer: pub const IDLE: Duration
+crate::answer: pub fn available() -> u64
+crate::answer: pub struct Answers
+crate::answer: pub type Room = fn() -> u64
+crate::ask: pub const MOST: u64
+crate::ask: pub fn job(ask: &[u8], temperature: f32, top_p: f32) -> Result<Job, &'static str>
+crate::files: impl Files
+crate::files: impl Files :: pub fn answer(self: &Arc<Self>, ask: &[u8], asker: &Asker)
+crate::files: impl Files :: pub fn new(dir: &Path, model: Option<Model>, source: Arc<dyn Fetch>, again: Duration, left: u64) -> std::io::Result<Arc<Files>>
+crate::files: pub const LEFT: u64
+crate::files: pub struct Files
+crate::model: pub fn all() -> Vec<Model>
+crate::model: pub fn suits(ram: u64) -> Option<Model>
+crate::socket: impl Asker
+crate::socket: impl Asker :: pub fn failed(&self, why: &str)
+crate::socket: impl Asker :: pub fn say(&self, line: &Value) -> std::io::Result<()>
+crate::socket: pub fn serve(listener: UnixListener, answer: impl Fn(&[u8], &Asker) + Send + Sync + 'static)
+crate::socket: pub struct Asker(Mutex<UnixStream>)

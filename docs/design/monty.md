@@ -477,6 +477,80 @@ power is needed.
 - No decision text or screen state is ever sent on a route the row does not
   tick, by code, checked in the router with the labels (Privacy).
 
+### On the member's box
+
+Built first, and all there is today (`core/monty/src/short.rs`,
+`app/tauri/src/monty.rs`): the member's own box with a model on it decides
+and answers in one go, when AI is on and "Where AI runs" allows own boxes.
+No other box, device or provider is asked; without such a box the panel says
+what he needs.
+
+- **The short form.** The model writes plain words, or `[p12]` for a place, or
+  `[p12 p7]` when two fit. The first word of an answer is then the first thing
+  it writes, where the JSON of The decision has nine tokens before it: on a
+  processor alone each is a seventh of a second. The grammar allows nothing
+  else, the margin check reads the choice as above, and code opens the page.
+- **What is read once.** The start (persona, the places, the examples) has
+  nothing of the member in it and is the same for every member of a version,
+  so the places' codes are too. A place only opens a page. Items and actions
+  are not in the short form: their codes must be drawn afresh for each message
+  (Threats 2). The box keeps what its model read of the start, some 34 MB, in
+  its service's memory after the model is let go, and drops it when the box
+  needs memory. Nothing of a message is kept.
+- **Ready when the panel opens.** Opening it asks the box to load its model
+  and read the start, so the first message finds both there.
+- **Only what opens is offered.** `app/web/monty/places.js` has each place's
+  screen; a place that needs something named first (a file, a repository) is
+  not in the list he is given.
+- **One answer at a time.** Words are shown as they are written. Stop, another
+  message, closing the panel and a lock each end the answer on the box too.
+
+Measured with gpt-oss-20b on four cores at 2.1 GHz without a graphics card
+(`tests/monty/bench/examples/on_a_box.rs`):
+
+| | |
+|---|---|
+| First word of an answer, model ready | 1.3 s in the middle of 16 questions (1.2 to 1.4 s; up to 2 s while the computer was busy) |
+| Words after it | 5 to 10 a second |
+| A place opens or is offered | 1.6 s |
+| First message after five quiet minutes | 9.3 s, nearly all of it loading the model (34 MB of the start kept) |
+| First message after the box started | about 50 s, once: the start is read in 37 to 48 s |
+
+Every other of the evaluation's cases about these places (128): 104 opened the
+right page, 14 more offered it as a button, 10 went elsewhere. Known faults:
+the photo backup and Backups' photos are taken for each other, and as he
+answers at once, without thinking first, a fact can be wrong ("Sydney" for
+Australia's capital, asked in German).
+
+### The guides in the panel
+
+A question ("how do I share an album?") gets the guides that answer it as
+buttons, two at most, beside whatever he says and also where no box or model
+can answer. The page finds them by the question's words over the guides' own
+names, titles, headings and text (`app/web/monty/help.js`): at once, nothing
+sent anywhere, nothing made up. A question about something else gets none.
+Pressed, one opens in Docs, whose Back leads to where the person was. The
+guides are in English, so a question in another language finds none yet.
+
+### Tours in the panel
+
+"Show me around" gets this page's own tour as a button, or every app's where
+the page has none; a question ("how do I add a box?") gets the tour about it,
+found as the guides are. An empty panel offers the page's own. Played, a tour
+opens its page, draws a frame around each control it is about and says one
+line at a time, with Next and Stop tour; pressing a control a script waits for
+goes on too. Nobody but the person presses anything. It works with no box or
+model. A message, the panel's close and a lock end it.
+
+The scripts are the manifests' (Routines). The window plays them itself
+(`app/web/monty/tours.js`): it has no pause and resume, and offers only those
+all of whose steps it can play: pages that open, controls a screen marks, no
+question, action or condition. That is 12 today, of Files, Photos, Movies,
+Settings and Home; the others show controls no screen marks yet. The
+window walk opens each and finds every control. In a window narrower than 900
+none is offered, since the panel would hide the page. An answer still being
+written ends when a tour starts, so that it cannot open another page.
+
 ## Latency budgets
 
 Targets from David's "fast but useful"; numbers are fleet settings and the
@@ -1418,7 +1492,7 @@ Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/sc
 
 Not yet:
 
-- no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
+- on a box he opens places and answers in words (On the member's box); tours, actions, items by name and the pass over a conversation for memory are not wired to it, and no device runs the decision model itself
 - the live registry is the apps' manifests together (`commonty-monty-all`): an app that is not in the build stays quiet, see the paragraph above
 - the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
 
