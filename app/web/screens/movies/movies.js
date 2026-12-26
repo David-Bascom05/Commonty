@@ -535,6 +535,8 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
     leaving = wanted = t;
     paint();
+    // what the jump needs that is not here is asked for now, while the picture is made to stand
+    playing?.stop?.ahead?.(t);
     try {
       await holdPicture();
       // (moved on meanwhile: made ready for where it goes now)
@@ -1184,6 +1186,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   // the window's decoder stopped: nothing more of this stream shows
   const failed = () => { if (!stopped) giveUp("the window could not play this video", true); };
   video.addEventListener("error", failed);
+  // a piece the window refused: every one is, once its decoder has stopped, a
+  // moment before the error is told of
+  const refused = (e) => { if (video.error) failed(); else giveUp(String(e)); };
   const dropPrepared = () => {
     clearTimeout(preparing);
     const p = prepared;
@@ -1207,11 +1212,13 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     // nor while a jump waits for its first picture: a box or this device keeps
     // few conversions, and one more would end the one the jump took
     if (asking || (prepared && !prepared.answered) || wait || !here(video.currentTime)) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
-    dropPrepared();
-    lastPrepared = performance.now();
     // from a second before: the bar lands on whole seconds, the pointer rests
     // between them, and a stream from after the place would never show it
-    const from = Math.max(0, Math.round(t) - 1);
+    askAhead(Math.max(0, Math.round(t) - 1));
+  };
+  const askAhead = (from) => {
+    dropPrepared();
+    lastPrepared = performance.now();
     const p = prepared = { at: from, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
     p.r = ask({ do: "convert", video: v.id, from, copy: whole ? null : copying(v), burn: burnIn });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
@@ -1222,7 +1229,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   // the prepared one, when it is for where the jump lands
   const takePrepared = (at) => {
     const p = prepared;
-    if (!p || !suits(p, at)) return null;
+    if (!p) return null;
+    // (one for elsewhere would end the one this jump asks for: two are kept)
+    if (!suits(p, at)) { dropPrepared(); return null; }
     prepared = null;
     clearTimeout(p.timer);
     return p;
@@ -1307,7 +1316,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       // the end of the film; before any of it, the conversion stopped:
       // said, never a black screen waiting
       if (!res?.ok) {
-        if (waiting) { const last = waiting; waiting = null; await idle(); if (stopped || g !== gen) return; try { sb.appendBuffer(last); } catch (e) { giveUp(String(e)); return; } await idle(); }
+        if (waiting) { const last = waiting; waiting = null; await idle(); if (stopped || g !== gen) return; try { sb.appendBuffer(last); } catch (e) { refused(e); return; } await idle(); }
         const why = res ? await res.text().catch(() => "") : "";
         if (stopped || g !== gen) return;
         // Let go by whoever converts it (movies_convert.rs keeps two, and a jump
@@ -1344,7 +1353,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
       if (stopped || g !== gen) return;
-      try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); giveUp(String(e)); return; }
+      try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
       if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${k}`, k);
@@ -1381,6 +1390,8 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
   };
   stop.prepare = prepare;
+  // a jump to `t` has begun: its stream from exactly there, unless it is here or asked for
+  stop.ahead = (t) => { if (!stopped && sb && !here(t) && !(prepared && suits(prepared, t))) askAhead(t); };
   stop.unprepare = dropPrepared;
   return stop;
 }

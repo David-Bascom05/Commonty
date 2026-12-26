@@ -369,9 +369,9 @@ The Import screen (M4):
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
 300 ms elsewhere; the clock and the bar move at once, before the picture (the
 jump itself begins once the picture before it stands on the screen, two frames:
-after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them (until
-the new picture stands on the page, not when the player says it has landed, which
-is 50 to 200 ms sooner; three of each, the median judged;
+after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them until the player says it has
+landed; PlayerJumpSeen measures the same jumps until the new picture stands on the
+page (three of each near by, two far, the median judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
 that made them).
@@ -380,7 +380,12 @@ that made them).
 - Far on, where nothing is loaded: the conversion is asked for and answers
   (one round trip), its first piece is fetched (another), appended, and the
   window seeks and draws: two round trips and a start of ffmpeg more than a
-  jump inside what is loaded.
+  jump inside what is loaded. It is asked for at the click, while the picture
+  before the jump is made to stand.
+- Two conversions are kept, so a jump on another's heels ends the older. Its
+  refusal ("no such session") is not the film's end, which only "the end" is:
+  taken for it, the film's length was cut to what was loaded and the jump landed
+  there.
 - The pointer resting on the bar for 0.4 s begins the conversion from a second
   before where it is (the bar lands on whole seconds) and fetches its first
   piece; a click there or up to a second and a half after it takes it, and pays no

@@ -248,7 +248,7 @@ def one(app, case, a, root, logs):
                GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
     # what the window's player decodes with, and what comes out of it
-    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,glupload:5,glcolorconvert:5,videoconvertscale:4", GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
+    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,glupload:5,glcolorconvert:5,videoconvertscale:4" + os.environ.get("JUMPS_GST", ""), GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
     if a.hand:

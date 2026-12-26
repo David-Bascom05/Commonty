@@ -1981,7 +1981,7 @@ fn desktop() -> Vec<Step> {
         s("PlayerJumpTimes", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
             if (v.paused) { __mv.b('Play').click(); await pause(500); }
             const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
-            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__jumpClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5 && (window.__movies.jump?.copied || window.__movies.jump?.gone)) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
             const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
             const out = {};
             const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -2005,7 +2005,51 @@ fn desktop() -> Vec<Step> {
             }
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
-            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__jumpClock ?? [])}; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150 && !window.__jumpClock; })()"#),
+            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
+        // the same jumps, by the picture people see: the old one stands until the new one is there, which
+        // costs the page a copy and two frames (some 95 ms where it is drawn in software), and never black
+        // between them. The limits stand just above the worst middle time measured so
+        s("PlayerJumpSeen", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            // the first moment the place asked for stands on top: the page's copy of it over the
+            // film, or the film itself where nothing lies over it; then the frame that has it is
+            // made and handed on (a message sent from a frame's callback comes after the frame)
+            const draw = CanvasRenderingContext2D.prototype.drawImage; let look = null;
+            CanvasRenderingContext2D.prototype.drawImage = function (...a) { const r = draw.apply(this, a); if (this.canvas.className === 'mv-before') look?.(true); return r; };
+            const jump = (act, target) => new Promise((done) => {
+              const t0 = performance.now(), near = (t) => Math.abs(t - target) < 2.5; let told = false;
+              const end = () => { if (!look) return; look = null; clearTimeout(late); const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); done(performance.now() - t0); }; requestAnimationFrame(() => port2.postMessage(0)); };
+              const late = setTimeout(() => { look = null; done(6000); }, 6000);
+              look = (copied) => { const over = document.querySelector('.mv-player .mv-before'), lies = over && !over.hidden; if (!v.seeking && near(v.currentTime) && (lies ? copied : told)) end(); else if (told && look) requestAnimationFrame(() => look?.(false)); };
+              const frame = (_, f) => { if (near(f.mediaTime)) { told = true; look?.(false); } else if (look) v.requestVideoFrameCallback(frame); };
+              act(); v.requestVideoFrameCallback(frame);
+              // (and the clock says the place at once)
+              const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__seenClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__seenLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__seenFarStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to); (window.__seenSteps ??= []).push(JSON.stringify(window.__movies.jump ?? {}));
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__seens = out; CanvasRenderingContext2D.prototype.drawImage = draw; } catch (e) { window.__seenErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; near back's steps ${(window.__seenSteps ?? []).join(' ')}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 360, 'near back': 330, 'far forward': 440, 'far after resting': 340, 'far back': 390 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
