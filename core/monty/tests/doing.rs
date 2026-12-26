@@ -191,15 +191,16 @@ fn active() -> Ctx {
     Ctx { window_visible: true, idle_s: 0, ..Default::default() }
 }
 
-/// Runs a face for `days` days at one tick a minute; returns events per day.
+/// Runs a face for `days` days, asked every five seconds; returns events per day.
 fn run_days(face: &mut Face, days: u32, x: Ctx, minute_of_day: u16) -> Vec<u32> {
     let mut per = vec![];
     let mut s = 1_000_000u64;
     for day in 1..=days {
         let mut n = 0;
-        for _ in 0..(16 * 60) {
-            s += 60;
+        for _ in 0..(16 * 720) {
+            s += 5;
             if matches!(face.tick(&clock(s, day, minute_of_day), &x), Some(FaceEvent::Eyes { .. } | FaceEvent::Sleepy { .. })) {
+                face.shown();
                 n += 1;
             }
         }
@@ -208,12 +209,114 @@ fn run_days(face: &mut Face, days: u32, x: Ctx, minute_of_day: u16) -> Vec<u32> 
     per
 }
 
+/// One day, nine to nine, half of it in the app: six hours of use in stretches
+/// of twenty minutes, with typing, moments without input, and the app started
+/// again at one. The clock is moved by hand; the window asks only while it is
+/// used. Returns when he looked up.
+fn normal_day(seed: u64, day: u32, kept: &mut serde_json::Value, in_app: bool) -> Vec<u64> {
+    let midnight = u64::from(day) * 86_400;
+    let mut f = Face::new(seed);
+    f.restore(kept, midnight);
+    let mut looks = vec![];
+    for s in (9 * 3600..21 * 3600).step_by(5) {
+        if s == 13 * 3600 {
+            f = Face::new(seed + 1000);
+            f.restore(kept, midnight + s);
+        }
+        let here = in_app && s % 2400 < 1200;
+        // typing a third of the time, and pauses of up to 45 s with no input
+        let x = Ctx { idle_s: (s % 180).saturating_sub(135), form_focus: s % 90 < 30, other_app_front: !here, ..active() };
+        if f.tick(&clock(midnight + s, day, (s / 60) as u16), &x).is_some() {
+            assert!(here && !x.form_focus && x.idle_s <= 30, "only when he can be seen");
+            f.shown();
+            looks.push(s);
+        }
+        *kept = f.kept();
+    }
+    looks
+}
+
 #[test]
-fn face_events_at_most_three_a_day_and_not_when_blocked() {
+fn six_hours_of_use_bring_close_to_ten_looks_and_never_more() {
+    let mut all = 0;
+    for seed in 0..200 {
+        let mut kept = serde_json::Value::Null;
+        for day in 1..=3 {
+            let looks = normal_day(seed, day, &mut kept, true);
+            assert!((8..=10).contains(&looks.len()), "seed {seed}, day {day}: {looks:?}");
+            assert!(looks.windows(2).all(|w| w[1] - w[0] >= EVENT_WAIT_MIN_S), "two close together: {looks:?}");
+            all += looks.len();
+        }
+        assert!(normal_day(seed, 4, &mut kept, false).is_empty(), "none with the app in the background");
+    }
+    assert!(all >= 200 * 3 * 19 / 2, "{all}");
+}
+
+#[test]
+fn short_visits_each_ended_by_closing_the_app_add_up() {
+    let mut kept = serde_json::Value::Null;
+    let mut looks = 0;
+    for visit in 0..30u64 {
+        let mut f = Face::new(visit);
+        f.restore(&kept, 0);
+        for k in 0..=60 {
+            if f.tick(&clock(1_000_000 + visit * 3600 + k * 5, 1, 600), &active()).is_some() {
+                f.shown();
+                looks += 1;
+            }
+        }
+        kept = f.kept();
+    }
+    assert!((4..=10).contains(&looks), "{looks}");
+}
+
+#[test]
+fn a_look_that_comes_due_at_a_bad_moment_waits_and_is_not_used_up() {
+    for bad in [
+        Ctx { panel_open: true, ..active() },
+        Ctx { modal_or_ask: true, ..active() },
+        Ctx { form_focus: true, ..active() },
+    ] {
+        let mut f = Face::new(3);
+        assert!((0..1000u64).all(|k| f.tick(&clock(k * 5, 1, 600), &bad).is_none()), "{bad:?}");
+        // another window for an hour, then back: at once
+        assert!((0..720u64).all(|k| f.tick(&clock(5000 + k * 5, 1, 600), &Ctx { other_app_front: true, ..active() }).is_none()));
+        assert_eq!(f.kept()["looks"], 0);
+        assert!(f.tick(&clock(8605, 1, 600), &active()).is_some());
+        // given, but it could not be shown: again the next time
+        assert!(f.tick(&clock(8610, 1, 600), &active()).is_some());
+        f.shown();
+        assert_eq!(f.kept()["looks"], 1);
+        assert!(f.tick(&clock(8615, 1, 600), &active()).is_none());
+    }
+}
+
+#[test]
+fn an_hour_away_is_not_an_hour_of_use() {
+    let mut f = Face::new(3);
+    f.tick(&clock(0, 1, 600), &active());
+    for k in 1..50u64 {
+        assert!(f.tick(&clock(k * 3600, 1, 600), &active()).is_none(), "asked {k} times, hours apart");
+    }
+}
+
+#[test]
+fn what_was_kept_and_cannot_be_is_passed_over() {
+    for bad in [serde_json::json!(null), serde_json::json!("x"), serde_json::json!({"day": -1, "wait": "x"}), serde_json::json!({"day": 1, "wait": u64::MAX, "looks": 99, "tucked": u64::MAX})] {
+        let mut f = Face::new(1);
+        f.restore(&bad, 100);
+        assert!(f.kept()["wait"].as_u64().unwrap() <= EVENT_WAIT_MAX_S);
+        assert!(f.tucked_at.is_none_or(|t| t <= 100));
+        f.tick(&clock(200, 2, 600), &active());
+    }
+}
+
+#[test]
+fn face_events_at_most_ten_a_day_and_not_when_blocked() {
     let mut f = Face::new(5);
     let per = run_days(&mut f, 20, active(), 14 * 60);
-    assert!(per.iter().all(|n| *n <= 3), "{per:?}");
-    assert!(per.iter().sum::<u32>() > 20);
+    assert!(per.iter().all(|n| *n <= 10), "{per:?}");
+    assert!(per.iter().sum::<u32>() > 150);
     for blocked in [
         Ctx { panel_open: true, ..active() },
         Ctx { point_running: true, ..active() },
@@ -233,7 +336,7 @@ fn sleepy_at_night_replaces_the_looks_and_reduced_motion_is_still() {
     let mut s = 0u64;
     let mut got = None;
     for _ in 0..5000 {
-        s += 60;
+        s += 5;
         if let Some(e) = f.tick(&clock(s, 1, 23 * 60 + 30), &active()) {
             got = Some(e);
             break;
@@ -245,7 +348,7 @@ fn sleepy_at_night_replaces_the_looks_and_reduced_motion_is_still() {
     let mut s = 0u64;
     let mut got = None;
     for _ in 0..5000 {
-        s += 60;
+        s += 5;
         if let Some(e) = f.tick(&clock(s, 1, 12 * 60), &Ctx { reduced_motion: true, ..active() }) {
             got = Some(e);
             break;
@@ -293,10 +396,11 @@ fn a_clock_that_jumps_back_never_raises_the_caps() {
     let mut more = 0;
     for k in 0..2000u64 {
         if matches!(f.tick(&clock(10_000_000 + k * 60, 0, 600), &active()), Some(FaceEvent::Eyes { .. })) {
+            f.shown();
             more += 1;
         }
     }
-    assert!(used + more <= 3);
+    assert!(used + more <= 10);
 }
 
 #[test]
