@@ -246,3 +246,22 @@ fn the_new_device_adds_to_what_is_shared_and_the_others_see_it() {
         }
     }
 }
+
+/// Made as the window makes one, with no stand-in for the order of its records
+#[test]
+fn a_repository_is_made_in_a_shared_space() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path();
+    let stands = stands(at, 3);
+    let d = stands.fleet.device(&at.join("ann"));
+    d.sign_in(&SignIn::Hold { invite: stands.fleet.invite.clone(), name: "ann".into() }).unwrap();
+    d.test_sign_up(pin()).unwrap();
+    goes_on(&d);
+    let make = |space: Option<&str>| d.git_in(space, commonty_app_git::git::action(json!({ "do": "create", "repo": "songs", "public": false })).unwrap()).map(|v| v["name"].clone());
+    assert_eq!(make(None), Ok("songs".into()), "one of her own");
+    let space = id(&org(&d, json!({ "do": "found", "name": "ann-other", "kind": "family" })));
+    let made = make(Some(&space));
+    d.lock(Why::Asked);
+    stands.rt.shutdown_background();
+    assert_eq!(made, Ok("songs".into()), "one in the space");
+}
