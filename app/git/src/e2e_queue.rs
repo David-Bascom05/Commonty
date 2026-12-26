@@ -458,6 +458,7 @@ fn a_job_of_an_environment_is_sent_only_as_its_rules_say() {
     assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" })), json!([]));
     ask(&w, json!({ "do": "environmentSet", "repo": "orchard", "name": "release" }));
     assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" }))[0]["secrets"], json!([]));
+}
 
 // A rule made after a pull request was merged judges what comes next: the
 // merge still counts, for git in a terminal as in the app
