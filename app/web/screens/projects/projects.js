@@ -9,6 +9,7 @@ import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, go, toast, when } from "../../app.js";
 import { to as gitTo } from "../git/git.js";
+import { movedCards } from "./order.js";
 import { timeline } from "./timeline.js";
 import { drawCalendar, forgetCalendar } from "./calendar.js";
 import * as settings from "./settings.js";
@@ -22,7 +23,6 @@ import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
-import { movedCards } from "./order.js";
 
 const ask = (action) => invoke("projects", { action });
 // a link in what someone wrote: the system's browser has it, never this window
