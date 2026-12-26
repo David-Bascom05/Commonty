@@ -216,11 +216,11 @@ export const music = {
     page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
       el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
-      el("footer", { className: "mu-bar" }),
+      el("footer", { className: "mu-bar", onpointerdown: holdBar }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
     // a right click or a long press on a song: its menu, as the button at the end of its row has it
     page.addEventListener("contextmenu", (e) => {
-      const row = e.target.closest(".mu-table tbody tr"), card = e.target.closest(".mu-card");
+      const row = e.target.closest(".mu-table tbody tr"), card = e.target.closest(".mu-card, .mu-qrow");
       const more = row?.__song?.more ?? card?.__more;
       // elsewhere nothing: the browser's own menu has nothing to do with music, but for what is typed or marked
       if (!e.target.closest("input, textarea") && (more || String(getSelection()) === "")) e.preventDefault();
@@ -365,7 +365,7 @@ function change(op, here) {
     return r; },
     (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
-const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, radio: radioOf });
+const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, radio: radioOf, queueing });
 
 // a song to Trash and back: on the page at once, then kept; the library as it then is says the rest
 function trashed(action, here) {
@@ -562,6 +562,33 @@ function press(shown, action, from = null) {
     .then((stands) => { starting--; drawBar(); return stands; });
 }
 const ALL = { name: "Songs", to: { kind: "songs" } };
+
+// ---- the queue, changed by hand
+
+// what a menu offers for songs (`{ tracks }`) or a whole record (`{ source, id }`)
+function queueing(what, name) { return [{ label: "Play next", onpick: () => enqueue(what, true, name) }, { label: "Add to queue", onpick: () => enqueue(what, false, name) }]; }
+// after the song that plays, or after the last. A press still starting is waited for: they go into its queue
+async function enqueue(what, next, name) {
+  while (starting) await begun;
+  if (!status?.queue?.length) return what.tracks ? play(what.tracks, 0) : startStream({ title: name, show: "", feed: "", episode: "", key: "", art: null }, { do: "cataloguePlay", source: what.source, id: what.id });
+  const mine = ++presses;
+  return ask({ do: "enqueue", ...what, next }).then((s) => {
+    if (mine === presses) { status = jumpTo === null ? s : { ...s, ms: jumpTo }; drawBar(); }
+    toast(next ? `${name ?? "The song"} plays next` : "Added to the queue");
+  }, fail);
+}
+// the order the person made shows at once; `order` is by places, as the panel has them
+function reorder(op, at, to) {
+  const order = [...status.order], [i] = order.splice(at, 1), track = status.queue[i];
+  let now = status.at;
+  if (op === "move") { order.splice(to, 0, i); now = order.indexOf(status.order[now]); } else if (at < now) now--;
+  // the song that plays gives way to the next: the app says which
+  if (op === "move" || at !== status.at) status = { ...status, order, at: now };
+  drawBar();
+  return control(op, { at, to, track });
+}
+const takeOut = (at) => reorder("take", at);
+const moveTo = (at, to) => { if (to !== at && to >= 0 && to < status.order.length) reorder("move", at, to); };
 function play(ids, start, from) {
   const t0 = performance.now();
   const s = songs().get(ids[start]);
@@ -597,7 +624,8 @@ const card = (key, item, onclick, round, onplay, more, soon) => ({ name: key, of
 const among = (ids) => () => ids.includes(nowId());
 const ofRecord = (r) => () => { const p = status?.podcast?.record; return p?.source === r.source && p.id === r.id; };
 // a card that is a list of the person's own: it opens at a press, and plays from its button
-const listCard = (key, item, ids, to, round) => card(key, { ...item, is: among(ids) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids);
+const listCard = (key, item, ids, to, round) => ({ ...card(key, { ...item, is: among(ids) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids),
+  again: (n) => { n.__more = ids.length ? (b) => menu(b, queueing({ tracks: ids }, item.name)) : null; } });
 
 function shelf(title, cards, more) {
   if (!cards.length) return null;
@@ -689,7 +717,7 @@ function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); markN
 
 // ---- records of the catalogues
 
-const recordTile = (r) => tile({ name: r.title, sub: r.by, art: r.art, is: ofRecord(r) }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r), () => warmRecord(r));
+const recordTile = (r) => { const n = tile({ name: r.title, sub: r.by, art: r.art, is: ofRecord(r) }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r), () => warmRecord(r)); n.__more = (b) => menu(b, queueing({ source: r.source, id: r.id }, r.title)); return n; };
 
 const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
@@ -699,11 +727,14 @@ function warmRecord(r, song) {
   warmed.add(key);
   ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
 }
-// the song after the one that plays, for a press on Next
+// the songs after the one that plays, for a press on Next: once it sounds, whose start comes
+// first, and again when others follow
 let nextAsked = "";
 function warmNext(s) {
-  if (!s?.playing || !s.podcast?.record || nextAsked === `${s.track}\n${s.at}`) return;
-  nextAsked = `${s.track}\n${s.at}`;
+  if (!s?.playing || !s.ms || !s.podcast?.record) return;
+  const follow = s.order.slice(s.at + 1, s.at + 4).map((i) => s.queue[i]).join("\n");
+  if (!follow || nextAsked === follow) return;
+  nextAsked = follow;
   ask({ do: "catalogueWarm", next: true }).catch(() => {}); // the press asks for it then
 }
 // from its first song, or from `song` of it
@@ -780,7 +811,8 @@ function recordView() {
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
       { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r), radioButton(() => radioRecord(r)),
-        round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); })) },
+        round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); }),
+        round(`More for ${r.title}`, "more", (e) => menu(e.currentTarget, queueing({ source, id }, r.title)))) },
       songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x), more: (b) => songMenu(b, r, x) }))),
       songs && r.licence && { name: "from", of: [r.licence, r.link], draw: () => el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) },
       { name: "more", draw: () => more }]);
@@ -794,7 +826,7 @@ function recordView() {
 }
 
 // what a song of a record offers, in its row and on Home
-const songMenu = (b, r, x) => menu(b, [{ label: "Start radio", onpick: () => radioRecord(r, x) },
+const songMenu = (b, r, x) => menu(b, [...queueing({ tracks: [freeOf(r, x).id] }, x.title), { label: "Start radio", onpick: () => radioRecord(r, x) },
   { label: "Add to a playlist…", onpick: () => { const f = freeOf(r, x); lists.addTo(b, [f.id], [f]); } },
   view.kind !== "record" ? { label: "Open the album", onpick: () => show({ kind: "record", source: r.source, id: r.id, found: r }) } : null]);
 
@@ -866,6 +898,7 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
         el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
+        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
         rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null);
       return n;
     }, again: press },
@@ -994,10 +1027,8 @@ function serverView() {
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
   head.style.setProperty("--h", hue(name));
   body.append(head, find,
-    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => {
-      if (!confirm(`Remove ${name}? Its albums stay on the server; only this link to it goes.`)) return;
-      ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail);
-    } })), list);
+    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
+      onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) }) })), list);
   load("");
   return body;
 }
@@ -1372,6 +1403,15 @@ function fullScreen() {
   return document.documentElement.requestFullscreen().catch(fail);
 }
 document.addEventListener("fullscreenchange", () => { if (page?.isConnected) drawBar(); });
+// a button of the bar held down stays where it is until it is let go of: a new one in its place
+// (another song began, a radio found more) would lose the press
+let pressing = false;
+function holdBar() {
+  pressing = true;
+  const over = () => { removeEventListener("pointerup", over, true); removeEventListener("pointercancel", over, true); setTimeout(() => { pressing = false; if (page?.isConnected) drawBar(); }); }; // after the click
+  addEventListener("pointerup", over, true);
+  addEventListener("pointercancel", over, true);
+}
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
@@ -1388,8 +1428,8 @@ function drawBar() {
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const full = Boolean(document.fullscreenElement);
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title and the cover lead
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, open ? s?.order?.slice(s.at + 1, s.at + 6) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
-  if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  if ((shape !== barShape && !pressing) || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
     const t1 = el("span", { text: "" });
@@ -1482,7 +1522,7 @@ function keyed(e) {
 // on the page under it does that alone: it plays and opens nothing (the bar's controls do as ever)
 function togglePanel(name) { panel = panel === name ? null : name; barShape = ""; drawBar(); }
 document.addEventListener("pointerdown", (e) => {
-  if (!panel || !page?.isConnected || e.target.closest?.(".mu-panel-over, .mu-tab")) return;
+  if (!panel || !page?.isConnected || e.target.closest?.(".mu-panel-over, .mu-tab, .c-layer")) return;
   panel = null;
   barShape = "";
   drawBar();
@@ -1504,25 +1544,49 @@ document.addEventListener("keydown", (e) => {
 
 function drawPanel() {
   const was = page.querySelector(".mu-panel-over");
-  const top = panel === "queue" && was?.ariaLabel === "Queue" ? was.scrollTop : 0;
-  was?.remove();
-  if (!panel || !status) return;
-  const box = el("aside", { className: `mu-panel-over${status.playing ? " playing" : ""}`, ariaLabel: panel === "queue" ? "Queue" : "Lyrics" });
-  if (panel === "queue") {
-    const all = songs();
-    box.append(el("h2", { text: "Queue" }), ...status.order.map((i, n) => {
-      const id = status.queue[i];
-      const s = all.get(id), q = queued[id];
+  if (dragging && panel === "queue" && status) return; // drawn when it is let go
+  if (panel === "queue" && status) {
+    const stands = was?.ariaLabel === "Queue";
+    if (!stands) was?.remove();
+    const box = stands ? was : el("aside", { ariaLabel: "Queue" });
+    box.className = `mu-panel-over${status.playing ? " playing" : ""}`;
+    const seen = (r) => { const p = box.getBoundingClientRect(), x = r.getBoundingClientRect(); return x.bottom > p.top && x.top < p.bottom; };
+    const played = stands && box.__at !== status.at ? [...box.children].find((c) => c.__at === box.__at) : null;
+    const follow = played && seen(played); // the song that plays stays in sight, unless one had scrolled away from it
+    box.__at = status.at;
+    const all = songs(), times = new Map(), last = status.order.length - 1;
+    fill(box, [{ name: "head", draw: () => el("h2", { text: "Queue" }) }, ...status.order.map((i, n) => {
+      const id = status.queue[i], s = all.get(id), q = queued[id];
       if (!s && !q) return null;
-      return el("button", { type: "button", className: `mu-q${n === status.at ? " now" : ""}`, onclick: () => (n === status.at ? toggle() : s && !status.radio && status.queue.every((x) => all.has(x)) ? play(status.queue, i, status.from) : control("jump", { at: i })) },
-        el("span", { className: "mu-qp" }, icon("play"), icon("pause")), cover(s?.title ?? q.title, s ? s.art : q.art), el("span", {}, el("b", { text: s?.title ?? q.title }), el("small", { text: s?.artist ?? q.show })));
-    }).filter(Boolean));
+      times.set(id, (times.get(id) ?? 0) + 1); // a song may stand twice
+      const [title, by, art] = s ? [s.title, s.artist, s.art] : [q.title, q.show, q.art];
+      return { name: `${times.get(id)}\n${id}`, of: [title, by, art], draw: () => queueRow(title, by, art), again: (row) => {
+        row.__at = n;
+        row.firstChild.className = `mu-q${n === status.at ? " now" : ""}`;
+        row.firstChild.__press = () => (n === status.at ? toggle() : control("jump", { at: i }));
+        row.__more = (b) => menu(b, [n !== status.at && n !== status.at + 1 ? { label: "Play next", onpick: () => moveTo(n, n < status.at ? status.at : status.at + 1) } : null,
+          n > 0 ? { label: "Move up", onpick: () => moveTo(n, n - 1) } : null, n < last ? { label: "Move down", onpick: () => moveTo(n, n + 1) } : null,
+          { label: "Remove from the queue", onpick: () => takeOut(n) }]);
+      } };
+    })]);
+    if (follow) [...box.children].find((c) => c.__at === status.at)?.scrollIntoView({ block: "nearest" });
+    if (!stands) {
+      page.append(box);
+      // it opens where the music is, one song before it in sight
+      const at = [...box.children].findIndex((c) => c.__at === status.at);
+      if (at > 1) box.scrollTop = box.children[at - 1].offsetTop;
+    }
     // songs of a record, or an episode: their names are asked for once
     if (status.queue.some((id) => !all.has(id) && !queued[id])) {
       const was = status.queue.join();
       ask({ do: "queued" }).then((q) => { const more = status?.queue.some((id) => q[id] && !queued[id]); queued = q; if (box.isConnected && more && status.queue.join() === was) drawPanel(); }, () => {}); // a song without its name is left out of the list
     }
-  } else if (status.track) {
+    return;
+  }
+  was?.remove();
+  if (!panel || !status) return;
+  const box = el("aside", { className: "mu-panel-over", ariaLabel: "Lyrics" });
+  if (status.track) {
     box.append(el("h2", { text: "Lyrics" }), el("p", { className: "mu-empty", text: "Opening…" }));
     const track = status.track;
     ask({ do: "lyrics", track }).then((l) => {
@@ -1536,7 +1600,56 @@ function drawPanel() {
     }, (e) => says(box.querySelector("p"), `The lyrics did not open: ${e}`));
   }
   page.append(box);
-  if (top) box.scrollTop = top;
+}
+// a song of the queue: a press plays it; by its handle, or the arrows on it, it is moved
+let dragging = false;
+function queueRow(title, by, art) {
+  const press = el("button", { type: "button", className: "mu-q", onclick: () => press.__press() }, // a row of songs, not a button's look
+    el("span", { className: "mu-qp" }, icon("play"), icon("pause")), cover(title, art), el("span", {}, el("b", { text: title }), el("small", { text: by })));
+  const handle = round(`Move ${title} up or down`, "menu", () => {}, "mu-qmove");
+  handle.addEventListener("pointerdown", (e) => { if (e.button === 0) drag(e, row); });
+  handle.addEventListener("keydown", (e) => {
+    const way = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    moveTo(row.__at, row.__at + way);
+    handle.querySelector("button")?.focus();
+    row.scrollIntoView({ block: "nearest" });
+  });
+  const row = el("div", { className: "mu-qrow" }, press, round(`Remove ${title} from the queue`, "x", () => takeOut(row.__at), "mu-qout"), handle);
+  return row;
+}
+// The others make way as the row passes them; it stays where it is in the page's own order of
+// things, so the pointer keeps it. Let go, it is moved; Esc or a lost pointer puts it back
+function drag(e, row) {
+  e.preventDefault();
+  const box = row.parentElement;
+  dragging = true;
+  row.classList.add("held");
+  const move = (m) => {
+    const y = m.clientY, edge = box.getBoundingClientRect();
+    if (y < edge.top + 40) box.scrollTop -= 16; else if (y > edge.bottom - 40) box.scrollTop += 16;
+    const middle = (n) => { const r = n.getBoundingClientRect(); return r.top + r.height / 2; };
+    for (let n; (n = row.nextElementSibling) && y > middle(n);) row.before(n);
+    for (let n; (n = row.previousElementSibling)?.__at !== undefined && y < middle(n);) row.after(n);
+  };
+  const end = (put) => {
+    dragging = false;
+    row.classList.remove("held");
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    removeEventListener("pointercancel", back);
+    removeEventListener("keydown", key, true);
+    const from = row.__at, before = row.previousElementSibling?.__at;
+    const to = before === undefined ? 0 : before < from ? before + 1 : before;
+    if (put && to !== from && status?.order?.[from] !== undefined) moveTo(from, to); else if (page?.isConnected) drawPanel();
+  };
+  const up = () => end(true), back = () => end(false);
+  const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); back(); } };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", back);
+  addEventListener("keydown", key, true);
 }
 
 // ---- a playlist from outside: read, matched to this library, looked over, saved
