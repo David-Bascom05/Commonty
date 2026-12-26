@@ -34,6 +34,8 @@ struct ce_asr {
     llama_pos at;
     int held;
     size_t heard;
+    // they were told to move, which llama.cpp does at the start of the next batch: cut short in the middle, they would be spoilt
+    bool moving;
 };
 
 // The model's memory is of two sequences: what is read and written now, and between two calls the words written, which are moved along
@@ -54,7 +56,7 @@ static bool told_to_stop(const ce_asr * a) {
 
 // asked by ggml in the middle of a computation of the language model
 static bool stop_words(void * a) {
-    return told_to_stop((const ce_asr *) a);
+    return !((const ce_asr *) a)->moving && told_to_stop((const ce_asr *) a);
 }
 
 // the same for the sound's encoder: ggml asks before each step whether it is to come back after it, and goes on if told so
@@ -76,7 +78,9 @@ static int step(ce_asr * a, const llama_token * words, float * sound, int k, lla
     std::vector<int8_t> tell(k, 0);
     for (int i = std::max(0, k - told); i < k; i++) tell[i] = 1;
     llama_batch b{k, const_cast<llama_token *>(words), sound, pos.data(), of.data(), seq.data(), tell.data()};
-    return llama_decode(a->ctx, b);
+    const int rc = llama_decode(a->ctx, b);
+    a->moving = false;
+    return rc;
 }
 
 // What is kept of the sound read last is let go of: the samples zeroed, and the model's memory of them too.
@@ -88,6 +92,7 @@ static void forget(ce_asr * a) {
     a->guess.clear();
     a->held = 0;
     a->heard = 0;
+    a->moving = false;
     llama_memory_clear(llama_get_memory(a->ctx), true);
 }
 
@@ -122,6 +127,7 @@ static int read_in(ce_asr * a, const mtmd_input_chunks * chunks, const float * p
             if (mtmd_input_chunk_get_type(chunk) == MTMD_INPUT_CHUNK_TYPE_AUDIO && b++ >= a->ends.size()) end += mtmd_input_chunk_get_n_tokens(chunk);
         }
         llama_memory_seq_add(mem, WORDS, a->at, -1, end - a->at);
+        a->moving = a->moving || end != a->at;
         a->at = end;
     }
     for (size_t c = 0; c < count; c++) {
@@ -274,7 +280,7 @@ ce_asr * ce_asr_open(const char * model_path, const char * mmproj_path, int use_
     cp.n_threads_batch = cp.n_threads;
     llama_context * c = llama_init_from_model(m, cp);
     if (!c) { llama_model_free(m); say(why, room, "the speech model has no room to run"); return nullptr; }
-    ce_asr * a = new (std::nothrow) ce_asr{m, c, nullptr, llama_model_get_vocab(m), (int) cp.n_batch, stop, {}, {}, {}, 0, {}, 0, 0, 0};
+    ce_asr * a = new (std::nothrow) ce_asr{m, c, nullptr, llama_model_get_vocab(m), (int) cp.n_batch, stop, {}, {}, {}, 0, {}, 0, 0, 0, false};
     if (!a) { llama_free(c); llama_model_free(m); return nullptr; }
     llama_set_abort_callback(c, stop_words, a);
     mtmd_context_params xp = mtmd_context_params_default();

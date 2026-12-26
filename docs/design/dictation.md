@@ -992,7 +992,8 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   computer, so that at the end only the last piece is left. The engine keeps what it made of it: the sound is encoded in blocks of two seconds (the model's own
   are eight; `core/ai/engine/patches/`), and one that is whole is not encoded or read in again. The words written stay in the model's memory and move
   behind the sound that is new; the last 16 are asked for again, because they were written where the sound broke off, and are checked in one go, not one by one. A
-  stretch of 28 s is recognised for good while the person goes on. Letting go of the shortcut ends a pass that runs; it is never waited for. What is kept is let go
+  stretch of 28 s is recognised for good while the person goes on. Letting go of the shortcut ends a pass that runs; it is never waited for (only the words that move are
+  let finish: cut short they would be spoilt). What is kept is let go
   of (zeroed) at the end of the recording, on cancel and on a lock.
 
   From the last word to the text, four threads of a shared Xeon, five LibriSpeech recordings of each length played to the recorder in their own time, before and
@@ -1000,11 +1001,11 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 
   | Speech | Before | After |
   |---|---|---|
-  | 5 s | 1.94 s (1.88 to 2.17) | 1.09 s (1.02 to 1.39) |
-  | 15 s | 5.66 s (5.50 to 6.14) | 1.44 s (1.24 to 2.08) |
-  | 30 s | 11.06 s (9.86 to 12.93) | 2.06 s (0.86 to 2.15) |
+  | 5 s | 1.94 s (1.88 to 2.17) | 1.09 s (0.94 to 1.22) |
+  | 15 s | 5.66 s (5.50 to 6.14) | 1.41 s (0.96 to 1.61) |
+  | 30 s | 11.06 s (9.86 to 12.93) | 1.79 s (0.85 to 2.39) |
 
-  Word errors on 80 recordings (2285 words): before 36 (1.58 %), after, given as they are spoken, 39 (1.71 %); 73 recordings have as many as before, 5 more, 2
+  These fifteen have 14 word errors of 697 before and after. Word errors on 80 recordings (2285 words): before 36 (1.58 %), after, given as they are spoken, 39 (1.71 %); 73 recordings have as many as before, 5 more, 2
   fewer. Checking every word again at the end was tried and cost 0.4 to 3 s more on long recordings; checking the last 32 had as many errors as 16.
 - **Words while speaking.** The bar shows the words of those passes. A computer where one pass takes more than 0.6 s shows none, as this processor; on a graphics card
   (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.

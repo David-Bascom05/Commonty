@@ -118,6 +118,25 @@ fn a_recognition_told_to_stop_ends_in_the_middle_and_the_next_one_is_whole() {
 }
 
 #[test]
+fn a_stop_at_any_moment_leaves_what_is_kept_whole() {
+    let g = std::sync::Arc::new(loaded(0));
+    let pcm = [jfk(), jfk()].concat()[..16_000 * 15].to_vec();
+    let whole = pass(&g, &pcm, false);
+    pass(&g, &pcm[..16_000 * 9], true);
+    // more is said each time, and the pass is stopped a little later than the one before: in the encoder, while the words written move
+    // behind the new sound, while it is read in
+    for i in 0..24usize {
+        let (other, sound) = (g.clone(), pcm[..16_000 * 9 + (i + 1) * 4_000].to_vec());
+        let running = std::thread::spawn(move || other.run(&Job::Transcribe { pcm: sound, languages: vec![], context: vec![], more: true }, &mut |_| Flow::Go).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(60 + 15 * i as u64));
+        g.stopping(true);
+        running.join().unwrap();
+        g.stopping(false);
+    }
+    assert_eq!(words(&pass(&g, &pcm, false)), words(&whole));
+}
+
+#[test]
 fn silence_is_no_words() {
     let g = loaded(0);
     let got = hear(&g, &vec![0.0f32; 16_000 * 4], &[], &[]);
