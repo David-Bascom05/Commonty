@@ -6528,6 +6528,14 @@ rec {
             packageId = "commonty-held";
           }
           {
+            name = "commonty-links";
+            packageId = "commonty-links";
+          }
+          {
+            name = "commonty-links-boxes";
+            packageId = "commonty-links-boxes";
+          }
+          {
             name = "commonty-network";
             packageId = "commonty-network";
           }

@@ -105,6 +105,11 @@ export class Opened {
   // What is shared: throws Locked until the password is right
   async list(password = null) {
     this.keys = await keys(this.link, password);
+    return this.again();
+  }
+
+  // the list as it is now
+  async again() {
     // changed while it was read in parts, it is read again
     for (let tries = 0; ; tries++) {
       let length = STEP;

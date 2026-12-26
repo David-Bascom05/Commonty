@@ -386,9 +386,41 @@ fn a_link_is_the_members_who_sent_it_first() {
     let (p, q) = (parts("p", &[5000]), parts("q", &[5000]));
     w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
     // a member who was given the link, and would answer for it
-    assert_eq!(door.stage(&[2; 32], &index(1, &[([9; 32], &q, 0, None)]).bytes()), Err(Refused::Taken));
-    let Answer::Bytes(given) = door.serve(&ask([9; 32]), w.at(100)) else { panic!() };
-    assert_eq!((given.account, given.chunks[0].0.clone()), (ANN, p.packs[&0][0].clone()));
+    w.publish(&[&door], [2; 32], &index(1, &[([9; 32], &q, 0, None)]), &[&q]);
+    let whose = |door: &Door, id, now| {
+        let Answer::Bytes(given) = door.serve(&ask(id), w.at(now)) else { panic!() };
+        (given.account, given.chunks[0].0.clone())
+    };
+    assert_eq!(whose(&door, [9; 32], 100), (ANN, p.packs[&0][0].clone()));
+    // also after a restart, and with a newer index of either
+    drop(door);
+    let door = w.door("a");
+    assert_eq!(whose(&door, [9; 32], 200).0, ANN);
+    w.publish(&[&door], [2; 32], &index(2, &[([9; 32], &q, 0, None), ([8; 32], &q, 0, None)]), &[&q]);
+    w.publish(&[&door], ANN, &index(2, &[([9; 32], &p, 0, None)]), &[&p]);
+    assert_eq!((whose(&door, [9; 32], 300).0, whose(&door, [8; 32], 300).0), (ANN, [2; 32]));
+}
+
+#[test]
+fn a_link_sent_to_a_new_box_by_someone_else_costs_its_owner_that_one_alone() {
+    let w = World::new();
+    let door = w.door("a");
+    let (p, q) = (parts("p", &[5000]), parts("q", &[5000]));
+    // who was given the link sends its id before its owner knows of the box
+    w.publish(&[&door], [2; 32], &index(1, &[([9; 32], &q, 0, None)]), &[&q]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None), ([7; 32], &p, 0, None), ([6; 32], &p, 0, None)]), &[&p]);
+    for now in [100, 200] {
+        for id in [[7; 32], [6; 32]] {
+            let Answer::Bytes(given) = door.serve(&ask(id), w.at(now)) else { panic!("the owner's others are served") };
+            assert_eq!(given.account, ANN);
+        }
+    }
+    // and it is the owner's once the other names it no more
+    w.publish(&[&door], [2; 32], &index(2, &[]), &[]);
+    // (the read that has the door ask finds it still the other's)
+    let _ = door.serve(&ask([9; 32]), w.at(300));
+    let Answer::Bytes(given) = door.serve(&ask([9; 32]), w.at(301)) else { panic!() };
+    assert_eq!(given.account, ANN);
 }
 
 #[test]

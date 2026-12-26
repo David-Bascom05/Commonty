@@ -55,9 +55,28 @@ function asks(wrong) {
 const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
 function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
+  list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   document.title = list.title || "Commonty";
   folder = "";
-  if (list.items.length === 1) one(list.items, 0); else all();
+  if (list.items.length === 1 && !list.coming) one(list.items, 0); else all();
+  if (list.coming) more(opened);
+}
+
+// what is still being sent is shown once it is there, and not over something being looked at
+const AGAIN = 15_000;
+function more(mine) {
+  setTimeout(async () => {
+    if (mine !== opened) return;
+    if (document.hidden || !view.querySelector(".lk")) { more(mine); return; }
+    try {
+      const got = await mine.again();
+      const at = folder;
+      if (mine !== opened) return;
+      if (!view.querySelector(".lk") || got.coming === list.coming && got.items?.length === list.items.length) { more(mine); return; }
+      shown(got);
+      if (at && view.querySelector(".lk") && list.items.some((i) => i.name.startsWith(at))) { folder = at; all(); }
+    } catch (e) { if (mine === opened) { if (e instanceof Gone || e instanceof Locked) start(); else more(mine); } }
+  }, AGAIN);
 }
 
 // ---- the list
@@ -79,7 +98,7 @@ function all() {
   const total = under.reduce((n, i) => n + i.parts.whole.size, 0);
   draw(el("div", { className: "lk" },
     el("div", { className: "lk-top" },
-      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${files(under.length)}, ${size(total)}` })),
+      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
       under.length ? el("c-button", { label: "Download all", icon: "download", onclick: () => save(`${parts.at(-1) ?? list.title}.zip`, total, (s, t) => saveAll(opened, parts.at(-1) ?? list.title, under, s, t)) }) : null),
     parts.length ? el("nav", { className: "lk-path", ariaLabel: "Folders" }, el("button", { type: "button", text: list.title, onclick: () => go("") }), // a word of the path, not a button's look
       parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first

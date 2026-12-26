@@ -1761,6 +1761,8 @@ impl Device {
                         None => Ok(None),
                     }
                 })?;
+                // the doors' openers stopped with it: made again now
+                self.links_now();
                 // the generation moved: the account's mail key with it
                 let _ = self.with_client(|c| {
                     self.publish_mail_key(c);

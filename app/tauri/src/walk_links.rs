@@ -1,0 +1,33 @@
+//! The walk's links for people without Commonty (docs/design/links.md): made
+//! up here, one of them there from the start.
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+static LINKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+fn link(id: &str, from: &Value, state: &str) -> Value {
+    let first = from[0].as_str().unwrap_or_default().trim_end_matches('/');
+    json!({ "id": id, "app": "files", "from": from, "title": first.rsplit('/').next(), "files": 3, "size": 20_400_000, "made": 1_797_000_000,
+        "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null,
+        "state": state, "opens": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
+}
+
+pub fn links(action: &Value) -> Result<Value, String> {
+    let mut all = LINKS.lock().unwrap_or_else(|e| e.into_inner());
+    if all.is_empty() {
+        all.push(link("1", &json!(["Lake house/"]), "ready"));
+    }
+    let mut made = Value::Null;
+    match action["do"].as_str() {
+        Some("make") => {
+            all.insert(0, link("2", &action["from"], "sending"));
+            made = json!("2");
+        }
+        Some("set") => all.iter_mut().filter(|l| l["id"] == action["id"]).for_each(|l| {
+            (l["until"], l["password"], l["state"]) = (action["until"].clone(), action["password"].clone(), json!("ready"));
+        }),
+        Some("end") => all.retain(|l| l["id"] != action["id"]),
+        _ => {}
+    }
+    Ok(json!({ "links": *all, "made": made }))
+}

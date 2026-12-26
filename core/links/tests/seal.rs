@@ -2,7 +2,7 @@
 //! nobody else can.
 
 use commonty_links::link::{Keys, Link};
-use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, SEGMENT, WHOLE};
+use commonty_links::seal::{seal_part, sealed_len, Item, Layout, List, Sealed, SEGMENT, WHOLE};
 use serde_json::json;
 
 fn sealed(plain: &[u8]) -> (Sealed, Vec<u8>) {
@@ -94,7 +94,7 @@ fn names_are_sealed_and_a_lists_length_does_not_tell_them() {
     let keys = Link::new().unwrap().keys(None);
     let list = |names: &[&str]| {
         let item = |n: &&str| Item { name: n.to_string(), parts: [(WHOLE.to_string(), sealed(b"x").0)].into(), about: json!({ "type": "image/jpeg" }) };
-        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect() }
+        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect(), coming: 0 }
     };
     let one = list(&["Summer/beach.jpg"]);
     let bytes = one.seal(&keys).unwrap();
@@ -122,4 +122,29 @@ fn the_format_is_as_pinned() {
     assert_eq!(list.title, "Pinned");
     let part = hex::decode(vectors["part"].as_str().unwrap()).unwrap();
     assert_eq!(list.items[0].parts[WHOLE].open_all(&part).unwrap(), b"hello");
+}
+
+#[test]
+fn a_pack_made_in_stretches_is_the_pack_made_at_once() {
+    let parts: Vec<Vec<u8>> = [0, 1, SEGMENT, SEGMENT + 1, 3 * SEGMENT + 77].iter().map(|n| (0..*n).map(|i| (i * 7 + n) as u8).collect()).collect();
+    let sizes: Vec<u64> = parts.iter().map(|p| p.len() as u64).collect();
+    let plan = Layout::plan(4, &sizes).unwrap();
+    let layout = Layout(&plan);
+    let mut read = |n: usize, a: u64, b: u64| Ok(parts[n][a as usize..b as usize].to_vec());
+    let whole = layout.stretch(0, layout.len(), &mut read).unwrap();
+    assert_eq!(whole.len() as u64, layout.len());
+    for step in [1000, SEGMENT as u64, SEGMENT as u64 + 16, 1 << 20] {
+        let mut all = Vec::new();
+        while (all.len() as u64) < layout.len() {
+            let from = all.len() as u64;
+            all.extend(layout.stretch(from, (from + step).min(layout.len()), &mut read).unwrap());
+        }
+        assert!(all == whole, "in steps of {step}");
+    }
+    for (one, plain) in plan.iter().zip(&parts) {
+        let (a, b) = one.span(0, one.size);
+        assert!(one.open_all(&whole[a as usize..b as usize]).as_ref() == Some(plain));
+    }
+    // a source that is not what it was is not sealed under the same key
+    assert!(layout.stretch(0, layout.len(), &mut |_, _, _| Ok(vec![1])).is_err());
 }

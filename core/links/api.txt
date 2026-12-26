@@ -31,10 +31,10 @@ crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Disk
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Full
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Malformed
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Old
-crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Taken
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Unknown
 crate::door: impl Door
 crate::door: impl Door :: pub fn chunks(&self) -> HashSet<String>
+crate::door: impl Door :: pub fn index_with(&self, account: &Key, digest: &Key) -> Option<Vec<u8>>
 crate::door: impl Door :: pub fn new(dir: PathBuf, worker: Box<dyn Worker>) -> io::Result<Door>
 crate::door: impl Door :: pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64>
 crate::door: impl Door :: pub fn serve(&self, req: &Request, now: u64) -> Answer
@@ -115,6 +115,7 @@ crate::pieces: pub const ASKS_A_DAY: u64
 crate::pieces: pub const SHARE: u64
 crate::pieces: pub struct Pieces
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List
+crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub coming: u64
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub items: Vec<Item>
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub kind: String
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub title: String
@@ -127,6 +128,11 @@ crate::seal: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::seal: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub about: Value
 crate::seal: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub name: String
 crate::seal: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub parts: BTreeMap<String, Sealed>
+crate::seal: impl Layout<'_>
+crate::seal: impl Layout<'_> :: pub fn is_empty(&self) -> bool
+crate::seal: impl Layout<'_> :: pub fn len(&self) -> u64
+crate::seal: impl Layout<'_> :: pub fn plan(pack: u32, sizes: &[u64]) -> io::Result<Vec<Sealed>>
+crate::seal: impl Layout<'_> :: pub fn stretch(&self, from: u64, to: u64, read: &mut dyn FnMut(usize, u64, u64) -> io::Result<Vec<u8>>) -> io::Result<Vec<u8>>
 crate::seal: impl List
 crate::seal: impl List :: pub fn open(sealed: &[u8], keys: &Keys) -> Option<List>
 crate::seal: impl List :: pub fn seal(&self, keys: &Keys) -> Result<Vec<u8>, String>
@@ -139,5 +145,6 @@ crate::seal: pub const SEGMENT: usize
 crate::seal: pub const WHOLE: &str
 crate::seal: pub fn seal_part(pack: u32, at: u64, from: &mut dyn Read, out: &mut dyn Write) -> io::Result<Sealed>
 crate::seal: pub fn sealed_len(size: u64) -> u64
+crate::seal: pub struct Layout<'a>(pub &'a[Sealed])
 crate::seal::hex_key: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Zeroizing<Key>, D::Error>
 crate::seal::hex_key: pub fn serialize<S: Serializer>(key: &Zeroizing<Key>, s: S) -> Result<S::Ok, S::Error>

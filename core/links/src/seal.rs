@@ -61,6 +61,13 @@ pub struct List {
     /// What the page is headed with.
     pub title: String,
     pub items: Vec<Item>,
+    /// How many more there will be: they are still being sent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub coming: u64,
+}
+
+fn none(n: &u64) -> bool {
+    *n == 0
 }
 
 mod hex_key {
@@ -132,6 +139,70 @@ pub fn seal_part(pack: u32, at: u64, from: &mut dyn Read, out: &mut dyn Write) -
         std::mem::swap(&mut now, &mut next);
     }
     Err(io::Error::other("this is too large for a link"))
+}
+
+/// A pack whose parts are known before a byte of it is sealed, so that any
+/// stretch of it can be made by itself: a long one is stored in steps, and
+/// gone on with after a lock or by another device.
+///
+/// A key and a nonce must never seal two contents. So what `read` gives for a
+/// part is always the same bytes: a stored version of a file, which never
+/// changes, and not a file by its name.
+pub struct Layout<'a>(pub &'a [Sealed]);
+
+impl Layout<'_> {
+    /// Places for parts of these sizes, one after the other, each with a key
+    /// of its own.
+    pub fn plan(pack: u32, sizes: &[u64]) -> io::Result<Vec<Sealed>> {
+        let mut at = 0u64;
+        let place = |size: &u64| {
+            let one = Sealed { pack, at, size: *size, key: random::<32>()? };
+            at = size.checked_add(segments(*size) * TAG as u64).and_then(|n| n.checked_add(at)).ok_or_else(|| io::Error::other("too large"))?;
+            Ok(one)
+        };
+        sizes.iter().map(place).collect()
+    }
+
+    pub fn len(&self) -> u64 {
+        self.0.last().map_or(0, |s| s.at + sealed_len(s.size))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The sealed bytes `from..to` of the pack. `read` gives the plain bytes of
+    /// the part with that place in the layout, from one offset to another.
+    pub fn stretch(&self, from: u64, to: u64, read: &mut dyn FnMut(usize, u64, u64) -> io::Result<Vec<u8>>) -> io::Result<Vec<u8>> {
+        let step = (SEGMENT + TAG) as u64;
+        let mut out = Vec::new();
+        for (which, part) in self.0.iter().enumerate() {
+            let end = part.at + sealed_len(part.size);
+            if end <= from || part.at >= to {
+                continue;
+            }
+            let cipher = Aes256Gcm::new(part.key.as_slice().into());
+            let first = from.saturating_sub(part.at) / step;
+            for n in first..segments(part.size) {
+                let at = part.at + n * step;
+                if at >= to {
+                    break;
+                }
+                let (a, b) = (n * SEGMENT as u64, ((n + 1) * SEGMENT as u64).min(part.size));
+                let plain = Zeroizing::new(if a < b { read(which, a, b)? } else { Vec::new() });
+                if plain.len() as u64 != b.saturating_sub(a) {
+                    return Err(io::Error::other("a part is not as long as it was"));
+                }
+                let number = u32::try_from(n).map_err(|_| io::Error::other("this is too large for a link"))?;
+                let sealed = cipher
+                    .encrypt(Nonce::from_slice(&nonce(number, n + 1 == segments(part.size))), Payload { msg: &plain, aad: PART })
+                    .map_err(|_| io::Error::other("a segment could not be sealed"))?;
+                let (skip, cut) = (from.saturating_sub(at) as usize, (to - at).min(sealed.len() as u64) as usize);
+                out.extend_from_slice(&sealed[skip.min(cut)..cut]);
+            }
+        }
+        Ok(out)
+    }
 }
 
 impl Sealed {

@@ -26,8 +26,8 @@ pub const BUILT_IN: &str = include_str!("../../../fleet/fleet.json");
 /// Every address in it of a live service or box, and what only serves to
 /// reach one: users, storage, control, mail, push, alerts, the Git site and
 /// where updates are looked for. Its keys and names are not addresses
-const PINNED: [&str; 13] = [
-    "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl",
+const PINNED: [&str; 14] = [
+    "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl", "linksUrl",
     "transportRelays", "fcm", "mailPushVapid", "releaseSources", "releaseCaches",
 ];
 

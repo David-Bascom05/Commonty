@@ -12,8 +12,8 @@ what is shown and how its page draws it.
 | --- | --- |
 | The rules and the core, with tests | built |
 | The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
-| Files: a file, a folder; the list of one's links | next |
-| Adding through a link | after it |
+| Files: a file, a folder; the list of one's links (`app/device/src/links.rs`) | built |
+| Adding through a link | next |
 | Photos: a photo, an album | to do |
 | Passwords: Sends (passwords.md) | to do |
 | Music: an album, a playlist | to do |
@@ -72,11 +72,39 @@ reads nothing more, and with it every opener a door has stops. What is in a
 door's cache goes on; the rest answers "not now".
 
 The member's devices make the openers anew: the one that took the other away
-right after it, and every device after an unlock and each ten minutes while it
-is open. It looks at one opener (`current`); if the key has moved, it makes
+right after it, and every device after an unlock and as soon as it reads in the
+users service's record that one is gone (an asked removal may wait a day). It looks at one opener (`current`); if the key has moved, it makes
 each link's parts again (`renewed`), sends them and orders the index. No chunk
 is read for it, as a chunk is known by its id whatever the reader key. If no
 device of the member is on, links wait until one is.
+
+## In the app
+
+"Copy link" makes a link, or takes the one there is to the same thing, and
+copies it at once. What the person chooses is written into the account's own
+storage, under `.commonty/links/`, so every device has the same links; earlier
+versions of the app keep that folder and show nothing of it. The rest goes on
+behind the window:
+
+- What is to be sent is read and sealed first, and the storage is held only
+  while a step is sent: 4 MiB, more while that takes under two seconds.
+  A short link does not wait for a long film, and an end waits for neither.
+- With more than 16 MiB to send, the link opens at once and says how many
+  files are still coming. A long file goes on after a lock where it was: it is
+  sealed from one stored version, which never changes, so no key ever seals
+  two contents.
+- The device that made the link sends it. Another takes over when it finds the
+  work undone for ten minutes.
+- What was deleted leaves the link two minutes later, since another device's
+  changes may arrive in halves.
+- An end is ordered whether the links site answers or not. Offline, the app
+  says "Ending" until it is done.
+- The last index lies in the account's storage and on the site: a device that
+  has neither changes nothing until one is there.
+
+| Threat | Test |
+| --- | --- |
+| What was stored before, or an app of 0.14, is harmed; a link shows what is beside its folder; an end from another device or with the site down does not count; a lock leaves half a file; a device taken away stops the links | `a_link_made_in_files_opens_in_a_browser_until_it_is_ended` (`app/device/src/e2e_links.rs`) |
 
 ## The page
 
@@ -175,7 +203,8 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
 | An ended link comes back from a device with an old list | the next index is made from the one that holds, by its digest | `a_device_with_an_old_list_does_not_bring_an_ended_link_back` |
 | One bad index stops all of a member's links | it is read as a door reads it before it is ordered | `what_no_door_would_read_is_never_ordered` |
 | All links stop when a device is taken away | openers made anew, as above | `links_go_on_when_a_device_of_the_member_is_taken_away` |
-| A member who was given a link answers for it | the id is the first member's who sent it; what comes later is refused | `a_link_is_the_members_who_sent_it_first` |
+| A member who was given a link answers for it | the id is the first member's who sent it, also after a restart | `a_link_is_the_members_who_sent_it_first` |
+| They send its id to a new box before its owner does | it costs the owner that one link there, and none of the others | `a_link_sent_to_a_new_box_by_someone_else_costs_its_owner_that_one_alone` |
 | A box cut off from the Worker | stops within 10 s | `a_box_cut_off_from_the_worker_stops_within_ten_seconds` |
 | A box with a wrong clock keeps a link past its end | the Worker's clock | `an_end_date_goes_by_the_workers_clock` |
 | Used as free hosting | only members make links; there is no address of a file, only sealed parts; 100 GB a day a link, 200 GB a member, counted as it is sent | `a_link_is_no_free_hosting`, `what_was_asked_for_and_not_sent_is_not_counted` |

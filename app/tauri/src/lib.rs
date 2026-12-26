@@ -41,6 +41,7 @@ mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
+mod walk_links;
 mod projects;
 mod save;
 mod walk_movies;
@@ -126,6 +127,7 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::links,
         commands::git_keys,
         commands::git_save,
         commands::projects,
@@ -634,6 +636,8 @@ pub fn run() {
                 }
                 let device = handle.state::<Device>();
                 device.tick();
+                // links for people without Commonty (links.rs): what changed goes out
+                device.links_look();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open
                 #[cfg(desktop)]

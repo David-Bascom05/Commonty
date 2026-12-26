@@ -22,7 +22,7 @@ use commonty_links::link::{Key, Keys, Link};
 use commonty_links::pieces::Pieces;
 use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, WHOLE};
 use commonty_links_boxes::serving::{run, Config};
-use commonty_links_boxes::{current, list_id, parts, put_pack, remove_packs, renewed, sign, stage, Asked, Next};
+use commonty_links_boxes::{current, list_id, more_pack, pack_there, parts, put_pack, remove_packs, renewed, sign, stage, Asked, Next};
 use commonty_storage::{
     boxes::{DirStore, MemStore, PieceStore},
     keys::FileDeviceKey,
@@ -155,7 +155,7 @@ impl World {
         let mut next = 0;
         let n = 0;
         let mut pack = Vec::new();
-        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new() };
+        let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new(), coming: 0 };
         for (name, data) in files {
             let whole = seal_part(n, pack.len() as u64, &mut data.as_slice(), &mut pack).unwrap();
             let parts = BTreeMap::from([(WHOLE.to_string(), whole)]);
@@ -193,7 +193,7 @@ impl World {
     fn send(&self, door: &Door, asked: &Asked, index: &Index, all: &[&Parts]) {
         let bytes = index.bytes();
         let by = Speaker::public(&self.way);
-        let signature = sign(&self.users, &self.owner, &self.way, &bytes);
+        let signature = sign(&self.users, &self.owner, &self.way, &digest(&bytes));
         // the clock's lock is let go before the door asks the Worker
         let now = *self.transport.now.lock().unwrap();
         stage(door, asked, &self.owner, &by, &bytes, &signature, now).unwrap();
@@ -309,7 +309,7 @@ fn ending_a_link_ends_it_and_the_others_stay() {
     assert!(w.fetch(&away, &pieces, &one.id, (Some(0), 0, 9), now + 1000).is_err(), "back, it asks before it serves");
     // its bytes leave the space, and nothing else does
     w.content(|c| {
-        remove_packs(c, &one.id, None).unwrap();
+        remove_packs(c, &one.id, &BTreeSet::new()).unwrap();
         c.commit().unwrap();
         assert!(c.entries().iter().all(|e| e.name.starts_with(&hex::encode(two.id))) && c.entries().len() == 2);
     });
@@ -372,7 +372,7 @@ fn a_link_follows_a_folder_and_writes_no_pack_twice() {
     assert_eq!((file, list, next), (2, 3, 4));
     let q = w.content(|c| {
         let q = parts(c, &keys.id, list, &BTreeSet::from([file]), next, Some(&p)).unwrap();
-        remove_packs(c, &keys.id, Some(&q)).unwrap();
+        remove_packs(c, &keys.id, &q.packs.keys().copied().collect()).unwrap();
         c.commit().unwrap();
         assert_eq!(c.entries().len(), 2);
         q
@@ -383,6 +383,27 @@ fn a_link_follows_a_folder_and_writes_no_pack_twice() {
     w.content(|c| (put(c, &mut next, 4), c.commit().unwrap()));
     let mut again = q.next;
     assert_eq!(w.content(|c| put(c, &mut again, 5)), 5);
+}
+
+#[test]
+fn a_long_pack_is_stored_in_steps() {
+    let w = World::new();
+    let id = [7; 32];
+    let all: Vec<u8> = (0..(5u32 << 19)).map(|i| (i / 11) as u8).collect();
+    let mut next = 0;
+    let pack = w.content(|c| (put_pack(c, &id, &mut next, &mut &all[..1 << 20], 5).unwrap(), c.commit().unwrap()).0);
+    // on from where it is, and from nowhere else
+    w.content(|c| {
+        assert_eq!(pack_there(c, &id, pack), Some((1 << 20, 5)));
+        assert!(more_pack(c, &id, pack, 0, &mut &all[..], 6).is_err());
+        assert!(more_pack(c, &id, pack + 1, 0, &mut &all[..], 6).is_err());
+        more_pack(c, &id, pack, 1 << 20, &mut &all[1 << 20..], 6).unwrap();
+        c.commit().unwrap();
+        assert_eq!(pack_there(c, &id, pack), Some((all.len() as u64, 6)));
+        // it ends between two chunks: whole
+        assert!(more_pack(c, &id, pack, all.len() as u64, &mut &all[..9], 7).is_err());
+        assert!(c.get(&format!("{}/{pack}", hex::encode(id))).unwrap() == all);
+    });
 }
 
 #[test]
@@ -462,13 +483,13 @@ fn only_a_members_own_device_gives_a_door_anything() {
     let give = |account: &Key, by: &SigningKey, bytes: &[u8], signature: [u8; 64]| {
         stage(&door, &asked, account, &Speaker::public(by), bytes, &signature, now)
     };
-    let good = sign(&w.users, &w.owner, &w.way, &i);
+    let good = sign(&w.users, &w.owner, &w.way, &digest(&i));
     let stranger = key(66);
-    assert_eq!(give(&w.owner, &stranger, &i, sign(&w.users, &w.owner, &stranger, &i)), Err(Refused::Unknown));
+    assert_eq!(give(&w.owner, &stranger, &i, sign(&w.users, &w.owner, &stranger, &digest(&i))), Err(Refused::Unknown));
     let own = Speaker::public(&stranger);
-    assert_eq!(give(&own, &stranger, &i, sign(&w.users, &own, &stranger, &i)), Err(Refused::Unknown));
+    assert_eq!(give(&own, &stranger, &i, sign(&w.users, &own, &stranger, &digest(&i))), Err(Refused::Unknown));
     assert_eq!(give(&w.owner, &w.way, b"other bytes", good), Err(Refused::Unknown));
-    assert_eq!(give(&own, &w.way, &i, sign(&w.users, &own, &w.way, &i)), Err(Refused::Unknown), "nor for another member");
+    assert_eq!(give(&own, &w.way, &i, sign(&w.users, &own, &w.way, &digest(&i))), Err(Refused::Unknown), "nor for another member");
     assert_eq!(give(&w.owner, &w.way, &i, good), Ok(vec![]));
     assert_ne!(list_id(&w.owner), list_id(&own));
     assert!(door_is_quiet(&door));
@@ -561,7 +582,7 @@ impl Running {
     fn give(&self, w: &World, by: &SigningKey, index: &Index) -> (u16, String) {
         let bytes = index.bytes();
         let path = format!("/v1/index/{}/{}", hex::encode(w.owner), hex::encode(commonty_links::index::digest(&bytes)));
-        let signature = hex::encode(sign(&w.users, &w.owner, by, &bytes));
+        let signature = hex::encode(sign(&w.users, &w.owner, by, &digest(&bytes)));
         self.put(&path, &[("link-by", hex::encode(Speaker::public(by))), ("link-signature", signature)], &bytes)
     }
 }
@@ -588,6 +609,15 @@ fn a_box_answers_a_browser_and_a_device_over_http() {
     assert_eq!(door.put(&to, &[], &p.bytes()).0, 204);
     assert_eq!(door.give(&w, &w.way, &first), (200, "[]".into()));
     w.order(&next);
+    // another device of the member's can have it back, and nobody else
+    let index_at = format!("/v1/index/{account}/{}", hex::encode(digest(&first.bytes())));
+    let back = |by: &SigningKey| {
+        let (by_key, signature) = (hex::encode(Speaker::public(by)), hex::encode(sign(&w.users, &w.owner, by, &digest(&first.bytes()))));
+        door.get(&index_at, &[("link-by", by_key.as_str()), ("link-signature", signature.as_str())])
+    };
+    let (status, _, bytes) = back(&w.way);
+    assert!(status == 200 && bytes == first.bytes());
+    assert_eq!((back(&key(66)).0, door.get(&index_at, &[]).0), (404, 404));
 
     // the page and its files, and nothing else on the disk
     let (status, headers, html) = door.get("/", &[]);

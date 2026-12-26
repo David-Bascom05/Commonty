@@ -12,7 +12,7 @@
 use crate::index::{digest, Entry, Index, Parts};
 use crate::link::{locks, Key};
 use commonty_buckets::public::Chunk;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -114,8 +114,6 @@ pub enum Refused {
     Old,
     /// No index held names these parts.
     Unknown,
-    /// Another member has a link of the same id: it was theirs first.
-    Taken,
     /// The box serves as many members as it can.
     Full,
     /// The box's own disk.
@@ -142,6 +140,8 @@ struct Members {
     all: HashMap<Key, Member>,
     /// Whose each link is.
     ids: HashMap<Key, Key>,
+    /// Of the ids that more than one member names: who sent it first. Kept.
+    taken: BTreeMap<Key, Key>,
     /// When the Worker last answered, here and by its own clock.
     answered: Option<(u64, u64)>,
     tried: Option<u64>,
@@ -285,6 +285,14 @@ impl Door {
                 _ => {}
             }
         }
+        members.taken = match read(&dir.join("taken"), crate::index::MOST_INDEX as u64) {
+            Ok(bytes) => {
+                let all: Vec<(String, String)> = serde_json::from_slice(&bytes)?;
+                all.iter().map(|(id, a)| (id_of(id), id_of(a))).collect()
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) => return Err(e),
+        };
         let door = Door {
             worker,
             dir,
@@ -295,6 +303,11 @@ impl Door {
         };
         door.sweep(&mut lock(&door.members));
         Ok(door)
+    }
+
+    fn keep_taken(&self, taken: &BTreeMap<Key, Key>) -> io::Result<()> {
+        let all: Vec<(String, String)> = taken.iter().map(|(id, a)| (hex::encode(id), hex::encode(a))).collect();
+        write(&self.dir.join("taken"), &serde_json::to_vec(&all)?)
     }
 
     fn file(&self, account: &Key, kind: &str) -> PathBuf {
@@ -313,11 +326,6 @@ impl Door {
         let mut members = lock(&self.members);
         if !members.all.contains_key(account) && members.all.len() >= MOST_ACCOUNTS {
             return Err(Refused::Full);
-        }
-        // the ids are 256 bits a device made: only who has the link knows one
-        let theirs = |id: &String| members.ids.get(&id_of(id)).is_some_and(|a| a != account);
-        if index.links.keys().any(theirs) {
-            return Err(Refused::Taken);
         }
         let held = Held { index: Arc::new(index), digest: digest(bytes) };
         let missing = |held: &Held| {
@@ -338,6 +346,19 @@ impl Door {
                 return Err(Refused::Old);
             }
         }
+        // An id is 256 bits a device made: another member who names it was given
+        // the link. It stays with who sent it first, and costs the other that
+        // one link and no more. Kept before the index is: a restart must know
+        let mut taken = members.taken.clone();
+        for id in held.index.links.keys().map(|id| id_of(id)) {
+            if let Some(first) = members.ids.get(&id).filter(|a| *a != account) {
+                taken.insert(id, *first);
+            }
+        }
+        if taken != members.taken {
+            self.keep_taken(&taken).map_err(|_| Refused::Disk)?;
+            members.taken = taken;
+        }
         write(&self.file(account, "next"), bytes).map_err(|_| Refused::Disk)?;
         let missing = missing(&held);
         members.all.entry(*account).or_default().next = Some(held);
@@ -357,6 +378,15 @@ impl Door {
         held.flat_map(|h| h.index.links.values()).find(|e| e.parts == name).map(|e| e.parts_len)
     }
 
+    /// The index with this digest, if it is one the member's devices sent: for
+    /// another of them that has to go on from it.
+    pub fn index_with(&self, account: &Key, digest: &Key) -> Option<Vec<u8>> {
+        let members = lock(&self.members);
+        let m = members.all.get(account)?;
+        let held = [&m.current, &m.next].into_iter().flatten().find(|h| h.digest == *digest)?;
+        Some(held.index.bytes())
+    }
+
     /// Takes one link's parts: only those an index here names.
     pub fn take_parts(&self, account: &Key, bytes: &[u8]) -> Result<(), Refused> {
         let name = hex::encode(digest(bytes));
@@ -371,12 +401,23 @@ impl Door {
 
     /// Notes whose each link is, and lets go of parts no index names.
     fn sweep(&self, members: &mut Members) {
-        members.ids = members
-            .all
-            .iter()
-            .flat_map(|(a, m)| [&m.current, &m.next].into_iter().flatten().map(move |h| (a, h)))
-            .flat_map(|(a, h)| h.index.links.keys().map(move |id| (id_of(id), *a)))
-            .collect();
+        let mut whose: HashMap<Key, BTreeSet<Key>> = HashMap::new();
+        for (a, m) in &members.all {
+            for id in [&m.current, &m.next].into_iter().flatten().flat_map(|h| h.index.links.keys()) {
+                whose.entry(id_of(id)).or_default().insert(*a);
+            }
+        }
+        // who had it keeps it while they name it
+        let holder = |(id, all): (&Key, &BTreeSet<Key>)| {
+            let had = [members.taken.get(id), members.ids.get(id)].into_iter().flatten().find(|a| all.contains(*a));
+            Some((*id, *had.or(all.first())?))
+        };
+        let ids: HashMap<Key, Key> = whose.iter().filter_map(holder).collect();
+        let taken: BTreeMap<Key, Key> = ids.iter().filter(|(id, _)| whose[*id].len() > 1).map(|(id, a)| (*id, *a)).collect();
+        if taken != members.taken && self.keep_taken(&taken).is_ok() {
+            members.taken = taken;
+        }
+        members.ids = ids;
         let named: HashSet<&str> = members
             .all
             .values()

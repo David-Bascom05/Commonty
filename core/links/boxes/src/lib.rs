@@ -43,16 +43,29 @@ pub fn put_pack(content: &mut Content<'_>, id: &Key, next: &mut u32, from: &mut 
     content.put_reader(&pack_name(id, pack), from, time).map(|_| pack)
 }
 
+/// Puts more after what a pack has, before any index names it: a long one is
+/// stored in steps, each committed. `at` is how long it is, in whole MiB.
+pub fn more_pack(content: &mut Content<'_>, id: &Key, pack: u32, at: u64, from: &mut dyn Read, time: u64) -> Result<(), String> {
+    content.append_reader(&pack_name(id, pack), at, from, time)
+}
+
+/// How long a pack is so far, and when it was last added to.
+pub fn pack_there(content: &Content<'_>, id: &Key, pack: u32) -> Option<(u64, u64)> {
+    let name = pack_name(id, pack);
+    content.entries().into_iter().find(|e| e.name == name).map(|e| (e.size, e.time))
+}
+
 /// Takes a link's packs out of the space, but those to `keep`: all of them for
 /// an ended link, and what a changed one no longer shows. Only once the index
-/// without them is ordered, or the link would name what is gone. The caller
-/// commits.
-pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: Option<&Parts>) -> Result<(), String> {
+/// without them is ordered, or the link would name what is gone. True if there
+/// were any: the caller commits.
+pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: &BTreeSet<u32>) -> Result<bool, String> {
     let of = format!("{}/", hex::encode(id));
-    let kept: HashSet<String> = keep.iter().flat_map(|p| p.packs.keys()).map(|n| pack_name(id, *n)).collect();
+    let kept: HashSet<String> = keep.iter().map(|n| pack_name(id, *n)).collect();
     let names: Vec<String> =
         content.entries().into_iter().map(|e| e.name).filter(|n| n.starts_with(&of) && !kept.contains(n)).collect();
-    names.iter().try_for_each(|n| content.remove(n))
+    names.iter().try_for_each(|n| content.remove(n))?;
+    Ok(!names.is_empty())
 }
 
 /// What a door needs to serve a link that shows `packs`, with its list in the
@@ -130,9 +143,9 @@ fn sent_bytes(fleet: &Key, account: &Key, digest: &Key) -> Vec<u8> {
     [b"commonty links to a door v1\0".as_slice(), fleet, account, digest].concat()
 }
 
-/// A device's signature under an index it sends a door.
-pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, bytes: &[u8]) -> [u8; 64] {
-    by.sign(&sent_bytes(&users.owner(), account, &commonty_links::index::digest(bytes)))
+/// A device's signature under an index it sends a door, or asks one for.
+pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, digest: &Key) -> [u8; 64] {
+    by.sign(&sent_bytes(&users.owner(), account, digest))
 }
 
 /// The users Worker as a door asks it, and who is a member.

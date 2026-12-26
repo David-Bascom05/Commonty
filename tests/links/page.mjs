@@ -26,8 +26,8 @@ const derived = async (from, what) => new Uint8Array(await subtle.deriveBits({ n
 const gcm = async (key, iv, additionalData, data) => new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]), data));
 const SEGMENT = 256 * 1024;
 
-async function link({ title, items, password = null, kind = "files" }) {
-  const secret = crypto.getRandomValues(new Uint8Array(32)), id = await derived(secret, "id");
+async function link({ title, items, password = null, kind = "files", coming, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
+  const id = await derived(secret, "id");
   let list = await derived(secret, "list"), proof = null;
   if (password) {
     const typed = await subtle.importKey("raw", text.encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -49,7 +49,7 @@ async function link({ title, items, password = null, kind = "files" }) {
     said.push({ name, parts: { whole: { pack: n, at: from, size: data.length, key: hex(key) } } });
   }
   packs[n++] = cat(...out);
-  let plain = Buffer.from(JSON.stringify({ kind, title, items: said }));
+  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming }));
   plain = cat(plain, Buffer.alloc(4096 - 28 - (plain.length - (4096 - 28)) % 4096 % 4096, " ")).subarray(0, Math.ceil((plain.length + 28) / 4096) * 4096 - 28);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = cat(iv, await gcm(list, iv, cat(text.encode("commonty link list v1"), id), plain));
@@ -288,7 +288,21 @@ async function ends() {
   await late.close();
 }
 
-for (const f of [vectors, seen, plays, saves, hostile, password, ends]) {
+// opened while its files are still being sent
+async function comes() {
+  const early = await link({ title: "Garden", items: [items[0]], coming: 1 });
+  links.set(early.id, early);
+  const p = await open(early.hash);
+  await p.until("document.querySelector('.lk-top .said')?.textContent.includes('1 more is still being sent')", "that more is coming");
+  check("what is there is shown", (await words(p)).includes("beach.png"));
+  // all there: the same link, with a list of its own
+  const whole = await link({ title: "Garden", items: [items[0], items[4]], secret: early.secret });
+  links.set(early.id, whole);
+  await p.until("document.querySelectorAll('.lk-row').length === 2 && !document.querySelector('.lk-top .said').textContent.includes('sent')", "the rest by itself", 30);
+  await p.close();
+}
+
+for (const f of [vectors, seen, plays, saves, hostile, password, ends, comes]) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

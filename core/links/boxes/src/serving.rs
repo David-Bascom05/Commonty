@@ -266,26 +266,38 @@ async fn received(to: &Served, body: Body, most: usize) -> Result<Bytes, Respons
 fn refused(why: Refused) -> Response {
     said(match why {
         Refused::Malformed => StatusCode::BAD_REQUEST,
-        Refused::Old | Refused::Taken => StatusCode::CONFLICT,
+        Refused::Old => StatusCode::CONFLICT,
         Refused::Unknown => StatusCode::NOT_FOUND,
         Refused::Full | Refused::Disk => StatusCode::INSUFFICIENT_STORAGE,
     })
 }
 
-/// A device's next index. Who sends it is known by its digest, before a byte
-/// is received: strangers take no place.
-async fn index(State(to): State<Arc<Served>>, Path((account, name)): Path<(String, String)>, headers: HeaderMap, body: Body) -> Response {
+type Signed = (Key, Key, Key, [u8; 64]);
+
+/// Whose index, its digest, the member's device that signed for it and how:
+/// None for anyone else. Known before a byte is received.
+async fn signed_for(to: &Arc<Served>, (account, name): &(String, String), headers: &HeaderMap) -> Option<Signed> {
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let mut signature = [0; 64];
-    let signed = text("link-signature").is_some_and(|s| hex::decode_to_slice(s, &mut signature).is_ok());
-    let (Some(account), Some(name), Some(by), true) = (key(&account), key(&name), text("link-by").and_then(key), signed) else {
-        return said(StatusCode::NOT_FOUND);
-    };
+    hex::decode_to_slice(text("link-signature")?, &mut signature).ok()?;
+    let (account, name, by) = (key(account)?, key(name)?, key(text("link-by")?)?);
     let checking = to.clone();
     let known = tokio::task::spawn_blocking(move || checking.asked.sent(&account, &by, &name, &signature, unix())).await;
-    if !matches!(known, Ok(true)) {
-        return said(StatusCode::NOT_FOUND);
+    matches!(known, Ok(true)).then_some((account, name, by, signature))
+}
+
+/// An index a device of the same member sent before.
+async fn index_again(State(to): State<Arc<Served>>, Path(path): Path<(String, String)>, headers: HeaderMap) -> Response {
+    let Some((account, name, ..)) = signed_for(&to, &path, &headers).await else { return said(StatusCode::NOT_FOUND) };
+    match to.door.index_with(&account, &name) {
+        Some(bytes) => answer(StatusCode::OK, Body::from(bytes), "application/octet-stream", "no-store"),
+        None => said(StatusCode::NOT_FOUND),
     }
+}
+
+/// A device's next index: strangers take no place.
+async fn index(State(to): State<Arc<Served>>, Path(path): Path<(String, String)>, headers: HeaderMap, body: Body) -> Response {
+    let Some((account, _, by, signature)) = signed_for(&to, &path, &headers).await else { return said(StatusCode::NOT_FOUND) };
     let bytes = match received(&to, body, MOST_INDEX).await {
         Ok(bytes) => bytes,
         Err(r) => return r,
@@ -346,7 +358,7 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
         .route("/", get(page))
         .route("/_/{*name}", get(file))
         .route("/v1/packs/{id}/{pack}", get(pack))
-        .route("/v1/index/{account}/{digest}", put(index))
+        .route("/v1/index/{account}/{digest}", get(index_again).put(index))
         .route("/v1/parts/{account}/{digest}", put(parts))
         .fallback(|| async { said(StatusCode::NOT_FOUND) })
         .with_state(served);
