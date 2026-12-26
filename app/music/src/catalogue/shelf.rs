@@ -42,8 +42,11 @@ pub(crate) struct Shelf {
     sources: Vec<Box<dyn Catalogue>>,
     ask: Box<dyn Ask>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
-    // a source is asked one question at a time, its covers four
+    // a source is asked one question at a time, its covers four; a record the person points at,
+    // opens or plays does not wait behind the rows of Home
     gates: Vec<Mutex<()>>,
+    // the records being asked for: who wants the same one waits for that answer
+    opening: (Mutex<std::collections::HashSet<String>>, std::sync::Condvar),
     covers: [Mutex<()>; 4],
     // until when a source is left alone
     rest: Mutex<HashMap<&'static str, u64>>,
@@ -61,6 +64,18 @@ pub(crate) struct Shelf {
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
+// one record being asked for, until the answer is kept or did not come
+struct Opening<'a> { shelf: &'a Shelf, name: String }
+impl Drop for Opening<'_> {
+    fn drop(&mut self) { held(&self.shelf.opening.0).remove(&self.name); self.shelf.opening.1.notify_all(); }
+}
+
+// one source, asked at once: for a record the person waits for
+struct AtOnce<'a> { shelf: &'a Shelf, at: usize }
+impl Ask for AtOnce<'_> {
+    fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> { self.shelf.asked(self.shelf.sources[self.at].key(), url, most, true) }
+}
 
 // one source, asked in its turn and only while somebody waits for the answer
 struct Through<'a> { shelf: &'a Shelf, at: usize, still: &'a (dyn Fn() -> bool + Sync) }
@@ -83,7 +98,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -280,8 +295,13 @@ impl Shelf {
 
     fn page_of(&self, source: &str, id: &str, kept: bool) -> Result<(Option<Page>, bool), String> {
         let at = self.source(source)?;
-        let s = &self.sources[at];
-        self.answer(What::Pages, &format!("{source} {id}"), PAGE_OLD, kept, || s.album(&Through { shelf: self, at, still: &|| true }, id), |p: &Page| vec![p.found.clone()])
+        let (s, name) = (&self.sources[at], format!("{source} {id}"));
+        let _one = (!kept).then(|| {
+            let (all, told) = &self.opening;
+            told.wait_while(held(all), |all| all.contains(&name)).unwrap_or_else(|e| e.into_inner()).insert(name.clone());
+            Opening { shelf: self, name: name.clone() }
+        });
+        self.answer(What::Pages, &name, PAGE_OLD, kept, || s.album(&AtOnce { shelf: self, at }, id), |p: &Page| vec![p.found.clone()])
             .map_err(|_| "that is not there any more".into())
     }
 
@@ -537,6 +557,32 @@ mod tests {
         assert_eq!(s.table.asked().len(), 4);
         s.clock.fetch_add(ROW_OLD + 1, SeqCst);
         assert_eq!((titles(&next.home()).len(), next.home()["old"].as_bool()), (3, Some(true)), "old, and still drawn");
+    }
+
+    // a press on a record the pointer has just asked for waits for that answer, and not behind a row of Home
+    #[test]
+    fn a_record_is_asked_for_once_however_many_want_it_and_not_behind_home() {
+        // a row's answer comes only after a record was asked for; a record's a while after
+        struct Held(Arc<Table>);
+        impl Ask for Held {
+            fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> {
+                let got = self.0.get(url, most);
+                if url.contains("album") { std::thread::sleep(Duration::from_millis(100)); return got; }
+                let t = std::time::Instant::now();
+                while !self.0.asked().iter().any(|u| u.contains("album")) { assert!(t.elapsed().as_secs() < 20, "the record waits behind the row"); std::thread::sleep(Duration::from_millis(2)); }
+                got
+            }
+        }
+        let (dir, table) = (tempfile::tempdir().unwrap(), Arc::new(Table::new([("a.test/popular", "One,Two,Three,Four".to_string()), ("a.test/album/one", "One".to_string())])));
+        let shelf = Shelf::new(Keep::new(dir.path().into(), [3; 32]), vec![Box::new(Made("a"))], Box::new(Held(table.clone())), Box::new(|| 1_000_000));
+        std::thread::scope(|s| {
+            s.spawn(|| shelf.row("a", "popular", false).unwrap());
+            while table.asked().is_empty() { std::thread::sleep(Duration::from_millis(2)); }
+            for _ in 0..3 { s.spawn(|| assert_eq!(shelf.streams("a", "one").unwrap().0.songs.len(), 1)); }
+        });
+        assert_eq!(table.asked().iter().filter(|u| u.contains("album")).count(), 1);
+        // one that did not come is asked for again
+        assert!(shelf.streams("a", "two").is_err());
     }
 
     #[test]
