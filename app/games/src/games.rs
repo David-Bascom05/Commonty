@@ -347,7 +347,7 @@ fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, words: &str) -> S
     let mut add = |s: String| out.extend([" ", &s]);
     // room is there, and it was refused for something else
     let unready = words == NO_IMAGE;
-    if unready && fits(if mine { own } else { any }) {
+    if unready && (if mine { fits(own) } else { fits(any) && !full }) {
         add("A box has that free, but none that may run it is ready for game servers yet.".into());
         return out;
     }
@@ -2040,7 +2040,7 @@ mod tests {
                     assert!(mine || !s.contains("My hardware only"), "{s}");
                     // what it needs is not said alone, as if no box had it
                     assert_ne!(s, "Satisfactory needs 12 GB of memory and 4 cores.");
-                    assert_eq!(s.contains("ready for game servers"), !mine && any == 16 && words == NO_IMAGE, "{s}");
+                    assert_eq!(s.contains("ready for game servers"), !mine && any == 16 && running == 0 && words == NO_IMAGE, "{s}");
                     assert_eq!(s.contains("Stop one"), !mine && any == 16 && (running == 1 || words == one), "{s}");
                     assert_eq!(s.contains("Any box has room"), mine && any == 16 && running == 0, "{s}");
                 }

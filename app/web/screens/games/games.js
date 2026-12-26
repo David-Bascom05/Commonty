@@ -524,7 +524,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    s.unheard ? null : el("h3", { text: onNow(s) }), list,
+    !s.unheard && onNow(s) ? el("h3", { text: onNow(s) }) : null, list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -780,9 +780,9 @@ function head(s, again) {
 // said once for the whole page, whatever the tab: what is shown is what the
 // box last said, and what needs no box works as ever
 function unheard(s, again) {
-  const why = s.why ?? "its box has not answered";
+  const why = s.why?.includes("by that node") ? "its box does not have this server" : s.why ?? "its box has not answered";
   return el("div", { className: "unheard", role: "status", hidden: !s.unheard },
-    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}. This page shows what it said last.` }) : null,
+    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}.${s.settings ? " This page shows what it said last." : ""}` }) : null,
     s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
