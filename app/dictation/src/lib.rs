@@ -831,7 +831,7 @@ impl DictationExt for Device {
             Some("talk") => {
                 can_hear(self)?;
                 let run = begin_recording(self, &api, Kind::Dictation, api.current().1.microphone.as_deref())?;
-                sitting(self)?.memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now())))?;
+                sitting(self)?.memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now()))).ok_or(NOT_RECORDING)?;
                 Ok(json!({ "run": run }))
             }
             Some("talked") => {
