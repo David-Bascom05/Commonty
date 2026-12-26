@@ -111,20 +111,23 @@ test("before a jump to where the held film ends, what is held is let go, and onl
   assert.ok(await landed(w, 8), w.log.join(", "));
 });
 
-// The jump itself (seekTo) waits until the picture before it stands; the
-// clock and the bar do not wait with it
+// The jump itself (seekTo) can wait until what is held is made ready for it;
+// the clock and the bar do not wait with it
 const jumpFrom = text.indexOf("  let nextSeek = null, leaving = null, wanted = 0;");
 const jumpCode = text.slice(jumpFrom, text.indexOf("\n  };\n", jumpFrom) + 6);
 
 test("the clock is at the place of a jump the moment it is asked for, and the last one asked for wins", async () => {
   const shown = [], held = [];
   const video = { currentTime: 50, seeking: false };
-  const { seekTo, clockAt } = new Function("video", "holdPicture", "playing", "listen", "landAgain", "paint", `let landing = 0; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
-    video, () => new Promise((ok) => held.push(ok)), { video }, () => {}, () => {}, (at) => () => shown.push(at()));
+  const { seekTo, clockAt } = new Function("video", "playing", "listen", "landAgain", "paint", `let landing = 0; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
+    video, { video, stop: { fresh: () => new Promise((ok) => held.push(ok)) } }, () => {}, () => {}, (at) => () => shown.push(at()));
   const jump = seekTo(40);
   assert.deepEqual([shown.at(-1), clockAt(), video.currentTime], [40, 40, 50]);
   seekTo(30);
   assert.deepEqual([shown.at(-1), video.currentTime], [30, 50]);
+  // (made ready for where it goes now, too)
+  held.shift()();
+  await soon();
   held.shift()();
   await jump;
   assert.deepEqual([clockAt(), video.currentTime], [30, 30]);

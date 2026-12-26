@@ -2006,9 +2006,8 @@ fn desktop() -> Vec<Step> {
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
             r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
-        // the same jumps, by the picture people see: the old one stands until the new one is there, which
-        // costs the page a copy and two frames (some 95 ms where it is drawn in software), and never black
-        // between them. The limits stand just above the worst middle time measured so
+        // the same jumps, by the picture people see. The limits stand just above the slowest middle time in
+        // three runs, each row at least as fast as the player before it was, by the same clock
         s("PlayerJumpSeen", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
             if (v.paused) { __mv.b('Play').click(); await pause(500); }
             const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
@@ -2039,7 +2038,7 @@ fn desktop() -> Vec<Step> {
               await jump(bars(origin), origin); await pause(1800);
               const o = v.currentTime;
               let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
-              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to); (window.__seenSteps ??= []).push(JSON.stringify(window.__movies.jump ?? {}));
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
               if (away === null) continue;
               // the pointer rests on the bar where it will click: the stream is begun ahead
               const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
@@ -2049,7 +2048,7 @@ fn desktop() -> Vec<Step> {
             }
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__seens = out; CanvasRenderingContext2D.prototype.drawImage = draw; } catch (e) { window.__seenErr = String(e); } })()"#,
-            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; near back's steps ${(window.__seenSteps ?? []).join(' ')}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 360, 'near back': 330, 'far forward': 440, 'far after resting': 340, 'far back': 390 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 170, 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),

@@ -33,6 +33,7 @@ converted (encoded again). With none named, all of CASES. A size can follow
 """
 import argparse
 import concurrent.futures
+import itertools
 import json
 import mmap
 import os
@@ -188,6 +189,20 @@ def judge(jump, readings):
     return out, stood
 
 
+def black_and_wrong(wrong):
+    """Of a jump's wrong readings: how long the screen was black in all, ms,
+    and those that show something wrong. (One between the two is the screen
+    read while it is drawn)"""
+    black, rest = 0, []
+    for dark, group in itertools.groupby(wrong, lambda w: "black" in w[2] and "green" not in w[2]):
+        group = list(group)
+        if dark:
+            black += group[-1][0] - group[0][0] + 16
+        elif len(group) > 1:
+            rest += group
+    return black, rest
+
+
 def times(took):
     """What each sort of jump took until its picture was on the screen: the
     middle one, and the one that nine in ten were faster than."""
@@ -262,7 +277,8 @@ def one(app, case, a, root, logs):
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
-    took, steps, copied, green = {}, {}, 0, 0
+    blacks, rights = [], []
+    took = {}
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -270,7 +286,7 @@ def one(app, case, a, root, logs):
             p = subprocess.Popen(["xvfb-run", "-a", "-s", f"-screen 0 1400x900x24 -fbdir {d / 'fb'}", "dbus-run-session", "--", str(app), "--walk"],
                                  env=env, stdout=out, stderr=out, start_new_session=True)
             running.add(p.pid)
-            screen, box, readings, rest, shots, rights = None, None, [], b"", 0, []
+            screen, box, readings, rest, shots = None, None, [], b"", 0
             started = time.monotonic()
             while p.poll() is None and time.monotonic() - started < a.limit:
                 if box is None:
@@ -309,8 +325,14 @@ def one(app, case, a, root, logs):
                         bad.append((j, "did not land in 15 s"))
                     wrong, stood = judge(j, readings)
                     with open(logs / f"{case}-readings.txt", "a") as f:
-                        print(f"RAW {j['i']} {j.get('steps')} copies {[[t - j['t0'], *x] for t, *x in j.get('copies') or []]}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
+                        print(f"RAW {j['i']}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
                     stands.append(stood)
+                    if a.black:
+                        black, wrong = black_and_wrong(wrong)
+                        if black:
+                            blacks.append(black)
+                        if black > a.black:
+                            bad.append((j, f"black for {black:.0f} ms"))
                     if wrong:
                         what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])
                         bad.append((j, f"{len(wrong)} wrong readings: {what}"))
@@ -320,10 +342,6 @@ def one(app, case, a, root, logs):
                         if not a.hand and j["kind"] in SINGLE:
                             far = j["to"] - j["from"]
                             took.setdefault(f"{'short' if abs(far) < 12000 else 'long'} {'on' if far > 0 else 'back'}", []).append(new[0])
-                            for k, ms in (j.get("steps") or {}).items():
-                                steps.setdefault(k, []).append(ms)
-                    copied += len(j.get("copies") or [])
-                    green += sum(c[1] > 3 for c in j.get("copies") or [])
                     readings = readings[-60:]
             if p.poll() is None:
                 bad.append(({}, f"not done in {a.limit} s"))
@@ -334,6 +352,10 @@ def one(app, case, a, root, logs):
             end(p.pid)
         for f in d.glob("gst-*.log"):
             shutil.copy(f, logs / f"{case}-{f.name}")
+        # (made now: while the film jumps, nothing would be read meanwhile)
+        for n, picture in rights:
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{picture / FPS:.3f}", "-i", str(film),
+                            "-frames:v", "1", str(logs / f"{case}-{n}-right.png")], check=False)
         shutil.rmtree(d, ignore_errors=True)
     if jumps < a.jumps - 1:
         bad.append(({}, f"only {jumps} jumps seen"))
@@ -342,18 +364,13 @@ def one(app, case, a, root, logs):
     lines = [f"{'BAD' if bad else 'ok '} {case}: {jumps} jumps, {len(bad)} bad, {count} pictures read; the new picture after {middle} in the middle, the one before stood at most {max(stands, default=0):.0f} ms after landing{f'; encoded anew after its decoder stopped, {again} time' if again else ''}"]
     if again > 1:
         bad.append(({}, f"its decoder stopped {again} times"))
+    if a.black:
+        lines.append(f"      black for a moment in {len(blacks)} of {jumps} jumps" + (f", {sorted(blacks)[len(blacks) // 2]:.0f} ms in the middle, {max(blacks):.0f} at the longest" if blacks else ""))
     if took:
         lines.append(f"      {times(took)}")
-        lines.append("      in the page, the middle one: " + ", ".join(f"{k} {sorted(v)[len(v) // 2]} ms" for k, v in steps.items()))
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
-    # (made now: while the film jumps, nothing would be read meanwhile)
-    for n, picture in rights:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{picture / FPS:.3f}", "-i", str(film),
-                        "-frames:v", "1", str(logs / f"{case}-{n}-right.png")], check=False)
     lines.append("      decoded with {}; out came {}".format(*player(logs, case)))
-    if green:
-        lines.append(f"      of the {copied} pictures the page copied from the film, {green} were green")
     if right and shots:
         lines.append(f"      its wrong pictures: {logs}/{case}-1.png to -{shots}.png, the right ones beside them (-right.png)")
     print("\n".join(lines), flush=True)
@@ -369,6 +386,7 @@ def main():
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--hand", action="store_true")
     ap.add_argument("--green", action="store_true")
+    ap.add_argument("--black", type=int, default=0, metavar="MS", help="black for up to this long after a jump is told, and not bad")
     ap.add_argument("--keep")
     ap.add_argument("--limit", type=int, default=1200)
     a = ap.parse_args()

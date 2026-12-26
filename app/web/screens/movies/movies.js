@@ -472,9 +472,7 @@ let playing = null;
 // played encoded anew, never as they are
 const undecodable = new Set();
 
-// `before`: the picture that stood when the film began again another way,
-// shown until its first new one
-function play(t, v, resume, convert = false, burn = null, before = null) {
+function play(t, v, resume, convert = false, burn = null) {
   stopPlaying(false);
   const whole = lib?.converts && undecodable.has(v.id);
   if (whole) convert = true;
@@ -535,10 +533,9 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
     leaving = wanted = t;
     paint();
-    // what the jump needs that is not here is asked for now, while the picture is made to stand
+    // what the jump needs that is not here is asked for now, while what is here is made ready for it
     playing?.stop?.ahead?.(t);
     try {
-      await holdPicture();
       // (moved on meanwhile: made ready for where it goes now)
       for (;;) {
         await playing?.stop?.fresh?.(wanted);
@@ -571,112 +568,13 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     }
     landing = setTimeout(landAgain, 3000);
   };
-  // when each step of the last jump was, ms from its key or click (jumps.py)
-  let asked = 0;
-  const jumpBegun = () => { asked = performance.now(); window.__movies.jump = {}; };
-  const jumpStep = (name) => { (window.__movies.jump ??= {})[name] ??= Math.round(performance.now() - asked); };
-  // The picture before a jump stands until the first one after it is drawn:
-  // the window lets its own go at once, and showed black (green, where a
-  // graphics chip decodes) until then
-  const heldPicture = before ?? el("canvas", { className: "mv-before", hidden: true, ariaHidden: "true" });
-  if (before) video.addEventListener("playing", () => { if (nextSeek === null && leaving === null) letPictureGo(); }, { once: true });
-  let holding = 0, letGoAt = -Infinity, landedAt = Infinity;
-  // drawn, not only asked for: two frames of the page on (after one, 13 to 39
-  // of 200 jumps still showed black for a moment; a hidden window draws
-  // none, and one that stopped drawing holds no jump back for long)
-  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
-  // Whether the window gives the picture it shows: for a moment after a jump
-  // it copies as nothing, and nothing would be held (black)
-  const probe = el("canvas", { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
-  const gives = (of = video) => {
-    probe.clearRect(0, 0, 1, 1);
-    probe.drawImage(of, 0, 0, 1, 1);
-    return probe.getImageData(0, 0, 1, 1).data[3] > 0;
-  };
-  // `sure`: over the one there only if the window gives one now
-  const spare = el("canvas");
-  const copyPicture = (sure = false) => {
-    const scale = Math.min(1, (overlay.clientWidth * devicePixelRatio) / video.videoWidth, (overlay.clientHeight * devicePixelRatio) / video.videoHeight);
-    const [w, h] = [video.videoWidth, video.videoHeight].map((n) => Math.max(1, Math.round(n * scale)));
-    if (sure) {
-      spare.width = w; spare.height = h;
-      spare.getContext("2d").drawImage(video, 0, 0, w, h);
-      if (!gives(spare)) return;
-    }
-    const g = heldPicture.getContext("2d");
-    // (made anew only for another size: it takes as long as the copy)
-    if (heldPicture.width !== w || heldPicture.height !== h) { heldPicture.width = w; heldPicture.height = h; } else g.clearRect(0, 0, w, h);
-    g.drawImage(sure ? spare : video, 0, 0, w, h);
-    if (sure) jumpStep("copied");
-    heldPicture.full = true;
-  };
-  const holdPicture = async () => {
-    jumpBegun();
-    const mine = ++holding;
-    // (one begun again after its decoder stopped can stand there with nothing in it)
-    if ((!heldPicture.hidden && heldPicture.full) || video.readyState < 2 || !video.videoWidth) return;
-    for (const since = performance.now(); ; await new Promise((ok) => setTimeout(ok, 30))) {
-      if (performance.now() - since > 600 || mine !== holding) return;
-      copyPicture();
-      // (played on for a while, it gives its picture)
-      if ((!video.paused && performance.now() - landedAt > 500) || gives(heldPicture)) break;
-      heldPicture.full = false;
-    }
-    heldPicture.hidden = false;
-    await drawn();
-  };
-  // the first picture told of near the place of the jump being made: paused,
-  // the window can tell of it before it says that the jump has landed
-  let atPlace = null;
-  const listen = () => {
-    jumpStep("sent");
-    const place = wanted, mine = atPlace = { came: false };
-    mine.out = new Promise((ok) => { mine.ok = ok; });
-    const told = (_, frame) => {
-      mine.ok();
-      if (atPlace !== mine || mine.came) return;
-      mine.came = Math.abs(frame.mediaTime - place) <= 0.1;
-      if (mine.came) jumpStep("told");
-      if (!mine.came) video.requestVideoFrameCallback(told);
-    };
-    video.requestVideoFrameCallback?.(told);
-  };
-  const pictureOut = () => Promise.race([atPlace?.out, new Promise((ok) => setTimeout(ok, 250))]);
-  const letPictureGo = () => {
-    const mine = ++holding;
-    const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; letGoAt = performance.now(); jumpStep("gone"); });
-    if (!video.requestVideoFrameCallback) { go(); return; }
-    // One of this place: of two jumps on each other's heels the window can
-    // still tell of the first one's picture after the second has landed. And
-    // the one after it too, as the window tells of a picture before it is on
-    // the screen. Paused, none follows, and now and then the window showed
-    // black until it played on: the new picture is copied over the old one, and
-    // stands until then. None told of in ten seconds of playing: what the
-    // window shows is shown
-    let one = false;
-    // Playing too, or people waited for that second picture and two frames of
-    // the page more until they saw the new place
-    const standIn = () => { if (!heldPicture.hidden) copyPicture(true); };
-    const told = (_, frame) => {
-      if (mine !== holding) return;
-      const near = Math.abs(frame.mediaTime - video.currentTime);
-      if (one && !video.paused) { go(); return; }
-      // (paused, a second one told of is no sign that the window shows it: it
-      // was black for a third of a second and more, AV1)
-      if (video.paused ? near <= 0.1 : near <= 1) { one = true; standIn(); }
-      video.requestVideoFrameCallback(told);
-    };
-    if (atPlace?.came) { one = true; standIn(); }
-    video.requestVideoFrameCallback(told);
-    // paused and none told of: the jump has landed, so its picture is there
-    setTimeout(() => { if (mine === holding && !one) standIn(); }, 500);
-    setTimeout(() => { if (mine === holding && !video.paused) go(); }, 10_000);
-  };
+  // the picture of the jump being made is out, or none is told of
+  let told = null;
+  const listen = () => { told = new Promise((ok) => { video.requestVideoFrameCallback?.(ok); }); };
+  const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
   video.addEventListener("seeked", () => {
-    landedAt = performance.now();
-    jumpStep("landed");
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
-    if (nextSeek === null) { letPictureGo(); return; }
+    if (nextSeek === null) return;
     // the next one only once this one's picture is out: a jump begun in the
     // moment the last had landed hung the window's player for good (AV1, the
     // bar dragged, WebKitGTK 2.52)
@@ -915,7 +813,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     about ? el("p", { className: "about", text: about }) : null);
   controls.prepend(title);
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
-    video, heldPicture, subsLine,
+    video, subsLine,
     el("div", { className: "mv-p-top" },
       btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
     el("div", { className: "mv-center" }, bigPlay), note, controls);
@@ -1086,10 +984,9 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // its decoder stopped, or it never played: from the same place, encoded anew
     if ((!convert || (stopped && !whole)) && lib?.converts) {
       if (stopped) undecodable.add(v.id);
-      const at = wanted || from, picture = heldPicture.hidden && performance.now() - letGoAt > 3000 ? null : heldPicture;
-      heldPicture.hidden = false;
+      const at = wanted || from;
       stopPlaying(false);
-      play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, burn, picture);
+      play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, burn);
       return;
     }
     // nothing on this device can contain the converter: said as it is

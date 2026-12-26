@@ -367,11 +367,9 @@ The Import screen (M4):
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
-300 ms elsewhere; the clock and the bar move at once, before the picture (the
-jump itself begins once the picture before it stands on the screen, two frames:
-after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them until the player says it has
-landed; PlayerJumpSeen measures the same jumps until the new picture stands on the
-page (three of each near by, two far, the median judged;
+300 ms elsewhere; the clock and the bar move at once, before the picture. The
+walk's PlayerJumpTimes measures them until the player says it has landed;
+PlayerJumpSeen measures the same jumps until the new picture stands on the page (three of each near by, two far, the median judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
 that made them).
@@ -410,11 +408,11 @@ that made them).
 - A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
   A finger dragged along the bar and held still for 0.4 s before it lifts goes
   through the same handler (pointer events of a touch drag), untried on a phone.
-- The picture from before a jump stands, copied from the video, until the first
-  new one is there and is copied over it (not until the window has drawn a second
-  one by itself: that was 75 ms and more later): the window drops its own at once and showed black, or what
-  its decoder had left. Only a picture of the new place takes it away (of two
-  jumps on each other's heels the window can still tell of the first).
+- The window drops its picture as a jump begins, and shows black until the new
+  one is there: a moment while it plays; paused, now and then until it plays on.
+  To hold the old picture meanwhile costs a copy and the frames until it stands
+  (some 95 ms drawn in software; a frame less, and black shows): not done until
+  it costs a frame at most.
 - No decoder is given a picture without the ones it is made from
   (`app/web/screens/photos/pieces.js`), or it shows a broken one until the next
   key picture, or stops:
@@ -445,8 +443,9 @@ that made them).
 - `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
   (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:
-  no black, green, half or foreign picture, and none that differs from what ffmpeg
-  decodes in software. It says what short and long jumps take until the screen shows them. Run by a person, not in CI: it takes
+  no green, half or foreign picture, and none that differs from what ffmpeg
+  decodes in software. Black fails it too; with `--black MS` black for up to that
+  long after a jump is told and not failed. It says what short and long jumps take until the screen shows them. Run by a person, not in CI: it takes
   up to an hour. `--hand` skips about with the display's own keyboard and mouse:
   arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes,
   `--green` for one that shows wrong pictures: films at the sizes films have, the wrong pictures kept, the decoder named.
