@@ -46,6 +46,9 @@ pub struct Settings {
     /// Files as a folder in the system's file manager, to read
     /// (docs/design/files-drive.md)
     pub drive: bool,
+    /// a computer's terminal opens in the app, not in the person's own
+    /// (docs/design/terminal.md)
+    pub terminal_here: bool,
     /// Passwords on this device (docs/design/passwords.md): off until the
     /// person turns it on in Settings while it is being built; changed by
     /// the `passwords` command, never by `set`
@@ -96,6 +99,7 @@ impl Default for Settings {
             crash_always: false,
             crash_seen: false,
             drive: false,
+            terminal_here: false,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
@@ -160,6 +164,7 @@ impl Settings {
                 self.cache_mb = mb;
             }
             "drive" => self.drive = value.as_bool().ok_or("the folder is on or off")?,
+            "terminalHere" => self.terminal_here = value.as_bool().ok_or("the terminal opens in the app or not")?,
             "space" => {
                 self.space = match value {
                     serde_json::Value::Null => None,

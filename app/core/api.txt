@@ -665,6 +665,7 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub previews: std::collections::BTreeMap<String, bool>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub services: Option<Vec<String>>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub space: Option<String>
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub terminal_here: bool
 crate::settings: impl Default for Settings
 crate::settings: impl Settings
 crate::settings: impl Settings :: pub fn parse(bytes: &[u8]) -> Settings
