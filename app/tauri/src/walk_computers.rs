@@ -69,6 +69,8 @@ pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 
 /// what dev's box says of its CPU while set: a share, or null for not known
 pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
+/// how long, in ms, a box takes to say what its computers do
+pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// dev's numbers as kept on the device from three minutes ago
 fn kept_nows() -> Value {
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) - 180;
@@ -109,6 +111,7 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         "list" | "known" => Ok(listed(&w)),
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            std::thread::sleep(std::time::Duration::from_millis(BOX_MS.load(std::sync::atomic::Ordering::SeqCst)));
             let running = view(m)["state"] == "running";
             let gib = 1u64 << 30;
             let t = 1_797_100_000u64;
