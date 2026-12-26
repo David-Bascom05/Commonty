@@ -14,23 +14,26 @@ test("a command is found by any word a person would try", () => {
     bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
     quote: ["quote", "blockquote"], callout: ["callout", "note", "tip", "info"], code: ["code", "snippet"], divider: ["divider", "line", "rule", "separator"],
     toc: ["contents", "toc", "outline", "table of contents"],
-    table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet"],
-    board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
+    table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet", "table view", "database inline"],
+    board: ["board", "kanban", "board view"], calendar: ["calendar", "month", "calendar view"], gallery: ["gallery", "gallery view"], list: ["list", "list view"], timeline: ["timeline", "timeline view", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
-    preview: ["show preview", "preview"],
+    preview: ["show preview", "preview", "youtube", "google maps"],
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
     today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
     copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
-    button: ["button", "press"],
+    button: ["button", "press", "template button"],
     person: ["person", "people", "someone"],
-    remind: ["reminder", "remind", "alarm", "due", "deadline"],
+    remind: ["date or reminder", "reminder", "remind", "alarm", "due", "deadline"],
     template: ["template", "meeting notes", "recipe", "boilerplate"],
     history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };
   for (const [what, words] of Object.entries(by)) for (const w of words) assert.equal(found(w)[0] && name(found(w)[0]), what, w);
+  // (one of its own form is named so below)
+  assert.equal(found("full page")[0].form, "page");
+  assert.equal(found("database full page")[0].form, "page");
   // and each is found by something
   assert.deepEqual([...new Set(KINDS.map(name))].filter((n) => !by[n] && !["photo", "file"].includes(n)), []);
 });

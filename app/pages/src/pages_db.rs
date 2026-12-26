@@ -160,7 +160,7 @@ impl Pages {
 
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
+        let PageNode { title, icon, own, .. } = self.find(&page).ok_or("no such page")?.1;
         // (one that stands in a page is not the page looked at)
         if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted, views) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len(), views::list(d)) };
@@ -259,7 +259,7 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
+        Ok(json!({ "title": title, "icon": icon, "own": own_icon(&own), "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
             "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 
@@ -291,6 +291,7 @@ impl Pages {
                     d.add_row(row, usize::MAX).map_err(err)?;
                     on.insert(row.to_string());
                 }
+                Some("move_row") => d.place_row(s("row")?, e["after"].as_str()).map_err(err)?,
                 Some("delete_row") => {
                     d.delete_row(s("row")?).map_err(err)?;
                     if let Some(on) = &mut on { on.remove(s("row")?); }
@@ -379,6 +380,16 @@ mod tests {
         let mut a = json!({ "do": "db_read", "page": page });
         for (k, v) in extra.as_object().unwrap() { a[k] = v.clone(); }
         p.handle(&a).unwrap()["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    #[test]
+    fn a_row_goes_where_it_is_put() {
+        let (mut p, page) = db();
+        let mut db = |e: Value| { p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).unwrap(); let r = p.handle(&json!({ "do": "db_read", "page": page })).unwrap(); r["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect::<String>() };
+        assert_eq!(db(Value::from(["a", "b", "c", "d"].map(|r| json!({ "do": "add_row", "row": r })).to_vec())), "abcd");
+        for (row, after, is) in [("a", json!("c"), "bcad"), ("d", Value::Null, "dbca"), ("a", json!("d"), "dabc"), ("b", json!("a"), "dabc"), ("b", json!("gone"), "dabc"), ("gone", json!("a"), "dabc")] {
+            assert_eq!(db(json!([{ "do": "move_row", "row": row, "after": after }])), is, "{row} behind {after}");
+        }
     }
 
     #[test]

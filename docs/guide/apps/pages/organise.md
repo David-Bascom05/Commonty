@@ -9,6 +9,7 @@ description: Put pages inside pages, move them, give them icons, search and dele
 - To move a page, open its menu and choose **Move to**.
 - Or drag it onto another to put it inside, or onto a section's title to move it to the top.
 - The icon beside a title is picked from a list: search it or browse the groups.
+- To use a picture of your own there, choose **Add a picture** at the top of that list.
 
 ## Find
 

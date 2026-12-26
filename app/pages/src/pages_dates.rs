@@ -205,4 +205,37 @@ mod tests {
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DATES").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
     }
+
+    // An app without own icons gave the first page another name and a page inside it, and the
+    // second another icon. The files are what stood in the account then, from
+    // `write_own_icons`: by the code of the released 0.14, and of main at f1f0b48a4
+    #[test]
+    fn an_older_app_keeps_the_own_icons() {
+        for saved in [&include_bytes!("../tests/icons-0.14.json")[..], include_bytes!("../tests/icons-main.json")] {
+            let mut p = shown(saved).0;
+            let t = p.handle(&json!({ "do": "open" })).unwrap()["tree"].clone();
+            let of = |title: &str| t.as_array().unwrap().iter().find(|n| n["title"] == title).unwrap_or_else(|| panic!("{t}")).clone();
+            let (home, trip) = (of("Our home"), of("Trip"));
+            assert_eq!(home["icon"], "🏠");
+            assert!(files::a_picture(home["own"].as_str().unwrap()), "{home}");
+            assert_eq!((&trip["icon"], &trip["own"]), (&json!("🚀"), &Value::Null), "what was chosen there holds");
+            assert_eq!(of("")["parent"], home["id"]);
+        }
+    }
+
+    #[test]
+    #[ignore = "writes the files an older app is given"]
+    fn write_own_icons() {
+        let (mut ma, _, files) = two();
+        let mut p = Pages::new(ma.device());
+        let (home, _) = first(&mut p);
+        let trip = p.handle(&json!({ "do": "add_page", "section": "private", "title": "Trip" })).unwrap()["id"].as_str().unwrap().to_string();
+        for (page, title, icon) in [(&home, "Home", "🏠"), (&trip, "Trip", "✈️")] {
+            let own = file_path(page, &format!("{}.png", "0a".repeat(16))).unwrap();
+            edit(&mut p, page, json!([{ "do": "set_title", "title": title }, { "do": "set_icon", "icon": icon }, { "do": "set_icon", "own": own }]));
+        }
+        p.push(&mut ma).unwrap();
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("ICONS").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
 }
