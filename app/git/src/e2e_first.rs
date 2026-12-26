@@ -281,3 +281,35 @@ fn a_fresh_look_lists_a_large_one_before_its_copy() {
     let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
     assert_eq!(list, json!([card]));
 }
+
+/// A repository made on another device once this one had read its list whole:
+/// it stays in the list while its copy is still to come
+#[test]
+fn a_repository_from_another_device_stays_in_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = with_slow_box(&tmp.path().join("one"));
+    pushed(&d, tmp.path(), 1, 1, 1 << 10);
+    let mut c = second(&d, &tmp.path().join("two"), &slow);
+    let local = Local::new(&tmp.path().join("two/git"), "maria");
+    let garden = std::collections::BTreeSet::from(["first-garden".to_string()]);
+    let both = std::collections::BTreeSet::from(["first-garden".to_string(), "first-shed".to_string()]);
+    local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    local.run(&mut c, act(&json!({ "do": "repo", "repo": "first-garden" }))).unwrap();
+    let names = |c: &mut Client, action: &str| {
+        let list = local.run(c, act(&json!({ "do": action }))).unwrap();
+        list.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!((names(&mut c, "refresh"), names(&mut c, "repos")), (garden.clone(), garden));
+    let one = Local::new(&tmp.path().join("one/git"), "maria");
+    d.with_client_mut(|c| one.run(c, act(&json!({ "do": "create", "repo": "first-shed", "description": "", "public": false })))).unwrap();
+    commonty_app_device::testing::until_whole(&d);
+    c.sync().unwrap();
+    assert_eq!(names(&mut c, "refresh"), both);
+    assert_eq!(local.uncopied(), ["first-shed"]);
+    assert_eq!(names(&mut c, "repos"), both);
+    // and after a change here dropped the kept list
+    local.forget_cards();
+    assert_eq!(names(&mut c, "repos"), both);
+    assert_eq!(names(&mut c, "refresh"), both);
+    assert_eq!(local.uncopied(), ["first-shed"]);
+}

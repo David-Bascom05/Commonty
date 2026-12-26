@@ -1481,6 +1481,8 @@ impl Local {
                     self.cards(|m| m.retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d)));
                     // every one read: the cards are the whole list from now on
                     if cold {
+                        // nor are the copies here the whole list any more
+                        LISTED.lock().unwrap_or_else(|e| e.into_inner()).1.remove(&repos);
                         sort(&mut cards);
                         if fresh {
                             self.order_all(c)?;
@@ -1499,7 +1501,12 @@ impl Local {
                 if fresh {
                     self.order_all(c)?;
                 }
-                self.keep_cards(&cards);
+                // not over the list of a fresh look that found more meanwhile
+                let l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+                if fresh || !whole || l.1.contains(&repos) {
+                    self.keep_cards(&cards);
+                }
+                drop(l);
                 to_json(cards)
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
