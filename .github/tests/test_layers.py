@@ -73,11 +73,12 @@ class Page(unittest.TestCase):
 # device's `behind`: how many in each file, and whether one can still be at
 # work on a person's things after a lock. This list may only get shorter
 THREADS = {
+    "app/tauri/src/copying.rs": (1, "yes: the 90 seconds after which a copied password leaves the clipboard; a lock that ended it would leave the password there"),
     # none of a person's things is in them, locked or not
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
-    "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock, and lock"),
+    "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
@@ -117,6 +118,7 @@ KEEPS = {
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
     "app/git/src/git.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/tauri/src/clipboard.rs": (["HELD", "HELD", "HELD"], "yes: on Linux the one copied password, which the app itself hands to whoever pastes, for 90 seconds; elsewhere a count"),
     "app/tauri/src/webprocess.rs": (["ENDS"], "no: when the page's own process ended, to load it again only so often"),
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
@@ -124,6 +126,7 @@ KEEPS = {
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
                                "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
                                "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
+    "app/music/src/music_queue.rs": (["LAST"], "no: the version of Music's queue text this device last read or wrote, a number"),
     "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/changes.rs": (["CHANGES"], "no: a count of changes, no name or content"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
@@ -141,6 +144,8 @@ KEEPS = {
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
+    "app/ai/src/lib.rs": (["AI", "ONE"], "ONE no: a turn; AI: the answers being written, saved as a lock ends them, and the endpoint"),
+    "app/ai/src/local.rs": (["L"], "no: the engine's process, ended at a lock with the words in it, this computer's graphics card and the model being downloaded"),
     # what stays after a lock
     "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
                                    "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),
@@ -203,7 +208,6 @@ WRITES = {
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
     "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
-    "app/pages/src/attach.rs": (2, 1, "yes: a file put into a page, whole and sealed, until storage has it; core's saves take none that large"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 1, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
@@ -232,6 +236,8 @@ WRITES = {
     "app/music/src/music.rs": (1, 2, "no: a song is still at its source until storage has it; the file: made from the keys; playlists, settings and marks are in core's saves"),
     "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
+    "app/ai/src/lib.rs": (0, 2, "no: a chat deleted for good, and a message too large for a save, put into storage at once"),
+    "app/mail/src/texts.rs": (5, 0, "no: the words mail is found by, made again from it"),
     "app/music/src/music_times.rs": (1, 0, "no: how long a press took to sound, a log of this device's"),
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
@@ -246,6 +252,7 @@ WRITES = {
     "core/passwords/src/draft.rs": (2, 0, "yes: an entry being typed, sealed, on this device alone by design"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
     "core/git/remote/src/app.rs": (8, 0, "no: lists, copies and archives made from the repositories, and which delete they are from"),
+    "core/git/remote/src/stars.rs": (1, 0, "no: which stars still are to say whether the list shows"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
