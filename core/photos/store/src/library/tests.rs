@@ -997,3 +997,48 @@ fn a_photo_without_a_tile_waits_for_no_change() {
         assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
     });
 }
+
+// What the released app 0.14 does with an album: it lists "photos/a/" and
+// reads and writes a name, photos and a date, nothing else
+#[test]
+fn an_older_app_rewriting_an_album_leaves_its_details() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Old { name: String, items: Vec<String>, #[serde(default)] created: i64 }
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut new = device(d1.path());
+    let photos = ids(&new.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100)], T).unwrap());
+    let album = "a".repeat(32);
+    new.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos[..1]) }).unwrap();
+    new.album_details(&b, &album, |d| { d.about = "Cabin".into(); d.by_hand = true; d.cover = Some(hex::encode(photos[0])); }).unwrap();
+    let details = new.album_kept(&album).unwrap().1;
+    // 0.14 sees the one album, renames it and adds a photo
+    assert_eq!(b.list("photos/a/").unwrap().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [format!("photos/a/{album}")]);
+    let mut old: Old = serde_json::from_slice(&b.get(&format!("photos/a/{album}")).unwrap()).unwrap();
+    old.name = "Maine".into();
+    old.items.push(hex::encode(photos[1]));
+    b.put(&format!("photos/a/{album}"), &serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    let (was, kept) = two.album_kept(&album).unwrap();
+    assert_eq!((was.name.as_str(), was.items.len(), kept), ("Maine", 2, details));
+    // and deletes it: only its own file, so the details are left and no album comes back
+    b.delete(&format!("photos/a/{album}")).unwrap();
+    two.refresh(&b).unwrap();
+    assert!(two.albums_shown(false).is_empty() && two.unread() == 0);
+}
+
+#[test]
+fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_not_read() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let photos = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
+    let album = "e".repeat(32);
+    one.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos) }).unwrap();
+    two.refresh(&b).unwrap();
+    one.album_details(&b, &album, |d| d.about = "Cabin".into()).unwrap();
+    two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
+    let kept = two.album_kept(&album).unwrap().1;
+    assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
+}
