@@ -7,7 +7,9 @@
 //!
 //! What is shared among several people: `shared`.
 //!
-//! Left out: videos, Music's queue and
+//! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
+//!
+//! Left out: series and shared films, Music's queue and
 //! podcasts, Git's releases, packages and large files, saved Sends, and what
 //! was not on the boxes yet when the device was lost (nothing can bring that
 //! back). `sent` waits until all is.
@@ -42,6 +44,7 @@ use zeroize::Zeroizing;
 
 const PART: &str = "COMMONTY_LOST_PART";
 const AT: &str = "COMMONTY_LOST_AT";
+const FILMS: bool = cfg!(target_os = "linux");
 const ALBUM: &str = "0123456789abcdef0123456789abcdef";
 
 /// Where the fleet is, as a device's built-in settings would say
@@ -329,6 +332,7 @@ fn ask(what: &str, r: Result<Value, String>, a: &Value) -> Value {
     r.unwrap_or_else(|e| panic!("{what}: {a}: {e}"))
 }
 fn photos(d: &Device, a: Value) -> Value { ask("Photos", d.photos(&a), &a) }
+fn movies(d: &Device, a: Value) -> Value { ask("Movies", d.movies(&a), &a) }
 fn pages(d: &Device, a: Value) -> Value { ask("Pages", d.pages(&a), &a) }
 fn passwords(d: &Device, a: Value) -> Value { ask("Passwords", d.passwords(&a), &a) }
 fn projects(d: &Device, a: Value) -> Value { ask("Projects", commonty_app_projects::handle(d, &a), &a) }
@@ -361,6 +365,9 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     photos(d, json!({ "do": "trash", "id": p[4], "on": true }));
     photos(d, json!({ "do": "trashDays", "days": 90 }));
     photos(d, json!({ "do": "colourSave", "color": "#1D5C42FF", "name": "Sea" }));
+    if FILMS {
+        fill_films(d, at);
+    }
 
     // Pages: a page in a page, a file and a comment in it, a table, one deleted
     let page = |a: Value| id(&pages(d, a));
@@ -426,6 +433,38 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     music(d, json!({ "do": "remove", "track": song(2) }));
 
     fill_mail(d, fleet);
+}
+
+// a silent video, `long` seconds of `picture`
+fn film(to: &Path, picture: &str, long: u32) {
+    let made = Command::new(std::env::var_os("FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("{picture}=duration={long}:size=320x240:rate=25"),
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata", "creation_time=2019-06-08T13:20:00Z"]).arg(to).status()
+        .expect("ffmpeg, for the test's videos (FFMPEG or on PATH)");
+    assert!(made.success());
+}
+
+// a video among the photos, with a caption, and two films in Movies, one
+// stopped part way
+fn fill_films(d: &Arc<Device>, at: &Path) {
+    let clip = at.join("clip.mp4");
+    film(&clip, "testsrc", 2);
+    let clip = id(&d.photos_add(vec![("clip.mp4".into(), std::fs::read(clip).unwrap(), 1_727_200_800)]).unwrap()[0]);
+    photos(d, json!({ "do": "caption", "id": clip, "text": "the first steps" }));
+    // its picture made, where this computer can make one, before anything is compared
+    until("the unlock's mending never ended", || !commonty_app_photos::photos_mend::mending_now(&d.dir));
+    d.photos_mend();
+
+    movies(d, json!({ "do": "open" }));
+    let films: Vec<PathBuf> = [("Quiet Test (2024).mp4", "testsrc", 60), ("Loud Test (2023).mp4", "testsrc2", 3)].map(|(name, picture, long)| {
+        film(&at.join(name), picture, long);
+        at.join(name)
+    }).into();
+    d.movies_import_picked(films, false).unwrap();
+    d.movies_import_run(&json!({ "titles": [{ "at": 0 }, { "at": 1 }] })).unwrap();
+    let home = movies(d, json!({ "do": "open" }));
+    let quiet = home["films"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).find(|t| home["titles"][t]["name"] == "Quiet Test").unwrap_or_else(|| panic!("{home}"));
+    movies(d, json!({ "do": "place", "video": home["film"][quiet]["id"], "at": 12, "of": 60, "store": true }));
 }
 
 // Mail: from outside with a file, one archived, one labelled, one sent, a draft with a file
@@ -514,9 +553,9 @@ type Shows = fn(&Arc<Device>) -> Map<String, Value>;
 /// has (its token, how often a copy moved on) is left out
 fn screens(d: &Arc<Device>) -> Value {
     let mut all = Map::new();
-    let apps: [(&str, Shows); 8] = [
+    let apps: [(&str, Shows); 9] = [
         ("Files", of_files), ("Photos", of_photos), ("Pages", of_pages), ("Passwords", of_passwords),
-        ("Mail", of_mail), ("Projects", of_projects), ("Git", of_git), ("Music", of_music),
+        ("Mail", of_mail), ("Projects", of_projects), ("Git", of_git), ("Music", of_music), ("Movies", of_movies),
     ];
     for (app, of) in apps {
         // one that cannot be shown at all holds back none of the others
@@ -555,7 +594,12 @@ fn of_photos(d: &Arc<Device>) -> Map<String, Value> {
             for e in these.as_array().unwrap() {
                 let i = e["id"].clone();
                 let token = photos(d, json!({ "do": "session" }))["token"].as_str().unwrap().to_string();
-                let picture = d.photo_bytes(&format!("/{token}/g2/{}", i.as_str().unwrap())).unwrap().0;
+                // a video with no picture of its own is drawn as what it is
+                let picture = if e["tile"] == false { Vec::new() } else { d.photo_bytes(&format!("/{token}/g2/{}", i.as_str().unwrap())).unwrap().0 };
+                if e["media"] == 1 {
+                    let path = format!("/{token}/m/{}", i.as_str().unwrap());
+                    out.insert(format!("{view} {i} played"), played(|from| d.video_bytes(&path, from, 1 << 20)).into());
+                }
                 let original = d.photos_original(&json!({ "id": i })).unwrap();
                 out.insert(format!("{view} {i}"), json!({ "in the grid": e, "picture": hash(&picture), "original": [original.0, hash(&original.1)],
                     "details": photos(d, json!({ "do": "details", "id": i })), "edits": photos(d, json!({ "do": "edits", "id": i })) }));
@@ -566,6 +610,34 @@ fn of_photos(d: &Arc<Device>) -> Map<String, Value> {
     for what in ["albums", "places", "trashKept", "colours"] {
         out.insert(what.into(), photos(d, json!({ "do": what })));
     }
+    out
+}
+
+// a video as the player asks for it, from its start to its end
+fn played(read: impl Fn(u64) -> Result<commonty_app_device::played::Played, String>) -> String {
+    let mut all = Vec::new();
+    loop {
+        let more = read(all.len() as u64).unwrap();
+        assert_eq!(more.start, all.len() as u64);
+        all.extend_from_slice(&more.bytes);
+        if all.len() as u64 >= more.total {
+            return hash(&all);
+        }
+        assert!(!more.bytes.is_empty(), "it stops at {} of {}", all.len(), more.total);
+    }
+}
+
+fn of_movies(d: &Arc<Device>) -> Map<String, Value> {
+    let mut out = Map::new();
+    // as its page does when it is shown
+    movies(d, json!({ "do": "refresh" }));
+    let home = movies(d, json!({ "do": "open" }));
+    let token = home["token"].as_str().unwrap().to_string();
+    for (title, video) in home["film"].as_object().into_iter().flatten() {
+        let path = format!("/{token}/mv/{}", video["id"].as_str().unwrap());
+        out.insert(format!("played {title}"), played(|from| d.movie_bytes(&path, from, 1 << 20)).into());
+    }
+    out.insert("home".into(), without(home, &["token"]));
     out
 }
 
@@ -731,6 +803,12 @@ fn comes_back(app: &str, holds: &[&str]) {
 fn files_come_back() { comes_back("Files", &["notes.txt", "films/one/film.mkv", "old letter.txt", "9437184 bytes"]) }
 #[test]
 fn photos_come_back() { comes_back("Photos", &["by the sea", "Summer", "markup", "#1D5C42FF", "hidden ", "trash "]) }
+#[test]
+#[cfg(target_os = "linux")]
+fn videos_come_back() {
+    comes_back("Photos", &["the first steps", " played", "201906"]);
+    comes_back("Movies", &["Quiet Test", "Loud Test", "played "]);
+}
 #[test]
 fn pages_come_back() { comes_back("Pages", &["Trip", "Pack the tent", "In June?", "Trains", "Hotel", "Price", "Deleted", "3000000 bytes"]) }
 #[test]
