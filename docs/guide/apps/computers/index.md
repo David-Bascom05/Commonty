@@ -17,3 +17,4 @@ You use one from the app on Linux or macOS. On Windows and on a phone you can ma
 - [Start, stop and restart it](manage.md)
 - [Reset its system](reset.md)
 - [Delete it, or bring it back](delete.md)
+- [Change its settings](settings.md)
