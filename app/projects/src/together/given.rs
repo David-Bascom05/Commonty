@@ -34,6 +34,13 @@ impl Seat {
 }
 
 impl Given {
+    /// The files counted as handed on: a writer's of the team, or one's own.
+    /// A guest can put a file there under any name, and stands for nobody
+    fn handed<'a>(&'a self, me: &'a str) -> impl Iterator<Item = &'a String> + 'a {
+        let of = move |t: &Theirs| t.by == me || self.people.get(&t.by).is_some_and(|p| !p.guest && p.at(t.at).1 >= WRITE);
+        self.files.iter().filter(move |f| of(f.1)).map(|f| f.0)
+    }
+
     fn has_guest(&self) -> bool {
         self.people.values().any(|p| p.guest && p.level() >= WRITE)
     }
@@ -94,13 +101,13 @@ pub(super) fn judged(s: &Shared, project: &str, name: &Name, changes: Vec<Change
     out
 }
 
-fn kept(device: &Device, g: &Given) -> Vec<(Name, Part)> {
+fn kept(device: &Device, g: &Given, me: &str) -> Vec<(Name, Part)> {
     let read = |n: &String| {
         let name = Name::parse(n)?;
         let part = read(device, &name).and_then(|b| Part::read(&name, &b)).inspect_err(|e| eprintln!("projects: {e}")).ok()?;
         Some((name, part))
     };
-    g.files.keys().filter_map(read).collect()
+    g.handed(me).filter_map(read).collect()
 }
 
 /// What this device has to put in the project's namespace, beside `held`
@@ -197,7 +204,7 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
     if stale {
         device.with_shared(ns.clone(), true, |c| if c.needs_reseal() { c.reseal().map(|_| ()) } else { Ok(()) })?;
     }
-    let held = kept(device, given);
+    let held = kept(device, given, &shared.me);
     let new = to_hand(s, shared, &team, project, &held);
     if new.is_empty() {
         return Ok(came);
@@ -265,4 +272,81 @@ pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Valu
         "guests": all, "space": shared.space, "at": given.map(|_| serde_json::json!({ "thing": ["files", namespace(&shared.space, project).thing] })),
         "can": shared.whole && shared.people.get(&shared.me).is_some_and(|s| s.level() > WRITE),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_projects::store::Key as Field;
+    use serde_json::json;
+
+    const PROJECT: &str = "0123456789abcdef0123456789abcdef";
+
+    fn name(peer: u64) -> Name {
+        Name { team: PROJECT.into(), money: false, shared: true, given: Some(PROJECT.into()), peer, n: 0 }
+    }
+
+    // ann writes in the team, gus is a guest of the project, max a guest too
+    fn shared(me: &str, whole: bool) -> Shared {
+        let seat = |guest| Seat { name: String::new(), guest, rungs: vec![(1, 3)] };
+        let file = |by: &str| Theirs { size: 1, time: 1, by: by.into(), at: 4 };
+        let g = Given {
+            len: 4,
+            people: [("ann", false), ("gus", true), ("max", true)].map(|(k, g)| (k.to_string(), seat(g))).into(),
+            files: [(name(1), "ann"), (name(2), "gus")].map(|(n, by)| (n.to_string(), file(by))).into(),
+        };
+        let people = if whole { BTreeMap::from([("ann".to_string(), seat(false))]) } else { BTreeMap::new() };
+        Shared { me: me.into(), whole, people, projects: BTreeMap::from([(PROJECT.to_string(), g)]), ..Default::default() }
+    }
+
+    fn change(author: &str, entity: Entity, field: &str, value: serde_json::Value) -> Change {
+        serde_json::from_value(json!({ "stamp": { "lamport": 1, "peer": 9, "seq": 1 }, "key": Field::new(entity, "x", field), "value": value, "author": author, "device": "d", "position": 99, "at": 5 })).unwrap()
+    }
+
+    #[test]
+    fn a_projects_files_have_names_of_their_own() {
+        let n = name(7).to_string();
+        assert_eq!(n, format!(".commonty/projects/{PROJECT}/g/{PROJECT}/0000000000000007/0"));
+        assert_eq!(Name::parse(&n), Some(name(7)));
+        assert_eq!(Name::parse(&n.replace("/g/", "/h/")), None);
+        let ns = namespace(&"ab".repeat(32), PROJECT);
+        assert_eq!((project_of(&ns), team_of(&ns)), (Some(PROJECT.to_string()), None));
+        assert_eq!(project_of(&Namespace { record: "cd".repeat(32), ..ns }), None);
+    }
+
+    #[test]
+    fn a_guest_says_only_their_own_and_only_of_issues_made_here() {
+        let mine = json!({ "nonce": "n", "project": PROJECT });
+        let said = || vec![
+            change("gus", Entity::Issue, "created", mine.clone()),
+            change("gus", Entity::Comment, "created", json!({ "issue": "x", "text": "hm" })),
+            change("gus", Entity::Issue, "created", json!({ "nonce": "n", "project": "another" })),
+            change("gus", Entity::Label, "name", json!("mine")),
+            change("ann", Entity::Issue, "title", json!("not hers")),
+        ];
+        let team = judged(&shared("ann", true), PROJECT, &name(2), said());
+        assert_eq!(team.iter().map(|c| (c.author.as_str(), c.position)).collect::<Vec<_>>(), [("gus", 4), ("gus", 4)]);
+        // the team takes a member's from the team, and a guest from here
+        assert!(judged(&shared("ann", true), PROJECT, &name(1), said()).is_empty());
+        assert_eq!(judged(&shared("max", false), PROJECT, &name(1), said()).len(), 5);
+        assert_eq!(judged(&shared("max", false), PROJECT, &name(2), said()).len(), 2);
+    }
+
+    #[test]
+    fn a_guests_file_never_stands_for_a_members() {
+        let s = shared("ann", true);
+        // gus put a file under the name of ann's device
+        let mut g = s.projects[PROJECT].clone();
+        g.files.insert(name(1).to_string(), Theirs { size: 1, time: 2, by: "gus".into(), at: 4 });
+        assert_eq!(g.handed("ann").count(), 0);
+        assert_eq!(g.handed("gus").count(), 2);
+        assert_eq!(s.projects[PROJECT].handed("ann").collect::<Vec<_>>(), [&name(1).to_string()]);
+    }
+
+    #[test]
+    fn a_guest_comments_whatever_their_grant_says_and_a_member_keeps_the_teams_rung() {
+        let all = shared("ann", true).everyone();
+        assert_eq!((all["ann"].level(), all["gus"].level()), (3, 2));
+        assert!(shared("ann", true).writes() && !shared("gus", false).writes());
+    }
 }
