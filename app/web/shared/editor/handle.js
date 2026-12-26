@@ -42,12 +42,14 @@ export function handle({ body, items, drop }) {
     const at = next ? next.getBoundingClientRect().top : all.at(-1).getBoundingClientRect().bottom;
     return { gap: next ? [...body.children].indexOf(next) : body.children.length, at };
   };
-  const stop = () => { drag = null; mark.hidden = true; body.classList.remove("moving"); row?.classList.remove("moved"); };
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(); } };
+  const stop = () => { if (drag) document.removeEventListener("keydown", onKey, true); drag = null; mark.hidden = true; body.classList.remove("moving"); row?.classList.remove("moved"); };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button || !row?.isConnected) return;
     // (the cursor stays in its line)
     e.preventDefault();
     drag = { y: e.clientY, gap: null };
+    document.addEventListener("keydown", onKey, true);
     grip.setPointerCapture(e.pointerId);
   });
   grip.addEventListener("pointermove", (e) => {
@@ -68,7 +70,6 @@ export function handle({ body, items, drop }) {
     if (dragged) drop(i, gap);
   });
   grip.addEventListener("pointercancel", stop);
-  document.addEventListener("keydown", (e) => { if (drag && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(); } }, true);
   grip.addEventListener("click", () => { if (dragged) { dragged = false; return; } show(); });
   // the lines were drawn again: beside the one it was beside, or the one the
   // cursor is in now, when that is another than before

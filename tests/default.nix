@@ -1060,6 +1060,30 @@ in
         cat log
         mv log $out
       '';
+  # the text editor every app has: its parts, then the whole of it in a real
+  # Chromium, Markdown in and out (tests/window/editor.mjs)
+  editor-window =
+    pkgs.runCommand "editor-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # the emoji and signs in its texts: Chromium ends on one that no font has
+        FONTCONFIG_FILE = pkgs.makeFontsConf {
+          fontDirectories = [
+            pkgs.dejavu_fonts.minimal
+            pkgs.noto-fonts-color-emoji
+          ];
+        };
+      }
+      ''
+        mkdir -p web/shared/kit web/kit
+        cp ${../app/web/shared/kit/tones.js} web/shared/kit/tones.js
+        cp -r ${../app/web/shared/editor} web/shared/editor
+        cp ${../app/web/kit/mdparts.js} web/kit/mdparts.js
+        HOME=$TMPDIR node --test web/shared/editor/kinds.test.mjs web/shared/editor/lines.test.mjs web/shared/editor/marks.test.mjs web/shared/editor/nest.test.mjs web/shared/editor/table.test.mjs web/shared/editor/take.test.mjs web/shared/editor/undo.test.mjs
+        HOME=$TMPDIR node ${./window}/editor.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
@@ -1069,8 +1093,9 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        mkdir -p kit screens/pages shared/kit
-        cp ${../app/web/shared/kit/tones.js} shared/kit/tones.js
+        mkdir -p kit screens/pages shared/editor
+        cp ${../app/web/shared/editor/take.js} shared/editor/take.js
+        cp ${../app/web/shared/editor/marks.js} shared/editor/marks.js
         cp ${../app/web/kit/monty.js} kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
@@ -1080,32 +1105,20 @@ in
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
-        cp ${../app/web/screens/pages/edits.js} screens/edits.js
-        cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
-        cp ${../app/web/screens/pages/fields.js} screens/fields.js
-        cp ${../app/web/screens/pages/fields.test.mjs} screens/fields.test.mjs
-        cp ${../app/web/screens/pages/history.js} screens/history.js
-        cp ${../app/web/screens/pages/filter.js} screens/filter.js
-        cp ${../app/web/screens/pages/filter.test.mjs} screens/filter.test.mjs
-        cp ${../app/web/screens/pages/history.test.mjs} screens/history.test.mjs
-        cp ${../app/web/screens/pages/take.js} screens/take.js
-        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
-        cp ${../app/web/screens/pages/marks.js} screens/marks.js
-        cp ${../app/web/screens/pages/marks.test.mjs} screens/marks.test.mjs
-        cp ${../app/web/screens/pages/nest.js} screens/nest.js
-        cp ${../app/web/screens/pages/table.js} screens/table.js
-        cp ${../app/web/screens/pages/nest.test.mjs} screens/nest.test.mjs
-        cp ${../app/web/screens/pages/table.test.mjs} screens/table.test.mjs
-        cp ${../app/web/screens/pages/undo.js} screens/undo.js
-        cp ${../app/web/screens/pages/undo.test.mjs} screens/undo.test.mjs
-        cp ${../app/web/screens/pages/cell.js} screens/cell.js
-        cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
-        cp ${../app/web/screens/pages/kinds.js} screens/pages/kinds.js
-        cp ${../app/web/screens/pages/kinds.test.mjs} screens/pages/kinds.test.mjs
-        cp ${../app/web/screens/pages/links.js} screens/links.js
-        cp ${../app/web/screens/pages/links.test.mjs} screens/links.test.mjs
-        cp ${../app/web/screens/pages/files.js} screens/files.js
-        cp ${../app/web/screens/pages/files.test.mjs} screens/files.test.mjs
+        cp ${../app/web/screens/pages/edits.js} screens/pages/edits.js
+        cp ${../app/web/screens/pages/edits.test.mjs} screens/pages/edits.test.mjs
+        cp ${../app/web/screens/pages/fields.js} screens/pages/fields.js
+        cp ${../app/web/screens/pages/fields.test.mjs} screens/pages/fields.test.mjs
+        cp ${../app/web/screens/pages/history.js} screens/pages/history.js
+        cp ${../app/web/screens/pages/filter.js} screens/pages/filter.js
+        cp ${../app/web/screens/pages/filter.test.mjs} screens/pages/filter.test.mjs
+        cp ${../app/web/screens/pages/history.test.mjs} screens/pages/history.test.mjs
+        cp ${../app/web/screens/pages/cell.js} screens/pages/cell.js
+        cp ${../app/web/screens/pages/cell.test.mjs} screens/pages/cell.test.mjs
+        cp ${../app/web/screens/pages/links.js} screens/pages/links.js
+        cp ${../app/web/screens/pages/links.test.mjs} screens/pages/links.test.mjs
+        cp ${../app/web/screens/pages/files.js} screens/pages/files.js
+        cp ${../app/web/screens/pages/files.test.mjs} screens/pages/files.test.mjs
         cp ${../app/web/shared/emoji/list.js} screens/list.js
         cp ${../app/web/shared/emoji/search.js} screens/search.js
         cp ${../app/web/shared/emoji/search.test.mjs} screens/search.test.mjs
@@ -1120,7 +1133,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/fields.test.mjs screens/filter.test.mjs screens/history.test.mjs screens/marks.test.mjs screens/nest.test.mjs screens/table.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/pages/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/icons.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered

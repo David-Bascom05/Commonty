@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { COLOURS, KINDS, LINES, TURNS, found, inCell, shortcut } from "./kinds.js";
+import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
 
 const all = (q) => found(q).map((k) => k.type);
 
@@ -73,4 +73,20 @@ test("Markdown at the start of a line", () => {
   assert.deepEqual(shortcut("12. a"), { type: "number", rest: "a" });
   assert.deepEqual(shortcut("---"), { type: "divider", rest: "" });
   assert.equal(shortcut("-"), null);
+});
+
+test("an emoji is asked for behind : and a word, right before the cursor", () => {
+  const ask = (t, at = t.length) => emojiAsked(t, at);
+  assert.deepEqual(ask(":smi"), { from: 0, to: 4, query: "smi" });
+  assert.deepEqual(ask("so (:red_heart"), { from: 4, to: 14, query: "red heart" });
+  for (const t of ["", ":", ":s", "10:30", "note: this", "a:bc", ": word", "https://x"]) assert.equal(ask(t), null, t);
+});
+
+test("a command is asked for behind / within a line, right before the cursor", () => {
+  const ask = (t, at = t.length) => commandAsked(t, at);
+  assert.deepEqual(ask("on /tod"), { from: 3, to: 7, query: "tod" });
+  assert.deepEqual(ask("on / it", 4), { from: 3, to: 4, query: "" });
+  assert.deepEqual(ask("/tablemilk", 6), { from: 0, to: 6, query: "table" });
+  assert.deepEqual(ask("milk /turn into h"), { from: 5, to: 17, query: "turn into h" });
+  for (const t of ["and/or", "https://a", "1 / 2", "1 /2 ", "a //b", "a /b/c", `a /${"x".repeat(40)}`]) assert.equal(ask(t), null, t);
 });
