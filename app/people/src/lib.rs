@@ -144,6 +144,10 @@ pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> R
         (r.mine.settings, r.all.settings) = (Some(new), Some(new));
     }
     let out = change(&mut r)?;
+    // a round of a sitting that is over saves nothing into the next one
+    if !sitting.now() {
+        return Err("locked".into());
+    }
     kept::write(device, &mut r.mine, now())?;
     Ok(out)
 }
