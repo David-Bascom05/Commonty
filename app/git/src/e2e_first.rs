@@ -253,4 +253,10 @@ fn a_fresh_look_lists_a_large_one_before_its_copy() {
     let took = began.elapsed();
     assert_eq!(list[0]["name"], "first-garden");
     assert!(took < Duration::from_millis(1500), "the list came after {took:?}");
+    // its copy is left to be made behind the list, which then has it whole
+    assert_eq!(local.uncopied(), ["first-garden"]);
+    let card = local.run(&mut c, act(&json!({ "do": "repo", "repo": "first-garden" }))).unwrap();
+    assert!(local.uncopied().is_empty());
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    assert_eq!(list, json!([card]));
 }

@@ -526,9 +526,18 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
-        "git_keys" => Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": null, "keys": [{
-            "id": "CMNTYEXAMPLE", "name": "Build server", "repos": ["garden"], "ends": 1_800_000_000u64, "lastUsed": null,
-            "actions": ["create-branch", "fetch", "push"] }] })),
+        "git_keys" => {
+            let key = |id: &str, name: &Value, repos: &Value| json!({ "id": id, "name": name, "repos": repos, "ends": 1_800_000_000u64, "lastUsed": null,
+                "actions": ["create-branch", "fetch", "push"] });
+            let mut keys = vec![key("CMNTYEXAMPLE", &json!("Build server"), &json!(["garden"]))];
+            let asked = &args["action"];
+            // one made here is a key of the repositories chosen, its secret shown the once
+            let made = (asked["do"] == "key").then(|| {
+                keys.push(key("CMNTYLAPTOP", &asked["name"], &asked["repos"]));
+                json!({ "id": "CMNTYLAPTOP", "secret": "made-up-secret" })
+            });
+            Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": made, "keys": keys }))
+        }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -2115,6 +2124,12 @@ fn desktop() -> Vec<Step> {
         s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
+        // an environment with a secret of its own, and a branch rule, each made and there after
+        s("GitEnvironment", "(() => { const f = [...document.querySelectorAll('.ci-secrets')].find((c) => c.querySelector('h2').textContent === 'Environments').querySelector(':scope > form'); f.querySelector('c-field').value = 'production'; f.querySelector('c-check input').click(); f.querySelector('button[type=submit]').click(); })()", "=[...document.querySelectorAll('.ci-secrets .rrow')].some((r) => r.textContent.includes('production') && r.textContent.includes('the default branch; each run waits for your approval'))"),
+        s("GitEnvironmentSecret", "(() => { const d = [...document.querySelectorAll('.ci-secrets details')].find((x) => x.textContent.includes('production')); d.open = true; const [name, value] = d.querySelectorAll('c-field'); name.value = 'DEPLOY_TOKEN'; value.value = 'made up'; d.querySelector('button[type=submit]').click(); })()", "=[...document.querySelectorAll('.ci-secrets .rrow.ci-of')].some((r) => r.textContent.includes('DEPLOY_TOKEN')) && !document.querySelector('.settings-page').textContent.includes('made up')"),
+        s("GitRules", "__w.click('.settings-side a', 'Branch and tag rules')", "=document.querySelector('.rule-page .setting .note')?.textContent.startsWith('No rules')"),
+        s("GitRule", "__w.click('.rule-bar button', 'New rule'); setTimeout(() => { document.querySelector('.rule-edit c-field').value = 'Main stays'; const add = [...document.querySelectorAll('.rule-edit c-select')].find((c) => c.textContent.includes('Add a rule')); add.value = 'nonFastForward'; add.dispatchEvent(new Event('change', { bubbles: true })); __w.click('.rule-edit button[type=submit]'); }, 300)", "=(window.__note = document.querySelector('.rule-edit .said')?.textContent || null, true) && document.querySelector('.rule-page .setting h3')?.textContent === 'Main stays' && document.querySelector('.rule-page .setting c-badge')?.textContent === 'Enforced'"),
+        s("GitRuleKept", "__w.click('.rule-page .setting button', 'Edit')", "=document.querySelector('.rule-edit c-field')?.value === 'Main stays' && document.querySelector('.rule-list')?.textContent.includes('Refuse force pushes')"),
         s("GitMadePublic", "__w.click('.settings-side a', 'Access'); setTimeout(() => { __w.click('.settings-page button', 'Make public'); setTimeout(() => __w.click('.c-popup button', 'Make public'), 300); }, 300)", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.settings-page button')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
         s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
@@ -2136,6 +2151,7 @@ fn desktop() -> Vec<Step> {
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
+        s("GitAccountKeyMade", "(() => { const f = document.querySelector('.key-form'); f.querySelector('c-field').value = 'Laptop editor'; [...f.querySelectorAll('.key-switch')].find((l) => l.textContent.startsWith('garden')).querySelector('c-toggle input, c-toggle button, c-toggle [role=switch]').click(); f.querySelector('button[type=submit]').click(); })()", "=document.querySelector('.made h2')?.textContent === 'Your new key' && document.querySelector('.made').textContent.includes('made-up-secret') && [...document.querySelectorAll('.keys-body c-row')].some((r) => r.textContent.includes('Laptop editor') && r.textContent.includes('garden'))"),
         s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),

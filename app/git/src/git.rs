@@ -254,19 +254,27 @@ fn copies_behind(device: &Device, me: &str) {
     device.behind("git", move |sitting| {
         let d = sitting.device();
         let local = local(d, &d.dir.join("git"), &me);
+        let mut copied = false;
         for repo in local.uncopied() {
+            // a page opened from here on reads what has come of it
+            let _going = local.beginning(&repo);
             match sitting.memory(|Fetching(f)| f.insert(repo.clone())) {
                 Some(true) => {}
                 Some(false) => continue,
                 // locked
                 None => return,
             }
-            if let Err(e) = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
-                eprintln!("git: {repo} not fetched: {e}");
+            match d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
+                Ok(_) => copied = true,
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
             }
             sitting.memory(|Fetching(f)| f.remove(&repo));
         }
         sitting.memory(|Fetching(f)| f.remove(TURN));
+        // the list again, now with all that their copies tell
+        if copied {
+            d.tell_page("git");
+        }
     });
 }
 
