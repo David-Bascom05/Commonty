@@ -1,0 +1,34 @@
+# commonty-sites-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn service(label: &str) -> [u8; 32]
+crate: pub mod given
+crate: pub mod shown
+crate::given: impl Host for OnBox
+crate::given: impl OnBox
+crate::given: impl OnBox :: pub fn place(&self, label: &str, p: &Placement) -> Result<(), String>
+crate::given: impl OnBox :: pub fn remove(&self, label: &str) -> Result<(), String>
+crate::given: pub fn bring_up(label: &str, mine_only: bool, out: &BTreeSet<[u8; 32]>, signers: &Signers, now: u64, boxes: &HashMap<[u8; 32], OnBox>, ways: Ways) -> Result<String, String>
+crate::given: pub fn take_down<'a>(label: &str, boxes: impl IntoIterator<Item = &'a OnBox>)
+crate::given: pub struct OnBox(pub Arc<dyn PieceStore>)
+crate::given: pub struct Ways<'a>
+crate::given: pub struct Ways<'a> :: pub place: &'a mut dyn FnMut(&Ask, u64, &[[u8; 32]]) -> Result<(Placement, usize), String>
+crate::given: pub struct Ways<'a> :: pub tell: &'a mut dyn FnMut(&OnBox) -> Result<(), String>
+crate::given: pub struct Ways<'a> :: pub there: &'a dyn Fn(&[u8; 32]) -> bool
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub data: PathBuf
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub domain: String
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub doors: PathBuf
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub every: u64
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_owner: String
+crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
+crate::shown: impl Chunks for Shown
+crate::shown: impl Shown
+crate::shown: impl Shown :: pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door>
+crate::shown: impl Shown :: pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>) -> Shown
+crate::shown: pub async fn run(c: Config) -> Result<(), String>
+crate::shown: pub const MOST_LISTS: usize
+crate::shown: pub const MOST_SITES: usize
+crate::shown: pub struct Shown
+crate::shown: pub struct Shown :: pub sites: Arc<Sites>

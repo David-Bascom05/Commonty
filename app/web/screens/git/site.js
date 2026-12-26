@@ -1,0 +1,124 @@
+// A repository's site (docs/design/sites.md): set up from what the repository
+// is, then what is live, what can be gone back to and who holds it.
+"use strict";
+
+import { el, link } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
+import "../../kit/badge.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
+import "../../kit/notice.js";
+import "../../kit/toggle.js";
+
+export function siteData(call, k, at, me) {
+  const key = (r) => at(me(), r, "site");
+  return {
+    site: (r) => k.read(key(r), () => call({ do: "site", repo: r })),
+    openDeployment: (r, id) => call({ do: "site", repo: r, open: id }),
+    // answered with the site as it is after it
+    changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
+  };
+}
+
+const size = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
+const note = (text) => el("p", { className: "note", text });
+const button = (label, onclick, variant = "secondary") => el("c-button", { label, onclick, variant, size: "tiny" });
+const nothing = (title) => el("c-empty", { title, quiet: true });
+const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
+
+export function sitePage(p, host, main, show) {
+  const draw = (v) => main.replaceChildren(...(v.site ? theSite(v) : [setUp(v)]));
+  const change = async (what, said) => {
+    try { draw(await host.data.changeSite(p.repo, what)); host.toast(said); }
+    catch (e) { host.fail(e); throw e; }
+  };
+
+  function setUp(v) {
+    const { plan } = v;
+    if (plan.needsServer) {
+      return card("This repository needs a server", note(`${plan.framework} makes pages when they are asked for. A site here is only files for now. To make it files, ${plan.needsServer} and push.`));
+    }
+    const input = (label, value, placeholder) => {
+      const f = el("c-field", { label, placeholder });
+      f.value = value ?? "";
+      return f;
+    };
+    const address = el("span", { className: "note mono" });
+    const name = input("Name", v.name);
+    const drawAddress = () => { address.textContent = `${name.value.trim() || "name"}--${p.owner}.${v.domain}`; };
+    name.addEventListener("input", drawAddress);
+    drawAddress();
+    const install = input("Install", plan.install, "nothing to install");
+    const build = input("Build", plan.build, "nothing to build");
+    const output = input("Folder with the built files", plan.output);
+    const said = el("div", { hidden: true });
+    const go = el("c-button", { type: "submit", size: "tiny", label: "Make the site" });
+    const form = el("form", { className: "site-form", onsubmit: async (e) => {
+      e.preventDefault();
+      said.hidden = true;
+      go.disabled = true;
+      try {
+        draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim() }));
+        host.toast("The site is being built");
+      } catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; go.disabled = false; }
+    } }, name, address, install, build, output, el("div", { className: "buttons" }, go), said);
+    return card("Make a site from this repository",
+      note(plan.framework ? `${plan.framework} found. These settings fit most ${plan.framework} sites.` : "No known framework was found. Say what to run, if anything."),
+      form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
+      note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
+  }
+
+  function theSite({ site, domain }) {
+    const pushes = site.deployments.filter((d) => !d.pull);
+    const previews = site.deployments.filter((d) => d.pull);
+    const live = pushes.find((d) => d.live);
+    const about = (d) => el("span", { className: "by" }, show.commit(d.commit), el("span", { text: show.ago(d.built) }), el("span", { text: `${d.files} ${d.files === 1 ? "file" : "files"}, ${size(d.bytes)}` }));
+    const newest = pushes[0];
+    const putLive = (d) => {
+      const back = d !== newest;
+      confirmPopup({ title: back ? "Go back to this?" : "Put this live?", danger: false, yes: back ? "Go back" : "Put live",
+        text: back ? "New pushes are built, but wait until you put one live." : "New pushes go live again.",
+        onyes: () => change({ to: "live", id: d.id, hold: back }, back ? "Went back" : "Live") });
+    };
+    const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
+      el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d)), el("span", { className: "end" }, ...end));
+    const open = (d) => {
+      const b = button("Open", () => {
+        b.disabled = true;
+        host.data.openDeployment(p.repo, d.id).catch(host.fail).finally(() => { b.disabled = false; });
+      });
+      return b;
+    };
+    const drop = (d) => el("c-iconbutton", { icon: "trash", label: `Delete the deployment ${d.summary}`, onclick: () => confirmPopup({
+      title: "Delete this deployment?", text: "Its files leave your boxes. You cannot go back to it.", yes: "Delete", onyes: () => change({ to: "forget", id: d.id }, "Deleted") }) });
+    const toggle = (title, text, on, what) => {
+      const t = el("c-toggle", { label: title });
+      t.checked = on;
+      t.addEventListener("change", async (e) => { try { await change(what(e.detail), "Saved"); } catch { t.checked = on; } });
+      return el("section", { className: "card set inline" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: title }), note(text)), t);
+    };
+    return [
+      site.suspended ? el("c-notice", { tone: "warn", text: "Commonty's admins suspended this site after a report. Visitors get a page that says so. Your repository and deployments are not touched. Write to abuse@commonty.org if you think this is a mistake." }) : null,
+      site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
+      site.out ? el("c-notice", { tone: "warn", text: `${site.out === 1 ? "A box was" : `${site.out} boxes were`} taken out of this site: ${site.out === 1 ? "it" : "they"} sent visitors something you did not deploy. The other boxes go on serving it.` },
+        button("Let back in", () => confirmPopup({ title: "Let it hold the site again?", danger: false, yes: "Let back in",
+          text: "Do this only if you know why the answer was wrong. If it happens again, it is taken out again.", onyes: () => change({ to: "letBack" }, "Let back in") }))) : null,
+      site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
+      card(`${site.label}.${domain}`,
+        note(live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.` : `Nothing is live yet. The first push to ${site.branch} that builds goes live.`),
+        live ? null : link(show.actions, { text: "See the build" })),
+      el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
+      el("div", { className: "card rrows" }, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
+        : [nothing("No deployments yet")])),
+      previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
+      previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
+      toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
+      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Take this site down" }),
+        button("Take down", () => confirmPopup({ title: "Take this site down?", text: "Its deployments are deleted. The repository stays, and so does site.yml in it.", yes: "Take down",
+          onyes: () => change({ to: "remove" }, "The site is down") }), "danger"))),
+    ].filter(Boolean);
+  }
+
+  host.data.site(p.repo).then(draw).catch((e) => main.replaceChildren(el("c-empty", { failure: e })));
+}

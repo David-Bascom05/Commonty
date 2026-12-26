@@ -1,0 +1,340 @@
+//! What a box serves: the deployment each site's newest signed record names,
+//! and nothing else. Every chunk is checked against its hash before it is
+//! sent, so an honest box never serves altered bytes. A hostile box is not
+//! stopped by this: a browser does not check (docs/design/sites.md, Threats).
+//!
+//! A request reads one deployment from start to end, so a switch is never
+//! seen half done. A box that cannot ask anyone goes on serving what it has.
+
+use crate::limits::{Counts, WINDOW};
+use crate::record::{Deployment, Live, Record, Signed};
+use crate::rules::name_of;
+use commonty_buckets::http::answering;
+use commonty_buckets::public::{file, Answer, Body, Chunks, File, Request};
+use commonty_compute_core::sites;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Taken {
+    Yes,
+    /// A deployment it shows visitors was not brought, or is not one of the
+    /// site's. What was live stays live.
+    Missing(String),
+    /// Not the member's, not whole, or older than what is held.
+    No,
+}
+
+struct Site {
+    /// The account it belongs to.
+    owner: [u8; 32],
+    /// The account's devices that may sign for it now.
+    keys: Vec<[u8; 32]>,
+    /// No record below this number is taken again.
+    seen: u64,
+    live: Option<Live>,
+    held: HashMap<String, Arc<Deployment>>,
+}
+
+/// The sites a box was given, under one domain.
+pub struct Sites {
+    domain: String,
+    sites: RwLock<HashMap<String, Site>>,
+    /// Suspended sites, and files by a chunk's hash.
+    down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
+}
+
+fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    l.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    l.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn plain(status: u16) -> Answer {
+    let headers = [("x-content-type-options", "nosniff"), ("referrer-policy", "strict-origin-when-cross-origin"), ("origin-agent-cluster", "?1")];
+    Answer {
+        status,
+        headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        body: Body::Bytes(Vec::new()),
+    }
+}
+
+fn set(a: &mut Answer, name: &str, value: String) {
+    a.headers.retain(|(n, _)| n != name);
+    a.headers.push((name.into(), value));
+}
+
+fn says(status: u16, what: &str) -> Answer {
+    let mut a = plain(status);
+    set(&mut a, "content-type", "text/plain; charset=utf-8".into());
+    set(&mut a, "cache-control", "no-store".into());
+    a.body = Body::Bytes(format!("{what}\n").into_bytes());
+    a
+}
+
+enum Found {
+    /// A file's name, the status it is answered with, and whether it never
+    /// changes.
+    File(String, u16, bool),
+    Moved(String),
+    Nothing,
+}
+
+/// `/about` is `about`, `about.html`, or the folder `about/`, in that order.
+fn find(d: &Deployment, path: &str) -> Found {
+    let Some((name, folder)) = name_of(path) else { return Found::Nothing };
+    let has = |n: &str| d.files.contains_key(n);
+    if name.is_empty() || folder {
+        let index = if name.is_empty() { "index.html".into() } else { format!("{name}/index.html") };
+        if has(&index) {
+            return Found::File(index, 200, false);
+        }
+    }
+    let page = format!("{name}.html");
+    if !folder {
+        if has(&name) {
+            let ever = d.rules.never_changes(&name);
+            return Found::File(name, 200, ever);
+        }
+        if has(&format!("{name}/index.html")) && !has(&page) {
+            // so that the page's relative links lead where they should
+            return Found::Moved(format!("{path}/"));
+        }
+    }
+    if has(&page) {
+        return Found::File(page, 200, false);
+    }
+    // a missing script must not be answered with a page
+    let routed = !name.rsplit('/').next().unwrap_or("").contains('.');
+    if let Some(f) = d.rules.fallback.as_ref().filter(|f| routed && has(f)) {
+        return Found::File(f.clone(), 200, false);
+    }
+    if has("404.html") { Found::File("404.html".into(), 404, false) } else { Found::Nothing }
+}
+
+/// Its chunks' keys as `label/id/key`, so that who reads them knows whose
+/// and which deployment's bytes they are in.
+fn kept_in(mut d: Deployment, at: &str) -> Deployment {
+    for c in d.files.values_mut().chain(d.gzip.values_mut()).flat_map(|f| &mut f.chunks) {
+        c.key = format!("{at}/{}", c.key);
+    }
+    d
+}
+
+/// Whether the visitor's side reads gzip. A part of a file is always a part
+/// of the plain one.
+fn takes_gzip(req: &Request) -> bool {
+    let all = req.header("accept-encoding").unwrap_or("");
+    let named = all.split(',').any(|e| {
+        let (n, q) = e.split_once(';').unwrap_or((e, ""));
+        let off = q.trim().strip_prefix("q=").is_some_and(|q| q.trim().parse::<f32>().is_ok_and(|q| q <= 0.0));
+        n.trim().eq_ignore_ascii_case("gzip") && !off
+    });
+    named && req.header("range").is_none()
+}
+
+impl Sites {
+    pub fn new(domain: &str) -> Sites {
+        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), down: RwLock::default() }
+    }
+
+    /// `label` is `owner`'s, and what this box serves there carries a
+    /// signature of one of `keys`. Said again with other keys (a device added
+    /// or lost) it goes on serving; for another owner it starts empty.
+    pub fn add(&self, label: &str, owner: [u8; 32], keys: Vec<[u8; 32]>) {
+        let mut sites = write(&self.sites);
+        match sites.get_mut(label).filter(|s| s.owner == owner) {
+            Some(site) => site.keys = keys,
+            None => {
+                let site = Site { owner, keys, seen: 0, live: None, held: HashMap::new() };
+                sites.insert(label.into(), site);
+            }
+        }
+    }
+
+    /// The record in `signed` and the key it is by, when that is one of the
+    /// site's now.
+    fn open<R: Record>(&self, label: &str, signed: &Signed) -> Option<(R, [u8; 32])> {
+        // checked outside the lock: it may be a large record
+        let keys = read(&self.sites).get(label)?.keys.clone();
+        keys.into_iter().find_map(|k| Some((signed.open::<R>(label, &k)?, k)))
+    }
+
+    /// Serves what `signed` names from the next request on. `fetch` brings the
+    /// deployments not held yet, by id.
+    pub fn switch(&self, label: &str, signed: &Signed, fetch: &mut dyn FnMut(&str) -> Option<Signed>) -> Taken {
+        let Some((live, key)) = self.open::<Live>(label, signed) else { return Taken::No };
+        let old = |s: &Site| live.number < s.seen || (live.number == s.seen && s.live.as_ref() != Some(&live));
+        let lacks: Vec<String> = {
+            let sites = read(&self.sites);
+            let Some(site) = sites.get(label).filter(|s| !old(s)) else { return Taken::No };
+            live.recent.iter().chain(live.previews.values()).filter(|d| !site.held.contains_key(*d)).cloned().collect()
+        };
+        // read and checked outside the lock: visitors go on being answered
+        let mut new = HashMap::new();
+        for id in lacks {
+            let got = fetch(&id).filter(|s| s.id() == id).and_then(|s| self.open::<Deployment>(label, &s));
+            match got {
+                Some((d, _)) => {
+                    new.insert(id.clone(), Arc::new(kept_in(d, &format!("{label}/{id}"))));
+                }
+                None if live.production.as_ref() == Some(&id) || live.previews.values().any(|p| *p == id) => return Taken::Missing(id),
+                // one only to go back to
+                None => {}
+            }
+        }
+        let mut sites = write(&self.sites);
+        let Some(site) = sites.get_mut(label).filter(|s| s.keys.contains(&key) && !old(s)) else { return Taken::No };
+        site.held.extend(new);
+        site.held.retain(|d, _| live.names(d));
+        site.seen = live.number;
+        site.live = Some(live);
+        Taken::Yes
+    }
+
+    /// Drops every site not named: what this box is no longer given.
+    pub fn keep_only(&self, labels: &HashSet<String>) {
+        write(&self.sites).retain(|l, _| labels.contains(l));
+    }
+
+    /// The users Worker said the site is gone as of record `number`: it is
+    /// dropped, not only unserved.
+    pub fn withdraw(&self, label: &str, number: u64) {
+        if let Some(site) = write(&self.sites).get_mut(label).filter(|s| number >= s.seen) {
+            site.seen = number;
+            site.live = None;
+            site.held.clear();
+        }
+    }
+
+    /// What admins suspended, whole: sites by label, their previews too, and
+    /// files by a chunk's hash. What is no longer in it is served again.
+    pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>) {
+        *write(&self.down) = (sites, files);
+    }
+
+    /// The deployment a host name shows, and whether it is a preview.
+    fn shown(&self, host: &str) -> Option<(String, Arc<Deployment>, bool)> {
+        let host = host.to_ascii_lowercase();
+        let host = host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(host.as_str(), |(h, _)| h);
+        let at = sites::parse(host.strip_suffix(&self.domain)?.strip_suffix('.')?)?;
+        let label = sites::label(at.name, at.member);
+        let sites = read(&self.sites);
+        let site = sites.get(&label)?;
+        let live = site.live.as_ref()?;
+        let id = match at.preview {
+            Some(n) => live.previews.get(&n)?,
+            None => live.production.as_ref()?,
+        };
+        let shown = site.held.get(id)?.clone();
+        Some((label, shown, at.preview.is_some()))
+    }
+
+    /// The kept deployment that still has the script or style a page opened
+    /// before a switch asks for: only files named by their hash, which are
+    /// never another version's.
+    fn earlier(&self, label: &str, path: &str) -> Option<Arc<Deployment>> {
+        let (name, _) = name_of(path)?;
+        let sites = read(&self.sites);
+        let site = sites.get(label)?;
+        let kept = site.live.as_ref()?.recent.iter().filter_map(|id| site.held.get(id));
+        kept.into_iter().find(|d| d.rules.never_changes(&name) && d.files.contains_key(&name)).cloned()
+    }
+
+    pub fn serve(&self, req: &Request) -> Answer {
+        if !matches!(req.method, "GET" | "HEAD") {
+            let mut a = says(405, "This site only has files to read");
+            set(&mut a, "allow", "GET, HEAD".into());
+            return a;
+        }
+        // unknown, not yet here and gone all answer alike
+        let Some((label, mut d, preview)) = self.shown(req.host) else { return says(404, "There is no site here") };
+        if !preview && !matches!(find(&d, req.path), Found::File(_, 200, _)) {
+            d = self.earlier(&label, req.path).unwrap_or(d);
+        }
+        let down = read(&self.down);
+        if down.0.contains(&label) {
+            return says(451, "This site is suspended");
+        }
+        let query = |to: String| if req.query.is_empty() || to.contains('?') { to } else { format!("{to}?{}", req.query) };
+        let moved = |status, to: String| {
+            let mut a = says(status, "Moved");
+            set(&mut a, "location", query(to));
+            a
+        };
+        let mut answer = if let Some((status, to)) = d.rules.redirect(req.path) {
+            moved(status, to)
+        } else {
+            match find(&d, req.path) {
+                Found::Moved(to) => moved(308, to),
+                Found::Nothing => says(404, "Nothing here"),
+                Found::File(name, status, ever) => {
+                    let Some(plain_one) = d.files.get(&name) else { return says(404, "Nothing here") };
+                    let small = d.gzip.get(&name);
+                    let gone = |f: &File| f.chunks.iter().any(|c| down.1.contains(&c.hash));
+                    if gone(plain_one) || small.is_some_and(gone) {
+                        return says(451, "Taken down");
+                    }
+                    let sent = small.filter(|_| takes_gzip(req));
+                    let f = sent.unwrap_or(plain_one);
+                    let cache = if ever { "public, max-age=31536000, immutable" } else { "public, max-age=0, must-revalidate" };
+                    let mut a = if status == 404 {
+                        // the page as it is: no part of it, and never "unchanged"
+                        file(f, &Request { headers: &[], ..*req }, "no-store", plain)
+                    } else {
+                        file(f, req, cache, plain)
+                    };
+                    if status == 404 {
+                        a.status = 404;
+                    }
+                    // every build stamps every file anew: only the hash says
+                    // whether one changed
+                    a.headers.retain(|(n, _)| n != "last-modified");
+                    if small.is_some() {
+                        set(&mut a, "vary", "accept-encoding".into());
+                    }
+                    if sent.is_some() {
+                        set(&mut a, "content-encoding", "gzip".into());
+                    }
+                    a
+                }
+            }
+        };
+        for (n, v) in d.rules.headers(req.path) {
+            set(&mut answer, &n, v);
+        }
+        if preview {
+            set(&mut answer, "x-robots-tag", "noindex".into());
+        }
+        answer
+    }
+}
+
+/// Whose request it is, as the tunnel says, which reaches this program only
+/// through a door on this machine.
+fn visitor(req: &Request) -> IpAddr {
+    let said = req.header("cf-connecting-ip").and_then(|v| v.trim().parse().ok());
+    said.filter(|_| req.address.is_loopback()).unwrap_or(req.address)
+}
+
+/// Serve with `into_make_service_with_connect_info::<SocketAddr>()`.
+pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router {
+    let counts = Mutex::new(Counts::default());
+    let limited = move |req: &Request, time| {
+        let answer = sites.serve(req);
+        let Some((label, ..)) = sites.shown(req.host) else { return answer };
+        // the length it was given, or that of a short answer
+        let said = answer.headers.iter().find(|(n, _)| n == "content-length").and_then(|(_, v)| v.parse().ok());
+        let bytes = said.filter(|_| req.method == "GET").unwrap_or(0);
+        if counts.lock().unwrap_or_else(PoisonError::into_inner).take(&label, visitor(req), bytes, time) {
+            return answer;
+        }
+        let mut a = says(429, "Too much at once: try again in a few seconds");
+        set(&mut a, "retry-after", WINDOW.to_string());
+        a
+    };
+    answering(limited, chunks)
+}

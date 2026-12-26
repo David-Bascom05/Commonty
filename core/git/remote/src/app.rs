@@ -126,6 +126,11 @@ pub enum Action {
         workflows: Vec<String>,
     },
     SecretDelete { repo: String, name: String },
+    Site {
+        repo: String,
+        #[serde(default)]
+        change: Option<crate::siteapp::Change>,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -509,6 +514,9 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
+    // the domain members' sites stand under (fleet sitesDomain); none: no
+    // site can be set up
+    pub sites: Option<String>,
     // where GitHub's actions are copied from (https://github.com; a test's
     // own folder)
     pub github: String,
@@ -563,6 +571,7 @@ impl Local {
             dir: dir.to_path_buf(),
             username: username.to_string(),
             site: None,
+            sites: None,
             github: "https://github.com".into(),
             github_api: "https://api.github.com".into(),
             counter: None,
@@ -580,6 +589,11 @@ impl Local {
 
     fn cards<R>(&self, f: impl FnOnce(&mut BTreeMap<PathBuf, Mirrored>) -> R) -> Option<R> {
         MIRRORED.with(|| (self.still)(), f)
+    }
+
+    pub fn with_sites(mut self, domain: Option<String>) -> Local {
+        self.sites = domain;
+        self
     }
 
     pub fn with_github(mut self, url: &str, api: &str) -> Local {
@@ -1389,6 +1403,7 @@ impl Local {
                 crate::secrets::delete(c, &repo, &name)?;
                 Ok(Value::Null)
             }
+            Action::Site { repo, change } => crate::siteapp::run(c, self, &repo, change),
             Action::OnFailure { repo, choice } => {
                 if let Some(choice) = &choice {
                     crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
