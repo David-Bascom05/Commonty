@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod page_export;
 mod doortest;
 mod explain;
 mod frametest;
@@ -28,6 +29,7 @@ mod walk_games;
 mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
+mod walk_emoji;
 mod walk_pages;
 mod walk_save;
 #[cfg(target_os = "linux")]
@@ -109,6 +111,7 @@ fn handler() -> Handler {
         commands::music,
         commands::pages,
         commands::apps,
+        commands::emoji,
         commands::agent,
         commands::network,
         commands::computers,
