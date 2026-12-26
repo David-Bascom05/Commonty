@@ -306,18 +306,19 @@ fn refused(e: String, g: &Game, mine: bool, list: &Value) -> String {
         return format!("{}{rest}", g.name);
     }
     let one = words.ends_with(ONE_ELSEWHERE);
-    if one || UP_TO_048.contains(&words) { most_offered(g, mine, list, one, words == PAST_ALLOWANCE) } else { words.to_string() }
+    if one || UP_TO_048.contains(&words) { most_offered(g, mine, list, one, words) } else { words.to_string() }
 }
 
 // what controllers up to 0.48 answer
 const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with what was chipped in";
 const ONE_ELSEWHERE: &str = " at a time on other people's boxes: stop one, or run this on your own";
 const PAST_PIN: &str = "your boxes keep their fleet share: no room for more on My hardware only";
+const NO_IMAGE: &str = "no box that may run it has the games image ready";
 const ITS_BOX_FULL: &str = "its box has no room for it now";
 const UP_TO_048: [&str; 5] = [
     PAST_ALLOWANCE,
     "no box that may run it has room for it now",
-    "no box that may run it has the games image ready",
+    NO_IMAGE,
     "none of your boxes hosts game servers",
     PAST_PIN,
 ];
@@ -331,7 +332,7 @@ fn one_elsewhere(words: &str) -> Option<String> {
 /// Nothing a box runs is known here, nor how large it is: a box may offer
 /// less than it has with nothing on it (up to 0.47, a quarter). So nothing is
 /// advised but what `list` shows would help
-fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, past: bool) -> String {
+fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, words: &str) -> String {
     let said = |cpu: u64, memory: u64| {
         let cores = cpu as f64 / 1000.0;
         format!("{} GB of memory and {cores} core{}", ((memory >> 20) * 10 / 1024) as f64 / 10.0, if cores == 1.0 { "" } else { "s" })
@@ -344,6 +345,12 @@ fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, past: bool) -> St
     let full = elsewhere["running"].as_u64().zip(elsewhere["most"].as_u64()).is_some_and(|(n, most)| n >= most);
     let mut out = format!("{} needs {}.", g.name, said(cpu, memory));
     let mut add = |s: String| out.extend([" ", &s]);
+    // room is there, and it was refused for something else
+    let unready = words == NO_IMAGE;
+    if unready && fits(if mine { own } else { any }) {
+        add("A box has that free, but none that may run it is ready for game servers yet.".into());
+        return out;
+    }
     if mine {
         match res(own) {
             Some((c, m)) if !fits(own) => add(format!("The most one of your boxes offers My hardware only now is {}{}.", said(c, m), on(own))),
@@ -365,8 +372,11 @@ fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, past: bool) -> St
         if fits(any) {
             add("Stop one to start this.".into());
         }
-    } else if let Some((c, m)) = res(&elsewhere["free"]).filter(|_| past) {
+    } else if let Some((c, m)) = res(&elsewhere["free"]).filter(|_| words == PAST_ALLOWANCE) {
         add(format!("On other people's boxes you may use {} more now.", said(c, m)));
+    } else if fits(any) {
+        // the list was read after the refusal
+        add("No box that may run it had that free just now.".into());
     }
     out
 }
@@ -689,7 +699,7 @@ impl Games {
     }
 
     fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
-        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         src.ask(&carrier, &ask, wait)
     }
 
@@ -1420,7 +1430,7 @@ impl Games {
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
         let files = match m.source {
             ModSource::Modrinth => {
-                let loader = m.loader.clone().ok_or("this game's loader is not known")?;
+                let loader = m.loader.clone().ok_or("mods can't be found for this game: its loader is missing")?;
                 let gv = self.game_version(src, g, &form)?;
                 with_dependencies(project, &mut |p| modrinth::pick(p, &get(&modrinth::versions_url(p, &loader, &gv))?, &loader, &gv))
             }
@@ -2028,6 +2038,9 @@ mod tests {
                     assert!(s.starts_with("Satisfactory needs 12 GB of memory and 4 cores."), "{s}");
                     assert!(!s.to_lowercase().contains("make room") && !s.contains("add a box") && !s.contains("chipped") && !s.contains("fleet share"), "{s}");
                     assert!(mine || !s.contains("My hardware only"), "{s}");
+                    // what it needs is not said alone, as if no box had it
+                    assert_ne!(s, "Satisfactory needs 12 GB of memory and 4 cores.");
+                    assert_eq!(s.contains("ready for game servers"), !mine && any == 16 && words == NO_IMAGE, "{s}");
                     assert_eq!(s.contains("Stop one"), !mine && any == 16 && (running == 1 || words == one), "{s}");
                     assert_eq!(s.contains("Any box has room"), mine && any == 16 && running == 0, "{s}");
                 }
