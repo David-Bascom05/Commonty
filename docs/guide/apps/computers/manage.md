@@ -17,7 +17,7 @@ The page shows **Stopping…**, **Starting…** or **Restarting…** until its b
 
 ## If something goes wrong
 
-- The app says "its box has no room to run it right now": other work has taken the room. Stop another computer on that box, or try later.
+- The app says "no room right now", or that the box has no room for it: other work has taken the room. Stop another computer on that box, or try later.
 - The app says the box may be away: it did not answer within 5 minutes. Look again later, and click the button again if nothing changed.
 - It says **Failed**: the reason is on its page. If the box could not make it at all, [delete it](delete.md) and make another.
 

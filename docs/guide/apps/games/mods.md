@@ -30,6 +30,7 @@ Players open the server and click **Mods**. The list is under **Install these to
 ## If something goes wrong
 
 - **This game takes no mods here.**: start another server with one of the versions above.
+- There is no search box: Factorio and Terraria: TShock have none, and neither has a player who is not a manager.
 - The list is empty: it shows only while the server runs. Click **Start**.
 - "a mod by that name is already in": remove the old one first, then add it again.
 - It says the mod is larger than 6 MB: a mod that size cannot be added.
