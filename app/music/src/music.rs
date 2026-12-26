@@ -1543,6 +1543,7 @@ pub(crate) mod tests {
 
     /// The player is one for the process, and a lock of any device empties it: a
     /// test that puts one in, or locks a device, is alone with it
+    #[cfg(all(test, unix))]
     pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         static SLOT: Mutex<()> = Mutex::new(());
         let one = SLOT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1932,6 +1933,7 @@ pub(crate) mod tests {
     }
 
     // a library of two songs kept whole, its maker's backend and their refs
+    #[cfg(all(test, unix))]
     fn two_songs() -> (tempfile::TempDir, Arc<RwLock<Music>>, Arc<dyn Backend>, Vec<TrackRef>) {
         use commonty_music_store::CacheAsk;
         let lib_dir = tempfile::tempdir().unwrap();
@@ -1952,6 +1954,7 @@ pub(crate) mod tests {
         (lib_dir, lib, backend, refs)
     }
 
+    #[cfg(all(test, unix))]
     fn null_player(d: &Device) -> Arc<Player> {
         player_from(d, || Ok(Box::new(NullOutput::new(OutFormat { rate: 8000, channels: 2 }).0) as Box<dyn commonty_music_play::Output>)).unwrap()
     }
