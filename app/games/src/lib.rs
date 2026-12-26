@@ -2,6 +2,8 @@
 //! command on this device, the servers' worlds kept in the owner's storage,
 //! the library's covers, and guests at a server
 #[cfg(all(test, unix))]
+mod e2e_box_silent;
+#[cfg(all(test, unix))]
 mod e2e_guests;
 pub mod games;
 pub mod games_covers;

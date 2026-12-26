@@ -164,6 +164,50 @@ fn write_index(src: &dyn Source, id: &str, index: &Index) -> Result<(), String> 
     src.store_write(&index_path(id), &serde_json::to_vec(index).map_err(|e| e.to_string())?)
 }
 
+// The servers whose list of kept worlds is still only on the boxes
+pub(crate) fn to_come(worlds: &Value) -> Vec<String> {
+    worlds["toCome"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(String::from)).collect()
+}
+
+fn kept_worlds(src: &dyn Source, id: &str, game: &str, mine: &[String]) -> Result<Value, String> {
+    let shown = |i: &Index, live: &[String], from: &str| -> Vec<Value> {
+        let mut w: Vec<&World> = i.worlds.iter().filter(|w| live.contains(&w.version)).collect();
+        w.sort_by_key(|w| std::cmp::Reverse((w.at, w.save)));
+        w.iter().map(|w| json!({ "version": w.version, "at": w.at, "bytes": w.bytes, "from": from })).collect()
+    };
+    let mut to_come = vec![];
+    let own = if src.store_here(&index_path(id)) {
+        read_index(src, id)?
+    } else {
+        to_come.push(id.to_string());
+        None
+    };
+    let kept = match own {
+        Some(i) => shown(&i, &src.store_versions(&world_path(id))?, id),
+        None => vec![],
+    };
+    let mut others = vec![];
+    for name in src.store_list(FOLDER) {
+        let Some(other) = name.strip_prefix(FOLDER).and_then(|r| r.strip_suffix("/worlds.json")) else { continue };
+        if other == id || mine.iter().any(|m| m == other) {
+            continue;
+        }
+        if !src.store_here(&name) {
+            to_come.push(other.to_string());
+            continue;
+        }
+        let Some(i) = read_index(src, other)? else { continue };
+        if i.game != game {
+            continue;
+        }
+        let w = shown(&i, &src.store_versions(&world_path(other))?, other);
+        if !w.is_empty() {
+            others.push(json!({ "id": other, "name": i.name, "worlds": w.into_iter().take(10).collect::<Vec<_>>() }));
+        }
+    }
+    Ok(json!({ "kept": kept, "others": others, "toCome": to_come }))
+}
+
 impl Games {
     /// Every owned server's newest backup taken into storage, if it is new;
     /// at most one pass at a time
@@ -232,35 +276,34 @@ impl Games {
     }
 
     /// The Worlds section: the backups kept in storage, newest first, those
-    /// the box holds, and kept worlds of the game from servers deleted since
+    /// the box holds, and kept worlds of the game from servers deleted since.
+    /// No box is asked: whose list is only there is told (`toCome`)
     pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String> {
         let k = self.known(src, id)?;
-        let shown = |i: &Index, live: &[String], from: &str| -> Vec<Value> {
-            let mut w: Vec<&World> = i.worlds.iter().filter(|w| live.contains(&w.version)).collect();
-            w.sort_by_key(|w| std::cmp::Reverse((w.at, w.save)));
-            w.iter().map(|w| json!({ "version": w.version, "at": w.at, "bytes": w.bytes, "from": from })).collect()
-        };
-        let kept = match read_index(src, id)? {
-            Some(i) => shown(&i, &src.store_versions(&world_path(id))?, id),
-            None => vec![],
-        };
-        let mine: Vec<String> = self.owned(src);
-        let mut others = vec![];
-        for name in src.store_list(FOLDER) {
-            let Some(other) = name.strip_prefix(FOLDER).and_then(|r| r.strip_suffix("/worlds.json")) else { continue };
-            if other == id || mine.iter().any(|m| m == other) {
-                continue;
-            }
-            let Some(i) = read_index(src, other)? else { continue };
-            if i.game != k.game {
-                continue;
-            }
-            let w = shown(&i, &src.store_versions(&world_path(other))?, other);
-            if !w.is_empty() {
-                others.push(json!({ "id": other, "name": i.name, "worlds": w.into_iter().take(10).collect::<Vec<_>>() }));
-            }
+        kept_worlds(src, id, &k.game, &self.owned(src))
+    }
+
+    /// The lists of kept worlds of these servers fetched from the boxes behind
+    /// the screen, for the page of `id`; one round at a time, and the next
+    /// look asks again for what did not come
+    pub fn fetch_later(&'static self, src: &Arc<dyn Source>, id: &str, servers: Vec<String>) {
+        if servers.is_empty() || !self.fetch_start(&**src) {
+            return;
         }
-        Ok(json!({ "kept": kept, "others": others }))
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let (mut came, mut failed) = (false, 0);
+            for other in servers {
+                match s.store_read(&index_path(&other)) {
+                    Ok(_) => (came, failed) = (true, 0),
+                    Err(_) => failed += 1,
+                }
+                if failed == 3 {
+                    break;
+                }
+            }
+            self.fetch_end(&*s, &id, came);
+        }));
     }
 
     /// Back up now: the game saves and its box keeps the backup, then it is
@@ -731,6 +774,8 @@ mod tests {
         dir: PathBuf,
         /// the box is up, and stops answering at this ask
         gone: Option<&'static str>,
+        /// this file is only on the boxes
+        away: Option<String>,
         asked: std::sync::Mutex<Vec<String>>,
     }
 
@@ -802,6 +847,9 @@ mod tests {
         fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
             Ok(self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()))
         }
+        fn store_here(&self, path: &str) -> bool {
+            self.away.as_deref() != Some(path)
+        }
         fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
             self.put(path, bytes);
             Ok(())
@@ -867,6 +915,28 @@ mod tests {
         let versions: Vec<&str> = now.worlds.iter().map(|w| w.version.as_str()).collect();
         assert_eq!(versions, ["1:1", "1:2", "1:3"]);
         assert_eq!((now.name.as_str(), now.game.as_str()), ("Ours", "terraria"));
+    }
+
+    // a list only on the boxes is told as still to come, never as none, and
+    // the lists that are here show meanwhile
+    #[test]
+    fn kept_worlds_only_on_the_boxes_are_said_to_come() {
+        let (mine, gone) = ("00000000000000a1", "00000000000000b2");
+        let mut store = Store::default();
+        for (id, name) in [(mine, "Ours"), (gone, "Before")] {
+            let version = store.put(&world_path(id), b"one");
+            let list = Index { name: name.into(), game: "terraria".into(), worlds: vec![World { version, save: 1, at: 10, bytes: 3 }] };
+            store.put(&index_path(id), &serde_json::to_vec(&list).unwrap());
+        }
+        let look = |s: &Store| {
+            let w = kept_worlds(s, mine, "terraria", &[mine.into()]).unwrap();
+            (w["kept"].as_array().unwrap().len(), w["others"].as_array().unwrap().len(), to_come(&w))
+        };
+        assert_eq!(look(&store), (1, 1, vec![]));
+        store.away = Some(index_path(mine));
+        assert_eq!(look(&store), (0, 1, vec![mine.to_string()]));
+        store.away = Some(index_path(gone));
+        assert_eq!(look(&store), (1, 0, vec![gone.to_string()]));
     }
 
     #[test]
