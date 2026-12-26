@@ -16,7 +16,7 @@ function redraw() {
   if (!shown?.isConnected) return;
   const typing = document.activeElement;
   if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit")) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit, .line-form")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
   const next = redrawn(() => render(at, host));

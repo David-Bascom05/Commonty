@@ -323,6 +323,13 @@ struct Ent {
     id: ObjectId,
 }
 
+fn id_of(s: &str) -> R<ObjectId> {
+    if !hex_ok(s) {
+        return Err(Error::Bad("a commit id".into()));
+    }
+    ObjectId::from_hex(s.as_bytes()).map_err(|e| Error::Bad(e.to_string()))
+}
+
 impl Repo {
     pub fn open(path: &Path) -> R<Repo> {
         Ok(Repo {
@@ -675,17 +682,16 @@ impl Repo {
     // what a pull request changes: from where it left its base to its head,
     // which a branch or tag must reach (as for one commit)
     pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
-        let id = |s: &str| -> R<ObjectId> {
-            if !hex_ok(s) {
-                return Err(Error::Bad("a commit id".into()));
-            }
-            ObjectId::from_hex(s.as_bytes()).map_err(|e| Error::Bad(e.to_string()))
-        };
-        let (from, to) = (id(from)?, id(to)?);
-        if !self.reachable(to)? || !self.reachable(from)? {
+        if !self.reachable(id_of(to)?)? || !self.reachable(id_of(from)?)? {
             return Err(Error::NotFound("no such commit".into()));
         }
-        self.changes(Some(from), to)
+        self.between(from, to)
+    }
+
+    /// The same in a member's own copy, where a commit no branch reaches any
+    /// more (a merged pull request's) is theirs to read. Never for a visitor
+    pub fn between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
+        self.changes(Some(id_of(from)?), id_of(to)?)
     }
 
     // the files that differ between two commits, renames found; and whether
