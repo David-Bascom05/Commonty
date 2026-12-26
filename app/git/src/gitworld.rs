@@ -50,6 +50,9 @@ fn ordered(owner: &[u8; 32]) {
     }
 }
 
+/// Named, as with none a workflow's actions are asked of the live site
+const NO_SITE: &str = "https://git.invalid";
+
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
@@ -85,6 +88,7 @@ impl World {
             .arg(self.storage())
             .arg(&self.username)
             .arg(&address)
+            .env("COMMONTY_TEST_GIT_SITE", NO_SITE)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
@@ -99,7 +103,7 @@ impl World {
         Ok(address)
     }
 
-    /// The world's copies, with no git site: the world's repositories are
+    /// The world's copies, with a git site nothing answers at: the world's repositories are
     /// its own, and the real site was asked for their talk every few
     /// seconds while a walk sat on a repository (10 Worker requests a
     /// minute, 404s); other members' public repositories are the walk's
@@ -111,8 +115,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        // no git site: a name nothing answers at, never the live one
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_site("https://git.invalid").with_sites(Some("sites.example".into()))
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_site(NO_SITE).with_sites(Some("sites.example".into()))
     }
 
     pub fn storage(&self) -> PathBuf {
