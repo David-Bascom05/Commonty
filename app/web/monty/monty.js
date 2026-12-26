@@ -6,7 +6,10 @@
 // monty.md). Text from Monty is drawn with textContent only.
 
 import { el, icon } from "../kit/dom.js";
-import { empty, member, words, applyAll, chip } from "./model.js";
+import { empty, member, words, guided, applyAll, chip } from "./model.js";
+import { helps } from "./help.js";
+import { guides } from "../screens/docs/stub.js";
+import { unpack } from "../screens/docs/guide.js";
 import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -68,6 +71,13 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         el("button", { className: "m-opt", type: "button", text: "Do it", onclick: () => answer(a.id, "approve") }),
         el("button", { className: "m-opt", type: "button", text: "Cancel", onclick: () => answer(a.id, "cancel") })));
     }
+    for (const g of st.guides) {
+      log.append(el("c-button", { label: `Guide: ${g.title}`, icon: "file", variant: "secondary", size: "small", onclick: () => {
+        // in a narrow window the panel would lie over the guide
+        if (innerWidth < 900) toggle(false);
+        document.dispatchEvent(new CustomEvent("monty-guide", { detail: g.id }));
+      } }));
+    }
     if (st.noModel) {
       log.append(el("p", { className: "m-line m-step", text: "Monty answers from a box of yours with a model on it. None can answer now." }),
         el("c-button", { label: "Models on your boxes", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
@@ -97,6 +107,13 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     st = member(st, t);
     draw();
     call({ do: "send", text: t, state: where(), off: off(), can: can() });
+    const mine = turn;
+    guides().then(([, bundle]) => {
+      const found = helps(unpack(bundle), t);
+      if (mine !== turn || !found.length) return;
+      st = guided(st, found);
+      draw();
+    }).catch(() => { /* the guides did not open: Docs says so where they are read */ });
   }
   // the words so far stay; the answer's own end comes back to `call`
   function halt() { invoke("monty", { action: { do: "stop" } }).catch(() => { /* it ends by itself */ }); }

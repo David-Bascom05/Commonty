@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { empty, member, words, apply, applyAll, chip } from "./model.js";
+import { empty, member, guided, words, apply, applyAll, chip } from "./model.js";
 
 test("a message shows working until the answer", () => {
   let s = member(empty(), "hi");
@@ -22,6 +22,14 @@ test("buttons, ask and go", () => {
   assert.equal(s.ask.id, 7);
   s = apply(s, { t: "go", place: "files.trash", item: null });
   assert.equal(s.go.place, "files.trash");
+});
+
+test("guides stand beside the answer, and go with the next message or the page he opens", () => {
+  const g = [{ id: "a", title: "A" }];
+  const s = guided(member(empty(), "how?"), g);
+  assert.deepEqual(apply(s, { t: "text", text: "So." }).guides, g);
+  assert.deepEqual(apply(s, { t: "go", place: "files.trash" }).guides, []);
+  assert.deepEqual(member(s, "and?").guides, []);
 });
 
 test("the chip says what Monty sees", () => {

@@ -522,6 +522,16 @@ the photo backup and Backups' photos are taken for each other, and as he
 answers at once, without thinking first, a fact can be wrong ("Sydney" for
 Australia's capital, asked in German).
 
+### The guides in the panel
+
+A question ("how do I share an album?") gets the guides that answer it as
+buttons, two at most, beside whatever he says and also where no box or model
+can answer. The page finds them by the question's words over the guides' own
+names, titles, headings and text (`app/web/monty/help.js`): at once, nothing
+sent anywhere, nothing made up. A question about something else gets none.
+Pressed, one opens in Docs, whose Back leads to where the person was. The
+guides are in English, so a question in another language finds none yet.
+
 ## Latency budgets
 
 Targets from David's "fast but useful"; numbers are fleet settings and the
