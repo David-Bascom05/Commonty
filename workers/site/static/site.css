@@ -383,6 +383,11 @@ a.tile:hover { border-color: rgba(156,195,234,.5); transform: translateY(-3px); 
 /* the policy: one readable column */
 .policy { max-width: 760px; margin: 0 auto; padding: 56px 32px 90px; }
 .policy .crumb a { text-decoration: none; }
+.report label { display: block; margin-top: 18px; font-weight: 700; }
+.report input, .report select, .report textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--text3); border-radius: 8px; background: #fff; color: var(--text); font: 400 16px/1.5 var(--sans); }
+.report textarea { resize: vertical; }
+.report button { margin-top: 18px; padding: 12px 22px; border: 0; border-radius: 10px; background: var(--navy); color: #fff; font: 800 16px var(--sans); cursor: pointer; }
+.report button:hover { background: #0F1F33; }
 
 @media (max-width: 1000px) {
   .toc { display: none; }

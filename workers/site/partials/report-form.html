@@ -1,0 +1,22 @@
+<form class="report" data-report hidden>
+  <h2>Prepare your report</h2>
+  <p>This page sends nothing. It puts your answers together so you can copy them into an email.</p>
+  <label>Address <input name="address" type="url" required maxlength="2000" autocomplete="off" spellcheck="false" placeholder="https://"></label>
+  <label>What is wrong
+    <select name="kind">
+      <option>Pretends to be someone else, or asks for passwords or payment</option>
+      <option>Malware</option>
+      <option>Sexual content involving children</option>
+      <option>Threats, or private information about a person</option>
+      <option>My own work, published without permission</option>
+      <option>Something else</option>
+    </select>
+  </label>
+  <label>In your words <textarea name="words" rows="5" required maxlength="5000"></textarea></label>
+  <button type="submit">Prepare report</button>
+  <div data-ready hidden>
+    <label>Your report <textarea data-text rows="8" readonly></textarea></label>
+    <button type="button" data-copy>Copy</button>
+    <p role="status" data-said></p>
+  </div>
+</form>

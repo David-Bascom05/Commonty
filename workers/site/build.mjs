@@ -211,9 +211,9 @@ export function build(out, rel, { root = ROOT } = {}) {
   page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
 
   // the policies
-  for (const [path, source, crumb] of [["/privacy/policy/", "privacy.md", '<a href="/privacy/">Privacy</a>'], ["/report/", "report.md", '<a href="/">Commonty</a>']]) {
+  for (const [path, source, crumb, after] of [["/privacy/policy/", "privacy.md", '<a href="/privacy/">Privacy</a>', ""], ["/report/", "report.md", '<a href="/">Commonty</a>', partials["report-form"]]]) {
     const { meta, body } = frontMatter(readFileSync(join(root, "docs", "policies", source), "utf8"));
-    page(path, "policy", { title: `${meta.title} · Commonty`, description: meta.description, theme: "#16304F", heading: meta.title, body: markdown(body).html, width: "w1120", source, crumb });
+    page(path, "policy", { title: `${meta.title} · Commonty`, description: meta.description, theme: "#16304F", heading: meta.title, body: markdown(body).html, width: "w1120", source, crumb, after });
   }
 
   // the docs, in the order of docs/guide/order.json (the app's too)

@@ -1,6 +1,6 @@
 // commonty.org's only script: the visitor's platform for the download
-// buttons and the download page's card, and the docs' search
-// and "On this page". Every page works without it
+// buttons and the download page's card, the docs' search and "On this
+// page", and the report page's form. Every page works without it
 "use strict";
 
 const NAMES = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android" };
@@ -203,7 +203,38 @@ function add() {
   open.hidden = false;
 }
 
+// /report/: the answers as one text, to copy into an email. Nothing leaves
+// the page. A link to it may name the address (/report/#https://...)
+function report() {
+  const form = document.querySelector("[data-report]");
+  if (!form) return;
+  const { address, kind, words } = form.elements;
+  const ready = form.querySelector("[data-ready]"), text = form.querySelector("[data-text]"), said = form.querySelector("[data-said]");
+  let named = "";
+  try { named = decodeURIComponent(location.hash.slice(1)); } catch { /* no address there */ }
+  if (/^https?:\/\//.test(named)) address.value = named.slice(0, 2000);
+  form.hidden = false;
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    text.value = `Address: ${address.value.trim()}\nWhat is wrong: ${kind.value}\n\n${words.value.trim()}\n`;
+    ready.hidden = false;
+    said.textContent = "Not sent. Copy it into an email to abuse@commonty.org.";
+    text.focus();
+  });
+  form.addEventListener("input", (e) => { if (e.target !== text) ready.hidden = true; });
+  form.querySelector("[data-copy]").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text.value);
+      said.textContent = "Copied. Paste it into an email to abuse@commonty.org.";
+    } catch {
+      text.select();
+      said.textContent = "Your browser did not allow copying. The text is selected: copy it yourself.";
+    }
+  });
+}
+
 home();
 download();
 docs();
 add();
+report();

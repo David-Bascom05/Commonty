@@ -348,6 +348,11 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   const links = JSON.parse(readFileSync(join(out, ".well-known", "assetlinks.json"), "utf8"));
   assert.equal(links[0].target.package_name, "org.commonty.app");
   assert.deepEqual(links[0].relation, ["delegate_permission/common.handle_all_urls"]);
+  // the report page prepares a report and has nowhere to send it
+  const report = readFileSync(join(out, "report", "index.html"), "utf8");
+  assert.match(report, /<form class="report" data-report hidden>/);
+  assert.doesNotMatch(report, /<form[^>]*action=/);
+  assert.doesNotMatch(readFileSync(join(out, "privacy", "policy", "index.html"), "utf8"), /data-report/);
   const box = readFileSync(join(out, "box", "index.html"), "utf8");
   assert.doesNotMatch(box, /The app can write it|no setup screens/i);
   const install = readFileSync(join(out, "docs", "start-here", "install", "index.html"), "utf8");
