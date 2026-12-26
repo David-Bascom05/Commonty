@@ -130,7 +130,8 @@ class Record(unittest.TestCase):
                 return git("rev-parse", "HEAD")
 
             git("init", "-qb", "main")
-            commit(".github/nixchecks.py")
+            rules = pathlib.Path(nixchecks.__file__).read_text()
+            commit(".github/nixchecks.py", rules)
             git("checkout", "-qb", "change")
             change = commit("a")
             git("checkout", "-qb", "together", "main")
@@ -148,6 +149,14 @@ class Record(unittest.TestCase):
                 git("merge", "-q", "--no-ff", "-m", "main", "change")
                 self.assertTrue(nixchecks.merged(together) and nixchecks.merged(change))
                 self.assertFalse(nixchecks.merged(unmerged) or nixchecks.merged("f" * 40))
+                # another check in the list: what the run built it still built
+                commit(".github/nixchecks.py", rules.replace("\nmerge-queue ", "\nnew-check merge-queue "))
+                self.assertTrue(nixchecks.merged(together))
+                # anything else in the file, beside the list or in it
+                for edit in (("KEEP, RUNS = 4000", "KEEP, RUNS = 4001"), ("\nmerge-queue ", '\n""" + x() + """merge-queue ')):
+                    commit(".github/nixchecks.py", rules.replace(*edit))
+                    self.assertFalse(nixchecks.merged(together), edit)
+                commit(".github/nixchecks.py", rules)
                 # a merge that holds more than what it merges
                 self.assertFalse(nixchecks.merged(slipped))
                 commit(".github/nixchecks.py", "changed")

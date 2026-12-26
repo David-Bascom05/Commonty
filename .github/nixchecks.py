@@ -34,8 +34,10 @@ accounts-worker buckets control-worker control-way-back storage-released
 APART = ["ci-images"], ["vm-builds", "shipped-features", "storage-config", "mail-config", "buckets-config", "ci-windows-lean-capability"]
 # how many names a record keeps, the newest, and how many runs it is made from
 KEEP, RUNS = 4000, 40
-# what decides whether a run's list is true: as on main, or the list counts for nothing
-DECIDES = [".github/workflows/os.yml", ".github/nixchecks.py", ".github/actions/nix-crates"]
+# what decides whether a run's list is true: as on main, or the list counts for
+# nothing. Of this file all but which checks there are: a run says only what it built
+DECIDES = [".github/workflows/os.yml", ".github/actions/nix-crates"]
+SELF = ".github/nixchecks.py"
 DRV = re.compile(r"/nix/store/[0-9a-z]{32}-[\w.+-]+\.drv", re.ASCII)
 
 
@@ -84,6 +86,11 @@ def git(*args):
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
 
 
+def rules(commit):
+    """This file at a commit, without its list of checks"""
+    return re.sub(r'(?m)^CHECKS = """[\w\s-]*"""', "", git("show", f"{commit}:{SELF}").stdout)
+
+
 def merged(sha):
     """Whether all a run's commit holds is on main: its commits, its merges as
     git makes them with nothing of their own, and what decides its list"""
@@ -96,7 +103,7 @@ def merged(sha):
         plain = git("merge-tree", "--write-tree", *parents) if len(parents) == 2 else None
         if plain is None or plain.returncode or plain.stdout.strip() != git("rev-parse", f"{commit}^{{tree}}").stdout.strip():
             return False
-    return git("diff", "--quiet", sha, "HEAD", "--", *DECIDES).returncode == 0
+    return git("diff", "--quiet", sha, "HEAD", "--", *DECIDES).returncode == 0 and rules(sha) == rules("HEAD") != ""
 
 
 def counts(run):

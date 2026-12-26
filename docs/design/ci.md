@@ -1074,7 +1074,8 @@ side by side, as Nix evaluates on one core (`APART`). A green run leaves the nam
 built itself as an artifact. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add
-nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's, but for the list of checks
+there: a run names only what it built. It
 builds nothing. A run without a record, or with a check that does not evaluate,
 builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
