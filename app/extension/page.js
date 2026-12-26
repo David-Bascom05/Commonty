@@ -1,0 +1,158 @@
+// In a frame that has a field: the menu brought up when a person chooses a
+// login field, and the values put in after they press one. It never holds a
+// secret before that press. What is typed is read only in a user name's field,
+// while the menu is up, to narrow it
+if (!globalThis.commonty.page) {
+  const { find, read, box } = globalThis.commonty;
+  let open = null; // the menu up now: { field, token, close }
+  let tabbed = -Infinity;
+
+  // only in a frame of the page's own site, all the way up: a frame of
+  // another site is not offered anything yet
+  const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => o === location.origin) && location.origin !== "null"; } catch { return false; } })();
+
+  /** The login form a field is in, as found now: its elements, `code` one for each box */
+  const form = (field, fresh = false) => {
+    const { fields, at } = read(document);
+    for (const g of find(fields)) {
+      if (!["login", "name", "code", "signup", "change"].includes(g.kind)) continue;
+      const of = (role) => (g.fields[role] ?? []).map(at);
+      const f = { username: of("username")[0], password: of("password")[0], code: of("code"), fresh: [...of("newPassword"), ...of("again")] };
+      // a field for a new password takes a made one, and nothing kept
+      if (fresh ? f.fresh.length : field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
+      if (fresh || g.kind === "signup") continue; // no login yet to fill
+      f.fresh = [];
+      if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
+    }
+    return null;
+  };
+
+  // the field a person right-clicked, which has the focus then
+  const active = () => {
+    let a = document.activeElement;
+    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+    return a?.localName === "input" || a?.localName === "textarea" ? a : null;
+  };
+  /** The login a person says this field is part of, where the finder saw none:
+   *  a password field, and the text field before it in the same form */
+  const byHand = (field) => {
+    const { fields, at } = read(document);
+    const me = fields.find((x) => at(x.id) === field);
+    const near = me ? fields.filter((x) => x.group === me.group && x.shown && !x.off && x.tag === "input") : [];
+    const secret = (x) => x.type === "password";
+    const f = { code: [], fresh: [] };
+    if (field.type === "password") {
+      const user = near.filter((x) => !secret(x) && x.id < me.id).at(-1);
+      return { ...f, password: field, username: user && at(user.id) };
+    }
+    const pass = near.find((x) => secret(x) && x.id > me.id);
+    return { ...f, username: field, password: pass && at(pass.id) };
+  };
+  // what to fill from a field; `as` is what a person chose for it with a
+  // right-click: "login" or "new", whatever the finder took it for
+  const formOf = (field, as) => {
+    const f = form(field);
+    if (as === "new") return f?.fresh.length ? f : { code: [], fresh: [field] };
+    return as && (!f || f.fresh.length) ? byHand(field) : f;
+  };
+
+  const close = () => open?.close();
+
+  const show = (field, token, as) => {
+    const r = field.getBoundingClientRect();
+    const width = Math.min(Math.max(r.width, 300), 400);
+    const below = innerHeight - r.bottom > 220 || r.top < 220;
+    const css = { width: `${width}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`, ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
+    open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }) };
+  };
+
+  const offer = async (field, as) => {
+    if (!own || (!as && (open?.field === field || !form(field)))) return;
+    close();
+    // not randomUUID: a page over http has none
+    const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const f = formOf(field, as);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, asked: Boolean(as) }).catch(() => null);
+    show(field, token, as); // of no height until its page has something to show
+    if (await up !== true && open?.token === token) close();
+  };
+  // the code that a login just filled here will be asked for: its menu comes
+  // up by itself, once, and is filled by a press like any other
+  let expected = 0;
+  const expect = () => {
+    if (!own || expected) return;
+    const until = performance.now() + 180_000;
+    expected = setInterval(() => {
+      if (performance.now() > until) return void (expected = clearInterval(expected) ?? 0);
+      if (document.visibilityState !== "visible" || open) return;
+      const f = form();
+      if (!f?.code.length || f.username || f.password || f.code.some((e) => e.value)) return;
+      const r = f.code[0].getBoundingClientRect();
+      if (r.top < 0 || r.bottom > innerHeight) return;
+      expected = clearInterval(expected) ?? 0;
+      offer(f.code[0]);
+    }, 500);
+  };
+  const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
+
+  addEventListener("click", (e) => { if (e.isTrusted && target(e)) offer(target(e)); else if (e.isTrusted) close(); }, true);
+  addEventListener("focusin", (e) => { if (e.isTrusted && target(e) && performance.now() - tabbed < 500) offer(target(e)); }, true);
+  // typed in a user name's field: the menu shows those that go with it. In any
+  // other field it is in the way: gone
+  addEventListener("input", (e) => {
+    if (!e.isTrusted || !open) return;
+    const f = target(e);
+    if (f !== open.field || f.type === "password" || formOf(f, open.as)?.username !== f) return close();
+    chrome.runtime.sendMessage({ do: "typed", token: open.token, text: f.value.slice(0, 100) }).catch(() => {});
+  }, true);
+  addEventListener("scroll", close, true);
+  addEventListener("resize", close);
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    if (e.key === "Tab") { tabbed = performance.now(); close(); return; }
+    if (!open || !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) return;
+    if (e.key === "Enter" && !open.moved) return close(); // the site's own Enter
+    if (e.key.startsWith("Arrow")) open.moved = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === "Escape") return close();
+    chrome.runtime.sendMessage({ do: "key", token: open.token, key: e.key }).catch(() => {});
+  }, true);
+
+  const put = (e, v) => {
+    if (!e || e.readOnly || e.disabled || typeof v !== "string") return;
+    e.focus();
+    e.value = v;
+    for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
+  };
+
+  chrome.runtime.onMessage.addListener((m, from, answer) => {
+    if (from.id !== chrome.runtime.id || from.tab) return;
+    if (m.do === "expect") expect();
+    else if (m.do === "offer") {
+      const field = own && active();
+      if (field) offer(field, m.as);
+      answer(Boolean(field));
+    // what there is to fill, asked before the app is
+    } else if (m.do === "wants") {
+      const f = own && (m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh));
+      answer(f ? { touched: navigator.userActivation.hasBeenActive, login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
+    } else if (m.do === "fill") {
+      // the fields as they are found now: a page may have changed since
+      const f = m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh);
+      // for one opened to be filled: a person who has begun here goes on alone
+      if (m.alone && navigator.userActivation.hasBeenActive) return answer(false);
+      close();
+      if (f && own) {
+        put(f.username, m.values.username);
+        put(f.password, m.values.password);
+        for (const e of f.fresh) put(e, m.values.fresh);
+        const code = m.values.code;
+        // in boxes, one to each
+        if (code) f.code.forEach((e, i) => put(e, f.code.length > 1 ? code[i] ?? "" : code));
+      }
+      answer(Boolean(f && own));
+    }
+  });
+  Object.assign(globalThis.commonty, { page: true, own, active, byHand });
+}
