@@ -1,0 +1,213 @@
+// What Files' screens show, by space: read from the device, and each change
+// shown as done at once. A change is asked of the device in the order made and
+// stands in what is read meanwhile, until the device has answered
+"use strict";
+
+import { invoke, fail } from "../../app.js";
+import { currentSpace } from "../../space.js";
+import { hold, tell as tellApp } from "../../leaving.js";
+
+const seen = new Map(); // by space: { things, folders, apps }
+const asked = new Set(); // changes the device has not answered yet
+let gone = null; // Trash, read last
+const unread = new Map(); // why a list never read could not be: by space, and "trash"
+let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
+let line = Promise.resolve();
+let reads = 0, locks = 0;
+let sending = null; // files on their way in, read last
+let looking = false;
+let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
+const watchers = new Set();
+
+// nothing of the account's is kept over a lock
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = cut = null; reads++; locks++; held(); });
+// a change the device has not answered would be lost, and so would what is
+// still to come in: the app waits for the change
+// before it locks, closes or quits, and then asks (leaving.js)
+export const holds = () => asked.size > 0 || Boolean(sending?.active);
+export const settled = async () => { while (asked.size) await line; };
+hold("files", holds);
+const held = () => tellApp(invoke, fail);
+
+export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
+export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export const join = (folder, name) => (folder ? `${folder}/${name}` : name);
+export const within = (name, folder) => name === folder || name.startsWith(`${folder}/`);
+
+export const spaceKey = () => currentSpace()?.id ?? "";
+export const list = () => seen.get(spaceKey()) ?? null;
+export const trash = () => gone;
+export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
+export const uploads = () => sending;
+export const cutOff = () => cut;
+export function cutSeen() { cut = null; tell("sent"); }
+export const undoable = () => undone;
+export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
+const tell = (sent) => { for (const f of watchers) f(sent); };
+const ask = (action) => invoke("files", { action });
+
+// where a file goes by `pairs`, [from, to] with a folder's slash after it and
+// no `to` for what goes away: itself if it stays, null if it is gone. A map by
+// name, so ten thousand of them cost one look each
+function goes(pairs) {
+  const by = new Map(pairs);
+  return (name, folder) => {
+    const n = folder ? `${name}/` : name;
+    const from = by.has(n) ? n : [...n.matchAll(/\//g)].map((m) => n.slice(0, m.index + 1)).find((f) => by.has(f));
+    if (from === undefined) return name;
+    const to = by.get(from);
+    if (to === undefined) return null;
+    const made = to + n.slice(from.length);
+    return folder ? made.slice(0, -1) : made;
+  };
+}
+
+// names nothing has, as the device makes them (app/device/src/files.rs, free):
+// what is shown is what it will be called
+function free(l) {
+  const taken = new Set();
+  const add = (n) => { taken.add(n); for (let i = n.indexOf("/"); i >= 0; i = n.indexOf("/", i + 1)) taken.add(n.slice(0, i)); };
+  for (const t of l?.things ?? []) add(t.name);
+  for (const f of l?.folders ?? []) add(f);
+  return (name, folder) => {
+    const dot = folder ? -1 : base(name).lastIndexOf(".");
+    const cut = dot > 0 ? name.length - base(name).length + dot : name.length;
+    let to = name;
+    for (let n = 2; taken.has(to); n++) to = `${name.slice(0, cut)} (${n})${name.slice(cut)}`;
+    taken.add(to);
+    return to;
+  };
+}
+
+// `l` as it is once `a` is done
+function after(l, a) {
+  if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
+  if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
+  const to = goes(a.pairs);
+  const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
+  // a folder that was emptied stays
+  const kept = a.do === "rename" || !l.arranges ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
+  return { ...l, things, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
+}
+
+export async function read(bySent) {
+  const key = spaceKey(), mine = ++reads;
+  try {
+    const r = await ask({ do: "list" });
+    // an older answer, or one of another space or sitting
+    if (mine !== reads || key !== spaceKey()) return;
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
+    if (!key) for (const a of asked) l = after(l, a);
+    seen.set(key, l);
+    unread.delete(key);
+    tell(bySent === true && "list");
+  } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
+}
+
+export async function readTrash() {
+  const mine = locks;
+  try {
+    const l = await ask({ do: "trash" });
+    if (mine !== locks) return;
+    gone = l; unread.delete("trash"); tell();
+  } catch (e) { if (mine === locks) missed("trash", Boolean(gone), e); }
+}
+
+// what was read before still shows, and a word says it is not the newest; with
+// nothing to show, the page itself says why (files.js)
+function missed(what, shows, e) {
+  if (shows) { fail(e); return; }
+  unread.set(what, e);
+  tell();
+}
+
+// another device had a name first, and this one's got another: what still
+// waits goes by it, and so do the screens (`onNamed`)
+const named = new Set();
+export function onNamed(f) { named.add(f); return () => named.delete(f); }
+function renamed(meant, got) {
+  const pairs = meant.flatMap((n, i) => (got[i] && got[i] !== n ? [[n, got[i]]] : []));
+  if (!pairs.length) return;
+  const to = goes(pairs);
+  const now = (n) => (typeof n === "string" ? (n.endsWith("/") ? `${to(n.slice(0, -1), true)}/` : to(n)) : n);
+  for (const a of asked) {
+    a.pairs = a.pairs?.map((p) => p.map(now));
+    if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
+    if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
+    if (a.wire?.to && a.do === "move") a.wire.to = to(a.wire.to, true);
+  }
+  if (undone?.back.pairs) undone.back.pairs = undone.back.pairs.map((p) => p.map(now));
+  for (const f of named) f(to);
+}
+
+// shown at once; `wire` is what the device is asked, or a promise of it, and
+// `meant` the names it is to have after
+function change(a, wire, meant) {
+  const l = seen.get("");
+  a.wire = wire;
+  asked.add(a);
+  held();
+  if (l) seen.set("", after(l, a));
+  const answer = line.then(() => a.wire).then(ask);
+  const end = (r) => { asked.delete(a); held(); if (meant && r?.names) renamed(meant, r.names); read(); };
+  line = answer.then(end, (e) => { fail(e); end(); });
+  tell();
+  return answer;
+}
+
+// Files on their way in: looked at while there are any. What came in is read
+// at most once a second
+let readAt = 0;
+function sent(u) {
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  sending = u;
+  cut = u.cut ?? (u.active ? null : cut);
+  held();
+  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
+  tell("sent");
+  if (!u.active || looking) return;
+  looking = true;
+  setTimeout(() => { looking = false; if (sending) look(); }, 400);
+}
+export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
+export function upload(action) { return ask(action).then(sent, fail); }
+
+const wired = (t) => (t.folder ? `${t.name}/` : t.name);
+export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
+// the name it gets: its own again, or the first one free
+export function rename(t, to) {
+  undone = null;
+  const l = seen.get(""), from = wired(t), as = wired({ ...t, name: free(l)(to, t.folder) });
+  change({ do: "rename", pairs: [[from, as]] }, { do: "rename", name: from, to }, [as]);
+  return as.replace(/\/$/, "");
+}
+export function move(list, to) {
+  const as = free(seen.get(""));
+  const pairs = list.map((t) => [wired(t), wired({ ...t, name: as(join(to, base(t.name)), t.folder) })]);
+  const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
+  undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
+}
+export function remove(list) {
+  const l = seen.get("");
+  const pairs = list.map((t) => [wired(t)]), to = goes(pairs);
+  const was = { things: l?.things.filter((t) => to(t.name) === null) ?? [], folders: l?.folders.filter((f) => to(f, true) === null) ?? [] };
+  undoableIs({ count: list.length, name: base(list[0].name), did: "deleted", back: { do: "putBack", was } }, change({ do: "delete", pairs }, { do: "delete", names: list.map(wired) }));
+}
+function undoableIs(u, answer) {
+  undone = u;
+  u.answer = answer;
+  answer.catch(() => { if (undone === u) { undone = null; tell(); } });
+  tell();
+}
+export function undo() {
+  const u = undone;
+  if (!u) return;
+  undone = null;
+  change(u.back, u.answer.then((r) => r.undo));
+}
+export function putBack(list) {
+  const back = new Set(list);
+  gone = gone.filter((t) => !back.has(t));
+  const items = list.map(({ name, version }) => ({ name, version }));
+  change({ do: "putBack", was: { things: list.map((t) => ({ name: t.name, size: t.size, time: t.time })), folders: [] } }, { do: "putBack", items }).then(readTrash, readTrash);
+}
