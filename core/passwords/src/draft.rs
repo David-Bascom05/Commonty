@@ -159,7 +159,18 @@ pub fn drop_one(dir: &Path, user: &SymKey, name: &str) {
     }
 }
 
-/// Removes every draft (Passwords turned off)
+/// How many drafts there are, whether or not they open now. A folder that is
+/// there and cannot be read is an error: never taken for none
+pub fn held(dir: &Path) -> Result<usize, String> {
+    match std::fs::read_dir(folder(dir)) {
+        Ok(d) => d.map(|e| e.map(|e| usize::from(e.path().extension().is_none_or(|x| x != "tmp")))).sum::<std::io::Result<usize>>().map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Removes every draft (Passwords turned off, with none left that was not
+/// saved or that the person agreed to lose)
 pub fn drop_all(dir: &Path) {
     let _ = std::fs::remove_dir_all(folder(dir));
 }

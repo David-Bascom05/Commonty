@@ -112,6 +112,63 @@ await step("the first website of an entry that had none", async (p, { pick, sent
   assert.deepEqual((await sent("save")).item.login.uris, [{ uri: "https://cafe.example", match: null }]);
 });
 
+// the keys go along what the search shows, and act on nothing else
+await step("the keys go through the results of a search", async (p) => {
+  await p.run(`window.__copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (x) => { window.__copied.push(x); } } })`);
+  const key = (k) => p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true })); new Promise((r) => setTimeout(r, 60))`);
+  const search = async (text, rows) => {
+    await p.until(`document.querySelector("#pw-search input")`, "the search");
+    await p.run(`(() => { const i = document.querySelector("#pw-search input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new InputEvent("input", { bubbles: true })); i.blur(); })()`);
+    await p.until(`document.querySelectorAll(".pw c-listitem").length === ${rows}`, `${rows} found for ${text}`);
+  };
+  const shown = () => p.run(`document.querySelector(".pw-it h1")?.textContent`);
+  await search("code", 4);
+  // nothing chosen among the results yet: nothing to copy
+  await key("c");
+  assert.deepEqual(await p.run("window.__copied"), []);
+  for (const name of ["Code 256", "Code 512", "Code eight", "Code plain", "Code plain"]) { await key("ArrowDown"); assert.equal(await shown(), name); }
+  await key("ArrowUp"); assert.equal(await shown(), "Code eight");
+  await search("cafe", 1);
+  await key("Enter"); assert.equal(await shown(), "Cafe");
+  await key("ArrowDown"); assert.equal(await shown(), "Cafe");
+  await key("c");
+  assert.deepEqual(await p.run("window.__copied"), ["correct horse battery"]);
+  // read again (another device's change) before one is chosen: the first result, not the first of all
+  await search("code", 4);
+  await p.run(`import("./screens/passwords/passwords.js").then((m) => { m.passwords.changed(["passwords"]); return new Promise((r) => setTimeout(r, 300)); })`);
+  assert.equal(await shown(), "Code 256");
+  await search("nothing like it", 0);
+  await key("ArrowDown"); await key("c"); await key("u");
+  assert.equal(await p.run("window.__copied.length"), 1);
+});
+
+// turned off: what is not saved is said, and lost only by a second answer
+await step("Turn off loses no unfinished entry unasked", async (p) => {
+  await p.run(`(() => { const old = window.__TAURI__.core.invoke; window.__turned = [];
+    window.__TAURI__.core.invoke = (name, args) => { if (args?.action?.do === "status") return Promise.resolve({ on: true, open: true, setUp: false, signedIn: [] });
+      if (name !== "passwords" || args.action.do !== "turn") return old(name, args); window.__turned.push(args.action); return Promise.resolve((args.action.lose ?? 0) < 2 ? { on: true, open: true, unsaved: 2 } : { on: false }); }; })()`);
+  const off = async () => {
+    await p.run(`import("./app.js").then((m) => m.go("passwordsSettings"))`);
+    const row = `[...document.querySelectorAll("c-row")].find((x) => x.checkVisibility() && x.textContent.includes("Turn off on this device"))`;
+    await p.until(row, "the row");
+    await p.run(`${row}.querySelector("button").click()`);
+    await p.until(`${row}?.querySelector("button.danger, .danger button")`, "asked in the row");
+    await p.run(`${row}.querySelector("button.danger, .danger button").click()`);
+    await p.until(`document.querySelector(".c-popup")?.textContent.includes("2 entries")`, "how many are not saved");
+  };
+  await off();
+  assert.deepEqual(await p.run("window.__turned"), [{ do: "turn", on: false }]);
+  // Enter takes the answer that loses nothing
+  assert.equal(await p.run(`document.activeElement.closest("c-button")?.textContent.trim()`), "Open Passwords");
+  await p.run(`window.__press("Open Passwords", document.querySelector(".c-popup"))`);
+  await p.until("document.querySelector('.pw .pw-list')", "Passwords");
+  assert.equal(await p.run("window.__turned.length"), 1);
+  await off();
+  await p.run(`window.__press("Turn off and lose 2 entries", document.querySelector(".c-popup"))`);
+  await p.until("window.__turned.length === 3", "turned off");
+  assert.deepEqual(await p.run("window.__turned[2]"), { do: "turn", on: false, lose: 2 });
+});
+
 const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;
 const act = (p, words) => p.run(`(() => { const x = [...document.querySelectorAll(".pw-item c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(words)}); if (!x) throw new Error("no " + ${JSON.stringify(words)}); x.click(); })()`);
 
