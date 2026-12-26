@@ -352,37 +352,42 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
         // the one before stays until this one is there
         if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
         else box.prepend(img);
+        letters(i, st);
         return img;
       });
     }
-    if (!st.texted) {
-      st.texted = true;
-      ask({ do: "links", page: i }).then((r) => {
-        if (closed) return;
-        const { w, h } = sizes[i];
-        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
-          style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
-          onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
-      }).catch(() => {}); // a page whose links cannot be read is read without them
-      ask({ do: "text", page: i }).then((r) => {
-        if (closed) return;
-        st.text.replaceChildren(...r.lines.map((l, k) => {
-          const [x0, y0, x1, y1] = l.box;
-          const w = sizes[i].w, h = sizes[i].h;
-          // a line that runs down a page turned on its side
-          const down = l.text.length > 1 && y1 - y0 > x1 - x0;
-          const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
-          // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
-          // (running down, a letter's box is wider than its size: small enough to stay in the line)
-          const high = down ? tall * 0.84 : tall;
-          const fit = long / (wide(l.text, st.text) * high || 1);
-          // a line's end, so that what is copied has its lines
-          return [el("span", { text: l.text, dataset: { line: String(k) },
-            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
-        }).flat());
-        mark();
-      }).catch(() => { st.texted = false; });
-    }
+    if (!waits.has(i)) letters(i, st);
+  }
+
+  // the page's words and links, once its picture is asked for: a page scrolled past needs neither
+  function letters(i, st) {
+    if (st.texted) return;
+    st.texted = true;
+    ask({ do: "links", page: i }).then((r) => {
+      if (closed) return;
+      const { w, h } = sizes[i];
+      st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
+        style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
+        onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
+    }).catch(() => {}); // a page whose links cannot be read is read without them
+    ask({ do: "text", page: i }).then((r) => {
+      if (closed) return;
+      st.text.replaceChildren(...r.lines.map((l, k) => {
+        const [x0, y0, x1, y1] = l.box;
+        const w = sizes[i].w, h = sizes[i].h;
+        // a line that runs down a page turned on its side
+        const down = l.text.length > 1 && y1 - y0 > x1 - x0;
+        const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
+        // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
+        // (running down, a letter's box is wider than its size: small enough to stay in the line)
+        const high = down ? tall * 0.84 : tall;
+        const fit = long / (wide(l.text, st.text) * high || 1);
+        // a line's end, so that what is copied has its lines
+        return [el("span", { text: l.text, dataset: { line: String(k) },
+          style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
+      }).flat());
+      mark();
+    }).catch(() => { st.texted = false; });
   }
 
   function unload(box, i) {
@@ -482,6 +487,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
     count.textContent = `of ${sizes.length}`;
+    // the page to be read is asked for at once, the others when the window has found which are near
+    const first = sizes.length ? spot().i : -1;
+    if (pages.children[first]?.clientWidth) load(pages.children[first], first);
     watch();
     shown();
   }
