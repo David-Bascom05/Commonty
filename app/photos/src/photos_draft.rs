@@ -1,7 +1,9 @@
 //! Edits not saved yet (docs/design/photos.md, Editing): kept on this device
 //! as they are made, sealed with its other small records and never in
 //! storage, so an app that locks by itself or stops loses none of them.
+use commonty_photos_core::library::Library;
 use commonty_photos_core::recipe::Recipe;
+use commonty_photos_store::library::Locals;
 use commonty_photos_store::Photos;
 use serde::{Deserialize, Serialize};
 
@@ -20,34 +22,53 @@ pub struct Draft {
 /// Every draft. What cannot be read now is an error: neither used nor written
 /// over. A damaged file is kept beside (`Disk::kept`), as is one that opens
 /// and is no list of drafts, and new ones begin.
-fn all(lib: &Photos) -> Result<Vec<Draft>, String> {
+fn all(on: &Locals) -> Result<Vec<Draft>, String> {
     // damage is said once, when it is set aside: read again it is none, or
     // still an error
-    let Some(bytes) = lib.local(NAME).or_else(|_| lib.local(NAME))? else { return Ok(Vec::new()) };
+    let Some(bytes) = on.get(NAME).or_else(|_| on.get(NAME))? else { return Ok(Vec::new()) };
     if let Ok(all) = serde_json::from_slice(&bytes) { return Ok(all); }
-    lib.put_local(&format!("{NAME}.unreadable-{}", blake3::hash(&bytes).to_hex()), &bytes)?;
+    on.put(&format!("{NAME}.unreadable-{}", blake3::hash(&bytes).to_hex()), &bytes)?;
     Ok(Vec::new())
 }
 
 pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String> {
     let _one = lib.local_turn();
     let id = hex::encode(id);
-    Ok(all(lib)?.into_iter().find(|d| d.id == id))
+    Ok(all(&lib.locals())?.into_iter().find(|d| d.id == id))
 }
 
 /// The photo's draft from now on, or none. Those of photos deleted for good go.
-pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String> {
-    let _one = lib.local_turn();
-    let was = all(lib)?;
+pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String> { keep_on(&lib.locals(), Some(lib.library()), id, draft) }
+
+/// The same without the library, which a save on its way holds: a draft never
+/// waits for one.
+pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String> {
+    let _one = on.turn();
+    let was = all(on)?;
     let name = hex::encode(id);
-    let mut now: Vec<Draft> = was.iter().filter(|d| d.id != name && lib.library().items.contains_key(&d.id)).cloned().collect();
+    let mut now: Vec<Draft> = was.iter().filter(|d| d.id != name && lib.is_none_or(|l| l.items.contains_key(&d.id))).cloned().collect();
     if let Some((recipe, over)) = draft {
         recipe.check()?;
         now.push(Draft { id: name, recipe, over });
     }
     now.drain(..now.len().saturating_sub(MOST));
     if now == was { return Ok(()); }
-    lib.put_local(NAME, &serde_json::to_vec(&now).map_err(|e| e.to_string())?)
+    on.put(NAME, &serde_json::to_vec(&now).map_err(|e| e.to_string())?)
+}
+
+/// `recipe` was saved: the draft of it goes. One of something else, made
+/// while that save ran, stays.
+pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String> {
+    match of(lib, id)? {
+        Some(d) if d.recipe == recipe.cloned().unwrap_or_default() => {
+            let on = lib.locals();
+            let _one = on.turn();
+            let mut now = all(&on)?;
+            now.retain(|x| *x != d);
+            on.put(NAME, &serde_json::to_vec(&now).map_err(|e| e.to_string())?)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Those of photos deleted for good go.

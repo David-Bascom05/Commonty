@@ -36,6 +36,8 @@ export const photoEdit = {
   sub: true,
   // whether something done here is not saved, for a lock, a close or a quit
   holds: () => Boolean(open?.unsaved()),
+  // before a lock, a close or a quit: what is not saved is with the app
+  flush: () => open?.flush(),
   // the question about it: whether to go ahead, all saved or discarded
   settle: async () => !open || open.settle(),
   // leaving for another screen: `then` goes there once that is answered
@@ -269,7 +271,8 @@ export const photoEdit = {
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
     const reset = act("Reset", "reset", () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); });
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
-    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, saved));
+    // (edits on their way to be saved are as good as saved)
+    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved));
     function buttons() {
       undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
@@ -282,16 +285,21 @@ export const photoEdit = {
     // change, sealed: a lock that comes by itself takes nothing
     let due = null, drafts = Promise.resolve(), inDraft = null;
     const met = []; // every edit of this photo the person was shown
+    let sending = null; // the edits a save on its way is saving
     let spare = false; // the draft kept is one only Redo brings: it stays until there is another
     const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: keptMarks(r.markup, r.crop) });
     function drafted() {
       clearTimeout(due);
-      due = src ? setTimeout(draft, 500) : null;
+      // while a save runs, at once: the app may stop before the save is done
+      if (sending) draft();
+      else due = src ? setTimeout(draft, 500) : null;
     }
     function draft() {
       clearTimeout(due);
       due = null;
-      const now = unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: keptMarks(marks.whole.markup, marks.whole.crop) }, over: sendable(saved) }) : null;
+      // over what will be saved by then, unless they are those very edits
+      const newer = sending && unsaved();
+      const now = sending || unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: keptMarks(marks.whole.markup, marks.whole.crop) }, over: sendable(newer ? sending : saved) }) : null;
       if (now === inDraft || (!now && spare)) return;
       spare = false;
       inDraft = now;
@@ -302,7 +310,12 @@ export const photoEdit = {
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was
     let saving = null;
-    const keep = () => (saving ??= doKeep().finally(() => { saving = null; }));
+    const keep = () => (saving ??= doKeep().finally(() => { saving = sending = null; }));
+    // and the newest: after the one on its way, what was done since
+    async function newest() {
+      while (saving) await saving;
+      return over || !unsaved() || keep();
+    }
     async function doKeep() {
       stepped();
       marks.let();
@@ -311,6 +324,7 @@ export const photoEdit = {
       // kept first: the save may take long, or not be made. And no draft may
       // come after the save it went into
       draft();
+      sending = sent;
       await drafts;
       // nothing left of the edits: the photo has none, on every device
       const instead = []; // another device's, which one's own were chosen over
@@ -339,6 +353,7 @@ export const photoEdit = {
               inDraft = null; // it went with that save
             }
             // these stay one Undo away, and are kept as a draft
+            sending = null;
             draft();
             spare = true;
             for (const r of others) history.push({ ...plain(), ...r });
@@ -348,23 +363,27 @@ export const photoEdit = {
             paint();
             controls();
           }
+          sending = null;
           buttons();
           return false;
         }
-      } catch (e) { buttons(); fail(e); return false; }
+      } catch (e) { sending = null; if (!over) buttons(); fail(e); return false; }
       saved = sent;
-      clearTimeout(due); // what was done since is the next one
-      due = null;
-      inDraft = null; // it went with the save
+      sending = null;
       spare = false;
+      if (over) { forgetMonths(); return true; } // left, or locked: nothing here is newer
+      if (!unsaved()) inDraft = null; // it went with the save
       buttons();
+      if (unsaved()) draft(); // done since: kept already, or now
       forgetMonths();
       // until edits are drawn wherever a photo is: hidden here is not hidden there
       if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. The blur is in this editor and in edited exports. The viewer, Download and shared albums still show the whole photo.", "long");
       else toast("Saved");
       return true;
     }
-    const done = async () => { if (await keep()) back(); };
+    // more done while it was saved, and not asked to be saved too: they are
+    // still at it, so the editor stays
+    const done = async () => { if (await newest() && !over && !saving && !unsaved()) back(); };
     // asked once at a time; closing the question is Keep editing
     let asking = null;
     const ask = (title, text, choices) => (asking ??= new Promise((answered) => {
@@ -376,12 +395,16 @@ export const photoEdit = {
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
+      flush() { draft(); return drafts; },
       async settle() {
         stepped();
         if (!unsaved()) return true;
         const answer = await question();
-        if (answer === "save") return keep();
-        if (answer === "discard") { marks.drop(); recipe = saved; paint(); controls(); ed.done(); }
+        if (answer === "save") {
+          while (unsaved()) if (!(await newest())) return false;
+          return true;
+        }
+        if (answer === "discard") { marks.drop(); recipe = sending ?? saved; paint(); controls(); ed.done(); }
         return answer === "discard";
       },
     };

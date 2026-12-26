@@ -39,13 +39,14 @@ globalThis.document = new Node("document");
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
-let question = null, refuse = false, there = null, kept = null, told = [];
+let question = null, refuse = false, slow = null, there = null, kept = null, told = [];
 globalThis.page = {
   ...frame, ...crop, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
     if (action?.do === "details") return { width: 400, height: 300 };
     if (action?.do === "edits") return { edits: null, made: null, ...kept };
+    if (action?.do === "edit" && slow) await new Promise((done) => slow.push(done));
     if (action?.do === "edit" && refuse) throw new Error("no");
     if (action?.do === "edit" && there) {
       // as Photos::edit_over answers
@@ -296,6 +297,102 @@ test("edits another device saved meanwhile are asked about, and neither is lost"
   assert.deepEqual(e.edits()[0].recipe, theirs);
   photoEdit.leave();
   kept = null;
+});
+
+test("what is changed while a save runs is kept at once, and is what the next Save sends", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] }); // and no time passes: what is not kept at once is not kept
+  const drafts = () => said.filter((a) => a.do === "draft").map((a) => [a.recipe?.turns ?? null, a.over?.turns ?? null]);
+  const through = async () => { slow.shift()(); await settled(); };
+  // the app locks or stops with the save not answered yet
+  slow = [];
+  let e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  await e.press("Turn right");
+  assert.deepEqual(drafts(), [[1, null], [2, 1], [3, 1]], "each at once, over what is being saved");
+  photoEdit.leave();
+  await through();
+  t.mock.timers.tick(1000);
+  await settled();
+  assert.deepEqual([drafts().length, went], [3, []], "nothing kept or taken away after it, and no other screen opened");
+
+  // taken back while it is being saved: that is the newest
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Undo");
+  assert.deepEqual(drafts(), [[1, null], [0, 1]]);
+  await e.press("Redo");
+  assert.deepEqual(drafts().at(-1), [1, null], "and the save's own again");
+  await through();
+  assert.deepEqual([photoEdit.holds(), went], [false, ["photo"]]);
+  photoEdit.leave();
+
+  // and before a lock or a quit, a change of this moment is with the app
+  slow = null;
+  e = await opened();
+  await e.press("Turn right");
+  await photoEdit.flush();
+  assert.deepEqual(drafts(), [[1, null]]);
+  photoEdit.leave();
+  await photoEdit.flush();
+  slow = [];
+
+  // saved, with more done meanwhile: the editor stays and asks nothing, and
+  // Save pressed again saves the newest
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  await through();
+  assert.deepEqual([question, went, photoEdit.holds(), drafts().at(-1)], [null, [], true, [2, 1]]);
+  await e.press("Save");
+  await e.press("Turn right");
+  await e.press("Save");
+  await through();
+  await through();
+  assert.deepEqual([e.edits().map((a) => [a.recipe.turns, a.over?.turns ?? null]), went], [[[1, null], [2, 1], [3, 2]], ["photo"]]);
+  photoEdit.leave();
+
+  // leaving with Save while an older save runs saves the newest first
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  await e.press("Cancel");
+  await e.answer("Save");
+  await through();
+  assert.deepEqual(went, []);
+  await through();
+  assert.deepEqual([e.edits().map((a) => a.recipe.turns), went], [[1, 2], ["photo"]]);
+  photoEdit.leave();
+
+  // leaving while it is saved, with nothing more done, or with that thrown
+  // away: no question about what is being saved, and no draft of older edits
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  await e.press("Cancel");
+  await e.answer("Discard");
+  assert.deepEqual([went, drafts().at(-1), photoEdit.holds()], [["photo"], [1, null], false]);
+  photoEdit.leave();
+  await through();
+  assert.deepEqual([drafts().at(-1), e.edits().length], [[1, null], 1]);
+
+  // a save that fails: the newest is still there and still kept
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.press("Turn right");
+  refuse = true;
+  await through();
+  t.mock.timers.tick(500);
+  await settled();
+  assert.deepEqual([photoEdit.holds(), drafts().at(-1)], [true, [2, null]]);
+  photoEdit.leave();
+  slow = null;
 });
 
 test("a change is in the draft before its save is asked for, and drafts that do not read are said", async (t) => {
