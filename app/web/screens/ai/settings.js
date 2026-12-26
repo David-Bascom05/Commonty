@@ -45,11 +45,12 @@ function left(m) {
   return last.at - first.at > 2000 && last.got > first.got ? `${minutes((m.size - m.got) / ((last.got - first.got) / (last.at - first.at)) / 1000)} left` : "";
 }
 
-function modelRow(m, badge = "Suits this computer") {
+// on the first page, what a new person asks; the licence is in Settings
+function modelRow(m, first = false) {
   const getting = ai.state.local.getting === m.id;
   const bar = el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` });
   const row = el("c-row", { icon: "spark", title: m.name });
-  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), getting ? left(m) : m.ready ? "" : takes(m), m.licence, m.ready || getting ? "" : runs(m), m.missing && !getting ? `${size(m.missing)} more free space needed` : ""].filter(Boolean).join(" · ");
+  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), getting ? left(m) : m.ready ? "" : takes(m), first ? "No account needed" : m.licence, m.ready || getting ? "" : runs(m), m.missing && !getting ? `${size(m.missing)} more free space needed` : ""].filter(Boolean).join(" · ");
   const remove = () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.got)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) });
   const [action, does] = m.ready ? ["Remove", remove]
       : getting ? ["Pause", () => ask({ do: "pause" }).catch(fail)]
@@ -59,7 +60,7 @@ function modelRow(m, badge = "Suits this computer") {
   const part = m.got && !m.ready && !getting;
   if (part) row.onaction2 = remove;
   row.onaction = does;
-  row.update({ action, ...(part ? { action2: "Remove" } : {}), meta: facts(), ...(m.id === ai.state.local.suits ? { badge } : {}) });
+  row.update({ action, ...(part ? { action2: "Remove" } : {}), meta: facts(), ...(m.id === ai.state.local.suits && !first ? { badge: "Suits this computer" } : {}) });
   const item = el("div", { className: "ai-model" }, row, getting || (m.got && !m.ready) ? bar : null);
   item.progress = () => { bar.value = m.got; const t = row.querySelector(".meta"); if (t) t.textContent = facts(); };
   return item;
@@ -75,7 +76,7 @@ export function start() {
   }
   const some = localModels().find((m) => m.id === local.getting || m.got);
   if (settings.on && some) {
-    const row = modelRow(some);
+    const row = modelRow(some, true);
     const box = el("div", { className: "ai-start" }, title(local.getting ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }));
     box.progress = row.progress;
@@ -83,7 +84,7 @@ export function start() {
   }
   const own = localModels().find((m) => m.id === local.suits);
   if (own) {
-    return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, modelRow(own, "No account needed")),
+    return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, modelRow(own, true)),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey({ first: true }) }));
   }
   const form = keyForm(async () => { await setOn(true); await reload(); });
