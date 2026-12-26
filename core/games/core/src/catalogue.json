@@ -6660,6 +6660,18 @@
    "egg": "games-standalone/minetest/egg-minetest.json",
    "id": "minetest",
    "memory_mib": 1024,
+   "mods": {
+    "folder": ".minetest/mods",
+    "players": "sent",
+    "source": "files",
+    "tell": [
+     {
+      "as": "lines",
+      "file": ".minetest/worlds/{{WORLD_NAME}}/world.mt",
+      "line": "load_mod_{id} = true"
+     }
+    ]
+   },
    "name": "Luanti (Minetest)",
    "ports": {
     "SERVER_PORT": 30000
@@ -8247,6 +8259,11 @@
    "egg": "games-steamcmd/mount_blade_II_bannerlord/egg-mount--blade-i-i--bannerlord.json",
    "id": "mount-blade-ii-bannerlord",
    "memory_mib": 8192,
+   "mods": {
+    "folder": "Modules/Multiplayer/SceneObj",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Mount & Blade II: Bannerlord",
    "ports": {
     "SERVER_PORT": 27015
@@ -9556,6 +9573,18 @@
    "egg": "games-steamcmd/onset/egg-onset.json",
    "id": "onset",
    "memory_mib": 6144,
+   "mods": {
+    "folder": "packages",
+    "players": "sent",
+    "source": "files",
+    "tell": [
+     {
+      "as": "json",
+      "at": "packages",
+      "file": "server_config.json"
+     }
+    ]
+   },
    "name": "Onset",
    "ports": {
     "SERVER_PORT": 27015
@@ -16056,6 +16085,11 @@
    "egg": "games-standalone/SuperTuxKart/egg-super-tux-kart.json",
    "id": "supertuxkart",
    "memory_mib": 512,
+   "mods": {
+    "folder": ".local/share/supertuxkart/addons/tracks",
+    "players": "same",
+    "source": "files"
+   },
    "name": "SuperTuxKart",
    "ports": {
     "SERVER_PORT": 2759
@@ -18200,6 +18234,15 @@
    "egg": "games-steamcmd/tower_unite/egg-tower-unite.json",
    "id": "tower-unite",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "map"
+    ],
+    "folder": "Tower/Condos",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Tower Unite",
    "ports": {
     "QUERY_PORT": 27016,
@@ -20385,6 +20428,19 @@
    "egg": "games-steamcmd/wreckfest/pterodactyl-egg-wreckfest.json",
    "id": "wreckfest",
    "memory_mib": 8192,
+   "mods": {
+    "folder": "mods",
+    "players": "same",
+    "source": "files",
+    "tell": [
+     {
+      "as": "key",
+      "file": "{{CONFIG_PATH}}",
+      "key": "mods=",
+      "sep": ","
+     }
+    ]
+   },
    "name": "Wreckfest",
    "ports": {
     "QUERY_PORT": 27016,

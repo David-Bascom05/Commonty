@@ -150,6 +150,10 @@ pub struct Mods {
     // the game loads only the mods this file names
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<ModList>,
+    // or only those named here, among what else the file says: `{id}` is the
+    // name a mod has in the folder
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tell: Vec<Tell>,
     // the server fetches its mods itself, told which by id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<ModIds>,
@@ -461,17 +465,18 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
             return bad("the mods' files");
         }
         // a variable stands where a name would
-        let ids = |i: &ModIds| {
-            let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
-            !i.tell.is_empty()
-                && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}"))
-                && i.tell.iter().all(|t| t.file().is_none_or(path) && match t {
-                    Tell::Var { var, .. } => is_var(var),
-                    Tell::Lines { line, .. } => line.contains("{id}"),
-                    Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
-                    _ => true,
-                })
+        let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
+        let told = |t: &Tell| t.file().is_none_or(path) && match t {
+            Tell::Var { var, .. } => is_var(var),
+            Tell::Lines { line, .. } => line.contains("{id}"),
+            Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
+            _ => true,
         };
+        let ids = |i: &ModIds| !i.tell.is_empty() && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}")) && i.tell.iter().all(told);
+        // files are named in a line, a key or a JSON list
+        if !m.tell.iter().all(|t| told(t) && matches!(t, Tell::Lines { .. } | Tell::Key { .. } | Tell::Json { .. })) || (!m.tell.is_empty() && m.source != ModSource::Files) {
+            return bad("the mods' names in its files");
+        }
         if (m.source == ModSource::Ids) != m.ids.is_some() || !m.ids.as_ref().is_none_or(ids) {
             return bad("the mods' ids");
         }

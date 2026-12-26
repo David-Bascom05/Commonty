@@ -4,8 +4,8 @@ and the screen's copy of it. resolve.py runs this last; run by hand it needs
 no network.
 
 mods.json has every game by its id: `folder`, `kind`, `ext`, `players` and
-`list` as commonty_games_core::catalogue::Mods has them, for mods a person puts
-in as files; `ids`, for those its server fetches itself, with `startup` where the
+`list` or `tell` as commonty_games_core::catalogue::Mods has them, for mods a
+person puts in as files; `ids`, for those its server fetches itself, with `startup` where the
 startup line has no place for them: a piece of it, and what stands there
 instead; `say`, what else the person must do, shown over them; `no`, why a
 server takes none; or nothing, where a mod can't be added here yet."""

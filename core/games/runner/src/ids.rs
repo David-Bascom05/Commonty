@@ -6,7 +6,7 @@
 use crate::confined::Folder;
 use crate::files::inside;
 use crate::mods::{Installed, Part};
-use commonty_games_core::catalogue::{ModIds, Tell};
+use commonty_games_core::catalogue::{ModIds, Site, Tell};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use serde::{Deserialize, Serialize};
@@ -198,6 +198,31 @@ pub fn tell(server: &Folder, m: &ModIds, env: &Env) -> Vec<String> {
     said
 }
 
+/// The same for mods that lie in the game's folder: `on` are the names of
+/// those switched on
+pub fn tell_names(server: &Folder, tell_in: &[Tell], on: &[String], env: &Env) -> Vec<String> {
+    let mut said = vec![];
+    let mut k = match kept(server) {
+        Ok(k) => k,
+        Err(e) => return vec![e.to_string()],
+    };
+    k.mods.clear();
+    for name in on {
+        // it would end the entry it stands in
+        if name.contains([',', '&', '\'', '=', '#']) {
+            said.push(format!("{name}: the game can't be told of a mod with this name; give its folder another"));
+            continue;
+        }
+        k.mods.push(Mod { id: name.clone(), on: true, ..Default::default() });
+    }
+    if let Err(e) = keep(server, &k) {
+        return vec![e.to_string()];
+    }
+    let m = ModIds { site: Site::Steam, tell: tell_in.to_vec(), ordered: false, fetched: None };
+    said.extend(tell(server, &m, env));
+    said
+}
+
 fn write(server: &Folder, path: &str, t: &Tell, m: &ModIds, k: &mut Kept, n: usize, before: Vec<String>) -> std::io::Result<()> {
     let text = match t {
         _ if server.exists(path) => String::from_utf8(server.read(path)?).map_err(|_| err("can't be read as text, so it was left as it is"))?,
@@ -256,7 +281,9 @@ fn in_lines(text: &str, line: &str, under: Option<&str>, empty: Option<&(String,
     let end = if text.contains("\r\n") { "\r" } else { "" };
     let mut all: Vec<String> = text.split('\n').map(String::from).collect();
     // the whole line too: in some an id stands right behind letters (Pavlov's UGC1)
-    let says = |l: &str, id: &str| !is_note(l) && (names(l, id) || bare(l) == bare(&line.replace("{id}", id)));
+    // and only the whole line for a name, which another may begin with
+    let number = |id: &str| id.bytes().all(|b| b.is_ascii_digit());
+    let says = |l: &str, id: &str| !is_note(l) && (number(id) && names(l, id) || bare(l) == bare(&line.replace("{id}", id)));
     all.retain(|l| !before.iter().any(|id| says(l, id)));
     let new: Vec<&Mod> = mods.iter().filter(|x| !all.iter().any(|l| says(l, &x.id))).collect();
     let lines = |pad: &str| new.iter().map(|x| format!("{pad}{}{end}", line.replace("{id}", &x.id))).collect::<Vec<_>>();
@@ -335,7 +362,7 @@ fn in_json(text: &str, at: &str, named: Option<&(String, String)>, before: &[Str
     for m in &new {
         all.push(match named {
             Some((id, name)) => json!({ id: m.id, name: if m.title.is_empty() { &m.id } else { &m.title } }),
-            None => json!(m.id.parse::<u64>().map_err(|_| odd())?),
+            None => m.id.parse::<u64>().map_or_else(|_| json!(m.id), |n| json!(n)),
         });
     }
     let wrote = new.iter().map(|m| m.id.clone()).collect();

@@ -263,6 +263,11 @@ fn record(server: &Folder, names: &[String]) -> std::io::Result<()> {
     server.write(RECORD, &serde_json::to_vec(names)?)
 }
 
+/// The names of those that are on
+pub fn on(server: &Folder, m: &Mods) -> Vec<String> {
+    recorded(server).into_iter().filter(|n| place(server, m, n).is_some_and(|(_, on)| on)).collect()
+}
+
 /// The game's own list of its mods, where it has one: ours that are on, in our
 /// order, first; what else stands in it stays. `gone` is one just taken out
 fn tell_game(server: &Folder, m: &Mods, gone: Option<&str>) -> std::io::Result<()> {
@@ -503,7 +508,7 @@ mod tests {
     use std::io::Write;
 
     fn mods() -> Mods {
-        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None, ids: None }
+        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -555,7 +560,7 @@ mod tests {
     }
 
     fn satisfactory() -> Mods {
-        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None, ids: None }
+        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None, tell: vec![], ids: None }
     }
 
     #[test]
@@ -592,7 +597,7 @@ mod tests {
     }
 
     fn by_files(folder: &str, kind: Lies, ext: &[&str]) -> Mods {
-        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None, ids: None }
+        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None, tell: vec![], ids: None }
     }
 
     fn names(s: &Folder, m: &Mods) -> Vec<String> {

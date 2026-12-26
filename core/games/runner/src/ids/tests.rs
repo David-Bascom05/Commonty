@@ -194,3 +194,37 @@ fn an_id_is_only_an_id() {
     assert!(add(&f, m, "13", "", &[]).is_err());
     assert_eq!(text(&f, RECORD), "{");
 }
+
+/// Mods that lie in the game's folder, named in its files beside the person's
+/// own: twice the same, a longer name is another mod, and off is taken out
+#[test]
+fn a_folders_mods_are_named_in_the_games_files() {
+    let all = bundled();
+    let of = |g: &str| all.game(g).unwrap().mods.as_ref().unwrap().tell.clone();
+    let env: Env = [("CONFIG_PATH", "server_config.cfg"), ("WORLD_NAME", "world")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let on = ["mobs".to_string(), "stairs".to_string()];
+    let world = ".minetest/worlds/world/world.mt";
+    let cases = [
+        ("minetest", world, "gameid = x\nload_mod_mobs_redo = true\n", "gameid = x\nload_mod_mobs_redo = true\nload_mod_mobs = true\nload_mod_stairs = true\n"),
+        ("wreckfest", "server_config.cfg", "#mods=example,my_mod\nmods=own\nlog=log.txt\n", "#mods=example,my_mod\nmods=own,mobs,stairs\nlog=log.txt\n"),
+    ];
+    for (game, file, before, after) in cases {
+        let (_t, f) = folder();
+        f.write(file, before.as_bytes()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(tell_names(&f, &of(game), &on, &env), Vec::<String>::new());
+            assert_eq!(text(&f, file), after, "{game}");
+        }
+        assert_eq!(tell_names(&f, &of(game), &[], &env), Vec::<String>::new());
+        assert_eq!(text(&f, file), before, "{game}");
+        assert!(tell_names(&f, &of(game), &["a,b".into()], &env)[0].starts_with("a,b: "));
+        assert_eq!(text(&f, file), before, "{game}");
+    }
+    let (_t, f) = folder();
+    f.write("server_config.json", br#"{"port": 1, "packages": ["own"]}"#).unwrap();
+    for _ in 0..2 {
+        tell_names(&f, &of("onset"), &on, &env);
+        let v: Value = serde_json::from_str(&text(&f, "server_config.json")).unwrap();
+        assert_eq!(v, json!({"port": 1, "packages": ["own", "mobs", "stairs"]}));
+    }
+}

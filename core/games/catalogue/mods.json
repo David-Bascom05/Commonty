@@ -232,10 +232,10 @@
   ],
   "kind": "whole"
  },
- "minetest": {},
+ "minetest": {"folder": ".minetest/mods", "players": "sent", "say": "A mod's folder must have the name the mod gives itself.", "tell": [{"as": "lines", "file": ".minetest/worlds/{{WORLD_NAME}}/world.mt", "line": "load_mod_{id} = true"}]},
  "modiverse": {},
  "mordhau": {"players": "some", "say": "A mod that is a map also needs its map in the rotation, in the server's Game.ini.", "ids": {"site": "modio", "tell": [{"as": "lines", "file": "Mordhau/Saved/Config/WindowsServer/Game.ini", "line": "Mods={id}", "under": "[/Script/Mordhau.MordhauGameSession]"}]}},
- "mount-blade-ii-bannerlord": {},
+ "mount-blade-ii-bannerlord": {"folder": "Modules/Multiplayer/SceneObj", "players": "same", "say": "Maps go in here. To play one, name it in the server's config file too."},
  "myth-of-empires": {},
  "necesse": {
   "ext": [
@@ -278,7 +278,7 @@
   "kind": "files",
   "players": "none"
  },
- "onset": {},
+ "onset": {"folder": "packages", "players": "sent", "tell": [{"as": "json", "file": "server_config.json", "at": "packages"}]},
  "open-fortress": {
   "ext": [
    "bsp",
@@ -438,7 +438,7 @@
   "no": "This server loads none: Subnautica's mods run in each player's own game."
  },
  "subsistence": {"players": "some", "ids": {"site": "steam", "tell": [{"as": "var", "var": "MODS", "sep": ","}]}},
- "supertuxkart": {},
+ "supertuxkart": {"folder": ".local/share/supertuxkart/addons/tracks", "players": "same", "say": "Tracks go in here, each in a folder of its own."},
  "sven-co-op": {},
  "swords-n-magic-and-stuff": {},
  "team-fortress-2-classic": {
@@ -498,7 +498,7 @@
   "players": "some"
  },
  "the-ship-murder-party": {},
- "tower-unite": {},
+ "tower-unite": {"folder": "Tower/Condos", "kind": "files", "ext": ["map"], "players": "sent", "say": "Condo maps go in here. To open one, name it as CondoFile in the server's TowerServer.ini."},
  "unturned": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "json", "file": "Servers/{{SRV_ID}}/WorkshopDownloadConfig.json", "at": "File_IDs", "make": "{}"}]}},
  "v-rising": {
   "say": "Mods need BepInEx: make a V Rising (BepInEx) server for them."
@@ -551,7 +551,7 @@
   "kind": "files",
   "players": "same"
  },
- "wreckfest": {},
+ "wreckfest": {"folder": "mods", "players": "same", "tell": [{"as": "key", "file": "{{CONFIG_PATH}}", "key": "mods=", "sep": ","}]},
  "wreckfest-2": {},
  "wurm-unlimited": {},
  "xonotic": {

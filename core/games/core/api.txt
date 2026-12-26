@@ -134,6 +134,7 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub loader: Option<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub players: Playing
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub source: ModSource
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub tell: Vec<Tell>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub enable: Option<serde_json::Value>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub password_var: Option<String>

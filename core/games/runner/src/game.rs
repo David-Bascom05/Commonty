@@ -188,6 +188,11 @@ impl Server {
                 self.console.push(&format!("== mods {p}"));
             }
         }
+        if let Some(m) = self.spec.game.mods.as_ref().filter(|m| !m.tell.is_empty()) {
+            for p in ids::tell_names(&self.folder, &m.tell, &crate::mods::on(&self.folder, m), &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }

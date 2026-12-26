@@ -119,6 +119,7 @@ crate::ids: pub fn refetch(server: &Folder, m: &ModIds) -> std::io::Result<bool>
 crate::ids: pub fn remove(server: &Folder, id: &str) -> std::io::Result<()>
 crate::ids: pub fn switch(server: &Folder, m: &ModIds, name: &str, on: bool) -> std::io::Result<()>
 crate::ids: pub fn tell(server: &Folder, m: &ModIds, env: &Env) -> Vec<String>
+crate::ids: pub fn tell_names(server: &Folder, tell_in: &[Tell], on: &[String], env: &Env) -> Vec<String>
 crate::ids: pub fn variables(server: &Folder, m: &ModIds, env: &mut Env)
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub name: String
@@ -140,6 +141,7 @@ crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8])
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
+crate::mods: pub fn on(server: &Folder, m: &Mods) -> Vec<String>
 crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>

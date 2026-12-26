@@ -498,7 +498,9 @@ Built:
   lists, switches, replaces and removes only those. Where a game loads only
   what its own list names (Conan Exiles' modlist.txt, tModLoader's
   enabled.json, Soldat's mapslist.txt) the box keeps that list, and for Conan
-  Exiles the order. The folders come from each game's documentation; none has
+  Exiles the order. Where the names stand among other settings (Wreckfest,
+  Onset, Luanti; mods.json, `tell`) they are written before each start, as
+  mods by id are. The folders come from each game's documentation; none has
   been tried on a real server yet. Not covered: games that need a line in
   their own config or a loader the catalogue does not install.
 - Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):

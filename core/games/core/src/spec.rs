@@ -65,6 +65,7 @@ fn first_known(m: &Mods) -> Option<Mods> {
         kind: Default::default(),
         ext: vec![],
         list: None,
+        tell: vec![],
         ids: None,
     })
 }
