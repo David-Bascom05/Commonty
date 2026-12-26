@@ -34,13 +34,14 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
+import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
-import { confirmPopup, popup } from "./kit/popup.js";
-import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
+import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
+import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
 import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
@@ -58,10 +59,14 @@ export function invoke(name, args) {
     if (mine !== locks) throw failure("locked");
     const { action } = args ?? {}, act = typeof action?.do === "string" ? ` ${action.do}` : "";
     const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(1) });
-    if (status?.unlocked && f.text !== "locked") keep(f);
+    if (isOpen() && f.text !== "locked") keep(f);
     throw f;
   });
 }
+// someone is let in: signed in, unlocked, and the device has its screen lock
+export const isOpen = () => Boolean(status?.unlocked && status.setUp && !status.needsLock);
+// a dialog is the person's: what comes late opens none over the lock screen
+onlyWhile(isOpen);
 // what an error says of the app, and its text without what a person wrote:
 // from the app itself, which answers once unlocked
 let build = {};
@@ -72,8 +77,8 @@ async function explain(text) {
   return words;
 }
 // what nothing on the page caught is looked at again there too
-window.addEventListener("unhandledrejection", (e) => { if (String(e.reason) !== "locked") keep(failure(e.reason)); });
-window.addEventListener("error", (e) => { if (e.error) keep(failure(e.error)); });
+window.addEventListener("unhandledrejection", (e) => { if (isOpen() && String(e.reason) !== "locked") keep(failure(e.reason)); });
+window.addEventListener("error", (e) => { if (isOpen() && e.error) keep(failure(e.error)); });
 tells(() => ({ version: status?.version, system: navigator.platform, ...build, screen: current?.name }), explain);
 // the app locked by itself: the lock screen at the first answer that says so.
 // Asked at most once a second, should the status say otherwise
@@ -93,7 +98,7 @@ export function take(id) { const v = $(id).value; $(id).value = ""; return v; }
 export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
-// placeholder, sub (or sub(params)), render(params) -> element, leave(),
+// placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
@@ -126,9 +131,9 @@ let current = null;
 // the corner button: in every app once unlocked, never on the lock or sign-in screens
 let corner = null;
 function syncMonty() {
-  if (status?.unlocked && !corner) {
+  if (isOpen() && !corner) {
     corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
-  } else if (!status?.unlocked && corner) {
+  } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;
   }
@@ -151,9 +156,9 @@ export function go(name, params = {}) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "",
+      placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
-  }
+  } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
   const view = $("view");
@@ -427,28 +432,30 @@ function renderBanner() {
 
 // locking, closing or quitting while something typed is not saved. An entry or a Send
 // in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+// no page took, or a change in Files not made yet, goes only on the person's yes (the
+// app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
   if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
   }
-  if (!pagesScreens.holds()) {
+  const inPages = pagesScreens.holds();
+  if (!inPages && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: "Something you typed is not saved",
-    text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
+  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
+    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app (a screen's own unsaved words too), or 2 s
-// have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow()]), 2000).catch(() => {});
+// what was typed (a screen's own unsaved words too) and what was changed in
+// Files is with the app, or 2 s have passed: a lock never hangs on it
+const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
@@ -472,10 +479,15 @@ let toasts = null; // kit/toast.js, asked for with the first
 export async function toast(text, tone = "", undo = null) {
   // the lock screen is what says so
   if (tone === "error" && !opened && String(text) === "locked") return;
-  const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
+  const wrong = tone === "error" ? failure(text) : null;
+  // from before a lock, or finished only after it: it may name what is locked
+  // now. The sign-in screens say an error as it was caught, and their own words
+  // in the tone "signin"
+  if (wrong ? past(wrong) || (!isOpen() && typeof text === "string") : !isOpen() && tone !== "signin") return;
+  const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: tone === "long" ? 12000 : undo ? 7000 : 4000 });
+  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -584,7 +596,7 @@ async function openedByCode() {
   let code = null;
   try { code = await invoke("opened_code"); } catch { return; }
   if (!code || !status) return;
-  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "long"); return; }
+  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "signin"); return; }
   try { await signin.addThis(code, null, false); }
   catch (e) { go("typeCode"); fail(e); }
 }
