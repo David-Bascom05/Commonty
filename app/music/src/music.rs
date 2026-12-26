@@ -282,7 +282,8 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
-        "from": ready.and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
+        // a song put in by hand is not of what the rest plays from
+        "from": ready.filter(|_| !s.by_hand).and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
         "error": s.last_error.map(|(_, e)| e),
@@ -659,6 +660,8 @@ fn started_from(p: &Player, sitting: &commonty_app_device::sitting::Sitting, fro
 /// Songs are added when fewer than this are left, this many at a time
 const RADIO_LEFT: usize = 3;
 const RADIO_MORE: usize = 5;
+/// How many of the songs that follow have their start asked for ahead: Next pressed again and again
+const NEXT_AHEAD: usize = 3;
 /// A source that is down is asked again after this
 const RADIO_REST: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -674,17 +677,24 @@ fn radio_next(n: usize, pool: &mut crate::catalogue::mix::Pool, shelf: &crate::c
     (refs, up)
 }
 
-/// A few more songs behind the radio's last ones, while it plays. One at a time; one that is no
+/// A few more songs behind the radio's last ones, while it plays: the first as soon as it is
+/// found, for a press on Next. One at a time; one that is no
 /// longer the player's queue is given nothing.
 fn radio_on(device: &Device, radio: Arc<Radio>, shelf: Arc<crate::catalogue::shelf::Shelf>, lib: Arc<RwLock<Music>>, backend: Arc<dyn Backend>, p: Arc<Player>) {
     let _ = device.behind("music", move |s| { // no thread: the next look asks again
         let Ok(mut pool) = radio.pool.try_lock() else { return };
-        let (refs, up) = radio_next(RADIO_MORE, &mut pool, &shelf, &lib, s);
-        // down, or all played: not looked at every second
-        if !up || refs.is_empty() { *radio.down.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); }
-        let refs: Vec<TrackRef> = refs.into_iter().map(|r| r.0).collect();
-        let Ok(more) = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false, ready: Some(s.clone()) }, &refs) else { return };
-        if p.add(&radio.of, more) == Ok(true) {
+        let mut added = false;
+        for n in [1, RADIO_MORE - 1] {
+            let (refs, up) = radio_next(n, &mut pool, &shelf, &lib, s);
+            // down, or all played: not looked at every second
+            let none = !up || refs.is_empty();
+            if none { *radio.down.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); }
+            let refs: Vec<TrackRef> = refs.into_iter().map(|r| r.0).collect();
+            let Ok(more) = LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: Some(s.clone()) }, &refs) else { break };
+            added |= p.add(&radio.of, more) == Ok(true);
+            if none || !radio.of.is() { break; }
+        }
+        if added {
             let own = p.snapshot().queue.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect();
             keep_queue(s.device(), lib, own);
         }
@@ -877,6 +887,23 @@ impl MusicExt for Device {
                 if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
                 Ok(status_json(&p, Some(&sitting)))
             }
+            // songs into the queue, after the one that plays (`next`) or after the last: `tracks`, or the
+            // record `id` of `source`. With no queue they are one, and play
+            Some("enqueue") => {
+                let shelf = shelf(self, &sitting)?;
+                let refs = if action["id"].is_string() {
+                    let (page, songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                    crate::catalogue::ready(&page, &songs, None, &sitting)?.0
+                } else {
+                    let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
+                    to_play(&ids, 0, &o.lib, &shelf, &sitting)?.0
+                };
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
+                let p = player()?;
+                if p.snapshot().queue.is_empty() { p.set_queue_since(queue, 0, pressed) } else { p.insert(queue, action["next"] == true) }.map_err(refused)?;
+                keep_queue(self, o.lib.clone(), p.snapshot().queue.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect());
+                Ok(status_json(&p, Some(&sitting)))
+            }
             // opens no output: the page says it before anything plays
             Some("control") if action["op"] == "volume" => {
                 let to = action["to"].as_u64().ok_or("no volume")?.min(100) as u8;
@@ -893,7 +920,16 @@ impl MusicExt for Device {
                     Some("next") => p.next(),
                     Some("previous") => p.previous(),
                     // to a place in the queue, whatever its songs are from
-                    Some("jump") => p.play_ref(p.snapshot().queue.get(action["at"].as_u64().ok_or("no place")? as usize).ok_or("that song is not in the queue")?),
+                    Some("jump") => p.play_item(action["at"].as_u64().ok_or("no place")? as usize),
+                    // `at`: the place in the play order the person saw song `track` at. Gone meanwhile: nothing to do
+                    Some(op @ ("take" | "move")) => {
+                        let at = action["at"].as_u64().ok_or("no place")? as usize;
+                        match p.snapshot().queue.iter().find(|r| Some(r.id.as_str()) == action["track"].as_str()) {
+                            None => Ok(()),
+                            Some(r) if op == "take" => p.take_out(at, r),
+                            Some(r) => p.move_to(at, action["to"].as_u64().ok_or("no place")? as usize, r),
+                        }
+                    }
                     Some("seek") => p.seek(action["ms"].as_u64().unwrap_or(0)),
                     Some("shuffle") => p.set_shuffle(action["on"].as_bool().unwrap_or(false)),
                     Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
@@ -1090,15 +1126,22 @@ impl MusicExt for Device {
                 let mut home = shelf.home();
                 let (songs, more) = shelf.songs();
                 home["songs"] = json!(songs);
-                home["asking"] = json!(false);
+                home["asking"] = json!(shelf.is_filling());
                 // `kept`: only drawn again, as after a row came
                 if (home["old"] == true || more) && action["kept"] != true {
                     home["asking"] = json!(self.behind("music", move |s| {
                         let device = s.device();
                         // this sitting alone: not on into the next one after a lock
-                        shelf.refresh(&|| s.now(), &|| device.tell_page("music"));
+                        let filling = shelf.filling();
+                        // the songs of the popular row before the rows further down
+                        let songs = std::cell::Cell::new(true);
+                        shelf.refresh(&|| s.now(), &|| {
+                            device.tell_page("music");
+                            if songs.replace(false) { shelf.refresh_songs(&|| s.now(), &|| device.tell_page("music")); device.tell_page("music"); }
+                        });
                         device.tell_page("music");
-                        shelf.refresh_songs(&|| s.now());
+                        shelf.refresh_songs(&|| s.now(), &|| {});
+                        drop(filling);
                         // and once at the end, whatever came: a Home with no row at all waits for no more
                         device.tell_page("music");
                     }));
@@ -1139,15 +1182,18 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
                 Ok(json!({ "ok": true }))
             }
-            // asked ahead, before a press: the start of the song that would play, or (`next`) of the one
+            // asked ahead, before a press: the start of the song that would play, or (`next`) of the few
             // after the one that plays. Nothing is queued by it and nothing counts as played
             Some("catalogueWarm") => {
                 use crate::music_podcast::Ready as _;
                 if action["next"] == true {
                     let snap = player()?.snapshot();
-                    let next = snap.order.get(snap.at + 1).and_then(|&i| snap.queue.get(i)).and_then(|r| sitting.get(&r.id));
-                    let began = next.is_some_and(|(_, r)| { sitting.ahead(&r); self.behind("music", move |_| { let _ = r.warm(); }) }); // not there: the press asks
-                    return Ok(json!({ "ok": began }));
+                    // each by itself: the second does not wait for the first; one not there is asked for by the press
+                    for (_, r) in snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| sitting.get(&snap.queue.get(i)?.id)) {
+                        sitting.ahead(&r);
+                        self.behind("music", move |_| { let _ = r.warm(); });
+                    }
+                    return Ok(json!({ "ok": true }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
                 let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same
@@ -1480,6 +1526,53 @@ mod tests {
             assert!(own_file(n) && own_file(&format!("{n} (conflict from desk)")), "{n}");
         }
         assert!(lib.iter().all(Option::is_some) && own.iter().all(Option::is_some));
+    }
+
+    /// Storage as the app gives it to the library: listed through `own_file`
+    /// (as `Store::list`), what is read, changed and removed written down.
+    struct Shared<'a>(&'a Mem, Mutex<Vec<String>>);
+    impl Shared<'_> {
+        fn did(&self, op: &str, n: &str) { self.1.lock().unwrap().push(format!("{op} {n}")); }
+    }
+    impl Blobs for Shared<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.did("get", n); self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.did("put", n); self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.did("delete", n); self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { Ok(self.0.list(p)?.into_iter().filter(|(n, _)| own_file(n)).collect()) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    // a person's own files in a folder called music: never read, changed or
+    // freed as Music's, before the app is used, after, and by its clean-up
+    #[test]
+    fn a_persons_own_music_folder_is_never_read_changed_or_freed() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let theirs = ["music/song.mp3", "music/t/notes.txt", "music/gone/list", "music/o/x", "music/c/x", "music/p/party.mp3", "music/p/pl/party", "music/p/h/desk/june"];
+        for n in theirs { mem.put(n, n.as_bytes()).unwrap(); }
+        let shared = Shared(&mem, Mutex::default());
+        let mine = Mine(&shared);
+        let check = |when: &str| {
+            for did in shared.1.lock().unwrap().drain(..) { assert!(!theirs.iter().any(|n| did.ends_with(&format!(" {n}"))), "{when}: {did}"); }
+            for n in theirs { assert_eq!(mem.get(n).unwrap(), n.as_bytes(), "{when}: {n}"); }
+        };
+        let mut m = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        m.refresh(&shared, &mine, &nobody, 1_000).unwrap();
+        assert!(m.tracks().next().is_none() && m.history().is_empty() && m.playlists().next().is_none());
+        check("before use");
+        let read = tags::Read {
+            container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+            bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(), tags: Tags { title: Some("Mine".into()), ..Default::default() },
+        };
+        let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(vec![9u8; 3000]))) };
+        let id = m.add_file(&shared, &open, &read, Tags::default(), None, 100).unwrap();
+        m.remove(&shared, &id, 1_000).unwrap();
+        let day = 86_400;
+        m.purge(&shared, &mine, 1_000 + 31 * day, &nobody).unwrap();
+        assert_eq!(m.purge(&shared, &mine, 1_000 + 39 * day, &nobody).unwrap(), 1, "the song itself is freed");
+        m.refresh(&shared, &mine, &nobody, 1_000 + 39 * day).unwrap();
+        check("after use");
+        assert!(m.history().is_empty() && m.playlists().next().is_none());
     }
 
     // a lock lets the open library and its token go: no cover is given for

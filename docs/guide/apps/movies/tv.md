@@ -6,7 +6,7 @@ description: Send what you are watching to a Chromecast or an AirPlay TV.
 The TV must be on the same network as your computer or phone.
 
 1. Start playing.
-2. Click the **TV** button and pick your TV.
+2. Click **Play on a TV** and pick your TV.
 3. The first time with an AirPlay TV, type the PIN it shows and click **Pair**. Check the PIN is on your own TV's screen.
 
 ## If something goes wrong

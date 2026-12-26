@@ -3,6 +3,7 @@
 # their dependents only when their promises change, and the walk's sections
 # of what it touches. Run: python3 -B .github/tests/test_units.py
 import os
+import re
 import sys
 import unittest
 
@@ -174,6 +175,14 @@ class Shards(unittest.TestCase):
                     self.assertIn("settings", m["sections"].split(",")) if "settings" in asked else None
         self.assertEqual(units.shards([]), [])
         self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
+
+    def test_no_machine_comes_near_the_walks_time_limit(self):
+        with open(os.path.join(units.ROOT, "app/check-native-ui.sh"), encoding="utf-8") as f:
+            limit = int(re.search(r"run_case walk (\d+) ", f.read())[1])
+        for m in units.shards(units.SECTIONS):
+            took = sum(units.SECONDS[s] for s in m["sections"].split(","))
+            # the shell is walked too, about 90 s; a quarter of the limit stays free for a slow machine
+            self.assertLessEqual(took + 90, limit * 3 / 4, m["sections"])
 
 
 class Lint(unittest.TestCase):

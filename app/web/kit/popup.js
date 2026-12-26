@@ -47,14 +47,17 @@ export function popup({ title, body, foot = null, className = "", onclose = null
   return { el: box, close };
 }
 
-// a question in a popup: `yes` runs on the danger button, then it closes
-export function confirmPopup({ title, text, yes, danger = true, onyes, onclose = null, anytime = false }) {
+// a question in a popup: `yes` runs on the danger button, then it closes. `safe`: Cancel has the
+// focus, for what cannot be had back. In place of the window's own confirm(), whose answer the app's
+// window gives as a promise, so that what stands after it goes on without one
+export function confirmPopup({ title, text, yes, danger = true, safe = false, onyes, onclose = null, anytime = false }) {
+  const no = el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() });
   const go = el("button", { type: "button", className: `c-btn ${danger ? "danger" : "primary"}`, text: yes, onclick: async () => {
     go.disabled = true;
     try { await onyes(); p.close(); } catch { go.disabled = false; }
   } });
   const p = popup({ title, className: "small", onclose, anytime, body: el("p", { className: "c-popup-text", text }),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), go] });
-  go.focus();
+    foot: [no, go] });
+  (safe ? no : go).focus();
   return p;
 }

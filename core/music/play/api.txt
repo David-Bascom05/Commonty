@@ -129,6 +129,7 @@ crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: 
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub by_hand: bool
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub last_error: Option<(TrackRef, String)>
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub length_ms: Option<u64>
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub locked: bool
@@ -150,12 +151,15 @@ crate::player: impl Player :: pub fn add(&self, of: &Alive, more: LockedQueue) -
 crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
 crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
+crate::player: impl Player :: pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn lock(&self)
 crate::player: impl Player :: pub fn lock_out(&self)
+crate::player: impl Player :: pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
 crate::player: impl Player :: pub fn next(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn pause(&self)
 crate::player: impl Player :: pub fn play(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn play_item(&self, i: usize) -> Result<(), Refused>
 crate::player: impl Player :: pub fn play_ref(&self, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn previous(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn restore(&self, queue: LockedQueue, state: &State) -> Result<(), Refused>
@@ -171,6 +175,7 @@ crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), 
 crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
+crate::player: impl Player :: pub fn take_out(&self, at: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn unlock(&self, _library: &dyn Library)
 crate::player: impl Shared

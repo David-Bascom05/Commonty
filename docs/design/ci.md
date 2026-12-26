@@ -1057,7 +1057,8 @@ differs between that commit and this one. Queue, branch or main makes no
 difference. GitHub's own record of the runs is the only evidence: nothing is
 stored, so nothing can be forged but by who may already push here. A run of a
 fork or a pull request never counts. Any doubt runs the test: a commit GitHub
-no longer gives, an answer it does not give, a changed `changes.py`.
+no longer gives, an answer it does not give, a changed `changes.py` or
+`units.py` (but for a VM test, whose machines' hash decides).
 
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
@@ -1087,8 +1088,8 @@ evaluates every check runs for a change to what an evaluation reads or to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>` and counts for nothing: not for the release gate, not as an earlier
-pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+<name>`. It is no complete run, so the release gate does not take it for one;
+its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box
 offer it (os.yml, `boxes`).
@@ -1120,7 +1121,7 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 ```
 job                    tests
 app  linux             every crate's tests and clippy but storage's
-     walk              the window driven, by section, on up to three machines
+     walk              the window driven, by section, on up to four machines
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
@@ -1337,7 +1338,7 @@ Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to three machines of about equal time (`shards`); each
+splits them over up to four machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
 ## Required proofs
