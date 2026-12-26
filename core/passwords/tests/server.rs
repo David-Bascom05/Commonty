@@ -746,6 +746,22 @@ fn a_passkey_made_is_kept_first() {
     api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": two })).unwrap();
     assert!(ben(two).unwrap()["public"].is_string());
     assert_eq!(logins().len(), 2);
+    // the PIN to make one is not the PIN to sign in with it, nor the other way
+    // round: the site may use the same challenge again at once
+    let same = "c2FtZS1tYWRlLXVwLWNoYWxsZW5nZQ";
+    let yes = |what: &str| api.screen(&json!({ "do": "answered", "what": what, "yes": true, "origin": "https://library.example", "id": id, "challenge": same })).unwrap();
+    let make = || ask(json!({ "verify": true, "challenge": same })).unwrap();
+    let key = logins().iter().find(|r| r["id"] == id.as_str()).unwrap()["login"]["fido2Credentials"][0]["credentialId"].clone();
+    let sign = || api.screen(&json!({ "do": "passkey", "origin": "https://library.example", "rp": "library.example", "allow": [], "challenge": same, "verify": true, "id": id, "passkey": key })).unwrap();
+    yes("newPasskey");
+    assert!(make()["public"].is_string());
+    assert!(sign()["ask"].is_object(), "made with the PIN, and signed in without one");
+    yes("newPasskey");
+    assert!(sign()["ask"].is_object(), "the PIN to make one, used to sign in");
+    yes("passkey");
+    assert!(make()["ask"].is_object(), "the PIN to sign in, used to make one");
+    yes("passkey");
+    assert!(sign()["signature"].is_string());
 }
 
 // a passkey (extension.md): only the site itself or one under its name is
@@ -899,8 +915,9 @@ fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
 }
 
 // Threat: an update erases what was long in Trash. An entry 100 days in it is
-// there after the first opening, says its day, and goes 30 days later, its
-// files with it; what is not in Trash never goes
+// there after the first opening, says its day, and goes 30 days later; its
+// files wait for what other devices say of them (app/passwords,
+// `let_files_go`); what is not in Trash never goes
 #[test]
 fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     let d = device();
@@ -922,7 +939,7 @@ fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     days_pass(store.as_ref(), 2);
     opened_again(&api);
     assert_eq!(there(&api), ["3"], "31 days later");
-    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 3);
     // no note is left of what is gone
     opened_again(&api);
     assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
@@ -1184,11 +1201,13 @@ fn attachments() {
     assert_eq!(announce(&id, 1, user.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 400);
     assert_eq!(announce("22222222-2222-4222-8222-222222222222", 1, item.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 404);
 
-    // taken off: the file goes, the list empties; and with the item
+    // taken off: the list empties, and the file waits for what other devices
+    // say of it (app/passwords, `let_files_go`); and with the item
     let (s, after) = call(&d, "DELETE", &path, Some(&token), None);
     assert_eq!(s, 200, "{after}");
     assert!(after["cipher"]["attachments"].is_null());
-    assert!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    assert_ne!(get(&d, &path, Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
     // purged with the item
     let (_, a) = announce(&id, 3, item.encrypt_text("again"), item.encrypt_key(&app_key));
     let att2 = a["attachmentId"].as_str().unwrap().to_string();
@@ -1196,7 +1215,8 @@ fn attachments() {
     assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token), Some((&ct, form))).0, 200);
     assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
     assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "no file left behind");
+    assert_ne!(get(&d, &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
 }
 
 // a file over the loopback servers' usual body limit still goes up, and one
@@ -1859,10 +1879,11 @@ fn attachments_from_the_screen() {
     let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_HELD as usize + 1]);
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
-    // taken off: the file goes
+    // taken off: it cannot be opened any more, and its file waits, as above
     let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
     assert!(gone["commontyAttachments"].is_null());
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+    assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": att })).is_err());
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
 }
 
 // unfinished entries (draft.rs): kept as they are typed, over a lock, a draft for each entry and for each new

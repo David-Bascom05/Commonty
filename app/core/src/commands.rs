@@ -54,6 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "git_site",
     "projects",
     "passwords",
+    "people",
     "explain",
     "emoji",
     "files",

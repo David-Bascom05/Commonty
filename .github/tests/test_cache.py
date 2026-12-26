@@ -18,6 +18,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "actions", "cargo-cache")
 import cache  # noqa: E402
 
 
+# main restores differently: a test of that names the branch itself, and no
+# test takes it from the run it is part of
+def setUpModule():
+    ref = mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/queue/7"})
+    ref.start()
+    unittest.addModuleCleanup(ref.stop)
+
+
 def c(key, at, i=0):
     return {"id": i, "key": key, "created_at": at}
 
@@ -40,6 +48,12 @@ class Stale(unittest.TestCase):
         unnamed = c("cargo-macOS-ARM64-platforms-1.92.0-aaaa-sha9", "2026-12-22T03:00:00Z", 4)
         self.assertNotEqual(cache.family(m26["key"]), cache.family(m15["key"]))
         self.assertEqual({x["id"] for x in cache.stale([m26, m15, intel, unnamed])}, {4})
+
+    def test_the_3d_program_keeps_its_newest(self):
+        old = c("shapes-Linux-X64-aaaa-1111", "2026-12-20T00:00:00Z", 1)
+        new = c("shapes-Linux-X64-bbbb-2222", "2026-12-21T00:00:00Z", 2)
+        self.assertEqual({x["id"] for x in cache.stale([new, old])}, {1})
+        self.assertIn("shapes", " ".join(cache.over([sized(new["key"], 1.0)])))
 
     def test_what_no_workflow_writes_goes(self):
         caches = [c("v0-rust-deps-nodebug-steps-test-Linux-x64-178d34f1-081812ed", "2026-12-20T00:00:00Z", 1),
