@@ -85,7 +85,8 @@ export async function browser(chromium) {
 }
 
 export async function page(b, { width = 1000, height = 700, scale = 1, coarse = false, dark = false, still = false, script = "" } = {}) {
-  const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
+  // in a window of its own: of a window's tabs only the one in front is drawn at full speed
+  const { targetId } = await b.send("Target.createTarget", { url: "about:blank", newWindow: true });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const send = (method, params) => b.send(method, params, sessionId);
   await send("Page.enable");
