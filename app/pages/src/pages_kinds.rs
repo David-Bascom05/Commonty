@@ -65,7 +65,7 @@ pub(super) fn behind(cells: &BTreeMap<String, Cell>, col: &str) -> Option<Vec<Va
     let (Some(Cell::Text(now)), Some(Cell::List(l))) = (cells.get(col), cells.get(&beside(col))) else { return None };
     let l: Vec<&str> = l.iter().map(|c| if let Cell::Text(t) = c { Some(t.as_str()) } else { None }).collect::<Option<_>>()?;
     let (was, rest) = l.split_first()?;
-    (was == now).then(|| rest.chunks_exact(2).map(|x| json!({ "id": x[0], "name": x[1] })).collect())
+    (was == now).then(|| rest.as_chunks::<2>().0.iter().map(|[id, name]| json!({ "id": id, "name": name })).collect())
 }
 
 /// A row's cells as they are read: several choices as a list, and what stands behind
