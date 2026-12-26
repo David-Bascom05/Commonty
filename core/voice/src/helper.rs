@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const ALPN: &str = "commonty/ai/1";
 /// Where a helper says it is one, in the member's own space.
-pub const DIR: &str = "dictation/helpers/";
+pub const DIR: &str = ".commonty/dictation/helpers/";
 /// A record older than this is not believed to be a helper any more.
 pub const FRESH: u64 = 7 * 86_400;
 /// The most audio one request carries, seconds (a dictation is ten minutes at most).
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_helper_record_names_a_safe_path_only() {
-        assert_eq!(h("ab12", &[], 1.0, 1).path().as_deref(), Some("dictation/helpers/ab12"));
+        assert_eq!(h("ab12", &[], 1.0, 1).path().as_deref(), Some(".commonty/dictation/helpers/ab12"));
         assert!(h("../x", &[], 1.0, 1).path().is_none());
         assert!(h("", &[], 1.0, 1).path().is_none());
     }

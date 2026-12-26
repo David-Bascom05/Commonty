@@ -459,19 +459,32 @@ and trailing silence so nothing is spent on it.
   and 22 Chinese dialects); a language the model does not have is shown
   greyed with the model that has it.
 
+## What is kept, and where
+
+Everything Dictation keeps is in one folder of the member's own space,
+`o/<member>/.commonty/dictation/`, which Files does not show, so nobody
+renames or deletes it by mistake. A folder the person calls `dictation` is
+theirs: Dictation neither reads nor writes there.
+
+```
+.commonty/dictation/
+  settings/account            clean-up, per-app modes, history period, auto-transcription rules
+  settings/device-<device>    each device's own: languages, shortcut, microphone
+  settings/vocabulary         words and names to expect; corrections, heard -> written
+  history/<yyyy-mm>/<id>.json each dictation
+  library/<id>.json           meetings, notes and transcripts
+  live/notes                  what is typed during a meeting, until it ends
+  claims/<file id>            a recording one device is transcribing
+  helpers/<device>            a computer the member's other devices may ask
+  portal-<device>             what a Wayland desktop allowed (typing, the shortcut)
+```
+
+A recording's transcript is also a file beside the recording, among the
+person's own (Recordings in Files). `app/dictation/src/kept_tests.rs` holds it.
+
 ## Vocabulary and corrections
 
-Synced through storage, in the member's own space:
-`o/<member>/.commonty/dictation/` (a folder of the account's own
-settings, like the Apps choice; app.md).
-
-```
-dictation/
-  vocabulary.json     words and names to expect: [{ "text": "Lingyun", "langs": ["en"] }, ...]
-  corrections.json    heard -> written: [{ "heard": "common tea", "written": "Commonty" }, ...]
-  modes.json          per-app modes and their settings
-  settings.json       clean-up on/off, history period, auto-transcription rules
-```
+Synced through storage, in the member's own space (What is kept, and where).
 
 - Vocabulary goes to the recogniser as context (Qwen3-ASR's context
   prompt; Whisper's initial prompt, at most 200 tokens, the most recently
@@ -493,7 +506,7 @@ dictation/
 - Each finished dictation is a small record: text as typed, raw text,
   language, mode, the app's name (not its window title), device, time.
   Never audio.
-- Records live in `o/<member>/dictation/history/<yyyy-mm>/<uuid>.json`,
+- Records live in `o/<member>/.commonty/dictation/history/<yyyy-mm>/<uuid>.json`,
   sealed and packed by storage as any small file. Search over them runs on
   the device (as Mail's does), in the Dictation screen.
 - Auto-delete after the member's period (Settings, Dictation, "Keep
@@ -540,7 +553,7 @@ dictation/
   folders), are sorted by newest, oldest, last edited or title, and moved
   and renamed like files.
 - Stored as small sealed files in the member's own space
-  (`o/<member>/dictation/library/<id>.json`), synced like History was;
+  (`o/<member>/.commonty/dictation/library/<id>.json`), synced like History was;
   history's retention applies to dictations only, never to meetings or
   transcripts the person kept.
 - Search runs on the device through an index kept in memory: Latin-script
@@ -567,7 +580,7 @@ dictation/
   locked with the app running, and has the model; the fastest first. A
   phone transcribes only what it is asked to, on request, or when it has
   no computer. Files are taken in the order they were added; a file is
-  claimed with a small record (`dictation/claims/<file id>`, the device and
+  claimed with a small record (`.commonty/dictation/claims/<file id>`, the device and
   a time) so two computers do not both transcribe it; a claim older than
   an hour is taken over.
 - The file is decoded by ffmpeg in the same sandbox Movies uses for
@@ -641,7 +654,7 @@ dictation/
 
 - A device can be a helper: Settings, Dictation, "Let my other devices use
   this computer" (on by default on computers, off on phones). A helper
-  says it is one with a small sealed record, `dictation/helpers/<device>` in the member's saves,
+  says it is one with a small sealed record, `.commonty/dictation/helpers/<device>` in the member's saves,
   naming its device key, its reach (`NodeAddr`), the models it holds and a
   measured speed, refreshed on each network change. Only the member's own
   devices can read it; boxes hold it sealed.
@@ -1146,7 +1159,7 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   field of any kind has no microphone, and a field that asks for no personalised
   learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
 
-- The helper record (`dictation/helpers/<device>`: key, speech model hash, measured
+- The helper record (`.commonty/dictation/helpers/<device>`: key, speech model hash, measured
   speed), written when helping is on and the model is here, removed otherwise; a
   device asks the fastest fresh helper holding the model first (`helper::order`), the
   next when one refuses or is gone, and finishes alone with none left.

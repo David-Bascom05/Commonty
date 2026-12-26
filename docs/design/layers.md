@@ -26,7 +26,7 @@ tests are in `app/device`: `src/device.rs` where nothing else is said.
 | loop on `save` | writes a name once a second, the newest text | `typing_writes_once_a_second_and_the_last_text_is_kept` (`src/saves.rs`) |
 | loop until a hook's line is full | drops the oldest call, never the `forget` | `a_full_line_never_loses_what_the_lock_asked` |
 | loop on `behind` | starts a thread each time | not covered yet |
-| save far too much, or under a wrong name | refuses past 1 MiB a text, 64 MiB or 1,000 names an app, outside `<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
+| save far too much, or under a wrong name | refuses past 1 MiB a text, 64 MiB or 1,000 names an app, outside `<app>/` and `.commonty/<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
 | write far too much by `with_client_mut` | takes it | not covered yet |
 | take another app's name | fails every test of the two; in a release leaves the second out | `services_are_called_once_each_in_the_order_registered` (`tests/contract.rs`) |
 | forget to give something back | nothing to give back: the client and the memory are lent for one closure | by its form |

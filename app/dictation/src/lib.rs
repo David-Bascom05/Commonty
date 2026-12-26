@@ -1,6 +1,6 @@
 //! Dictation in the app (docs/design/dictation.md, The app): the window's
 //! `dictation` command. Everything it keeps goes through the device's saves
-//! under `dictation/` (docs/design/layers.md): settings, vocabulary, history,
+//! under `.commonty/dictation/`, which Files does not show (docs/design/layers.md): settings, vocabulary, history,
 //! the library of meetings and notes, claims, and the notes a person types
 //! during a meeting, so none of it is held here as the only copy. What the
 //! app holds of a sitting (a recording's audio, the loaded models, a model
@@ -37,7 +37,7 @@ mod x11;
 
 pub(crate) const APP: &str = "dictation";
 /// The notes a person types during a meeting, kept as they are typed
-const LIVE_NOTES: &str = "dictation/live/notes";
+const LIVE_NOTES: &str = ".commonty/dictation/live/notes";
 /// The most a file may be to be read whole for transcription.
 const MOST_FILE: usize = 1 << 30;
 
@@ -89,7 +89,7 @@ pub trait DictationExt {
     fn dictation_transcribe(&self, pcm: &[f32], still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>;
 }
 
-/// The member's own files, as Dictation sees them: every name is under `dictation/`
+/// The member's own files, as Dictation sees them: every name is under `.commonty/dictation/`
 /// and goes through the device's saves, on this device's disk when `put` returns
 /// (locked too), listed as waiting until the boxes have it.
 struct Own<'a> {
@@ -109,6 +109,10 @@ impl Files for Own<'_> {
     }
 
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        // anywhere else it would show among the person's files, or be one of them
+        if !path.starts_with(commonty_voice::settings::FOLDER) {
+            return Err(format!("not Dictation's: {path}"));
+        }
         // typed on what is there, so another device's text is kept beside, never overwritten
         let on = self.saves.read(path).ok().flatten().map(|t| t.stamp);
         self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
@@ -524,6 +528,10 @@ pub fn register() {
     helper::register_protocol();
     hooks::register(APP, &Dictation);
 }
+
+#[cfg(all(test, unix))]
+#[path = "kept_tests.rs"]
+mod kept_tests;
 
 impl DictationExt for Device {
     fn dictation_transcribe(&self, pcm: &[f32], still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String> {
