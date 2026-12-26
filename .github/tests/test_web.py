@@ -70,6 +70,9 @@ class Web(unittest.TestCase):
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
+    def test_the_photos_editor(self):
+        self.run_node("tests/web/photos_editor.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
@@ -83,6 +86,9 @@ class Web(unittest.TestCase):
 
     def test_the_screen_a_state_gives_and_the_settings_race(self):
         self.run_node("tests/web/app.test.mjs")
+
+    def test_the_runs_of_a_repositorys_page(self):
+        self.run_node("tests/web/git_runs.test.mjs")
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
