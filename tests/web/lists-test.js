@@ -177,6 +177,10 @@ async function pages() {
   for (let i = 0; i < 5; i++) await frame();
   check(`Mail${on}: more than a page asked for before anyone scrolled`, all(".msg").length === 100);
   const box = document.querySelector(".items"), first = all(".msg")[0];
+  for (const d of all(".rows-block > .day")) {
+    const on = d.previousElementSibling?.getBoundingClientRect().bottom ?? -Infinity, under = d.nextElementSibling?.getBoundingClientRect().top ?? Infinity, r = d.getBoundingClientRect();
+    check(`Mail${phone.matches ? " on a phone" : ""}: a heading lies over a row`, !r.height || (r.top >= on - 1 && r.bottom <= under + 1));
+  }
   for (const n of [200, 300, 400]) {
     box.scrollTop = box.scrollHeight;
     // by the message at the top of the view and not the scroll's number: that
