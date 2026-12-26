@@ -27,7 +27,7 @@ To start each new computer with your own choices, set them once in [Computers se
 
 ## If something goes wrong
 
-- **No room right now**: stop a computer you do not need, choose **Any box**, or try later.
+- **No room right now**: stop or delete a computer you do not need, choose **Any box**, or try later.
 - **Lowercase letters, digits and dashes, a letter or digit at each end**: change the name.
 - The app says "you have a computer by that name already": choose another name. One in **Trash** keeps its name until you purge it.
 

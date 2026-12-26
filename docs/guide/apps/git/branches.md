@@ -21,7 +21,23 @@ To work on it, run `git fetch` in your clone, then `git switch` with its name.
 1. Click the bin on its row.
 2. Click **Delete**. **Keep** leaves it.
 
-The branch marked **Default** has no bin and cannot be deleted here.
+The branch marked **Default** has no bin and cannot be deleted here. To make another branch the default, open **Settings**, then **General**, and choose it under **Default branch**.
+
+## Protect a branch
+
+A rule says what may happen to a branch or tag, such as no force pushes, or only by a pull request.
+
+1. Open your repository, then **Settings**, then **Branch and tag rules**.
+2. Click **New rule** and type a **Name**.
+3. Under **Covers**, choose **The default branch** or type the names of others.
+4. Under **Add a rule…**, choose one, such as **Refuse force pushes**. You can add several.
+5. Click **Make the rule**.
+
+**Reported only** refuses nothing. To let someone past the rule, click **Add who may bypass**.
+
+## See the tags
+
+**Tags** lists the tags pushed to the repository. Click one to see the files as they were then. You make a tag with `git`.
 
 ## A branch that says it is in conflict
 

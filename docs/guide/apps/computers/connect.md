@@ -32,7 +32,7 @@ From now on **Open terminal** shows the terminal in the app. If your desktop has
 
 It keeps running while you look at other pages, and **Open terminal** brings you back to it. **Close terminal** ends it, and so does locking Commonty.
 
-To copy, mark text with the mouse and press `Ctrl+Shift+C`. To paste, press `Ctrl+Shift+V`. On a Mac, these are `⌘C` and `⌘V`.
+To copy, mark text with the mouse and press `Ctrl+Shift+C`. To paste, press `Ctrl+Shift+V`. On a Mac, these are `⌘C` and `⌘V`. A right click has both too.
 
 ## From your own terminal
 
@@ -50,6 +50,7 @@ The first lists your computers. The last runs one command and comes back.
 
 - The app tells you to turn on Developer settings first: follow the steps at the top.
 - No terminal opens: the app says why. Copy the command and run it in a terminal of your own.
+- "8 terminals are open; close one first": the app holds no more than 8. Open one of the others and click **Close terminal**.
 - The connection fails: the computer must say **Running**, and Commonty must be open and unlocked.
 - "Permission denied": you are on another device than the one that made it.
 - ssh says the host identification has changed, after a [reset](reset.md): run `ssh-keygen -R` with the computer's address, which is at the bottom of **Connect**.

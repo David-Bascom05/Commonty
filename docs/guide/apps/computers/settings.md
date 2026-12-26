@@ -16,7 +16,7 @@ There is nothing to save. **New computer** starts with these choices, and you ca
 
 Click **Allowance**. Under **On other people's boxes** you see how many cores and how much memory you use there, how much is free, and what takes it: computers, game servers, and what you chipped in to someone else's.
 
-Computers on your own boxes take nothing of it.
+Computers on your own boxes take nothing of it. One on another member's box takes its size even while it is stopped, until you [delete it](delete.md).
 
 ## Access
 

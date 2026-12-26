@@ -11,7 +11,7 @@ You read files in the app and change them with `git` on a computer.
 2. Click a folder to go in. The `..` row goes back up.
 3. Click a file to read it.
 
-If the folder has a README, it shows under the files.
+If the folder has a README, it shows under the files. **About**, on the repository's first page, has its description, and its licence, releases, languages and contributors where it has them.
 
 3D parts, pictures, tables and KiCad files of your own [open as what they are](previews.md).
 

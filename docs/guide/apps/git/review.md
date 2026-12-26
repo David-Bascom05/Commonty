@@ -7,15 +7,20 @@ You can review any open pull request that is not your own, in your repositories 
 
 ## Read the change
 
-The pull request shows its discussion, not the code. To read the code:
-
 1. Open the repository, then **Pull requests**, and click one.
-2. In the discussion, click the short code beside a revision. That commit opens with its changes.
-3. For all commits on the branch, click the branch's name under the title, then **Commits**.
+2. Click **Files**. It shows everything the pull request changes. Click a file in the list to see it alone.
+3. For the commits on the branch, click the branch's name under the title, then **Commits**.
+
+## Comment on a line
+
+1. In **Files**, click the number of the line.
+2. Write your comment and click **Comment**.
+
+**Reply** answers a comment. **Resolve** folds the conversation away: the owner, the person who opened the pull request and the one who began the conversation can do it.
 
 ## Send a review
 
-1. At the end of the pull request, write in **What you think (Markdown)**.
+1. Click **Conversation**. At its end, write in **What you think (Markdown)**.
 2. Choose **Approve**, **Request changes** or **Comment**.
 3. Click **Send review**.
 
@@ -24,6 +29,7 @@ Your review shows as **Approved**, **Changes requested** or **Commented**. It is
 ## If something goes wrong
 
 - There is no review form: the pull request is your own, or it is closed or merged.
+- The line numbers cannot be clicked: the pull request is merged, or its conversation is locked.
 - **Owner not verified**: the app could not check who owns the repository, so nothing can be written there.
 
 ## Related

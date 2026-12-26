@@ -26,7 +26,8 @@ A pull request asks to merge one branch into another. You open one from your own
 
 - **Pick two different branches**: **Into** and **From** are the same.
 - The app says "there is nothing to compare": both branches hold the same commits. Push yours first.
-- **New pull request** is not there: the repository is another member's, or you are on a phone.
+- **Open it from your fork:** shows instead of the form: the repository is another member's. Click your fork, or [make one](fork.md) first.
+- **New pull request** is not there: you are on a phone, or the app could not check who owns the repository.
 
 ## Related
 

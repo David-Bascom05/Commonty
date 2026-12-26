@@ -12,9 +12,14 @@ Look for passwords, tokens and private files in the code and in old commits. A f
 ## Steps
 
 1. Open your repository, then **Settings**.
-2. Beside **Who can see it**, click **Make public**. It happens at once, with no second question.
+2. Choose **Access**. Beside **Who can see it**, click **Make public**.
+3. Read what becomes public, and click **Make public** again.
 
-Runs from before you made it public stay private.
+Its releases, packages and check results become public too. Runs from before stay private. Issues and pull requests written so far are not carried over and no longer show.
+
+## Say what it is
+
+In **Settings**, under **General**, you can change the **Description** and the **Topics**, words that help others find it. A change is kept when you leave the field, and **Saved** shows.
 
 ## If something goes wrong
 

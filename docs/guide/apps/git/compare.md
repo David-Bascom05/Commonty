@@ -3,13 +3,13 @@ title: See what changed in a model or picture
 description: Compare a 3D part, picture, table or board before and after a commit.
 ---
 
-In a commit of your own repository, these files show their change as a picture instead of lines of text.
+In a commit or pull request of your own repository, these files show their change as a picture instead of lines of text.
 
 ![A 3D part before and after a commit](part-changed.png)
 
 ## Steps
 
-1. Open your repository, then **Commits**, and click the commit.
+1. Open your repository, then **Commits**, and click the commit. For a pull request, open it and click **Files**.
 2. Go to the file.
 3. Choose how to compare, over the picture:
    - **Side by side**: before on the left, after on the right. Both move together.

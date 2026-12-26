@@ -7,7 +7,9 @@ description: Keep your code in Commonty, with issues, pull requests and releases
 
 Git keeps your repositories. You read code, write issues and merge pull requests in the app. You change code with ordinary `git` on your computer.
 
-**Your repositories** lists what you have. **From members** lists public repositories of other members.
+**Repositories** opens the first page. There, **Your repositories** lists what you have. **From members** lists public repositories of other members.
+
+**Jump to**, or Ctrl+K (Cmd+K on a Mac), opens a repository, a page or a file of the repository you are in: type part of its name and press Enter.
 
 On an Android phone you can read code, write issues, comment and review. Making, changing and merging repositories needs the app on a computer.
 

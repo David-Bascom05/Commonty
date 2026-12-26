@@ -11,7 +11,7 @@ A commit is one saved change, with who made it, when and why.
 
 1. Open a repository, then **Commits**. The newest is at the top.
 2. To see another branch, click the button with the branch's name and choose one.
-3. Click a commit. You see its message, how many files changed, and the lines added and removed in each.
+3. Click a commit. You see its message, how many files changed, and the lines added and removed in each. If workflows ran on it, it shows how each went.
 
 Click **Older commits** at the end of the list for more.
 
@@ -26,6 +26,10 @@ A changed 3D part, picture, table or KiCad file shows [before and after](compare
 
 1. Open the file under **Code**.
 2. Click **History**.
+
+## How much was done
+
+Open the repository, then **Activity**. It shows the commits of the last year day by day, how many issues and pull requests were opened, and who wrote the commits. **Profile** shows the year of all your own repositories together.
 
 ## If something goes wrong
 

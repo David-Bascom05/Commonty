@@ -30,6 +30,17 @@ git push -u origin main
 
 Your files show in the app under **Code**. From then on, `git push` is enough.
 
+## A program with a key of its own
+
+A build server or an editor on this computer can use a key that opens only the repositories you choose, instead of the setup above. It works while Commonty is unlocked.
+
+1. In **Git**, click **Keys**.
+2. Under **New key**, type a **Name**, and choose the repositories and what the key may do.
+3. Choose the day it **Ends**, at most a year away, and click **Make key**.
+4. Copy the **Secret** now. It is not shown again.
+
+A key for one repository only can also be made in its **Settings**, under **Deploy keys**. **Revoke** ends a key.
+
 ## If something goes wrong
 
 - git cannot find the remote helper: open a new terminal, and check that both switches above are on.

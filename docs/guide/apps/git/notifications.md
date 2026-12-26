@@ -7,8 +7,8 @@ Git tells you when someone else opens, answers, reviews, merges or closes someth
 
 ## Read them
 
-1. Open **Git** from Home. The bell shows how many are unread.
-2. Click the bell, then a line to open it.
+1. Open **Git** from Home. **Notifications**, in the row at the top, shows how many are unread.
+2. Click it, then a line to open it.
 3. Click **Mark all as read** when you are done.
 
 Each line says why you got it:

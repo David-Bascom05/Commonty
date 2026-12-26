@@ -24,6 +24,7 @@ Your files are on the home disk. When it is full, delete some from a terminal.
 ## If something goes wrong
 
 - **Waiting for its box**: the box has not answered yet. If it stays so, the box may be off or away.
+- A time such as "5 min ago" beside the numbers: they are from then, as the box has not answered since.
 - **Not running**: [start it](manage.md).
 - A line says the list may be out of date: the app could not get a newer one. It tries again by itself.
 
