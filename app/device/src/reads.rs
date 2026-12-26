@@ -42,7 +42,7 @@ pub const KEPT: &[&str] = &[
 /// crash costs nothing but the change itself. Never keys, counters, grants
 /// or records of who may do what: those go into the catalog before they
 /// count (`Device::save_file`)
-pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
+pub const DEFERRABLE: &[&str] = &["photos/settings", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
 
 pub fn deferrable(name: &str) -> bool {
     DEFERRABLE.contains(&name)
