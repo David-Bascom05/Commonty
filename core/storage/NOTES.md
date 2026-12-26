@@ -366,6 +366,7 @@ backup_chunks(&BackupId) -> Vec<ChunkRef>  its chunk list
 backup_delete(&BackupId, confirm)          confirm: the id typed again ("dev/time")
 backup_undelete(&BackupId)                 while it is in "Recently deleted"
 backup_verify(&[ChunkRef]) -> ReadBack     read-back from the boxes, per chunk
+backup_lost(&[ChunkRef]) -> usize          read back again; what is lost is no longer counted on
 backup_size(&BackupId) -> BackupSize       what it takes and what deleting frees
 backup_estimate(plain, sample, &Compression) -> Estimate
 ```
@@ -445,6 +446,11 @@ backup_estimate(plain, sample, &Compression) -> Estimate
   `Failed`, and every missing or bad piece even when the chunk decodes. A box
   that did not answer makes neither: `Check::Unknown` and `unknown_pieces`.
   It reads whole bundles, so a check of a few chunks costs their bundles.
+- Lost chunks (`backup_lost`): a bundle that every box answered for and that
+  still cannot be made whole gets cleanup's mark, without this device's word on
+  it. So no save or backup reuses what sits there, a copy put again wins on
+  every device (`Catalog::merge`), and `gc` deletes the old bundle only when
+  nothing names a chunk there, as ever. What still opens here goes up again.
 - Sizes: `backup_size` sums sealed sizes times each stripe's (k+m)/k, and
   what only this backup names (`freed`, reading every other list);
   `backup_estimate` compresses a sample chunk by chunk as the level would

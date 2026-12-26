@@ -947,6 +947,108 @@ fn a_box_that_is_away_is_not_a_missing_piece() {
     assert_eq!(r.failed().len(), refs.len());
 }
 
+// a box that lost its pieces, and says so
+fn harm(b: &MemStore) {
+    for n in b.list("pieces/").unwrap() {
+        b.delete(&n).unwrap();
+    }
+}
+
+// as after the cache made room
+fn empty_cache(c: &Client) {
+    for f in std::fs::read_dir(c.dir().join("cache")).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+}
+
+// A chunk no box has whole any more is sent again by whoever still has its
+// bytes, and the backup that lost it is whole again, on every device
+#[test]
+fn a_lost_chunk_is_sent_again_with_the_next_backup() {
+    let mut w = world();
+    let part = noise(900_000, 11);
+    let (_, refs) = backup(&mut w.c, "laptop", std::slice::from_ref(&part));
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    empty_cache(&w.c);
+    // one box lost each piece it had: enough are left, so nothing is lost
+    harm(&w.boxes[0]);
+    assert_eq!(w.c.backup_lost(&refs).unwrap(), 0);
+    // a second one, while the third is away: nothing is known, nothing is marked
+    let away = |w: &World, yes| w.boxes[2].offline.store(yes, std::sync::atomic::Ordering::SeqCst);
+    away(&w, true);
+    assert_eq!(w.c.backup_lost(&refs).unwrap(), 0);
+    away(&w, false);
+    harm(&w.boxes[1]);
+    assert!(w.c.backup_lost(&refs).unwrap() > 0);
+    assert_eq!(w.c.backup_lost(&refs).unwrap(), 0, "once");
+
+    // the next backup may not go by it, and sends the bytes again
+    let s = w.c.backup_begin().unwrap();
+    assert!(w.c.backup_pin(s, &refs).unwrap().iter().all(|k| !k));
+    w.c.backup_abort(s).unwrap();
+    tick(&mut w.c, 10);
+    let (_, again) = backup(&mut w.c, "laptop", std::slice::from_ref(&part));
+    assert_eq!(again, refs);
+    // the other device goes by the new ones too, through cleanups on both
+    for _ in 0..3 {
+        w.c.gc().unwrap();
+        phone.sync().unwrap();
+        for c in [&w.c, &phone] {
+            assert!(c.backup_verify(&refs).all_ok());
+        }
+    }
+}
+
+// The device that finds it out still has a copy: all that sat there goes up
+// again, the backup's own list too, and cleanup takes the bad ones
+#[test]
+fn what_is_lost_on_the_boxes_and_still_here_goes_up_again() {
+    let mut w = world();
+    let (id, refs) = backup(&mut w.c, "laptop", &[noise(900_000, 13)]);
+    w.c.sync().unwrap();
+    let old: std::collections::BTreeSet<_> = w.c.cat.bundles.keys().copied().collect();
+    harm(&w.boxes[0]);
+    harm(&w.boxes[1]);
+    assert!(w.c.backup_lost(&refs).unwrap() > 0);
+    w.c.sync().unwrap();
+    assert!(w.c.backup_verify(&refs).all_ok());
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    assert_eq!(phone.backup_chunks(&id).unwrap().len(), refs.len());
+    let lost: Vec<_> = refs.iter().map(|r| w.c.cat.chunks[&r.id].bundle).collect();
+    assert!(lost.iter().all(|b| !old.contains(b)));
+    for _ in 0..3 {
+        w.c.gc().unwrap();
+        phone.sync().unwrap();
+    }
+    assert!(phone.backup_verify(&refs).all_ok());
+}
+
+// The bytes are gone from the disk too: what is left stays where it is, also
+// the good chunks that share the bundle, through any number of cleanups
+#[test]
+fn a_lost_bundle_stays_while_anything_names_it() {
+    let mut w = world();
+    let (_, refs) = backup(&mut w.c, "laptop", &[noise(900_000, 12)]);
+    let bundle = w.c.cat.chunks[&refs[0].id].bundle;
+    // its list and record are read from here, the rest is nowhere
+    harm(&w.boxes[0]);
+    harm(&w.boxes[1]);
+    let before = pieces(&w);
+    let cached = w.c.dir().join("cache").join(commonty_storage::stripe::hex(&bundle));
+    let held = std::fs::read(&cached).unwrap();
+    std::fs::remove_file(&cached).unwrap();
+    assert!(w.c.backup_lost(&refs).unwrap() > 0);
+    std::fs::write(&cached, held).unwrap();
+    for _ in 0..4 {
+        w.c.gc().unwrap();
+    }
+    assert!(w.c.cat.bundles.contains_key(&bundle));
+    assert_eq!(pieces(&w), before);
+}
+
 // Whoever asks what is still used gets the backups too: re-encrypting moves
 // their chunks with everything else
 #[test]

@@ -811,6 +811,7 @@ crate::client::backup: impl Client :: pub fn backup_deleted(&self) -> Vec<Backup
 crate::client::backup: impl Client :: pub fn backup_estimate(&self, plain: u64, sample: &[u8], how: &Compression) -> Estimate
 crate::client::backup: impl Client :: pub fn backup_get(&self, id: &BackupId) -> Result<BackupRecord, Error>
 crate::client::backup: impl Client :: pub fn backup_list(&self) -> Vec<BackupEntry>
+crate::client::backup: impl Client :: pub fn backup_lost(&mut self, chunks: &[ChunkRef]) -> Result<usize, Error>
 crate::client::backup: impl Client :: pub fn backup_pin(&mut self, s: SessionId, refs: &[ChunkRef]) -> Result<Vec<bool>, Error>
 crate::client::backup: impl Client :: pub fn backup_put(&mut self, s: SessionId, mut reader: impl Read, how: &Compression) -> Result<Vec<ChunkRef>, Error>
 crate::client::backup: impl Client :: pub fn backup_resume(&mut self, s: SessionId) -> Result<Session, Error>
