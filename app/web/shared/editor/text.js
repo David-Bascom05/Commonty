@@ -94,12 +94,13 @@ function shape(blocks, e) {
 //   attach(only, files)    a file is to go in: from the "/" menu (`only`: "image", "video",
 //                          "audio", "pdf" or nothing) or `files` pasted. Gives (a promise of)
 //                          [{ name, url, image }]; without it no command for files is there
+//   takes                  those of the above that can go in, where not all can
 //   image(url)             (a promise of) the address a picture is shown from, or null
 //   offers(text, at), choose(hit, put)  what "@" offers, as editor.js has it; put(words, link),
 //                          without a link for words alone
 // A key it has no use for goes on to the element around it: Ctrl+Enter, Esc when
 // nothing of its own is open, Tab outside a list
-export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, image, offers, choose }) {
+export function textEditor({ value = "", label = "Text", hint, small = false, onchange, onleave, open, fail, attach, takes = null, image, offers, choose }) {
   let page = { blocks: [] }, before = "", said = value, inside = false;
   let undo = [], redo = [], last = null, apart = true, when = 0, telling = false;
 
@@ -168,7 +169,7 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
 
   const ed = editor({
     label, hint: hint ?? "Type / for commands", marks: MARKS, fail,
-    kinds: (k) => KINDS.includes(k.type) || (k.type === "attach" && Boolean(attach)),
+    kinds: (k) => KINDS.includes(k.type) || (k.type === "attach" && Boolean(attach) && (!takes || takes.includes(k.only))),
     // (only lists stand inside each other in Markdown)
     nests: (b, over) => LISTS.includes(b.type) && LISTS.includes(over.type),
     sides: false,
