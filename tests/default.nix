@@ -1420,6 +1420,8 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

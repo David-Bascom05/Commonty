@@ -431,6 +431,11 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 /// their state and their running are games.rs
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // the page a player installs a mod from
+    if action["do"] == "modPage" {
+        device.unlocked_here()?;
+        return if action["url"].as_str().is_some_and(|u| ["https://ficsit.app/mod/", "https://steamcommunity.com/sharedfiles/filedetails/?id=", "https://reforger.armaplatform.com/workshop/"].iter().any(|p| u.starts_with(p))) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
+    }
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {
@@ -442,6 +447,16 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
+    }
+    // mods the person picks for a server
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "modPick" {
+        device.unlocked_here()?;
+        use tauri_plugin_dialog::DialogExt;
+        let d = app.dialog().file();
+        let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
+        let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
     }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]

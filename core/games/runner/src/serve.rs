@@ -213,6 +213,14 @@ mod tests {
         assert!(r.answer(r#"{"do":"no-such"}"#).get("error").is_some());
     }
 
+    // the box numbers what it asks: no request may have a field of its own by that name
+    #[test]
+    fn a_numbered_request_for_a_mod_is_read() {
+        let line = r#"{"do":"mod-id","mod":"222","title":"Two","id":7}"#;
+        let v: Value = serde_json::from_str(line).unwrap();
+        assert!(matches!(serde_json::from_value::<crate::control::Request>(v), Ok(crate::control::Request::ModId { id, .. }) if id == "222"));
+    }
+
     #[test]
     fn lines_through_a_stream() {
         let tmp = tempfile::tempdir().unwrap();

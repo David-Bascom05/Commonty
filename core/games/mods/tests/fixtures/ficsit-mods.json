@@ -1,0 +1,1074 @@
+{
+ "data": {
+  "getMods": {
+   "mods": [
+    {
+     "mod_reference": "SML",
+     "name": "Satisfactory Mod Loader",
+     "versions": [
+      {
+       "version": "3.12.1",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [],
+       "targets": [
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CzPqe1eeMDoBUw/Windows/download",
+         "hash": "33a11d6a70f1476ed572ad06963715ac829d166546c1ceca8080b2a7a8f113aa",
+         "size": 38872226
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CzPqe1eeMDoBUw/WindowsServer/download",
+         "hash": "e43356d75635cfcbb81c0023cf49840322400843787c6689e34821508d9647cc",
+         "size": 19064217
+        },
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CzPqe1eeMDoBUw/LinuxServer/download",
+         "hash": "57dafd3997c969cb073f09f3b0248dfa9c392b09c1a65b09221680d1093e3cdc",
+         "size": 6632660
+        }
+       ]
+      },
+      {
+       "version": "3.12.0",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [],
+       "targets": [
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/74YqQBq2KJKN77/Windows/download",
+         "hash": "ff2f1d5a5d7af5f2fe896305cf6389cf7f2200e392975f5e11a20a67146107af",
+         "size": 38752019
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/74YqQBq2KJKN77/WindowsServer/download",
+         "hash": "7479e2702da4b81eb5880a98d264d7bbe1fa2831e247e2cbcfb2b8add87512f1",
+         "size": 19045046
+        },
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/74YqQBq2KJKN77/LinuxServer/download",
+         "hash": "b44d03b49afbd3757c8566281d0a1a6e250c4b676284774f1c1d11f6e6957b77",
+         "size": 6627612
+        }
+       ]
+      },
+      {
+       "version": "3.11.3",
+       "game_version": ">=416835",
+       "stability": "release",
+       "dependencies": [],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/DdeR4A4Pte2XfX/LinuxServer/download",
+         "hash": "4eeffcfda5c45bda3684dbb87bb6a89fbf5a92f9aaef021d692be20374b77fd7",
+         "size": 6682002
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/DdeR4A4Pte2XfX/Windows/download",
+         "hash": "0fe7ecd4ce77593ada6aad6c331d5b19a1aa1fe582e205db00891252875d6216",
+         "size": 36659595
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/DdeR4A4Pte2XfX/WindowsServer/download",
+         "hash": "5d40f6fd93191064b497b5598f3a7623d0a2e8b214471b7e326a5cff57998742",
+         "size": 17980915
+        }
+       ]
+      },
+      {
+       "version": "3.11.2",
+       "game_version": ">=416835",
+       "stability": "release",
+       "dependencies": [],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/38sLUufairKVYC/LinuxServer/download",
+         "hash": "c890ca440ecb579c9df46b39069445de73bb3eaad39dc04cbe7f2fee9cadd23a",
+         "size": 6682119
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/38sLUufairKVYC/Windows/download",
+         "hash": "c47afeef525f05296f22cd516cd9c6120df05da9121912a09084ab21a3d8850f",
+         "size": 36637117
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/38sLUufairKVYC/WindowsServer/download",
+         "hash": "20a5eb7a4874997203c9212719db16dc5fdc2e76819fae8257b9e63527a5fc13",
+         "size": 17964209
+        }
+       ]
+      },
+      {
+       "version": "3.11.1",
+       "game_version": ">=415558",
+       "stability": "release",
+       "dependencies": [],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CzdKvPfw2CRxWM/LinuxServer/download",
+         "hash": "414a8e5441fb8d4b01a1e7ee3e69115da31e273c4f3624ea5d8ff4bb54db8bc1",
+         "size": 6677526
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CzdKvPfw2CRxWM/Windows/download",
+         "hash": "8c73382e884f52900387a4ce42dcb7d8f1ab8d231462a10af83a2f4937aeaf96",
+         "size": 36651113
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CzdKvPfw2CRxWM/WindowsServer/download",
+         "hash": "f40445740a29295ac47c662c7f026aeb38a5ed0a1593bdd79e855e4ce0d23c0b",
+         "size": 17982497
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "SmartFoundations",
+     "name": "Smart!",
+     "versions": [
+      {
+       "version": "35.1.8",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "SmartCamera",
+         "condition": ">=2.0.0",
+         "optional": true
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CYiHdqRTJRG67y/LinuxServer/download",
+         "hash": "cfb003f1d80c9e9457f2a91436d6277bc4fc03ecfdd797a661594512021a955b",
+         "size": 30960601
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CYiHdqRTJRG67y/Windows/download",
+         "hash": "591470debf71f336aada269d05d85d244d5cac3d0aee1455adee9bffb94af946",
+         "size": 77704548
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CYiHdqRTJRG67y/WindowsServer/download",
+         "hash": "278f599e6074f5c69ec50e0ff8c809f35f969133167717cd5d66886e2cfc528e",
+         "size": 38248369
+        }
+       ]
+      },
+      {
+       "version": "35.1.7",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "SmartCamera",
+         "condition": ">=2.0.0",
+         "optional": true
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/Di4LyuNLDUo9U6/LinuxServer/download",
+         "hash": "252f493442ef4efa7356ea3974194dfa5a0c20735e380cfc074b886206a136b5",
+         "size": 28856950
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/Di4LyuNLDUo9U6/Windows/download",
+         "hash": "f309e5b82407b7655b0b3bce4e7689ed17be6163d5b0912cc5089ef511d215a1",
+         "size": 74745170
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/Di4LyuNLDUo9U6/WindowsServer/download",
+         "hash": "7471a3b22077a836ebd1d488282d54fde37998bd3b1abd8f19c4ecd7d56a5705",
+         "size": 37582860
+        }
+       ]
+      },
+      {
+       "version": "35.1.6",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "SmartCamera",
+         "condition": ">=2.0.0",
+         "optional": true
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/E5PeA9RbpgV9u2/LinuxServer/download",
+         "hash": "40d3eea3c540e6ae6392e81ac19a05d6fa0feda6980ccbbfd6feed834b985b15",
+         "size": 28340577
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/E5PeA9RbpgV9u2/Windows/download",
+         "hash": "fd92a5e9c0a0f0465bfabf513b0f43c66e74671bdcfe8bb2cfa91bcf82f3225c",
+         "size": 74035445
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/E5PeA9RbpgV9u2/WindowsServer/download",
+         "hash": "752ab1161878a359d1f3177a095aa1407d8ff9e9dcd96e6076121e3d9b5ed336",
+         "size": 37230565
+        }
+       ]
+      },
+      {
+       "version": "35.1.5",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "SmartCamera",
+         "condition": ">=2.0.0",
+         "optional": true
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/5dQmeYmt5ZubMB/LinuxServer/download",
+         "hash": "3e5da7afda6e4f618e5ba2d67e10c0d5e9220130f34d0653c01c22521a8770a2",
+         "size": 29896296
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/5dQmeYmt5ZubMB/Windows/download",
+         "hash": "78da1cfd7247eaea21e637c72874c0969a58da2e73bfda9c540399fd5755a819",
+         "size": 75674219
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/5dQmeYmt5ZubMB/WindowsServer/download",
+         "hash": "fcceffce12f0cf6436734faeec36380b12702feec07f7a5227f5becabdba6e46",
+         "size": 38766899
+        }
+       ]
+      },
+      {
+       "version": "35.1.4",
+       "game_version": ">=502094",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        },
+        {
+         "mod_reference": "SmartCamera",
+         "condition": ">=2.0.0",
+         "optional": true
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/6NuFa2yXunAXde/LinuxServer/download",
+         "hash": "98b1456e749ac9df48e0c94a37260594c91eb6f0630e40cb43925a29379d4fba",
+         "size": 29516112
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/6NuFa2yXunAXde/Windows/download",
+         "hash": "2a6318d0067c5ebe2ddbc9c04c47d9c95be551b86306d80db615823cc5e25606",
+         "size": 75194547
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/6NuFa2yXunAXde/WindowsServer/download",
+         "hash": "046932b109f4200f14fc77dc749568242bb1585bfb25baf3b94848095a1aa383",
+         "size": 38515040
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "RefinedRDApi",
+     "name": "RefinedRDApi",
+     "versions": [
+      {
+       "version": "2026.4.4",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/7JE3RHP1iAJ729/LinuxServer/download",
+         "hash": "72dd853c697f6d3b82a2e33e998ada7c4f0e6d70b33ee3f0c59dd37d8ce01a07",
+         "size": 1069213
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/7JE3RHP1iAJ729/Windows/download",
+         "hash": "05e5db7c266e07ccce91acd24b73bc406f02fcb0be6d7c4231a3082b28fa1612",
+         "size": 25356245
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/7JE3RHP1iAJ729/WindowsServer/download",
+         "hash": "5bc9a60648ddd2a574890d3fb992aeb7114fbe07ec4819bc1027c8f2da5e5685",
+         "size": 12622291
+        }
+       ]
+      },
+      {
+       "version": "2026.3.12",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/6SPi6hZeMo4WMW/LinuxServer/download",
+         "hash": "541c5d5312889627fca1f0c6dd8b9f8ee179549d0aca8bad662789408f594212",
+         "size": 1024300
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/6SPi6hZeMo4WMW/Windows/download",
+         "hash": "5bd82ea026493cfb22dfa0d6945c5c045dcd7debe791d3ff7d1d539d0397e5be",
+         "size": 25156607
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/6SPi6hZeMo4WMW/WindowsServer/download",
+         "hash": "08e6b59fa9942ddcbf4d08e4aa40274346ea723d041d4c0c0fa9e7ce03b8bcc1",
+         "size": 12593582
+        }
+       ]
+      },
+      {
+       "version": "2026.3.11",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/8y133soEC7Etqo/LinuxServer/download",
+         "hash": "e552bdd504f867a039242fdeffb008b093d779e3ccbdda44bee275fa4efb7871",
+         "size": 1024301
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/8y133soEC7Etqo/Windows/download",
+         "hash": "5bef03c1e5c361aa92a9c303b212550896bd14866673dd8001a80cbd2749d5b3",
+         "size": 25156608
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/8y133soEC7Etqo/WindowsServer/download",
+         "hash": "475388dac273082fedc9415e44dc6d4b0767b1f79fa71cf0308776d31682ec60",
+         "size": 12593583
+        }
+       ]
+      },
+      {
+       "version": "2026.3.9",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/9oKzJPcTDd4BT1/LinuxServer/download",
+         "hash": "c248a9c1b6a636386dddf468e3d156a019bf2a1b8b286182f1735eb0fd15d50b",
+         "size": 1024299
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/9oKzJPcTDd4BT1/Windows/download",
+         "hash": "d0768ab482ad47f666ca5ccc830ceee84f70924e396f8c3f0d4398321b7b53a0",
+         "size": 25217678
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/9oKzJPcTDd4BT1/WindowsServer/download",
+         "hash": "ebab16a845b5894978a87577d8eda3f918b03be64c511016671f60e1b8a4d678",
+         "size": 12569797
+        }
+       ]
+      },
+      {
+       "version": "2026.3.2",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/BcM3HT7F9GmN6i/LinuxServer/download",
+         "hash": "76e12793444d27630518a97af3a2118093136c46363af6e303c37f010e53e211",
+         "size": 1024299
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/BcM3HT7F9GmN6i/Windows/download",
+         "hash": "a70b04cb8394517f83b569c287c8912307d49d86dea04dfe45055a7b99a3d1be",
+         "size": 25217678
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/BcM3HT7F9GmN6i/WindowsServer/download",
+         "hash": "99527d02df76cdceadbc853ea0639a6c7baf40b046c62a3945c0c407be079d61",
+         "size": 12569797
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "RefinedRDLib",
+     "name": "RefinedRDLib",
+     "versions": [
+      {
+       "version": "2026.4.4",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/3CLd7KXou2cxB3/LinuxServer/download",
+         "hash": "da2cb145109cda12ead52b00351bf044d660595aa7cfd193b4809ca71e4e4a26",
+         "size": 2307480
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/3CLd7KXou2cxB3/Windows/download",
+         "hash": "a43947d462a491a8b7b19284096ecb7342a82b96410d0ad791f56ed4f66cf3b9",
+         "size": 35523479
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/3CLd7KXou2cxB3/WindowsServer/download",
+         "hash": "c5778f8cb412177c947cfa21879a8c1c1b6a7b138361770be913d0c7e3ffe0b7",
+         "size": 15738388
+        }
+       ]
+      },
+      {
+       "version": "2026.3.44",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/8QRpQTdk6Rymxh/LinuxServer/download",
+         "hash": "f0eb2d77f76a6bb8a9ee4f0ce2a44cfa1197f963d1bd2da8388c266cd1c03783",
+         "size": 2303915
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/8QRpQTdk6Rymxh/Windows/download",
+         "hash": "24cb6ffe2e6fb2670826cca0526e5e1f535a28e2f7f44c94cabfbe5d8ebc5f92",
+         "size": 35369614
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/8QRpQTdk6Rymxh/WindowsServer/download",
+         "hash": "45c8b080566029c3e46408a6d73c3bc5582a306627e05c1310c32b856562c2ab",
+         "size": 15631040
+        }
+       ]
+      },
+      {
+       "version": "2026.3.41",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/EmveHdhEyGRsME/LinuxServer/download",
+         "hash": "41341a1baadd0e61663dea08fef2894b745f6c14b7e93ed0f4d650335b7eef88",
+         "size": 2304155
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/EmveHdhEyGRsME/Windows/download",
+         "hash": "a586539d5786f2fab4ea66ea7e8ff7b93cb7fdcdc889fcea12eea80053049088",
+         "size": 35560554
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/EmveHdhEyGRsME/WindowsServer/download",
+         "hash": "7c3aca0d58d351f7e8e858e72c52179496ddc15a04bdf1101459f668efac2fce",
+         "size": 15770429
+        }
+       ]
+      },
+      {
+       "version": "2026.3.4",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/3C3kHUZvV226rE/LinuxServer/download",
+         "hash": "8fa66add365215dc2d64544d9f76c223cdd333fccd5ef2d73434a6b338ff8ce7",
+         "size": 2229678
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/3C3kHUZvV226rE/Windows/download",
+         "hash": "5dddcf0bb6e49ab453675eb20ae6fe86ecef873fa6dcec1ce9bf7a6210eac7ef",
+         "size": 35408290
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/3C3kHUZvV226rE/WindowsServer/download",
+         "hash": "6ab3d9a19707688e3cdbdf5548cc93319f8607d8f60f39ebd5f6c1ef164f51bb",
+         "size": 15708100
+        }
+       ]
+      },
+      {
+       "version": "2026.3.3",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/8eC1HU4r8uC4Zy/LinuxServer/download",
+         "hash": "bb5be5787e1c6e45aeb2b343664898b3c60271535b5dd472885d3fde044cb069",
+         "size": 2229650
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/8eC1HU4r8uC4Zy/Windows/download",
+         "hash": "97cb5546dbd75428580a48b504bbff58c5a9da5059928d9c08468cd0317ff188",
+         "size": 35373640
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/8eC1HU4r8uC4Zy/WindowsServer/download",
+         "hash": "737f60628009e19d0bedb1e98380fcaea3819077b298d89d40f96f83f0a2a394",
+         "size": 15731412
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "ModularUI",
+     "name": "Modular UI",
+     "versions": [
+      {
+       "version": "2026.4.5",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CoVvUTwTQYMPFm/LinuxServer/download",
+         "hash": "04bf02c872c40907c446d813b0a76fa9a407f3458a6d8a561e1656a6415ef9af",
+         "size": 526141
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CoVvUTwTQYMPFm/Windows/download",
+         "hash": "9f608fb4d65d030e5adeb054b54081561789eb8d99fe3559c20f3f07ce96e6f9",
+         "size": 13431413
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CoVvUTwTQYMPFm/WindowsServer/download",
+         "hash": "c071bc75424abe89f0ee4e6c8c62066f341c9ca89fc4e700bbb29a7db2ec86d4",
+         "size": 526019
+        }
+       ]
+      },
+      {
+       "version": "2026.3.8",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CWJVtuHPFDbCbf/LinuxServer/download",
+         "hash": "d8a753bd1793df6f16f1a8324c7761eb86905cb05213d5d9c07a20d10d8814e6",
+         "size": 524128
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CWJVtuHPFDbCbf/Windows/download",
+         "hash": "f62e72fe99c35eff3b54436a81b7e522625797e5597c41f66241b497c6c2dc28",
+         "size": 13298761
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CWJVtuHPFDbCbf/WindowsServer/download",
+         "hash": "29bbe2a60d69fcf4bd080b5a8b9e3106c72b208cc8da2ed5e032fa74bcf5b912",
+         "size": 524064
+        }
+       ]
+      },
+      {
+       "version": "2026.3.6",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/5oz384Eamt9ib7/LinuxServer/download",
+         "hash": "f829f52f1105175cd077dc086f97f14744b5263fac2c11c3b722f5ba1217b6c9",
+         "size": 524127
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/5oz384Eamt9ib7/Windows/download",
+         "hash": "8b46d939d0247eee6429b77f418e63958cf68dc55234485a674b42606b085472",
+         "size": 13298599
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/5oz384Eamt9ib7/WindowsServer/download",
+         "hash": "2132d1302056116563e6d876772313c7e1dd5f34a5172334d2e17e6d5b6d1870",
+         "size": 524063
+        }
+       ]
+      },
+      {
+       "version": "2026.3.1",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/7aNzf3yMvuBGAm/LinuxServer/download",
+         "hash": "897c25300f0785fc762455588882ee67cbbd3eeffe263f1d3d8249ead6eb079c",
+         "size": 524127
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/7aNzf3yMvuBGAm/Windows/download",
+         "hash": "1c65a81c273ad887371f5b6b7c812efaaf4348fe8d5dd5f6144ae9ba32dc4a2f",
+         "size": 13298616
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/7aNzf3yMvuBGAm/WindowsServer/download",
+         "hash": "e9ecb319e928d9eb7ad119b79f70ca8c443cb5a0ca64972a0c11495ed7ddc914",
+         "size": 524063
+        }
+       ]
+      },
+      {
+       "version": "2.1.36",
+       "game_version": ">=455399",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.11.3",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/3nfLa4Mm59dhnZ/LinuxServer/download",
+         "hash": "692e0f7cf620afc92f2244e66c658ccc2360572b1ceac198eb1c1d5b903cebb7",
+         "size": 509962
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/3nfLa4Mm59dhnZ/Windows/download",
+         "hash": "e8565106d24e7d7e56c95ed44cdad9e7221cd8fda3a465e8c418d1dbe74537dd",
+         "size": 13382343
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/3nfLa4Mm59dhnZ/WindowsServer/download",
+         "hash": "fff86424f9ba2d05424ff47af4746be702da7c0baa6cb57412045514bfd024eb",
+         "size": 509870
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "RefinedPower",
+     "name": "Refined Power",
+     "versions": [
+      {
+       "version": "2026.4.2",
+       "game_version": ">=520140",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "RefinedRDApi",
+         "condition": "^2026.4.4",
+         "optional": false
+        },
+        {
+         "mod_reference": "ModularUI",
+         "condition": "^2026.4.5",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDLib",
+         "condition": "^2026.4.4",
+         "optional": false
+        },
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.1",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/BMZp2p2eXv5Gto/LinuxServer/download",
+         "hash": "0319db4dbc84325ce4722a9ef76b43fe7e7b50d939edaa7aec3f2b73028146ae",
+         "size": 40520549
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/BMZp2p2eXv5Gto/Windows/download",
+         "hash": "25c20ecff8df4c385659562e3e0cfa01a908eec530ea0bc8ed2e5e4b25a3d0dc",
+         "size": 285122248
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/BMZp2p2eXv5Gto/WindowsServer/download",
+         "hash": "c02ca24dfc6beed66df8cd5ffd6ec59b62416cc0c53e1a03394db99533248fa8",
+         "size": 54628496
+        }
+       ]
+      },
+      {
+       "version": "2026.3.28",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "RefinedRDApi",
+         "condition": "^2026.3.12",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDLib",
+         "condition": "^2026.3.44",
+         "optional": false
+        },
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        },
+        {
+         "mod_reference": "ModularUI",
+         "condition": "^2026.3.8",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/2nuT4dBuzEnPFH/LinuxServer/download",
+         "hash": "664153ba4c203d45037a395214ca7dcb702aac313d2616f07ac075438a2d7669",
+         "size": 40384686
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/2nuT4dBuzEnPFH/Windows/download",
+         "hash": "f6811f5dc6cd00b7c2ffd0f1fc9a25a43569558fd11925f6dc1bc73ebeeaa83a",
+         "size": 237473374
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/2nuT4dBuzEnPFH/WindowsServer/download",
+         "hash": "cf13cf89f716193c501bad64c1ce13bd04ef492b5b1b639b5ea4d4d4a4befb3d",
+         "size": 54601935
+        }
+       ]
+      },
+      {
+       "version": "2026.3.26",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "ModularUI",
+         "condition": "^2026.3.6",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDApi",
+         "condition": "^2026.3.9",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDLib",
+         "condition": "^2026.3.41",
+         "optional": false
+        },
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/CL11MAqrF3j9Bg/LinuxServer/download",
+         "hash": "dcd8f44e291a6e5a50006d3df68e3ffe8c0cb154c7ccb2e20b541ac18291669a",
+         "size": 40383864
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/CL11MAqrF3j9Bg/Windows/download",
+         "hash": "3faba36cb686309ff706a2b12b7a65df2a7c69bbe11e604348c6870664c6f0d6",
+         "size": 237590848
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/CL11MAqrF3j9Bg/WindowsServer/download",
+         "hash": "07e9b3960f15f41812ba418c77c9054fc89381db6646e8e095c809a632e6056e",
+         "size": 54599601
+        }
+       ]
+      },
+      {
+       "version": "2026.3.6",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        },
+        {
+         "mod_reference": "ModularUI",
+         "condition": "^2026.3.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDApi",
+         "condition": "^2026.3.2",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDLib",
+         "condition": "^2026.3.4",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/9VArsYZzNV9VqZ/LinuxServer/download",
+         "hash": "2a44207298ceeada484d33466b596940494f350911b8ec7929f5f2596cfe6c1a",
+         "size": 40372552
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/9VArsYZzNV9VqZ/Windows/download",
+         "hash": "797c4d15e22a66c7945a3788e71b482931d88608e2ef72a5d6d53a2cd0b947c5",
+         "size": 237579936
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/9VArsYZzNV9VqZ/WindowsServer/download",
+         "hash": "82487ec466f47a6f2305cfd204ce2123e2f253a8ce03cce54b00e90b5a7a8787",
+         "size": 54589193
+        }
+       ]
+      },
+      {
+       "version": "2026.3.5",
+       "game_version": ">=491125",
+       "stability": "release",
+       "dependencies": [
+        {
+         "mod_reference": "ModularUI",
+         "condition": "^2026.3.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDApi",
+         "condition": "^2026.3.1",
+         "optional": false
+        },
+        {
+         "mod_reference": "RefinedRDLib",
+         "condition": "^2026.3.4",
+         "optional": false
+        },
+        {
+         "mod_reference": "SML",
+         "condition": "^3.12.0",
+         "optional": false
+        }
+       ],
+       "targets": [
+        {
+         "targetName": "LinuxServer",
+         "link": "/v1/version/4Ja1bVoKdWQssX/LinuxServer/download",
+         "hash": "899a884b004db9299254f532383d2960e8570ac055f4d4ac287611ac6c7ae4be",
+         "size": 40372200
+        },
+        {
+         "targetName": "Windows",
+         "link": "/v1/version/4Ja1bVoKdWQssX/Windows/download",
+         "hash": "bfe1d6ce4f91b68e376e9985c7b08b577b5f8af4abe99f3c31c5c8e443136fa1",
+         "size": 237963910
+        },
+        {
+         "targetName": "WindowsServer",
+         "link": "/v1/version/4Ja1bVoKdWQssX/WindowsServer/download",
+         "hash": "3d430f311f52965d14120ab171bd588a1d3263943a8464c47f6f0edae56f42f2",
+         "size": 54665417
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

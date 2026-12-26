@@ -22,6 +22,8 @@ struct Server {
     settings: Value,
     vm: bool,
     asleep: bool,
+    // its runner is of box release 0.48, and its box has a newer one
+    old: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
@@ -33,6 +35,7 @@ struct World {
     boxes: BTreeMap<String, Server>,
     seeded: bool,
     invites: u32,
+    dropped: Vec<std::path::PathBuf>,
     chips: Vec<Value>,
     // members invited from a server's page
     added: Vec<[u8; 32]>,
@@ -47,6 +50,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         settings: json!({ "SERVER_NAME": "Midgard", "WORLD": "Midgard" }),
         vm: true,
         asleep: false,
+        old: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
         players: players.iter().map(|p| p.to_string()).collect(),
@@ -64,7 +68,7 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
 }
 
 fn world() -> std::sync::MutexGuard<'static, World> {
-    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
+    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, dropped: vec![], chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
     if !w.seeded {
         w.seeded = true;
@@ -116,11 +120,31 @@ pub fn set(value: &Value) {
         let mut w = world();
         if quiet {
             w.games.push(entry("00000000000000c3", "quiet", "valheim-bepinex", 4096));
+            // and a Satisfactory server with no mods yet
+            w.games.push(entry("00000000000000d4", "plant", "satisfactory", 12288));
+            let mut s = server("satisfactory", &[], vec![]);
+            s.settings = json!({});
+            w.boxes.insert("plant.david".into(), s);
+            w.games.push(entry("00000000000000e5", "exiles", "conan-exiles-enhanced", 8192));
+            let mut s = server("conan-exiles-enhanced", &[], vec![json!({ "name": "Pippi.pak", "on": true })]);
+            s.settings = json!({});
+            w.boxes.insert("exiles.david".into(), s);
+            w.games.push(entry("00000000000000f6", "knox", "project-zomboid", 6144));
+            let mut s = server("project-zomboid", &[], vec![]);
+            s.settings = json!({});
+            s.old = true;
+            w.boxes.insert("knox.david".into(), s);
         } else {
             let mut s = server("valheim-bepinex", &[], vec![]);
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
             w.boxes.insert("quiet.david".into(), s);
         }
+    }
+    // a mod's file dropped on the window (`gamesDrop`)
+    if let Some(name) = value["gamesDrop"].as_str() {
+        let at = std::env::temp_dir().join(name);
+        std::fs::write(&at, b"a mod").unwrap();
+        world().dropped = vec![at];
     }
     // sam's craft is this member's to manage, and its owner turned it off
     if let Some(on) = value["gamesManager"].as_bool() { MANAGER.store(on, Ordering::SeqCst); }
@@ -252,6 +276,10 @@ impl Source for Stand {
                 Some("settings") => Ok(shown(s)),
                 Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": 14, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
+                Some("rebuild") if s.old => {
+                    s.old = false;
+                    Ok(json!({ "rebuilding": true }))
+                }
                 Some("backup-put") => Ok(json!({ "save": 9, "files": 1 })),
                 _ => Err("not something a server is asked".into()),
             };
@@ -263,11 +291,12 @@ impl Source for Stand {
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
-            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old }),
             // a game that does not say who is on
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
-            "mods" => json!({ "mods": s.mods }),
+            "mods" if s.old => return Err("this game takes no mods".into()),
+            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true, "ids": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;
                 json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
@@ -285,7 +314,33 @@ impl Source for Stand {
                 s.mods.push(json!({ "name": req["name"], "on": true }));
                 json!({ "installed": true, "restart": true })
             }
+            // it comes in pieces; the last says the whole's hash
+            "mod-write" => {
+                if req["end"] == true {
+                    let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
+                    s.mods.retain(|m| m["name"] != name);
+                    s.mods.push(json!({ "name": name, "on": true, "version": match name { "SML" => Some("3.12.1"), "SmartFoundations" => Some("35.1.8"), _ => None } }));
+                }
+                json!({ "restart": true })
+            }
+            "mod-order" => {
+                let names = req["names"].as_array().cloned().unwrap_or_default();
+                s.mods.sort_by_key(|m| names.iter().position(|n| *n == m["name"]));
+                json!({ "restart": true })
+            }
+            "mod-id" => {
+                let names: Vec<Value> = req["names"].as_array().into_iter().flatten().map(|n| json!({ "name": n, "on": true })).collect();
+                let mut m = json!({ "name": req["mod"], "title": req["title"], "on": true });
+                if names.len() > 1 { m["parts"] = json!(names); }
+                s.mods.push(m);
+                json!({ "restart": true })
+            }
             "mod-switch" => {
+                if let Some((id, part)) = req["name"].as_str().and_then(|n| n.split_once('/')) {
+                    for p in s.mods.iter_mut().filter(|m| m["name"] == id).flat_map(|m| m["parts"].as_array_mut().into_iter().flatten()).filter(|p| p["name"] == part) {
+                        p["on"] = req["on"].clone();
+                    }
+                }
                 for m in s.mods.iter_mut().filter(|m| m["name"] == req["name"]) {
                     m["on"] = req["on"].clone();
                 }
@@ -353,7 +408,23 @@ impl Source for Stand {
         Ok("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri".into())
     }
 
+    fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
+    fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())
+    }
+
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
+        // ficsit.app's answers, two mods of them
+        if url.starts_with("https://api.ficsit.app/v2/query?") {
+            let mods = |r: &str, name: &str, version: &str, needs: Value| json!({ "mod_reference": r, "name": name, "short_description": "Build faster", "downloads": 9, "versions": [{
+                "version": version, "game_version": ">=520140", "stability": "release", "dependencies": needs,
+                "targets": [{ "targetName": "LinuxServer", "link": format!("/v1/version/{r}/LinuxServer/download"), "size": 9, "hash": "382af7c842531159b052bdbae2f57c4092574ad9c98d6eda9a9a67a82b87d7e9" }] }] });
+            let all = [mods("SML", "Satisfactory Mod Loader", "3.12.1", json!([])), mods("SmartFoundations", "Smart!", "35.1.8", json!([{ "mod_reference": "SML", "condition": "^3.12.1", "optional": false }]))];
+            return Ok(json!({ "data": { "getMods": { "mods": all } } }).to_string().into_bytes());
+        }
+        if url.starts_with("https://api.ficsit.app/v1/version/") {
+            return Ok(b"PK a mod".to_vec());
+        }
         if url.contains("/api/cyberstorm/listing/") {
             return Ok(json!({ "results": [
                 { "namespace": "denikson", "name": "BepInExPack_Valheim", "description": "BepInEx pack", "download_count": 9 },

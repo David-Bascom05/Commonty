@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::Digest;
 
 fn file(project: &str, url: &str, sha512: Option<String>) -> File {
-    File { project: project.into(), name: project.into(), version: "1".into(), file_name: format!("{project}.jar"), url: url.into(), sha512 }
+    File { project: project.into(), name: project.into(), version: "1".into(), file_name: format!("{project}.jar"), url: url.into(), sha512, sha256: None }
 }
 
 #[test]
@@ -93,4 +93,24 @@ fn search_urls_encode_the_query() {
     assert!(!u.contains("&limit=1000") && !u.contains(' ') && !u.contains('#'));
     let t = thunderstore::search_url("../valheim", "q&x=1");
     assert!(t.starts_with("https://thunderstore.io/api/") && !t.contains("../") && !t.contains("&x=1"));
+}
+
+// Against ficsit.app itself, by hand: the real files, chosen, fetched and
+// checked as the app does, left in $MODS_OUT for the runner's own test of them
+#[test]
+#[ignore = "asks ficsit.app"]
+fn real_satisfactory_mods_are_chosen_and_fetched() {
+    use commonty_games_mods::{check, fetch, ficsit, Error};
+    let out = std::path::PathBuf::from(std::env::var("MODS_OUT").unwrap());
+    let build = std::env::var("BUILD").unwrap();
+    let mut get = |refs: &[String]| -> Result<ficsit::Mods, Error> {
+        ficsit::read(&serde_json::from_slice(&fetch(&ficsit::mods_url(refs))?).unwrap())
+    };
+    let files = ficsit::choose(&std::env::var("MOD").unwrap(), &[], &build, &mut get).unwrap();
+    for (n, f) in files.iter().enumerate() {
+        let bytes = fetch(&f.url).unwrap();
+        check(f, &bytes).unwrap();
+        println!("{} {} {} bytes sha256 {}", f.name, f.file_name, bytes.len(), f.sha256.as_deref().unwrap_or("none"));
+        std::fs::write(out.join(format!("{n}-{}", f.file_name)), bytes).unwrap();
+    }
 }

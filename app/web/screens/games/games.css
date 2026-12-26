@@ -134,6 +134,8 @@
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
 .games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .games-page .plist li > span:first-child { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
+.games-page .plist .parts { flex-basis: 100%; padding-left: 20px; }
+.games-page .plist .parts li:last-child { border-bottom: none; padding-bottom: 0; }
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
@@ -142,6 +144,7 @@
 .games-page .unheard p { margin: 0; max-width: none; flex: 1; }
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
+.games-page .mod-id { max-width: 480px; }
 .games-page .row.known { margin-top: 0; }
 /* a terminal (shared/terminal), for reading: the command line is below it */
 .games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
@@ -159,3 +162,6 @@
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
 .games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }
+.games-page .mod-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; padding: 16px 18px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); }
+.games-page .mod-drop .grow { flex: 1; min-width: 160px; color: var(--ink-2); }
+.games-page .mod-drop.over { border-color: var(--green); }

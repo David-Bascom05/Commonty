@@ -46,13 +46,15 @@ pub fn needs(ask: &Value) -> Option<Action> {
             "start" | "stop" => Action::StartStop,
             "auto-stop" => Action::Settings,
             "save" | "saves" | "restore" | "backups" | "backup-read" | "backup-write" | "rollback" => Action::Worlds,
-            "mod-install" | "mod-switch" | "mod-remove" => Action::Mods,
+            "mod-install" | "mod-write" | "mod-switch" | "mod-remove" | "mod-order" | "mod-id" => Action::Mods,
             _ => return None,
         });
     }
     Some(match ask.get("box")?["do"].as_str()? {
         "configure" | "settings" => Action::Settings,
         "backups" | "backup-get" | "backup-put" => Action::Worlds,
+        // its VM is its owner's
+        "rebuild" => Action::Delete,
         _ => return None,
     })
 }
@@ -216,6 +218,12 @@ mod tests {
     }
 
     #[test]
+    fn only_its_owner_has_a_server_rebuilt() {
+        let action = needs(&ask(r#"{"node":"craft.alice","box":{"do":"rebuild"}}"#)).unwrap();
+        assert!(may(Owner, action) && ![Manager, Player, Guest].iter().any(|p| may(*p, action)));
+    }
+
+    #[test]
     fn players_and_guests_see_and_managers_run() {
         let open = [r#"{"node":"craft.alice","req":{"do":"status"}}"#, r#"{"node":"craft.alice","req":{"do":"players"}}"#, r#"{"node":"craft.alice","req":{"do":"mods"}}"#];
         let managed = [
@@ -224,6 +232,9 @@ mod tests {
             r#"{"node":"craft.alice","req":{"do":"stop"}}"#,
             r#"{"node":"craft.alice","req":{"do":"kick","name":"x"}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-install","name":"a.jar","bytes_b64":""}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-write","name":"a.jar","offset":0,"bytes_b64":"","end":true}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-order","names":["a"]}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-id","mod":"123"}}"#,
             r#"{"node":"craft.alice","req":{"do":"rollback","save":3}}"#,
             r#"{"node":"craft.alice","req":{"do":"backup-read","save":3,"offset":0}}"#,
             r#"{"node":"craft.alice","box":{"do":"settings"}}"#,

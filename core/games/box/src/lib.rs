@@ -265,7 +265,7 @@ pub fn deadline(req: &Value) -> Duration {
     Duration::from_secs(match req["do"].as_str() {
         // a stop is the game's minute, then the world copied
         Some("stop" | "save" | "rollback" | "restore" | "whitelist" | "backup-read" | "backup-write") => 180,
-        Some("mod-install") => 120,
+        Some("mod-install" | "mod-write") => 120,
         _ => 30,
     })
 }
@@ -626,6 +626,9 @@ pub enum Verb {
     Backups,
     BackupGet { save: u64, offset: u64 },
     BackupPut { offset: u64, bytes_b64: String, end: bool },
+    /// a new system disk from the box's games image, with its runner; the
+    /// game, its world, its backups and its settings stay
+    Rebuild,
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -654,7 +657,7 @@ pub fn parse(line: &str) -> Result<Ask, String> {
 }
 
 /// One ask on `game.sock`, answered
-pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
+pub fn game(host: &Arc<Mutex<Host>>, games: &Games, line: &str) -> Value {
     let r = parse(line).and_then(|a| {
         let (c, r, busy) = {
             let h = host::lock(host);
@@ -693,6 +696,18 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
+            (Some(Verb::Rebuild), _) if busy => Err("the server is busy with an order".into()),
+            (Some(Verb::Rebuild), _) if !host::behind(&c.images, &r) => Err("this server's system is its box's newest already".into()),
+            (Some(Verb::Rebuild), _) => {
+                let (host, id) = (host.clone(), id.clone());
+                // its VM is shut down first, which takes longer than an ask may
+                std::thread::spawn(move || {
+                    if let Err(e) = host::work_as(&host, None, |h| h.begin(Order::Rebuild { id: id.clone(), os: None, wipe: false })) {
+                        eprintln!("game server {id}: not rebuilt: {e}");
+                    }
+                });
+                Ok(json!({"rebuilding": true}))
+            }
             (None, Some(req)) if up => {
                 let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
                 if req["do"] == "status" {
@@ -700,12 +715,13 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
                     let waiting = v["spec"] == false && k.is_none();
                     let mut v = told(v, waiting)?;
                     v["game"] = game_of(k.as_ref());
+                    v["renew"] = json!(host::behind(&c.images, &r));
                     return Ok(v);
                 }
                 Ok(v)
             }
             (None, Some(req)) if req["do"] == "status" => {
-                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref())}))
+                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref()), "renew": host::behind(&c.images, &r)}))
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
@@ -1169,6 +1185,44 @@ mod tests {
         let job = h.begin(Order::Rebuild { id: id.into(), os: None, wipe: true }).unwrap();
         let e = job.run().err().unwrap();
         assert!(e.contains(ASLEEP_COPY), "{e}");
+        assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // the box tells of a newer games image, and only then puts a server on it,
+    // its /home never touched
+    #[test]
+    fn a_server_is_rebuilt_only_when_its_box_has_a_newer_system() {
+        let cfg = scratch_config("rebuild");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("root.qcow2"), b"root").unwrap();
+        fs::write(dir.join("home.qcow2"), b"home").unwrap();
+        fs::write(cfg.images.join("games-2.qcow2"), b"image").unwrap();
+        std::os::unix::fs::symlink(cfg.images.join("games-2.qcow2"), cfg.images.join("games.qcow2")).unwrap();
+        let newest = format!("games-{}.qcow2", host::image_tag(&cfg.images, Os::Games).unwrap());
+        let host = Arc::new(Mutex::new(Host::open(cfg.clone()).unwrap()));
+        let games = Games::default();
+        let made_from = |image: &str| {
+            let mut r = record(id, Os::Games, "craft.dana");
+            (r.running, r.asleep, r.backing) = (false, false, image.into());
+            host::lock(&host).state.computers.insert(id.into(), r);
+        };
+        let ask = |line: &str| game(&host, &games, line);
+        let (status, rebuild) = (r#"{"node":"craft.dana","req":{"do":"status"}}"#, r#"{"node":"craft.dana","box":{"do":"rebuild"}}"#);
+        made_from(&newest);
+        assert_eq!(ask(status)["ok"]["renew"], false);
+        assert!(ask(rebuild)["error"].as_str().unwrap().contains("newest already"));
+        made_from("games-0.qcow2");
+        assert_eq!(ask(status)["ok"]["renew"], true);
+        assert_eq!(ask(rebuild)["ok"]["rebuilding"], true);
+        // there is no qemu-img here: it fails, and the server is as it was
+        let until = Instant::now() + Duration::from_secs(20);
+        while !cfg.state.join("images").join(&newest).exists() || host::lock(&host).is_busy(id) || !dir.join("root.qcow2").exists() {
+            assert!(Instant::now() < until, "still at it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
