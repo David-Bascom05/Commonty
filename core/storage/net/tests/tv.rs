@@ -95,7 +95,7 @@ fn note(tv: u8) -> String {
 
 impl World {
     fn puts(&mut self, next: Pass) {
-        self.space.put(&pass_name(&public(TV), next.number), &next.encode()).unwrap();
+        self.space.put(&pass_name(&public(TV), &next.order()), &next.encode()).unwrap();
         self.worker.says(Some(next.order()));
         self.pass = next;
     }
@@ -145,7 +145,7 @@ fn a_tv_reads_nothing_else_of_its_owner() {
     let w = world();
     let other_tv = shelf(31, "titles");
     w.space.put(&other_tv, b"another's").unwrap();
-    let own_pass = pass_name(&public(TV), w.pass.number);
+    let own_pass = pass_name(&public(TV), &w.pass.order());
     for name in [
         piece_name(&PRIVATE, 2, 1, 0).as_str(), &stripe_name(&PRIVATE, 2, 1), "index/1", "account", "account-head", "manifests/1",
         &other_tv, &own_pass, &note(TV), &format!("tv/{}/shelf", hex(&public(TV))),
@@ -168,7 +168,7 @@ fn a_tv_reads_nothing_else_of_its_owner() {
 fn a_tv_changes_nothing_but_its_own_note() {
     let w = world();
     let me = key(TV);
-    for name in [film().as_str(), "index/1", "account", &shelf(TV, "titles"), &note(31), &pass_name(&public(TV), 99), &pass_name(&public(31), 1)] {
+    for name in [film().as_str(), "index/1", "account", &shelf(TV, "titles"), &note(31), &pass_name(&public(TV), &w.pass.order()), &pass_name(&public(31), &w.pass.order())] {
         let before = w.space.get(name).ok();
         for op in [Op::Put, Op::Delete, Op::Place, Op::RecoveryCommit, Op::ReserveCapacity] {
             assert_ne!(w.send(&me, op, name, b"mine").status, Status::Ok, "{op:?} {name}");
@@ -289,9 +289,9 @@ fn a_pass_nobody_ordered_counts_for_nothing() {
     let t = now();
     let wide = w.pass.with_objects(BTreeSet::from([FILM, PRIVATE])).unwrap();
     // put on the box beside the ordered one, and over it
-    w.space.put(&pass_name(&public(TV), wide.number), &wide.encode()).unwrap();
+    w.space.put(&pass_name(&public(TV), &wide.order()), &wide.encode()).unwrap();
     assert_eq!(w.at(&w.gate(), &piece_name(&PRIVATE, 2, 1, 0), Maker::Own, t), Status::Refused);
-    w.space.put(&pass_name(&public(TV), w.pass.number), &wide.encode()).unwrap();
+    w.space.put(&pass_name(&public(TV), &w.pass.order()), &wide.encode()).unwrap();
     assert_eq!(w.at(&w.gate(), &piece_name(&PRIVATE, 2, 1, 0), Maker::Own, t), Status::Refused);
     w.worker.says(None);
     assert_eq!(w.at(&w.gate(), &film(), Maker::Own, t), Status::Refused);
@@ -403,7 +403,7 @@ fn every_tv_action_is_checked() {
             let whose = if id == t.key { TV } else { 99 };
             e.auth = commonty_accounts_limited::list::Auth::Proof { public: hex(&public(whose)) };
         }
-        store.put(&format!("{space}pass/{:020}", pass.number), &pass.encode()).unwrap();
+        store.put(&format!("{}{}", owner_prefix(&owner), pass_name(&public(TV), &pass.order())), &pass.encode()).unwrap();
         let worker = Arc::new(Worker::default());
         match t.seen.current(t.list, t.time) {
             Ok(()) => worker.says(Some(pass.order())),

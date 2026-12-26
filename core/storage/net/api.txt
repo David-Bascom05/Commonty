@@ -35,6 +35,7 @@ crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod tv
+crate: pub mod tv_give
 crate: pub mod wire
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub at: u64
@@ -1072,10 +1073,33 @@ crate::tv: impl TvGate
 crate::tv: impl TvGate :: pub fn answer(&self, req: &Request, owner: &Key, inner: &str, store: &dyn PieceStore, maker: Maker, now: u64) -> Answer
 crate::tv: impl TvGate :: pub fn known(&self, store: &dyn PieceStore, owner: &Key, tv: &Key) -> bool
 crate::tv: impl TvGate :: pub fn new(heads: Arc<dyn Heads>) -> TvGate
-crate::tv: pub fn pass_name(tv: &Key, number: u64) -> String
+crate::tv: pub fn pass_name(tv: &Key, order: &Order) -> String
 crate::tv: pub struct TvGate
 crate::tv: pub trait Heads: Send + Sync
 crate::tv: pub trait Heads: Send + Sync :: fn head(&self, account: &Key, id: &Key) -> Result<Option<Order>, String>
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Partly
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Removed
+crate::tv_give: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Brought :: Whole
+crate::tv_give: #[derive(Clone, Serialize, Deserialize)] pub struct Tv
+crate::tv_give: #[derive(Clone, Serialize, Deserialize)] pub struct Tv :: pub key: Key
+crate::tv_give: impl Heads for Signed<'_>
+crate::tv_give: impl Orders for Signed<'_>
+crate::tv_give: impl Tv
+crate::tv_give: impl Tv :: pub fn new(account: Key, key: Key, now: u64) -> Result<Tv, String>
+crate::tv_give: impl Tv :: pub fn shelf_key(&self) -> ShelfKey
+crate::tv_give: impl<'a> Giving<'a>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn bring(self, list: &[u8], items: &BTreeSet<String>, objects: BTreeSet<Key>) -> Result<Brought, String>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn key(&self) -> ShelfKey
+crate::tv_give: impl<'a> Giving<'a> :: pub fn put(&mut self, item: Item) -> Result<(), String>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn start(tv: &'a Tv, orders: &'a dyn Orders, stores: &Stores) -> Giving<'a>
+crate::tv_give: pub fn notes(tv: &Tv, stores: &Stores) -> Vec<io::Result<Vec<u8>>>
+crate::tv_give: pub fn remove(tv: &Tv, orders: &dyn Orders, stores: &Stores, now: u64) -> Result<(), String>
+crate::tv_give: pub struct Giving<'a>
+crate::tv_give: pub struct Signed<'a>(pub &'a Users, pub &'a(dyn Speaker + Send + Sync))
+crate::tv_give: pub trait Orders: Heads
+crate::tv_give: pub trait Orders: Heads :: fn order(&self, account: &Key, id: &Key, next: &Order) -> Result<(), String>
+crate::tv_give: pub type Stores = HashMap<u64, Arc<dyn PieceStore>>
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20

@@ -6,7 +6,7 @@
 //! - the pieces and stripe records of the objects the pass names, to read;
 //! - its one note, `tv/<its key>/note`, to write over.
 //!
-//! The passes are `tv/<its key>/pass/<number>`, written by the owner's
+//! The passes are `tv/<its key>/pass/<number>-<digest>`, written by the owner's
 //! devices. Which of them counts is the users Worker's word, asked for at
 //! most every few seconds and never gone by once it is `FRESH` seconds old.
 use crate::wire::{Answer, Key, Op, Request, Status};
@@ -58,9 +58,15 @@ fn dir(owner: &Key, tv: &Key) -> String {
     format!("{}tv/{}/", owner_prefix(owner), hex::encode(tv))
 }
 
-/// Where an owner's device puts a TV's pass, in the owner's space.
-pub fn pass_name(tv: &Key, number: u64) -> String {
-    format!("tv/{}/pass/{number:020}", hex::encode(tv))
+/// Where an owner's device puts a TV's pass, in the owner's space. Named by its
+/// digest too: of two devices writing the same number at once, neither writes
+/// over the one that is ordered.
+pub fn pass_name(tv: &Key, order: &Order) -> String {
+    format!("tv/{}/{}", hex::encode(tv), pass_file(order))
+}
+
+fn pass_file(order: &Order) -> String {
+    format!("pass/{:020}-{}", order.number, hex::encode(order.digest))
 }
 
 impl TvGate {
@@ -127,7 +133,7 @@ impl TvGate {
         let taken = match renewed {
             Some(Ok(())) => return Ok(()),
             Some(Err(Stale::Back)) => Err(denied("the TV's pass went back")),
-            _ => read_pass(store, &format!("{dir}pass/{:020}", named.number)).and_then(|pass| {
+            _ => read_pass(store, &format!("{dir}{}", pass_file(&named))).and_then(|pass| {
                 if (pass.account, pass.id) != (account, id) {
                     return Err(denied("another TV's pass"));
                 }

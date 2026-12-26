@@ -42,4 +42,5 @@ pub mod status;
 pub mod tpm;
 mod turns;
 pub mod tv;
+pub mod tv_give;
 pub mod wire;

@@ -70,6 +70,7 @@ name, no title, and no key that opens anything.
 | A code photographed, or someone standing between | the six digits and the press on the signed-in device (accounts.md, Adding a device) |
 | Approved as a full device by mistake | a TV's code is not a device's: "Add a device", in an app from before TVs too, finds nobody waiting under it |
 | A box or the users Worker swaps the shelf | sealed under a key no box has, each file bound to its name; a list older than one seen is refused |
+| A device long away writes to a TV removed since | the next pass is made only from the one the Worker names |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
@@ -97,15 +98,32 @@ tracks, where a film was stopped. Not a file's own name, a rating, a device's
 name, or anything of a title in Trash or not given. A video that is not on the
 boxes yet waits, and holds up no other.
 
-A device puts the items first, then orders the pass, then puts the list: so
-the TV never shows a title it cannot play, and one taken back stops first.
+## Writing it
+
+`commonty_storage_net::tv_give`, on any of the person's devices. It puts the
+items first, then orders the pass, then puts the list: so the TV never shows a
+title it cannot play, and one taken back stops first. Where nothing changed it
+writes nothing; a box that was away is brought up to date the next time.
+
+The next pass is made from the one the users Worker names now, read from a box
+and held to the Worker's hash, never from what the device remembers. So a
+device that was away for a month cannot bring back a TV that was removed: it
+finds the removal, or no pass it may go on from. Removing is made from the TV's
+first pass and the Worker's number alone, and needs no box to answer. Where
+the Worker does not answer, the TV is not removed and the person is told.
+
+What it deletes is only what it made for that TV: a pass once the Worker has
+ordered a later one and the box holds that; an item the list before named and
+the new one does not, once the box holds the new one; the whole shelf once the
+Worker has the TV as removed. An item no list names yet stays, as it may be
+another device's whose list is on its way.
 
 ## The pass
 
 What a box goes by (`commonty_accounts_limited::tv`, `commonty-storage-net`'s
 `tv.rs`). It holds the TV's key, by proof and under no telling name, and the
 stored objects its videos are in. The person's devices write each next one to
-`tv/<the TV's key>/pass/<number>` in their space on each box, then order it at
+`tv/<the TV's key>/pass/<number>-<its hash>` in their space on each box, then order it at
 the users Worker as any key list. A box serves the TV:
 
 - the files of its own shelf (`tv/<key>/shelf/`), sealed to it, to read;
@@ -119,7 +137,8 @@ does. To the transport a TV is a kind of its own: it may send storage requests
 and is let into no other protocol (the feed, converting, computers, games),
 those added later with it.
 
-Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`,
+Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
+`core/accounts/limited/tests/tv.rs`,
 `core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
 `core/movies/store/tests/tv.rs`. The app starts on an Android TV emulator in
 `android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
@@ -129,9 +148,9 @@ Tests: `core/storage/net/tests/tv.rs`, `core/accounts/limited/tests/tv.rs`,
 - The box's side: the pass, and serving a TV by it. No TV can be let in yet, so
   no box holds a pass.
 - The exchange that lets a TV in, with no screen that uses it.
-- The shelf of a person's own Movies, made and read; no device writes it to a
-  box yet.
+- The shelf of a person's own Movies, made and read, and the writing of it and
+  of the pass to the boxes; the app does not do so yet.
 
-Not yet: the screens that let a TV in, writing its shelf and pass to the boxes,
+Not yet: the screens that let a TV in, the app writing its shelf by itself,
 Devices showing and removing it, reaching a box through a relay, and the TV's
 own screens.

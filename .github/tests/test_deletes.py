@@ -253,6 +253,11 @@ MAY = {
     },
     "core/storage/net/src/service.rs": {SPENT: "search"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
+    "core/storage/net/src/tv_give.rs": {
+        "a TV's pass from before the one the users Worker has ordered, which this box holds": "older_passes_go",
+        "a copy sealed for one TV: the list before named it and the new one, on this box, does not": "tidy",
+        "a copy sealed for one TV, which the Worker has as removed": "clear_shelf",
+    },
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/adding/tv.rs": {SPENT: "withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
