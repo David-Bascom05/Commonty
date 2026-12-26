@@ -824,7 +824,8 @@ export const photos = {
         if (o.reading) o.reading.first = !came;
         came = true;
         if (!/^Importing/.test(note.textContent)) note.textContent = o.reading && o.summary.length ? coming(o.reading) : "";
-        if (o.reading) forgetMonths();
+        // more of it came: its months are read again
+        if (o.reading && JSON.stringify(o.summary) !== JSON.stringify(summary)) forgetMonths();
         opens.set(view, o);
         show(o);
         if (o.reading) read();
