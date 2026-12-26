@@ -132,3 +132,21 @@ test("the clock is at the place of a jump the moment it is asked for, and the la
   await jump;
   assert.deepEqual([clockAt(), video.currentTime], [30, 30]);
 });
+
+// Which captions a film begins with
+const capFrom = text.indexOf("const THREE = ");
+const captionsFor = new Function(`${text.slice(capFrom, text.indexOf("\n}\n", text.indexOf("function captionsFor(")) + 2)}; return captionsFor;`)();
+
+test("captions show by themselves, in the language chosen last, else the app's own, else the first there is", () => {
+  const film = [null, "ger", "eng", null];
+  assert.equal(captionsFor(film, "", "en-US"), 2);
+  assert.equal(captionsFor(film, undefined, "fi"), 1);
+  assert.equal(captionsFor(film, "de", "en"), 1);
+  assert.equal(captionsFor(film, "fre", "en"), 2, "the film lacks the one chosen");
+  assert.equal(captionsFor([null, "", null], "", "en"), 1, "a track that names no language");
+});
+
+test("captions turned off stay off, and a film with none, or only pictures, shows none", () => {
+  assert.equal(captionsFor([null, "eng"], "off", "en"), 0);
+  assert.equal(captionsFor([null, null], "", "en"), 0);
+});

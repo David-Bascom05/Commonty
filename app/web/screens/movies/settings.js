@@ -43,7 +43,7 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
   const p = { language: l.subtitles?.language ?? "", size: l.subtitles?.size || "medium", lookup: l.lookup !== false,
     autoRemove: Boolean(l.downloads?.autoRemove), ahead: l.downloads?.ahead || 2 };
   const save = (change) => { Object.assign(p, change); ask({ do: "prefs", ...change }).catch(fail); };
-  const langs = LANGUAGES.includes(p.language) || !p.language ? LANGUAGES : [p.language, ...LANGUAGES];
+  const langs = LANGUAGES.includes(p.language) || ["", "off"].includes(p.language) ? LANGUAGES : [p.language, ...LANGUAGES];
   const held = Object.values(l.downloads?.videos ?? {}).length;
   const here = el("c-row", { icon: "laptop", title: "On this device", meta: held ? `${held} video${held === 1 ? "" : "s"}` : "Nothing downloaded" });
   ask({ do: "downloads" }).then((d) => {
@@ -54,7 +54,7 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
       end: toggle("Look up posters and details", p.lookup, (on) => save({ lookup: on })) })),
     section("Subtitles",
       el("c-row", { icon: "file", title: "Language", end: select("Subtitle language",
-        [["", "Off"], ...langs.map((c) => [c, langName(c)])], p.language, (v) => save({ language: v, size: p.size })) }),
+        [["", "Automatic"], ["off", "Off"], ...langs.map((c) => [c, langName(c)])], p.language, (v) => save({ language: v, size: p.size })) }),
       el("c-row", { icon: "file", title: "Size", end: select("Subtitle size",
         [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], p.size, (v) => save({ language: p.language, size: v })) })),
     section("Downloads",

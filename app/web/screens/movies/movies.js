@@ -722,12 +722,12 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     if (!c) return;
     const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
-    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(c.lang ?? ""); again(null); return; }
+    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(i ? c.lang ?? "" : "off"); again(null); return; }
     chosen = i;
     subsBtn.ariaPressed = String(i > 0);
     cues = [];
     showCues();
-    if (remember) keepSubs(c.lang ?? "");
+    if (remember) keepSubs(i ? c.lang ?? "" : "off");
     if (!spoken(c)) return;
     let r;
     try { r = c.vtt !== undefined ? c : await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
@@ -754,11 +754,10 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   const keepLook = (k) => { try { localStorage.setItem("movies.subsbg", k); } catch { /* not kept */ } };
   const lookNow = () => { try { return localStorage.getItem("movies.subsbg") || "box"; } catch { return "box"; } };
   let menu = null;
-  // the person's language, when this video has it
+  // captions come on by themselves, unless the person turned them off
   const inLanguage = () => {
-    const language = lib?.subtitles?.language;
-    if (burn !== null || !language || chosen > 0) return;
-    const i = choices.findIndex((c) => lang3(c.lang) === lang3(language) && spoken(c));
+    if (burn !== null || chosen > 0) return;
+    const i = captionsFor(choices.map((c) => (spoken(c) ? c.lang ?? "" : null)), lib?.subtitles?.language, navigator.language);
     if (i > 0) showSubs(i, false);
   };
   const readWords = () => ask({ do: "words", video: v.id }).then((r) => {
@@ -1077,6 +1076,17 @@ const THREE = { en: "eng", fr: "fre", fra: "fre", de: "ger", deu: "ger", es: "sp
   no: "nor", nb: "nor", da: "dan", fi: "fin", pl: "pol", ru: "rus", zh: "chi", zho: "chi", ja: "jpn", ko: "kor", ar: "ara", hi: "hin",
   tr: "tur", el: "gre", ell: "gre", he: "heb" };
 const lang3 = (c) => { const l = (c || "").toLowerCase(); return THREE[l] ?? l; };
+// Which captions a film begins with: in the language chosen last, else the
+// app's own, else the first it has; none once the person chose Off. `langs`:
+// each choice's language, null where it is none to show at once (Off, pictures)
+function captionsFor(langs, chosen, own) {
+  if (chosen === "off") return 0;
+  for (const want of [chosen, (own || "").split("-")[0]]) {
+    const i = want ? langs.findIndex((l) => l !== null && lang3(l) === lang3(want)) : -1;
+    if (i > 0) return i;
+  }
+  return Math.max(0, langs.findIndex((l) => l !== null));
+}
 // "fre" or "fr": the language's own name, as the system names it
 // Matroska names languages by their bibliographic codes ("ger"), which the
 // system's names know by their terminology codes ("deu")

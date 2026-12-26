@@ -186,7 +186,7 @@ fn part_name(video: &str, i: u64) -> String { format!("movies/d/{video}-{i}") }
 /// on every device and in every library (movies.md, Subtitles).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
-    /// the language shown, none for off
+    /// the language shown, "off" for none; empty while none was chosen
     #[serde(default)]
     pub language: String,
     /// "small", "medium" or "large"

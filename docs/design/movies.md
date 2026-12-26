@@ -502,7 +502,9 @@ M7:
   the file or its hash, and keeps the chosen file with the video. It needs
   the person's own OpenSubtitles account (entered in Settings, kept sealed
   in their storage) for downloads.
-- The subtitle language and size are remembered per person.
+- Captions come on by themselves: in the language chosen last, else the app's
+  own, else the first the film has. Off, once chosen, stays off. The language
+  and size are remembered per person.
 
 ## Downloads
 
