@@ -6490,6 +6490,10 @@ rec {
             target = { target, features }: ("linux" == target."os" or null);
           }
           {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
@@ -6545,10 +6549,6 @@ rec {
           {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
-          }
-          {
-            name = "commonty-app-core";
-            packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
