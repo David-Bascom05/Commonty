@@ -419,6 +419,7 @@ in
         let
           git = config.commonty.git or { enable = false; };
           mail = config.commonty.mail or { enable = false; };
+          sites = config.commonty.sites or { enable = false; };
           mib = 1024 * 1024;
         in
         {
@@ -443,8 +444,17 @@ in
             hosts = [ "*" ];
             service = "git";
           };
+        }
+        // lib.optionalAttrs sites.enable {
+          member_sites = {
+            inherit (sites) domain;
+            local = "127.0.0.1:${toString sites.port}";
+            doors = "/run/commonty-sites/doors.json";
+            # the sites' tunnel comes in here, and to nothing else of the box
+            front = "127.0.0.1:7498";
+          };
         };
-      defaultText = lib.literalMD "git and mail as this box runs them, the front door on 127.0.0.1:7495";
+      defaultText = lib.literalMD "git and mail as this box runs them, members' sites, the front door on 127.0.0.1:7495";
       description = "Copies across homes (docs/design/addresses.md): the fleet services this box can run, its room, its front door. null: none.";
     };
     computeGame = lib.mkOption {

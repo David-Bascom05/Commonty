@@ -177,6 +177,11 @@ impl Listed {
         self.take_book(Book { declines, ..Book::default() })
     }
 
+    // what this box saw of members' sites (doubts.rs), into the book
+    pub fn take_doubts(&self, doubts: Vec<crate::doubts::Doubt>) -> usize {
+        self.take_book(Book { doubts, ..Book::default() })
+    }
+
     fn keep_book(&self) {
         let Some(path) = &self.kept else { return };
         let path = path.with_file_name(crate::reach::FILE);

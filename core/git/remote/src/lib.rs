@@ -33,6 +33,8 @@ pub mod repo;
 pub mod runs;
 pub mod secrets;
 pub mod signed;
+pub mod siteapp;
+pub mod sites;
 pub mod serve;
 pub mod talk;
 

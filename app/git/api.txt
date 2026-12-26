@@ -3,11 +3,13 @@ crate: impl Service for Git
 crate: pub fn register()
 crate: pub mod beside
 crate: pub mod ci
+crate: pub mod domains
 crate: pub mod git
 crate: pub mod gitworld
 crate: pub mod local
 crate: pub mod prelude
 crate: pub mod shared
+crate: pub mod sites
 crate::beside: impl Beside<'_>
 crate::beside: impl GitStorage for Device
 crate::beside: impl Storage for Beside<'_>
@@ -38,6 +40,17 @@ crate::ci: pub trait CiExt :: fn ci_tick(&self, scan: bool) -> Result<(), String
 crate::ci: pub trait CiExt :: fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
 crate::ci: pub trait CiExt :: fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::ci: pub trait CiExt :: fn stop_private_job(&self, job: &str) -> Result<(), String>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)] pub struct Wish
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)] pub struct Wish :: pub add: Option<String>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)] pub struct Wish :: pub remove: Option<String>
+crate::domains: impl Controller for Live<'_>
+crate::domains: impl OfSitting for Given
+crate::domains: pub fn ask(controller: &dyn Controller, label: &str, mine_only: bool, labels: &BTreeSet<String>, wish: &Wish) -> Result<Option<Value>, String>
+crate::domains: pub fn asked(device: &Device, repo: &str, wish: &Wish) -> Result<Value, String>
+crate::domains: pub fn keep_up(device: &Device) -> Result<(), String>
+crate::domains: pub fn shown(all: Option<&Value>, label: &str) -> Value
+crate::domains: pub trait Controller
+crate::domains: pub trait Controller :: fn ask(&self, op: &str, payload: Value) -> Result<Value, String>
 crate::git: impl GitExt for Device
 crate::git: impl NamesLog
 crate::git: impl OfSitting for Tidied
@@ -73,6 +86,7 @@ crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &st
 crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_site(&self, repo: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
@@ -83,6 +97,7 @@ crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn site() -> String
+crate::local: pub fn sites() -> Option<String>
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
@@ -92,3 +107,9 @@ crate::shared: pub trait SharedGitExt
 crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::sites: impl OfSitting for Previews
+crate::sites: pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String])
+crate::sites: pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String>
+crate::sites: pub fn show(device: &Device, repo: &str) -> Result<String, String>
+crate::sites: pub fn show_all(device: &Device, repos: &[String])
+crate::sites: pub fn show_soon(device: &Device, repo: &str)

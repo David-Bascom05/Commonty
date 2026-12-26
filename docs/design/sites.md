@@ -1,0 +1,507 @@
+# Static sites
+
+Status: the parts that need no box, Worker or screen are built (Built and not
+yet). What a site is, where it runs and its addresses are decided in
+[compute.md](compute.md); this page is how the static ones work.
+
+## From a push to a page
+
+1. **Set up.** The device reads the repository's top folder and finds the
+   framework, package manager, commands and output folder (`detect.rs`).
+   Nothing of the repository is run. A repository that needs a server is told
+   what would make it static. The member can change every field. Setting it up
+   commits `.commonty/workflows/site.yml` to the default branch, whose build is
+   the first deployment; one that is there already is left as it is. The Site
+   tab of a repository and `commonty site` do the same through one function
+   (`core/git/remote/src/siteapp.rs`), and every change a program asks for is
+   asked in the app first.
+2. **The build** is an ordinary CI workflow in the repository, `site.yml`
+   (`build.rs`): same VM, firewall, queue and approval of strangers' pull
+   requests as any job ([ci.md](ci.md)). It publishes nothing: it leaves an
+   artifact. It has no secret until the member gives it one (Secrets for the
+   build).
+3. **Packing** (`pack.rs`), on the member's device, when a passed run's
+   results are read: each file is checked, compressed ahead when that helps,
+   and all of them are put in one object (`bundle.rs`). What the way in does
+   not carry is refused (The way in). Hidden files are left out. What came of
+   it is the last line of the run's log; a site that cannot be deployed fails
+   no run, and what was live stays. The Site tab shows each deployment's log
+   (its last 256 KB), and says when the last build failed or was not deployed.
+4. **The deployment** is a signed list of every file by its hash, the commit
+   and the site's rules. It is named by its own hash and never changes. It is
+   kept beside the repository, encrypted for a private one
+   (`core/git/remote/src/sites.rs`).
+5. **Live** is a second, small signed record: which deployment the address
+   shows, the last 10, and open previews. It is worked out from the builds
+   there are and from what a person chose, so two devices that each deploy
+   lose nothing of each other's. Boxes take the deployment first and this
+   record after, so a switch is one step and a rollback sends no file.
+
+Rules that follow:
+
+- Builds end in any order; the newest push stays live.
+- After a rollback pushes are built and wait, until someone puts one live.
+- A deployment can be forgotten, for one that published something by mistake.
+- A page opened before a switch still finds its scripts, if their names carry
+  their hash, while its deployment is kept.
+- A pull request from a fork is built once approved, but gets no preview: a
+  stranger's page would stand at a member's address.
+- A preview is only for members until its site's previews are opened. Till then
+  it is not in the live record and no box is given it, since anyone could then
+  fetch it: the app opens it on the member's device (Previews only for
+  members).
+
+## Built again without a push
+
+For a site that fetches what it shows. The Site tab and `commonty site again`
+say how often: each hour, day or week. That is a `schedule` line in `site.yml`,
+written by a commit between two marks, at a minute that differs from site to
+site. A member can write lines of their own instead; the tab then leaves them.
+
+- The member's devices look for lines that came due with a sync, at most every
+  half hour (`build_again`, `core/git/remote/src/siteapp.rs`). With all of them
+  off nothing is built; what was missed is built once, when one is on again.
+- The time of the last one is kept in the member's private storage, so another
+  device does not build it too. Two that look in the same moment may: it is the
+  same commit.
+- While one still waits for a box, no other is added.
+- **A build that changes nothing is not kept**, or an hourly one would push out
+  within a day all that can be gone back to.
+- After a rollback these builds wait as pushes do. They get the live secrets.
+- Only `site.yml` is looked at. A `schedule` in another workflow does not run
+  yet.
+
+## Secrets for the build
+
+A build may need a key, such as one to fetch posts. The Site tab and
+`commonty site secret-set` keep it as CI's own secrets are kept: sealed on the
+device, in the member's private storage, never in the repository.
+
+- **One for each environment**: `production` for the builds that go live,
+  `preview` for pull requests' (`core/git/remote/src/secrets.rs`). A live value
+  is given only to a run of the site's branch and of `site.yml`, whatever a
+  pull request's own workflow says it is. A fork's pull request gets none.
+- **How the build gets it**: a commit adds the name, never the value, to
+  `site.yml` between two marked lines. A file changed so much that there is no
+  place for it is left alone and the member is told.
+- **Where it runs**: a job with secrets runs only on the owner's own hardware,
+  as any (ci.md).
+- **Never read back**: the app and the command list names only.
+- **In logs** a value is replaced by `***`, also in JSON, in an address, in
+  hex and in base64.
+- **In what the build leaves**, a value in one of those forms ends it: the site
+  is not deployed and the tab says which secret it was. A value has at least 8
+  characters, for a shorter one would be found in pages that do not hold it.
+
+What stays possible: a build that changes a value in another way first
+(compresses, splits or encrypts it) is not caught, and a workflow or package the
+member runs sees what it is given and can send it on. Files here are public, so a key a page
+needs in the browser is no secret.
+
+## Previews only for members
+
+**Open** beside a deployment on the Site tab shows it in the member's own
+browser: a pull request's preview, or an earlier version before going back to
+it. No box, tunnel or domain has a part in it (`core/sites/src/preview.rs`).
+
+- The app fetches and decrypts the deployment as it does the repository, and
+  serves it on this device's loopback addresses alone. Its files have no name
+  on the disk while it is open.
+- The address is `name--member.<128 random bits>.localhost` on a random port,
+  new each time. Another account of the computer, or a page in the same
+  browser, can reach the port but gets 404 without that name. Each address is
+  a site of its own to the browser, so it shares no cookie with another.
+- It is not cached, and tells the sites it links to nothing. A site's own
+  `Access-Control` headers are left out.
+- It closes when the app locks, or an hour after it was last asked for.
+- Chrome, Edge and Firefox take every `.localhost` name to be this computer.
+  A browser that asks the system instead may not find it.
+- Only the owner's devices open one so far: a person a repository is shared
+  with cannot.
+
+## Who answers
+
+Decided 2026-12-24 (David): members' boxes answer, not Cloudflare's hosting.
+
+- **Several boxes** in different homes hold each live site: at least two, as
+  for anything always on (compute.md). They are placed as other copies are
+  ([addresses.md](addresses.md), Copies across homes): the member's device
+  works out the choice and signs it, and the controller does not learn it. A
+  box that stops is left out and another is given the site; visitors are not
+  to notice. A member with one home and My hardware only has one home's uptime,
+  and is told so.
+- **My hardware only holds for visitors too.** Only the member's own boxes
+  hold such a site, answer for it, or pass its traffic on: a box that only
+  passes it on can read and change it as well (The way in).
+- To a member's device, whoever answers is one small interface (`host.rs`):
+  give a deployment, show what is live. Boxes are one of its kinds.
+
+## The way in
+
+Decided 2026-12-24 (David): Cloudflare Tunnel. It costs nothing, needs no
+open port, and shows no home's address to visitors.
+
+- **One wildcard name.** The box finds the site by its host name, so
+  a new site needs no DNS record and no rule. Cloudflare's limits, read
+  2026-12-24: [1,000 tunnels an account, 25 connected boxes a tunnel, 1 MB of
+  rules a tunnel](https://developers.cloudflare.com/cloudflare-one/account-limits/);
+  [a wildcard may be proxied](https://developers.cloudflare.com/dns/manage-dns-records/reference/wildcard-dns-records/)
+  on every plan; a newer free zone has
+  [200 DNS records](https://developers.cloudflare.com/dns/manage-dns-records/).
+  It states no limit on a tunnel's traffic.
+- **The doors.** Cloudflare sends a visitor to the nearest of the at most 25
+  boxes connected to the tunnel, whichever site they ask for. A door that does
+  not hold the site passes the request to a box that does. addresses.md has
+  every healthy box as a door: 25 is the most that can be.
+- **What that means for My hardware only.** One tunnel for all sites cannot
+  keep that promise, since any door may get any request. Such a site needs its
+  own DNS record, which goes before the wildcard, to a tunnel only its
+  member's boxes are on. That is one record per site, so at most some 200 in
+  a newer zone. **Open: David's to decide.** Until then such a site gets no
+  public address.
+- **TLS ends at Cloudflare**, which holds the certificate's key: it can read
+  and change everything a visitor gets. So can the door.
+- **One account for all.** The account, the domain and the tunnel are shared by
+  every site, so one bad site can get all of them limited or blocked. Reports,
+  takedown and limits on new members come before any site goes live.
+- **What it may carry.** Cloudflare's
+  [terms](https://www.cloudflare.com/service-specific-terms-application-services/)
+  let it limit an account that serves "video or a disproportionate percentage
+  of pictures, audio files, or other large files" without a paid service for
+  them. It gives no number. Ours (`way.rs`): no video, 25 MiB a file, 200 MiB
+  of pictures, audio and downloads a site. A deploy over them is refused with
+  the file's name, the limit and what to do instead.
+- **A member with larger files** keeps them with a video or file service of
+  their own and links to them. A bucket's public address is no way round: it
+  comes in by a tunnel too. Members sending files to each other are not
+  affected: that does not pass Cloudflare's CDN.
+- What the rest knows of the way in is one value (`way.rs`), and a box is only
+  asked over HTTP, so another way in changes neither records nor serving.
+
+### The tunnel's key
+
+`core/control/worker/src/doors.rs`, `core/control/agent/src/doors.rs`. Off
+unless the controller's settings name `sites_under`; none does, and nothing was
+tried at Cloudflare.
+
+- The controller makes the tunnel and the wildcard name, picks the doors and
+  gives each the key. A box can be one when its signed release says that its
+  front door knows the sites' domain (`sites:door`). Every owner's first box
+  goes before anyone's second, so no member fills the 25 places.
+- **All doors have the same key**, so a box taken out of the fleet keeps a
+  working one. Then the controller makes the next tunnel, the doors connect to
+  it beside the first, the name goes over once half of them are on it, and a
+  minute later the first is deleted. No visitor waits. With honest doors
+  answering, the box is off in two to three minutes; otherwise after ten.
+- What is noted is who was ever given a key, before it is given. A box that is
+  retired, removed or whose owner is banned changes the key; one that is
+  silent, paused or gave its place to another does not. One change ends before
+  the next begins, so boxes that come and go cannot hold one up.
+- A door that restarts connects again with the keys it has, without the
+  controller. The controller's silence takes no door away.
+- The sites' domain cannot be Commonty's own, nor above or below it: the
+  controller then makes no tunnel.
+
+### A member's own domain
+
+Through [Cloudflare for SaaS](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/plans/),
+read 2026-12-24:
+
+- 100 names are included for the whole of Commonty, then $0.10 each a month.
+  We stop at 100 (compute.md). Turning it on asks for a way to pay, also on
+  the free plan: David's step.
+- The member adds one CNAME at their DNS. Cloudflare checks it and gets the
+  certificate. No wildcard names. A bare `example.com` works only where their
+  DNS flattens a CNAME; else `www` and a redirect.
+- The names come to one fallback address of ours, a proxied record to the
+  tunnel. The visitor's host name is the member's, which the wildcard rule does
+  not match, so the tunnel has one rule for any name. Read, not tried.
+
+The member types `www.example.com` or `example.com` on the Site tab, which shows the
+DNS records to add and then, by itself, that the domain works.
+
+- **Whose a domain is.** Cloudflare only checks that a name leads to us. A name
+  still pointing here after its site was taken down could then be added by
+  anyone. So the first record is ours: a TXT at `_commonty.example.com` with a
+  hash of the account and the domain. Nothing is asked of Cloudflare before it
+  is seen, and it is looked at for as long as the domain is served. One found
+  by way of an alias does not count: a wildcard alias would let whoever has its
+  other end prove it.
+- **A wish holds nothing.** Anyone may type any domain. Only the record gives it
+  to them, so nobody keeps an owner from their own.
+- **`www` and the bare name** are one domain, of one member, for one site. The
+  one typed is the site's; the other leads to it, or shows the site itself while
+  the first does not work. A bare name takes no CNAME in plain DNS: it needs an
+  ALIAS (also called ANAME, or CNAME flattening). Where there is none, `www`
+  works alone. A name inside a domain, such as `blog.example.com`, has no `www`:
+  the controller sees by its NS records which kind it is.
+- **The certificate** is Cloudflare's to get and renew, by its own check over
+  HTTP, which needs nothing of the member while the name leads here. When it is
+  stuck for an hour, or a renewal for a day, the controller asks again.
+- **When a domain goes.** Taken away by its member, or by one who is a member no
+  more: its names are deleted at Cloudflare at the next step, within seconds, and
+  their certificates with them. Its record gone, by DNS that did answer: after a
+  day, or at once when another member's record stands there instead. DNS or
+  Cloudflare not answering takes nothing away.
+- **To another member** it goes only by a record just seen, and only after
+  Cloudflare has let the first one's names go.
+- **The hundred.** 3 a member, 100 names in all (`customDomains`, fleet.json).
+  [A name counts from the moment it is added](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/quotas-and-billing/),
+  also while it waits, so one that does not work after three days is deleted,
+  and added again once its record is there. At 100 the member is told that no
+  more are free.
+- **The controller** (`core/control/worker/src/domains.rs`) keeps all this as
+  one list and one next step, as for the tunnel. It looks every half minute
+  while the member is at it, every six hours once all is well. A member's device
+  asks it (`site-domain-add`, `site-domain-remove`, `site-domains`). It is off
+  unless the deployment's `sites_under` has `own`.
+- **What a box needs.** A word signed by the controller: name, member, site,
+  number, and where the name leads (`core/sites/names`). A box serves a name only
+  with one, and by the one with the highest number, so no member can name
+  another's domain. It has no end date, or a member who is away for a month would
+  lose their site: a domain taken back gets no more visitors, because its names
+  are deleted at Cloudflare.
+- **The names lead** to `domains.` under the sites' domain, which is Cloudflare's
+  fallback address and goes over to a new tunnel with the sites' own name.
+
+- **On a box** the member's device puts the words beside the site
+  (`sites/<label>/names/`), on every box, since any may be a visitor's door. The
+  box's program reads them all and writes the names into the front door's file.
+- **The sites' tunnel has a front door of its own** (port 7498), for any name may
+  be made to lead there. It shows members' sites, by address or by a domain there
+  is a word on, and 404 for the rest: never what the box serves for Commonty,
+  which the other front door (7495) gives any name.
+- **The site's first address** goes on working and names the domain as canonical,
+  so search engines keep one of the two.
+
+- **The member's device** (`app/git/src/domains.rs`) asks the controller when the
+  Site tab is open, twice a minute at most while a record is awaited, and once
+  each half hour with its look at the sites. It gives every box the words, and
+  takes from a box one the controller no longer gives. When the controller does
+  not answer, nothing changes and only the domain's card says so.
+- **A site taken down** gives its domains back by the record that says it was
+  taken down. A site a device cannot read keeps them.
+- **`commonty site domain`** shows and does the same. Each change is asked in the
+  app first, and a program let into one repository changes no other's domain.
+
+**Not tried:** anything at Cloudflare. Its names, statuses and calls are as its
+published API client has them (7.5.0, read 2026-12-25). Its
+[reference design](https://developers.cloudflare.com/reference-architecture/design-guides/extending-cloudflares-benefits-to-saas-providers-end-customers/)
+has a tunnel behind the fallback address; ours is to be tried.
+
+- **Previews** stay under the sites' domain: a script in a pull request must not
+  run where the member's visitors are signed in.
+- **Suspended** is by site, so it holds for its domains as well.
+- **My hardware only** gets no own domain on the shared tunnel, for the reason
+  above (The way in).
+
+| Threat | Met by |
+| --- | --- |
+| A domain left pointing here is taken by another member | the TXT of the account, seen again before it changes hands |
+| A member names another's domain | the controller's word, for one member and one site |
+| An old word is shown again after a domain changed hands | the highest number on a box |
+| One member uses up the 100 | 3 a member, and names that do not work deleted after three days |
+| A member asks for a domain first, to keep its owner out | a wish without the record holds nothing |
+| A preview reads what a domain's visitors have stored | previews stay under the sites' domain |
+
+**David's:** turning Cloudflare for SaaS on.
+
+## On a box
+
+`core/sites/box`, `core/storage/net/src/front.rs`, `os/services/sites`,
+`app/git/src/sites.rs`. Off unless a box's facts name the sites' domain; none
+does.
+
+- **Placing** is that of any always-on service of a member (addresses.md): two
+  copies, homes first, signed by the device, agreed to by each box, paid with
+  allowance on a box that is not the member's. A site asks for 50 millicores
+  and 32 MiB. The device places it again when a box that holds it does not
+  answer: after a deploy, and with a sync at most every half hour.
+- **The files** go into the member's own space on those boxes, in the clear, as
+  a public repository's do, and count there as the member's. Every box gets the
+  signed placement, for any may be a door. The files go first, so no door sends
+  a visitor to a box that has none.
+- **The program** looks at the spaces every 5 seconds. It holds no key and
+  keeps nothing: after a restart it reads the same again. It serves a label
+  only for the account whose username is in it, what one of that account's
+  devices signed, at most 100 sites and 64 MiB of file lists a member.
+- **The front door** asks its own program when this box agreed to hold the site
+  and is still named, else the boxes that do, over the transport. One that is
+  not reached in 2 seconds, or does not begin its answer in 8, is passed over
+  for the next and asked last for a minute. A site on My hardware only is
+  passed on to no other box, and taken from none.
+- Each request ends its connection between tunnel and door, for the tunnel
+  sends requests for different sites down one connection.
+
+## A box is not trusted
+
+A browser cannot check our signature, so:
+
+- Only boxes the member allows hold their site: their own, or any (compute.md).
+- **Checks at random.** The member's devices, and other boxes, fetch pages of
+  the live site through its public address as a visitor would, and compare them
+  with the signed deployment. Built for the member's devices: each half hour
+  the front page and one other file of every live site, by chance
+  (`core/sites/src/checks.rs`). What is wrong stands on the Site tab for a
+  month. The sites' zone must have every Cloudflare feature that rewrites pages
+  off, or right answers look wrong.
+- **Other boxes look too**, for the days no device of the member is on: each
+  box, about every half hour, at every site it holds, as a visitor. It has the
+  signed deployment, but not the member's key, and it may lie itself, so it
+  takes nobody out. Its word (site, file, time; `core/storage/net/src/doubts.rs`)
+  is signed by its storage and reaches the member's devices with the reach
+  book, for a week. A device then asks for that file 12 times, and judges only
+  by what it gets. It does so for one file of a site each six hours and reads
+  32 MB at most, so a box's false word costs little. At worst it wastes those reads, and
+  hides a true word among its own for longer; it takes no box out.
+- **Who it was.** The door puts two headers before the box's own: a name for
+  the box that answered and one for itself (`answerer`, front.rs). A name is a
+  hash of the box's key and the site: the member's device knows it, a visitor
+  learns only that it is the same box, and not across sites.
+- **Out at once.** After a wrong answer the device asks for the same file 12
+  times more. When another box answers rightly, the one that did not is taken
+  out: the member's signed site record names it, the site is placed on others,
+  and their doors ask it no more. The door is taken out too when it passed on
+  nothing right. When nobody answers rightly, the pages are changed on the way
+  there (or by every box): the owner is told and nobody is taken out, for that
+  would only take the site down. Not reaching a box is not a wrong answer.
+- The owner reads it on the Site tab and can let the boxes back in there, or
+  with `commonty site let-back`.
+- Off the tunnel only an admin can take a box, by taking it out of the fleet
+  (The tunnel's key): until then it still answers the visitors Cloudflare sends
+  straight to it.
+
+What stays possible: while no device of the member is on, a box that lies is
+seen but goes on answering. A box that lies only to some visitors, or for a short
+time, can go unseen. A door and a box see who visits and what they ask for. A
+check through Cloudflare cannot tell whether Cloudflare, the door or the box
+changed an answer. A door can lie in the names it gives as well, and have
+another box taken out in its place: the owner sees that a box was, and can let
+it back.
+
+## Serving
+
+- `/about` is `about`, `about.html` or, sent on to it, `about/`. An app that
+  routes in the page gets its page for unknown paths, never for a missing
+  script. `404.html` is used when there.
+- Pages are asked for again each time (`max-age=0`, ETag from the bytes) and
+  files named by their hash are kept for good. So nothing is purged at a
+  deploy; Cloudflare's free plan allows 5 purges by host a minute for the
+  whole account.
+- Text is compressed ahead with gzip, once, at the deploy, and sent so when the
+  other side reads it. Cloudflare makes other kinds from it for the visitor.
+- `_redirects` and `_headers` in the built folder write a site's rules, in the
+  form other hosts read: `/old/* /new/:splat 301`, and a path with `Name:
+  value` lines set in under it. They are not served. A line that cannot be used
+  stops the deployment and is named. Nothing is passed on to another server
+  (`200` with an outside address).
+- Redirects and headers are the member's, checked when signed and again by the
+  box.
+- A site is not sandboxed as a bucket's page is (buckets.md): it needs its own
+  storage and modules. What keeps sites apart is that each has its own
+  address, and that nobody's cookie reaches it.
+- A box that can reach nobody goes on serving what it has.
+- In ten seconds one visitor (one home's IPv6 network counts as one) may ask a
+  site 500 times and be sent 128 MB, and a site may be asked 10,000 times and
+  send 1 GB on one box (`limits.rs`). Past that the answer is 429, "try again".
+  Counted in memory and written nowhere.
+
+## Suspended
+
+An admin suspends a member's site by its label, or one file wherever it is by
+the hash of a chunk of it: `commonty-storage public suspend <name--member>
+--key <admin.pub>`; `lift` undoes it and `suspended` lists what is. The whole
+list is one record signed with an admin's SSH key (`fleet.json`, `adminKeys`),
+put on every box beside the fleet's public files and replaced only by a newer
+one.
+
+- A box looks every few seconds and answers 451 for what is on the list. It
+  touches nothing of the member's: lifted, the site is back as it was.
+- A box that was away takes the newest list from the others a minute after it
+  starts, and every six hours. Until then it may serve a suspended site.
+- A list that is lost or does not open lifts nothing while the box runs. A box
+  that starts and finds one it cannot open serves no site until it can; one that
+  finds none counts as a box that was away.
+- The owner reads it on the Site tab within half an hour, while a device of
+  theirs is on.
+- A box's owner can ignore the list, as they can change any page (A box is not
+  trusted). What stops that is not sending visitors to the box.
+
+## Speed
+
+Measured 2026-12-24: a page of 750 KB (30 KB of HTML, a style sheet, a 300 KB
+script, six pictures) from a box behind a home line of 20 Mbit/s up, 30 ms there
+and back to the edge; the visitor 20 ms from the edge. TLS 1.3 and HTTP/2, new
+connections, the middle of 21 tries.
+
+| Visitor | First byte | Whole page |
+| --- | --- | --- |
+| New, everything from the box | 101 ms | 378 ms |
+| The same without files compressed ahead | 101 ms | 544 ms |
+| New, hashed files kept by the edge | 101 ms | 216 ms |
+| Comes back, page unchanged | 100 ms | 100 ms |
+
+Of the first byte some 50 ms is the visitor's own connection to the edge and 30
+ms the way to the box and back. The edge was nginx on the same machine, the line
+a program that delays packets: Cloudflare's own time, `cloudflared`, and the
+hop from a door to another box are not in it. `tests/sites/speed.nix` is the
+same as a VM test; its first run on a machine with KVM is still to come.
+
+- The edge matters most for the whole page, so hashed names do. HTTP/2 and 3
+  to the visitor are Cloudflare's; the box speaks HTTP/1.1 to the tunnel.
+- **The nearest healthy box**: Cloudflare picks the nearest door. A door that
+  does not hold the site asks the box that answers it quickest, and another
+  when one does not answer. Not built yet.
+
+## Threats
+
+| Threat | Met by | Test (`core/sites/tests/contract.rs`) |
+| --- | --- | --- |
+| A repository's commands or names change the build job's rights | strings only, `${{ }}` refused, no secret in the job unless the member gave one | `a_command_or_branch_cannot_become_another_part_of_the_workflow`; `core/ci/workflow/tests/site.rs` |
+| A build leaves links, odd paths, or the repository's `.env` | files taken from the archive one by one, plain names, hidden ones left out | `only_plain_files_a_site_may_have_are_published` |
+| Someone else's record, an old one, or another site's | signed for one site and one kind of record, numbers only go up | `an_older_record_a_strangers_or_another_sites_is_never_served` |
+| A switch seen half done | the deployment is held before the record is taken | `a_switch_is_whole_and_a_rollback_needs_nothing_sent_again` |
+| A member takes another's address, or breaks another's site | a label is served only for the account its username is, from that account's space | `a_member_neither_takes_nor_breaks_anothers_site` (`core/sites/box/tests/homes.rs`) |
+| A box answers for a site it was not given, or no longer | only with a placement it agreed to that still names it | `my_hardware_only_is_never_passed_on_and_a_box_answers_only_for_what_it_took` |
+| A withdrawn site comes back | the number of the withdrawal is kept | `a_withdrawn_site_is_gone_and_its_old_records_do_not_bring_it_back` |
+| A site's headers set a cookie for the sites beside it | refused when signed and when taken | `a_repository_sets_no_cookie_and_ends_no_header` |
+| A site's redirects used to send people elsewhere | targets are what the member wrote; a visitor's path cannot name a host | `a_redirect_leads_only_where_the_member_wrote` |
+| Phishing | reserved names (compute.md), an admin's signed list of suspended sites and files (Suspended) | `an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows` (`core/sites/box/tests/homes.rs`) |
+| Someone else suspends a site, or an old list lifts a suspension | an admin's SSH signature, versions only go up, a list that does not open lifts nothing | `what_is_suspended_is_an_admins_word_and_never_goes_back_to_an_older_one` (`core/storage/net/src/public.rs`) |
+| A secret of the build in a page or a log | each value looked for in the forms it is commonly written in: masked in the log, a site with one is not deployed; the live value only for the live branch | `a_secret_is_known_however_it_is_commonly_written` (`core/git/remote/src/secrets.rs`), `a_site_is_set_up_from_what_the_repository_is_and_taken_down_again` (`core/git/testing/tests/site.rs`) |
+| Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
+| A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
+| A hostile box or door serves something else | **not stopped, found by chance**: the member's devices check at random, take the box out of the site and say so (A box is not trusted) | `a_box_that_changes_a_site_is_named_and_taken_out` (`core/sites/box/tests/homes.rs`), `sites_in_storage` (`core/git/box/tests/releases.rs`) |
+| Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
+| A device taken off the account deploys | a box takes only the keys the account has now | `any_device_of_the_member_deploys_and_a_lost_one_no_longer` |
+| A box taken out of the fleet goes on answering with the tunnel's key | the key changes, with no visitor waiting | `a_box_taken_out_is_off_the_tunnel_within_minutes_and_no_visitor_waits` (`core/control/worker/tests/doors.rs`) |
+| One member's boxes take every place on the tunnel, or hold up a change of its key | each owner's first box first; one change ends before the next | `doors_are_at_most_what_a_tunnel_takes_and_one_owner_does_not_fill_them`, `a_change_ends_though_boxes_come_and_go_or_do_not_answer` (same file) |
+| Two devices deploy at once, or a run is read twice | live is worked out from all builds; one run is one deployment | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
+
+The cookie is David's to decide; no site goes live before.
+
+## Built and not yet
+
+Built: everything under From a push to a page, On a box and Serving, and
+Previews only for members. A passed run's files become a deployment and go to the
+boxes where the repository has a site. The Site tab and `commonty site` set one
+up, go back, open previews, choose My hardware only and take the site down. The
+tab shows, and a site can be set up, only once `fleet/fleet.json` names
+`sitesDomain`; it does not. A preview ends within half an hour of its pull
+request closing, while a device of the member is on.
+
+Tested: several boxes in one process, each with its store, program and front
+door, joined by an in-memory transport (`core/sites/box/tests/homes.rs`); the
+way from a push to taking a site down, on two boxes as VMs with sites switched
+on there only (`tests/sites/whole.py`), where the workflow's steps run on the
+laptop and not in a job; and the Site tab in the app's walk, with a domain the
+walk sets. Not tried: a member's own box, the tunnel, and a site's build in
+CI's VM.
+
+Not yet: the tunnel itself (its code and tests are there, no controller is set
+to make it), the users Worker's order for withdrawals, the check on the pull
+request, a page to report a site on, automatic scanning, and a list of all
+sites. Members' own domains are built and tested against a made-up DNS and
+Cloudflare, and no controller is set to take any. Each deployment keeps all
+its files, also those the last one had, and a box's store keeps deleted ones as
+long as it keeps any.
