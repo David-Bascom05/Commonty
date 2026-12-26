@@ -175,6 +175,21 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
+        ("files", json!({ "action": { "do": "list" } })),
+        ("files", json!({ "action": { "do": "trash" } })),
+        ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
+        ("files", json!({ "action": { "do": "rename", "name": format!("{MARKER}.txt"), "to": "x" } })),
+        ("files", json!({ "action": { "do": "move", "names": [format!("{MARKER}.txt")], "to": "x" } })),
+        ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
+        ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
+        ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
+        ("files", json!({ "action": { "do": "uploads" } })),
+        ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
+        ("files", json!({ "action": { "do": "dropped", "to": "" } })),
+        ("files", json!({ "action": { "do": "answer", "id": 1, "how": "both" } })),
+        ("files", json!({ "action": { "do": "retry", "id": 1 } })),
+        ("files", json!({ "action": { "do": "pause", "on": true } })),
+        ("files", json!({ "action": { "do": "stop", "id": null } })),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -316,7 +331,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "postUpdate", "project",
             "projectLinks", "readAll", "redo", "relate", "report", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach",
-            "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timerStart", "timerStop", "triage", "undo", "unlink",
+            "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
             "unrelate", "workload",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
@@ -712,6 +727,7 @@ mod tests {
         assert_eq!(rows("manage", "do"), variants::<Manage>("do"));
         assert_eq!(rows("mail", "do"), variants::<Mail>("do"));
         assert_eq!(rows("admin", "do"), variants::<Admin>("do"));
+        assert_eq!(rows("files", "do"), variants::<commonty_app_device::files::Action>("do"));
         assert_eq!(rows("git", "do"), variants::<Git>("do"));
         assert_eq!(rows("org", "do"), variants::<Org>("do"));
         for (command, args) in calls() {
@@ -720,6 +736,7 @@ mod tests {
                 "manage" => drop(serde_json::from_value::<Manage>(args["action"].clone()).unwrap()),
                 "mail" => drop(serde_json::from_value::<Mail>(args["action"].clone()).unwrap()),
                 "admin" => drop(serde_json::from_value::<Admin>(args["action"].clone()).unwrap()),
+                "files" => drop(serde_json::from_value::<commonty_app_device::files::Action>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "git" => drop(commonty_app_git::git::action(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "org" => drop(serde_json::from_value::<Org>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 _ => {}
