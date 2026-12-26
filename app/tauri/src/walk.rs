@@ -911,6 +911,9 @@ fn walk_acme() -> Result<&'static commonty_app_git::gitworld::World, String> {
 }
 
 fn git_world(kept: &'static std::sync::OnceLock<commonty_app_git::gitworld::World>, dir: &str, owner: &str) -> Result<&'static commonty_app_git::gitworld::World, String> {
+    // made once, though a page asks it two things at the same time
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = kept.get() {
         return Ok(w);
     }

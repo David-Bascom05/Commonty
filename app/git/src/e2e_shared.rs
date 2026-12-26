@@ -187,12 +187,12 @@ fn an_organisations_repositories_are_made_listed_and_opened_beside_ones_own() {
         assert!(ask(d, json!({ "do": "create", "repo": "Planner" })).unwrap_err().contains("already here"));
         assert!(ask(d, json!({ "do": "create", "repo": "SEEDS" })).unwrap_err().contains("already here"));
     }
-    assert!(ask(&ann, json!({ "do": "rename", "repo": "seeds", "to": "PLANNER" })).unwrap_err().contains("already here"));
-    assert_eq!(ask(&mira, json!({ "do": "tree", "repo": "Planner" })).unwrap()["entries"][0]["name"], "beds.md");
+    assert!(ask(ann, json!({ "do": "rename", "repo": "seeds", "to": "PLANNER" })).unwrap_err().contains("already here"));
+    assert_eq!(ask(mira, json!({ "do": "tree", "repo": "Planner" })).unwrap()["entries"][0]["name"], "beds.md");
     // its own name in another case, and back
     for to in ["Planner", "planner"] {
-        ask(&ann, json!({ "do": "rename", "repo": "planner", "to": to })).unwrap();
-        assert_eq!(listed(&ravi).map(|mut l| { l.sort(); l }), Ok(vec![format!("acme/{to}"), "acme/seeds".to_string()]));
+        ask(ann, json!({ "do": "rename", "repo": "planner", "to": to })).unwrap();
+        assert_eq!(listed(ravi).map(|mut l| { l.sort(); l }), Ok(vec![format!("acme/{to}"), "acme/seeds".to_string()]));
     }
 
     // renamed on one device: the other, which knows it by its old name, finds it
