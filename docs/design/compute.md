@@ -1216,7 +1216,7 @@ Asked for by David, 2026-12-26. None of this is built.
    (`Device::stop_sitting`). On Android the app locks after at most 30
    minutes off screen (`OFF_SCREEN_MOST`), and the network with it. It should
    stay up, as other private networks do, on a key that opens nothing but the
-   network.
+   network. The design: [network-locked.md](network-locked.md).
 2. On Windows and macOS only the app itself is on the network
    (`system_offered`). Other programs reach it through forwards from
    127.0.0.1. Every program should be on it, Windows before macOS.
