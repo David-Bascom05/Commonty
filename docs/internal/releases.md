@@ -38,8 +38,10 @@ Workers Scripts → Edit and Account → Account Analytics → Read, for the one
 account, no other resources, an expiry a year out. Analytics is how the train
 reads the day's free limits (`.github/release/budget.py`): no Worker is
 deployed, and no box OS release goes out, while any limit is past half or on
-pace to run out before midnight UTC; the alerts Worker holds rollouts back
-for the rest of such a day (urgent releases aside).
+pace to run out before midnight UTC. On such a day the alerts Worker lets a
+box take a release only where the rest of the day has room for its update
+(cloudflare-budget.md, Rollouts on a day being burned; urgent releases
+aside).
 
 Anyone who can burn the budget could hold releases for ever, security fixes
 included, so a hold is never silent and never lasts: each one is said in an

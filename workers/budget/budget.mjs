@@ -200,7 +200,7 @@ export function sources(m, b, unit, r, use = USE) {
     // the boxes
     ['alerts: box reports (on change, heartbeat)', `${r.heartbeat} s`, times(unit.alertsBoxDay, b)],
     ['alerts: rollout questions and views', `${use.rolloutMinutes} min a week`, times(unit.rolloutMinute, use.rolloutMinutes / 7 * b)],
-    ['alerts: usage check (the brake and quiet mode)', `${DAY / r.usageChecks} s`, { ...zero, workers: r.usageChecks, kvReads: 2 * r.usageChecks }],
+    ['alerts: usage check (the brake and quiet mode)', `${DAY / r.usageChecks} s`, { ...zero, workers: r.usageChecks, objects: r.usageChecks, reads: r.usageChecks, writes: r.usageChecks, kvReads: 2 * r.usageChecks }],
     ['unlock: box check-in (KV: stolen, home, share)', `${r.unlockCheckin} s`, { ...zero, workers: b * DAY / r.unlockCheckin, kvReads: 3 * b * DAY / r.unlockCheckin, kvWrites: b }],
     ['users: names log read by busy boxes', `${r.usersLog} s`, { ...zero, workers: busy / r.usersLog, objects: Math.min(busy / r.usersLog, 2 * DAY / r.usersKept) }],
     ['storage: roots and ban tables read by the fleet object', `${r.storageRoots} s / ${r.storagePolicy} s`,
@@ -257,6 +257,7 @@ export function sources(m, b, unit, r, use = USE) {
 export const CAPS = {
   'alerts: box reports (on change, heartbeat)': 'the report timer (os/base/alerts), one a box a heartbeat; a box past it is refused by its Box object; alerts worker.test',
   'alerts: rollout questions and views': 'a rollout question every 5 minutes a box, only while a rollout waits; alerts worker.test',
+  'alerts: usage check (the brake and quiet mode)': 'the cron in fleet/workers.json; one row, written only on a day being burned',
   'users: names log read by busy boxes': 'the box reads at most every LOG_EVERY (removed.rs); the users Worker answers from its isolate for FRESH_SECS (answers.rs); budget test',
   'storage: roots and ban tables read by the fleet object': 'read again at most every ROOTS_EVERY and POLICY_EVERY per isolate (storage worker.js); budget test',
   'mail: hold watch and fallback rounds, per member': 'the box mail fallback round (os/services/mail every); mail worker.test',
