@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beside, moved } from "./nest.js";
 import { test } from "node:test";
-import { behind, depths, folded, numbers, over, shifted } from "./nest.js";
+import { along, behind, depths, folded, numbers, over, shifted, under } from "./nest.js";
 
 const page = (t) => t.slice(1).split("\n").map((l, i) => { const [, sp, type, name] = /^(\s*)(\S+)\s*(.*)$/.exec(l.replace(/^ {2}/, "")); return { id: name || String(i), type, depth: sp.length / 2 }; });
 const doc = page(`
@@ -54,4 +54,28 @@ test("a line moves with what stands inside it", () => {
   for (const [i, gap, depth] of [[1, 2, 1], [1, 1, 0], [1, 3, 0], [3, 6, 7]]) assert.equal(at(i, gap, depth), null);
   assert.deepEqual([beside(page(), 1, -1), beside(page(), 1, 1), beside(page(), 2, -1), beside(page(), 0, -1), beside(page(), 3, 1)],
     [{ gap: 0, depth: 0 }, { gap: 6, depth: 0 }, { gap: 1, depth: 0 }, null, null]);
+});
+
+test("a heading folds what stands below it, up to the next one as big", () => {
+  const p = [["h1", "A"], ["text", "a"], ["h2", "B"], ["text", "b"], ["toggle", "t"], ["h1", "in", 1], ["text", "c"], ["h2", "C"], ["h1", "D"], ["text", "d"]].map(([type, id, depth]) => ({ type, id, depth }));
+  const gone = (...ids) => [...folded(p, new Set(ids))].map((i) => p[i].id).join();
+  assert.equal(gone("A"), "a,B,b,t,in,c,C");
+  assert.equal(gone("B"), "b,t,in,c");
+  assert.equal(gone("t"), "in");
+  assert.equal(gone("in"), "", "one inside a toggle ends with it");
+  assert.equal(gone("C"), "");
+  assert.equal(gone("D", "B"), "b,t,in,c,d");
+  assert.equal(under(p, 7), 8);
+  assert.deepEqual(over(p, 5).map((b) => b.id), ["t", "B", "A"]);
+  assert.deepEqual(over(p, 8), []);
+});
+
+test("a shut heading moves with what it hides, and is passed as a whole", () => {
+  const p = [["text", "x"], ["h1", "A"], ["text", "a"], ["h1", "B"], ["text", "b"]].map(([type, id]) => ({ type, id }));
+  const shut = new Set(["A"]), ids = (m) => m.list.map((b) => b.id).join("");
+  assert.equal(along(p, 1, shut), 3);
+  assert.equal(along(p, 1, new Set()), 2);
+  assert.equal(ids(moved(p, 1, 0, 0, shut)), "AaxBb");
+  assert.equal(ids(moved(p, 1, 0, 0)), "AxaBb");
+  assert.deepEqual([beside(p, 3, -1, shut), beside(p, 3, -1), beside(p, 0, 1, shut), beside(p, 1, 1, shut)], [{ gap: 1, depth: 0 }, { gap: 2, depth: 0 }, { gap: 3, depth: 0 }, { gap: 4, depth: 0 }]);
 });

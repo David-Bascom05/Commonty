@@ -17,23 +17,38 @@ export function behind(d, i) {
   return j;
 }
 
-// the places out of sight: inside a toggle whose id is in `shut`
+// a toggle folds what stands inside it; a heading what stands below it, up to the
+// next one as big or bigger
+const size = (b) => Number(/^h(\d)$/.exec(b.type)?.[1] ?? 0);
+export const folds = (b) => b.type === "toggle" || size(b) > 0;
+
+// the place behind the last line that line `i` hides when it is shut
+export function under(blocks, i, d = depths(blocks)) {
+  const n = size(blocks[i]);
+  if (!n) return behind(d, i);
+  let j = i + 1;
+  while (j < d.length && (d[j] > d[i] || (d[j] === d[i] && !(size(blocks[j]) && size(blocks[j]) <= n)))) j++;
+  return j;
+}
+// what goes along with line `i`: what stands inside it, and below a heading what it hides
+export const along = (blocks, i, shut, d = depths(blocks)) => (shut?.has(blocks[i].id) && folds(blocks[i]) ? under(blocks, i, d) : behind(d, i));
+
+// the places out of sight: under a toggle or heading whose id is in `shut`
 export function folded(blocks, shut, d = depths(blocks)) {
   const out = new Set();
   for (let i = 0; i < blocks.length; i++) {
-    if (blocks[i].type !== "toggle" || !shut.has(blocks[i].id)) continue;
-    const end = behind(d, i);
+    if (!folds(blocks[i]) || !shut.has(blocks[i].id)) continue;
+    const end = under(blocks, i, d);
     for (let j = i + 1; j < end; j++) out.add(j);
     i = end - 1;
   }
   return out;
 }
 
-// the toggles line `i` stands in, the nearest first
+// the toggles and headings that can hide line `i`, the nearest first
 export function over(blocks, i, d = depths(blocks)) {
   const out = [];
-  let at = d[i];
-  for (let j = i - 1; j >= 0 && at > 0; j--) if (d[j] < at) { at = d[j]; if (blocks[j].type === "toggle") out.push(blocks[j]); }
+  for (let j = i - 1; j >= 0; j--) if (folds(blocks[j]) && under(blocks, j, d) > i) out.push(blocks[j]);
   return out;
 }
 
@@ -45,26 +60,28 @@ export function shifted(blocks, i, by) {
   return d.slice(i, end).map((n, k) => [i + k, n + by]);
 }
 
-// line `i`, with what stands inside it, before the line at `gap` and `depth`
+// line `i`, with what goes along, before the line at `gap` and `depth`
 // deep: the new list, where it stands in it (`at`) and the depths of what
 // moved; null where nothing changes or it cannot go
-export function moved(blocks, i, gap, depth) {
-  const d = depths(blocks), end = behind(d, i), by = depth - d[i];
+export function moved(blocks, i, gap, depth, shut) {
+  const d = depths(blocks), end = along(blocks, i, shut, d), by = depth - d[i];
   if ((gap > i && gap < end) || ((gap === i || gap === end) && !by) || Math.max(...d.slice(i, end)) + by > DEEPEST) return null;
   const rest = [...blocks.slice(0, i), ...blocks.slice(end)], at = gap > i ? gap - (end - i) : gap;
   return { list: [...rest.slice(0, at), ...blocks.slice(i, end), ...rest.slice(at)], at, depths: d.slice(i, end).map((n) => n + by) };
 }
 
-// where line `i` goes one place up (-1) or down (1): the gap and the depth there
-export function beside(blocks, i, to) {
+// where line `i` goes one place up (-1) or down (1): the gap and the depth there;
+// what is shut is passed as a whole
+export function beside(blocks, i, to, shut = new Set()) {
   const d = depths(blocks);
   if (to < 0) {
+    const gone = folded(blocks, shut, d);
     let j = i - 1;
-    while (j >= 0 && d[j] > d[i]) j--;
+    while (j >= 0 && (d[j] > d[i] || gone.has(j))) j--;
     return j < 0 ? null : { gap: j, depth: d[j] };
   }
-  const k = behind(d, i);
-  return k === d.length ? null : { gap: behind(d, k), depth: d[k] };
+  const k = along(blocks, i, shut, d);
+  return k === d.length ? null : { gap: along(blocks, k, shut, d), depth: d[k] };
 }
 
 // what stands before each line of a numbered list; 0 for other lines

@@ -8,6 +8,8 @@ description: Headings, lists, to-dos, code, photos and files in a page.
 1. On an empty line, type `/`.
 2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Bulleted list**, **Numbered list**, **Checkbox**, **Toggle**, **Quote**, **Callout**, **Code**, **Divider**, **Table**, **Link to a page**, **File from Files** or **Photo from Photos**.
 
+To fold what stands below a heading, point at the heading and press the arrow at its end. Shut, the heading moves with everything it hides.
+
 For a photo, click **Choose photo** on the block and pick one of yours.
 
 ## Format words

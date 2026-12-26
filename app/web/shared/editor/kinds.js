@@ -8,9 +8,9 @@
 const day = (by) => () => { const d = new Date(); d.setDate(d.getDate() + by); return d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); };
 const KIND = [
   { group: "Text", type: "text", label: "Text", sign: "T", hint: "", words: "plain paragraph normal" },
-  { type: "h1", label: "Heading 1", sign: "H1", hint: "# ", words: "h1 title big header" },
-  { type: "h2", label: "Heading 2", sign: "H2", hint: "## ", words: "h2 title subtitle header section" },
-  { type: "h3", label: "Heading 3", sign: "H3", hint: "### ", words: "h3 title subtitle header section" },
+  { type: "h1", label: "Heading 1", sign: "H1", hint: "# ", words: "h1 title big header toggle" },
+  { type: "h2", label: "Heading 2", sign: "H2", hint: "## ", words: "h2 title subtitle header section toggle" },
+  { type: "h3", label: "Heading 3", sign: "H3", hint: "### ", words: "h3 title subtitle header section toggle" },
   { type: "todo", label: "Checkbox", icon: "check", hint: "[] ", words: "check to-do todo task tick checklist list" },
   { type: "bullet", label: "Bulleted list", sign: "•", hint: "- ", words: "bullets points unordered ul" },
   { type: "number", label: "Numbered list", sign: "1.", hint: "1. ", words: "ordered steps ol 1" },

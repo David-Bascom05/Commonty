@@ -15,7 +15,7 @@ import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } fr
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
-import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
+import { along, behind, beside, depths, folded, folds, moved as placed, numbers, over, shifted, under } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
@@ -115,7 +115,7 @@ const bar = {
 //   link(run, words)        the element of a link of its own
 //   useOwn(id, mirror)      { name, file }: one of the person's emoji for this text;
 //   picture(file)           and its address
-//   shut, folded(shut)      the toggles that are shut, and that one was turned
+//   shut, folded(shut)      the toggles and headings that are shut, and that one was turned
 //   above()                 the cursor goes up from the first line
 //   later()                 the marks may be known better by the host now
 //   keep()                  a field of a row of its own with the cursor in it, saved
@@ -226,7 +226,7 @@ export function editor(host) {
       row.append(iconButton({ what: "Callout icon", current: b.icon ?? "", used: host.recent, choose: (v) => set("icon", v || null) }), textEl(b, mirror), tone);
       return row;
     }
-    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror));
+    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror), /^h[123]$/.test(b.type) ? foldEl(b, mirror) : null);
   }
 
   // the headings, each a way to it
@@ -366,7 +366,8 @@ export function editor(host) {
 
   function foldEl(b, mirror) {
     const open = !shut.has(b.id);
-    return el("span", { className: "fold" }, el("c-iconbutton", { icon: "down", size: "small", label: open ? "Close" : "Open", onclick: () => turnFold(b, mirror, open) }));
+    // (a heading's is shown once something stands below it)
+    return el("span", { className: "fold", hidden: b.type !== "toggle" }, el("c-iconbutton", { icon: "down", size: "small", label: open ? "Close" : "Open", onclick: () => turnFold(b, mirror, open) }));
   }
   function turnFold(b, mirror, close) {
     if (close) shut.add(b.id); else shut.delete(b.id);
@@ -385,7 +386,8 @@ export function editor(host) {
       if (!row) return;
       for (const c of [...row.classList]) if (/^in\d$/.test(c)) row.classList.remove(c);
       if (d[i]) row.classList.add(`in${d[i]}`);
-      row.classList.toggle("shut", b.type === "toggle" && shut.has(b.id));
+      row.classList.toggle("shut", folds(b) && shut.has(b.id));
+      if (b.type !== "toggle" && folds(b)) row.querySelector(".fold").hidden = under(mirror.blocks, i, d) === i + 1;
       row.hidden = gone.has(i);
     });
   }
@@ -408,7 +410,7 @@ export function editor(host) {
   }
   // a line, with what stands inside it, to another place
   function moveTo(b, mirror, gap, depth) {
-    const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth);
+    const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth, shut);
     if (!m) return false;
     const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
     host.cut();
@@ -422,11 +424,12 @@ export function editor(host) {
     redraw(mirror, b.id, at);
     return true;
   }
-  const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
+  const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
   // the lines of `b` and what stands inside it
   const within = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, behind(depths(mirror.blocks), i)); };
   function copyLine(b, mirror) {
-    const lines = within(b, mirror), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+    // (a shut heading with what it hides; deleted, it leaves that in sight)
+    const from = mirror.blocks.indexOf(b), lines = mirror.blocks.slice(from, along(mirror.blocks, from, shut)), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
     host.shaped({ do: "copy_blocks", block: b.id, blocks: lines.map((x) => x.id), after: lines.at(-1).id, new: fresh }, () => ({ id: fresh[0] }));
   }
   function dropLine(b, mirror) {
@@ -439,7 +442,7 @@ export function editor(host) {
     redraw(mirror, (mirror.blocks[i] ?? mirror.blocks.at(-1)).id, 0);
   }
   function lineItems(b, mirror) {
-    const kinds = becomes(b, mirror), way = (to) => Boolean(beside(mirror.blocks, mirror.blocks.indexOf(b), to));
+    const kinds = becomes(b, mirror), way = (to) => Boolean(beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut));
     return [
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
@@ -817,7 +820,7 @@ export function editor(host) {
     // (into a table from above: its first cell, from below its last line)
     const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
     const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
-    // one inside a toggle that is shut is shown first
+    // one inside what is shut is shown first
     const i = now.blocks.findIndex((b) => b.id === id);
     if (i > 0 && body.children[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
     if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside, [data-id="${CSS.escape(id)}"] .pititle`)?.focus(); return; }

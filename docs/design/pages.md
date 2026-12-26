@@ -590,7 +590,9 @@ the document model in JavaScript).
   one list and each has its `depth`, shown at most one more than the line
   before it: so a line whose parent went on another device stays in sight,
   and a version without depths shows every line, one under the other. A
-  toggle hides the lines inside it. Which are shut is kept on each device, by
+  toggle hides the lines inside it. A heading hides the lines below it, up to
+  the next one as big or bigger; shut, it moves and is copied with them, but
+  deleted it leaves them in sight. Which are shut is kept on each device, by
   the ids of the lines, and is no edit.
 - A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
   holds `col` and `row` blocks, a row its `cell` blocks, each naming its
