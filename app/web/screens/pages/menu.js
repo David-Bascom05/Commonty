@@ -3,8 +3,8 @@
 
 import { el, icon } from "../../kit/dom.js";
 
-// items: { label, icon, run, danger }, one with `choices` ([label, run]) beside
-// its label, { note, icon } for a line that only says something, "-" for a rule
+// items: { label, icon, run, danger }, { note, icon } for a line that only says
+// something, "-" for a rule
 export function pageMenu(items) {
   const button = el("button", { type: "button", className: "pmenu-open", title: "Page menu", ariaLabel: "Page menu", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
   const shut = () => {
@@ -18,8 +18,6 @@ export function pageMenu(items) {
   const list = el("div", { className: "pmenu", role: "menu", ariaLabel: "Page menu", hidden: true }, ...items.filter(Boolean).map((i) => {
     if (i === "-") return el("hr", {});
     if (i.note) return el("p", { className: "pmenu-note" }, icon(i.icon, 16), i.note);
-    if (i.choices) return el("div", { className: "pmenu-row", role: "group", ariaLabel: i.label }, icon(i.icon, 16), el("span", { text: i.label }),
-      ...i.choices.map(([label, run]) => item({ className: "pmenu-choice", text: label, ariaLabel: `${i.label} as ${label}` }, run)));
     return item({ className: `pmenu-item${i.danger ? " danger" : ""}` }, i.run, icon(i.icon, 16), i.label);
   }));
   const wrap = el("div", { className: "pmenu-wrap", onkeydown: (e) => {

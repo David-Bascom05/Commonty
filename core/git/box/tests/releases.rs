@@ -222,6 +222,14 @@ fn releases_and_caches_in_storage() {
     assert_eq!(v["releases"][0]["tag"], "v1.0", "{v}");
     let url = v["releases"][0]["assets"][0]["url"].as_str().unwrap().to_string();
     assert_eq!(get(&url).1, payload);
+    // the app saves it by its hash; one that is not there writes nothing
+    let app = commonty_git::app::Local::new(&w.p("app"), "bo").with_site(&site);
+    let mut got = Vec::new();
+    app.public_file("ann", "tool", &asset.oid, &mut got).unwrap();
+    assert_eq!(got, payload);
+    let mut none = Vec::new();
+    assert_eq!(app.public_file("ann", "tool", &"0".repeat(64), &mut none).unwrap_err(), "This file is not there any more");
+    assert!(none.is_empty());
 
     // caches: GitHub's lookup, saved once, a pull request's in its own scope
     let mut c = Client::open(&w.p("laptop")).unwrap();
@@ -671,7 +679,7 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
 
     let both = ["QUEUE_TOKEN".to_string(), "OTHER".to_string(), "UNSET".to_string()].into();
     let mut given = |branch: &str, workflow: &str, fork: bool| -> Vec<(String, String)> {
-        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork)
+        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork, None)
             .unwrap()
             .into_iter()
             .map(|g| (g.name, g.value.to_string()))

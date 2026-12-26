@@ -48,7 +48,7 @@ pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) 
     let on = format!("refs/heads/{}", r.default_branch);
     let Some(tip) = l.target(&on) else { return Ok(0) };
     let events = crate::dispatch::push_events(&r, &[(on, commonty_ci_workflow::event::ZERO.into(), tip)], &local.bare(repo), &local.username);
-    of_events(c, local, repo, &r, events, None, Some(file))
+    raise_events(c, local, repo, &r, &local.bare(repo), events, None, Some(file))
 }
 
 fn named(local: &Local, repo: &str, meta: &crate::record::Meta) -> commonty_ci_workflow::event::Repo {
@@ -115,12 +115,12 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    of_events(c, local, repo, &r, events, rerun, None)
+    raise_events(c, local, repo, &r, &bare, events, rerun, None)
 }
 
-// the jobs of `events`, of the workflow `only` if one is named
-fn of_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, only: Option<&str>) -> Result<usize, String> {
-    let bare = local.bare(repo);
+/// The jobs `events` make, queued; how many are left to run (`jobs`).
+/// Of the workflow `only`, if one is named
+pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, only: Option<&str>) -> Result<usize, String> {
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -128,7 +128,7 @@ fn of_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_wor
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
     let mut queued = BTreeSet::new();
     for event in events {
-        let mut files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
+        let mut files = crate::dispatch::workflow_files(bare, &event.sha, &settings.folder)?;
         files.retain(|(p, _)| only.is_none_or(|o| o == p));
         // every action the workflows use pinned, imported on first use; a
         // workflow whose actions cannot be is listed with why, as invalid
