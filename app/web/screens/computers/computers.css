@@ -55,7 +55,7 @@
 .cp-trash c-row { margin-bottom: 4px; }
 
 /* the New computer popup */
-.cp-pop { width: min(640px, 100%); }
+.c-popup.cp-pop { --wide: 640px; }
 .cp-new { display: flex; flex-direction: column; gap: 18px; }
 .cp-field { display: flex; flex-direction: column; gap: 7px; }
 .cp-pop .lab { font-size: 13px; font-weight: 600; color: var(--ink-2); }

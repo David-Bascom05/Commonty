@@ -134,6 +134,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
+| `popups-window`    | Popups, menus and lists beside a button in Chromium, from a phone's size to a wide window: inside the window, as large as what is in them, and put right when it grows |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
 | `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |

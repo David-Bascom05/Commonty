@@ -1052,6 +1052,18 @@ in
         HOME=$TMPDIR node --test model.test.mjs place.test.mjs
         touch $out
       '';
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window =
+    pkgs.runCommand "popups-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/popups.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner =

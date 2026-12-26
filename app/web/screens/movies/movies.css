@@ -223,7 +223,7 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 .mv-drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 20px 22px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); color: var(--navy-2); }
 .mv-drop .grow { flex: 1; min-width: 160px; font-size: 15px; color: var(--ink-2); }
 .mv-drop.over { border-color: var(--green); background: #E8F1EC; }
-.c-popup.mv-pop { width: min(700px, 100%); }
+.c-popup.mv-pop { --wide: 700px; }
 .mv-pop .mv-import { margin: 16px 0 0; }
 .mv-pop .grow { font-size: var(--t-sm); color: var(--ink-4); }
 .mv-shelf.adding .mv-card { cursor: default; }
