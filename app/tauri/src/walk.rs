@@ -489,7 +489,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let made = crate::walk_passwords::passwords(&args["action"])?;
             crate::walk_save::save(crate::save::of_passwords(&args["action"]).unwrap_or_default(), &crate::save::bytes_of(&made)?, "PasswordsSaveDialog")
         }
-        "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+        "git" | "git_save" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
         }),
         // Hidden asks for the device's PIN when the walk's world needs one
