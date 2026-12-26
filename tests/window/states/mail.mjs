@@ -111,6 +111,12 @@ await look({
         await cmd("Move to inbox");
         await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
       } else await undo();
+      // the header's search stays in Mail, looks everywhere, and is cleared
+      await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
+      await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "boiler" && !a.filter.archived && !a.filter.sent && !a.filter.spam) && document.querySelector(".list-head h1")?.textContent === "“boiler”" && document.querySelector(".list-head h1").checkVisibility()`, "a search from Mail does not show in Mail");
+      if (!await p.run(`document.querySelector("c-header input").value === "boiler"`)) found.push("the header forgets what is searched");
+      await p.run(`document.querySelector('.list-head c-iconbutton button')?.click()`);
+      await see(`!window.__mail.findLast((a) => a.do === "list").filter.text && document.querySelector("c-header input").value === "" && document.querySelector(".list-head c-iconbutton").hidden`, "a search is not cleared");
       // a reply is written under its message, which stays; another message takes
       // it to Drafts, and sending leaves the message open
       const writes = (words) => p.run(`(() => { const b = document.querySelector(".reply textarea"); b.value = ${JSON.stringify(words)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);

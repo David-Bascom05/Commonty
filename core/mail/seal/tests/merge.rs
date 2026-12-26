@@ -158,7 +158,14 @@ fn an_archived_message_leaves_the_inbox_alone() {
     assert_eq!(seen(&index, Filter { archived: true, ..Filter::default() }), 1);
     assert_eq!(seen(&index, Filter { label: Some("house".into()), ..Filter::default() }), 1);
     assert_eq!(seen(&index, Filter { to: Some("ann".into()), ..Filter::default() }), 1);
+    // a search looks there too, and among what was sent; in spam only when asked
+    let all = || Filter { everywhere: true, ..Filter::default() };
+    assert_eq!(seen(&index, all()), 1);
+    index.entries[0].sent = true;
+    assert_eq!(seen(&index, all()), 1);
+    index.entries[0].sent = false;
     index.entries[0].spam = Some(true);
+    assert_eq!(seen(&index, all()), 0);
     assert_eq!((seen(&index, Filter { archived: true, ..Filter::default() }), seen(&index, Filter { spam: true, ..Filter::default() })), (0, 1));
     index.entries[0].spam = None;
     index.entries[0].labels.pop();

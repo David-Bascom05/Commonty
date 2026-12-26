@@ -8,6 +8,7 @@ crate: pub mod sealed
 crate: pub mod summary
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub archived: bool
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub everywhere: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub label: Option<String>
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub members_only: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub sent: bool

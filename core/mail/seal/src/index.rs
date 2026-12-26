@@ -78,6 +78,8 @@ pub struct Filter {
     pub sent: bool,
     // what was archived (or the inbox without it, when not set)
     pub archived: bool,
+    // a search: the inbox, the archive and the sent mail at once, not spam
+    pub everywhere: bool,
     pub text: Option<String>,
 }
 
@@ -160,9 +162,9 @@ impl Entry {
             && f.to.as_ref().is_none_or(|a| &self.to == a)
             // what the member sent is no spam, whatever was marked of it
             && (self.spam == Some(true) && !self.sent) == f.spam
-            && self.sent == f.sent
+            && (f.everywhere || self.sent == f.sent)
             // one label's or one address's mail is all of it
-            && (f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || self.archived() == f.archived)
+            && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || self.archived() == f.archived)
             && f.text.as_deref().is_none_or(text)
     }
 }
