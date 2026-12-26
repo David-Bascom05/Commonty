@@ -1,4 +1,5 @@
 # commonty-app: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(desktop)] pub mod clipboard
 crate: pub fn run()
 crate::agent: #[derive(Default)] pub struct Agent
 crate::agent: impl Agent
@@ -67,6 +68,21 @@ crate::background: #[cfg(desktop)] pub fn tray(app: &tauri::App) -> tauri::Resul
 crate::background: #[cfg(desktop)] pub fn unanswered(app: &AppHandle, running: Option<commonty_app_device::instance::Running>)
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::clipboard: pub const BEHIND: &str
+crate::clipboard: pub use system::can
+crate::clipboard: pub use system::put
+crate::clipboard: pub use system::take
+crate::clipboard::system: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Way
+crate::clipboard::system: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Way :: None
+crate::clipboard::system: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Way :: Own
+crate::clipboard::system: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Way :: X11
+crate::clipboard::system: impl Drop for Held
+crate::clipboard::system: pub fn can(_front: bool) -> bool
+crate::clipboard::system: pub fn can(front: bool) -> bool
+crate::clipboard::system: pub fn put(text: Zeroizing<String>, _front: bool) -> Result<(), String>
+crate::clipboard::system: pub fn put(text: Zeroizing<String>, front: bool) -> Result<(), String>
+crate::clipboard::system: pub fn take()
+crate::clipboard::system: pub fn way(wayland: bool, desktop: &str, x11: bool, front: bool) -> Way
 crate::commands: #[derive(Clone)] pub struct Window(pub tauri::AppHandle)
 crate::commands: impl buckets::Holds for Window
 crate::commands: pub fn activity(device: State<'_, Device>)
@@ -116,6 +132,11 @@ crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::copying: #[cfg(not(target_os = "linux"))] pub fn walk_clipboard(_: &AppHandle, _: Option<&str>) -> Result<serde_json::Value, String>
+crate::copying: #[cfg(target_os = "linux")] pub fn walk_clipboard(app: &AppHandle, put: Option<&str>) -> Result<serde_json::Value, String>
+crate::copying: pub const STAYS: Duration
+crate::copying: pub fn can(app: &AppHandle) -> Result<(), String>
+crate::copying: pub fn copy(app: &AppHandle, text: Zeroizing<String>, stays: Duration) -> Result<(), String>
 crate::doortest: impl Service for Hold
 crate::doortest: pub fn calls() -> Vec<(&'static str, Value)>
 crate::doortest: pub fn device(dir: &Path) -> Device
