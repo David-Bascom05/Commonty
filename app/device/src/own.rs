@@ -1,11 +1,13 @@
 //! The member's own devices on the transport (docs/design/dictation.md, Helpers).
 //!
-//! A device the account's checked list names is trusted on the protocols apps serve for the
-//! member's own devices, and on nothing else: the list is replaced whole each time the log is
-//! checked, so a device it drops is refused from the next handshake and from the next request on
-//! a connection it already held (the serving app asks `Own::has` again at each request).
+//! A device is trusted on the protocols apps serve for the member's own devices, and on nothing
+//! else, while the checked sign-in log names it with no removal waiting *and* the storage account
+//! lists it (`trusted`). The log keeps a removed device for as long as its removal waits, the storage
+//! account drops it at once. Both are looked at again at every handshake, request and dial
+//! (`Own::has`), so a removed device is refused on a connection it already held too.
 //! Boxes and other members' devices are never in it. An app registers a protocol with `Protocols`
 //! before the transport starts; the device only hands over the connections of its own devices.
+use commonty_accounts_core::signin::{self, Pending, Way};
 use commonty_storage::keys::Key;
 use commonty_transport::{Conn, Kind, NodeKey, Peer, Transport, Trust};
 use futures_util::future::BoxFuture;
@@ -16,6 +18,16 @@ use std::sync::{Arc, Mutex, RwLock};
 /// Serves one connection of an own device on a protocol.
 pub type Handler = Arc<dyn Fn(Conn) + Send + Sync>;
 
+/// The devices to trust as the account stands at the moment it is called
+pub type Now = Arc<dyn Fn() -> Vec<Key> + Send + Sync>;
+
+/// The account's other devices that may be served and asked: named by the sign-in log (`ways`) as
+/// a device, with no removal waiting (`pending`, whoever asked for it), and listed by the storage account (`members`).
+pub fn trusted(ways: &[Way], pending: &[Pending], members: &[Key], me: Option<Key>) -> Vec<Key> {
+    let named = ways.iter().filter(|w| w.kind == signin::DEVICE).map(|w| w.key);
+    named.filter(|k| Some(*k) != me && members.contains(k) && signin::pending_of(pending, k).is_none()).collect()
+}
+
 /// When a check of the log was asked for, in locks (`Own::asked`)
 #[derive(Clone, Copy)]
 pub struct Asked(u64);
@@ -23,6 +35,8 @@ pub struct Asked(u64);
 #[derive(Default)]
 pub struct Own {
     keys: RwLock<Vec<Key>>,
+    // what the account says when asked: none while locked
+    now: RwLock<Option<Now>>,
     owner: RwLock<String>,
     // how many locks have cleared the list: moved and read with `keys` held
     locks: AtomicU64,
@@ -37,12 +51,14 @@ impl Own {
 
     /// The list as the checked log names it now (the member's other devices, not this one). An answer
     /// asked for before a lock is dropped: nothing fills the list again after the lock cleared it.
-    pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>) {
+    /// `now` is asked at every use, and only a device it still names is trusted.
+    pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>, now: Now) {
         let mut held = self.keys.write().unwrap_or_else(|e| e.into_inner());
         if self.locks.load(Ordering::SeqCst) != asked.0 {
             return;
         }
         *self.owner.write().unwrap_or_else(|e| e.into_inner()) = hex::encode(owner);
+        *self.now.write().unwrap_or_else(|e| e.into_inner()) = Some(now);
         *held = keys;
     }
 
@@ -50,20 +66,25 @@ impl Own {
     pub fn clear(&self) {
         let mut held = self.keys.write().unwrap_or_else(|e| e.into_inner());
         self.locks.fetch_add(1, Ordering::SeqCst);
+        *self.now.write().unwrap_or_else(|e| e.into_inner()) = None;
         held.clear();
     }
 
+    /// Whether `key` is trusted at this moment.
     pub fn has(&self, key: &Key) -> bool {
-        self.keys.read().unwrap_or_else(|e| e.into_inner()).contains(key)
+        self.list().contains(key)
     }
 
     /// The keys, hex, as the helper protocol compares them.
     pub fn hex(&self) -> Vec<String> {
-        self.keys.read().unwrap_or_else(|e| e.into_inner()).iter().map(hex::encode).collect()
+        self.list().iter().map(hex::encode).collect()
     }
 
     pub fn list(&self) -> Vec<Key> {
-        self.keys.read().unwrap_or_else(|e| e.into_inner()).clone()
+        // asked with nothing held: it reads the device's own state
+        let Some(now) = self.now.read().unwrap_or_else(|e| e.into_inner()).clone() else { return Vec::new() };
+        let now = now();
+        self.keys.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| now.contains(k)).copied().collect()
     }
 }
 
@@ -124,6 +145,11 @@ impl Protocols {
         self.by_alpn.lock().unwrap_or_else(|e| e.into_inner()).insert(alpn.to_vec(), handler);
     }
 
+    /// The app serves `alpn` no more (it was turned off).
+    pub fn end(&self, alpn: &[u8]) {
+        self.by_alpn.lock().unwrap_or_else(|e| e.into_inner()).remove(alpn);
+    }
+
     /// Forgets every handler (a lock).
     pub fn clear(&self) {
         self.by_alpn.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -156,7 +182,7 @@ pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>,
 mod tests {
     use super::*;
 
-    fn trusted(own: &Own, k: u8) -> bool {
+    fn trusted_now(own: &Own, k: u8) -> bool {
         futures_executor_block(own.check(&NodeKey([k; 32]))).is_some()
     }
 
@@ -164,31 +190,62 @@ mod tests {
         tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f)
     }
 
+    // an account in which nothing changes meanwhile
+    fn any() -> Now {
+        Arc::new(|| (0..=255).map(|k| [k; 32]).collect())
+    }
+
+    #[test]
+    fn a_removed_device_is_not_trusted_while_its_removal_waits() {
+        let way = |k: u8, kind| Way { kind, key: [k; 32] };
+        let waits = |k: u8, contestable| Pending { key: [k; 32], since: 1, by: [8; 32], wait: 86_400, contestable, disputed: false };
+        let ways = [way(1, signin::DEVICE), way(2, signin::DEVICE), way(3, signin::DEVICE), way(4, signin::PASSWORD), way(8, signin::DEVICE)];
+        let (members, me) = ([[1; 32], [2; 32], [3; 32], [4; 32], [8; 32]], Some([8; 32]));
+        assert_eq!(trusted(&ways, &[], &members, me), vec![[1; 32], [2; 32], [3; 32]], "devices, and never this one");
+        // the storage account lists it no more, and the log still names it and says nothing yet
+        assert_eq!(trusted(&ways, &[], &members[1..], me), vec![[2; 32], [3; 32]]);
+        // a removal waits, whoever asked for it, though the storage account still lists the device
+        assert_eq!(trusted(&ways, &[waits(2, false), waits(3, true)], &members, me), vec![[1; 32]]);
+        assert!(trusted(&ways, &[], &[], me).is_empty());
+    }
+
+    #[test]
+    fn a_device_the_account_drops_after_the_list_was_made_is_refused_at_once() {
+        let own = Own::default();
+        let account = Arc::new(Mutex::new(vec![[1; 32], [2; 32]]));
+        let now = account.clone();
+        own.set(own.asked(), &[9; 32], vec![[1; 32], [2; 32]], Arc::new(move || now.lock().unwrap().clone()));
+        assert!(trusted_now(&own, 1) && trusted_now(&own, 2));
+        account.lock().unwrap().remove(0);
+        assert!(!trusted_now(&own, 1) && trusted_now(&own, 2));
+        assert_eq!((own.has(&[1; 32]), own.hex()), (false, vec![hex::encode([2u8; 32])]), "neither a request nor a dial");
+    }
+
     #[test]
     fn only_the_devices_the_checked_list_names_are_trusted() {
         let own = Own::default();
-        assert!(!trusted(&own, 1), "nothing is trusted before a list is known");
-        own.set(own.asked(), &[9; 32], vec![[1; 32], [2; 32]]);
-        assert!(trusted(&own, 1) && trusted(&own, 2));
-        assert!(!trusted(&own, 3), "a device that is not on the list");
+        assert!(!trusted_now(&own, 1), "nothing is trusted before a list is known");
+        own.set(own.asked(), &[9; 32], vec![[1; 32], [2; 32]], any());
+        assert!(trusted_now(&own, 1) && trusted_now(&own, 2));
+        assert!(!trusted_now(&own, 3), "a device that is not on the list");
     }
 
     #[test]
     fn a_device_the_newest_list_drops_is_refused_from_then_on() {
         let own = Own::default();
-        own.set(own.asked(), &[9; 32], vec![[1; 32], [2; 32]]);
-        own.set(own.asked(), &[9; 32], vec![[1; 32]]);
-        assert!(trusted(&own, 1));
-        assert!(!trusted(&own, 2));
+        own.set(own.asked(), &[9; 32], vec![[1; 32], [2; 32]], any());
+        own.set(own.asked(), &[9; 32], vec![[1; 32]], any());
+        assert!(trusted_now(&own, 1));
+        assert!(!trusted_now(&own, 2));
         assert!(!own.has(&[2; 32]) && own.hex() == vec![hex::encode([1u8; 32])]);
     }
 
     #[test]
     fn a_lock_forgets_the_list() {
         let own = Own::default();
-        own.set(own.asked(), &[9; 32], vec![[1; 32]]);
+        own.set(own.asked(), &[9; 32], vec![[1; 32]], any());
         own.clear();
-        assert!(!trusted(&own, 1));
+        assert!(!trusted_now(&own, 1));
     }
 
     #[test]
@@ -196,11 +253,11 @@ mod tests {
         let own = Own::default();
         let before = own.asked();
         own.clear();
-        own.set(before, &[9; 32], vec![[1; 32]]);
+        own.set(before, &[9; 32], vec![[1; 32]], any());
         assert!(own.list().is_empty(), "the lock stays the last word");
         // unlocked again: a check asked for since then counts, the old one still does not
-        own.set(own.asked(), &[9; 32], vec![[2; 32]]);
-        own.set(before, &[9; 32], vec![[1; 32]]);
+        own.set(own.asked(), &[9; 32], vec![[2; 32]], any());
+        own.set(before, &[9; 32], vec![[1; 32]], any());
         assert_eq!(own.list(), vec![[2; 32]]);
     }
 
@@ -217,7 +274,7 @@ mod tests {
         all.set(theirs, device(4));
         all.set(a_box, Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
         let own = Arc::new(Own::default());
-        own.set(own.asked(), &[9; 32], vec![mine.0]);
+        own.set(own.asked(), &[9; 32], vec![mine.0], any());
         let protocols = Arc::new(Protocols::default());
         let served = Arc::new(Mutex::new(Vec::new()));
         let seen = served.clone();
@@ -247,7 +304,7 @@ mod tests {
         let boxes = commonty_transport::Roster::new();
         boxes.set(NodeKey([7; 32]), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
         let own = Arc::new(Own::default());
-        own.set(own.asked(), &[9; 32], vec![[1; 32]]);
+        own.set(own.asked(), &[9; 32], vec![[1; 32]], any());
         let both = Both { first: boxes, second: own };
         let d = futures_executor_block(both.check(&NodeKey([1; 32]))).unwrap();
         assert_eq!((d.kind, d.owner), (Kind::Device, hex::encode([9u8; 32])));

@@ -60,7 +60,7 @@
 .dic-fheard:empty { display: none; }
 
 /* its settings page */
-.aset[data-app="dictation"] c-row c-field { width: 220px; }
+.dic-setting { width: 220px; }
 .dic-fix { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 720px) {

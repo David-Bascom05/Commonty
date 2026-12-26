@@ -12,7 +12,7 @@ import { appSettings, section, block, toggle, select } from "../appsettings.js";
 
 const ask = (action) => invoke("dictation", { action });
 
-const field = (label, more) => el("c-field", { label, bare: true, ...more });
+const field = (label, more) => el("c-field", { className: "dic-setting", label, bare: true, ...more });
 
 const KEEP = [["off", "Not kept"], ["day", "A day"], ["week", "A week"], ["month", "A month"], ["year", "A year"], ["forever", "Forever"]];
 const MODES = [["clean", "Clean up"], ["raw", "As heard"], ["code", "Code (never a new line)"]];
@@ -86,7 +86,9 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
         end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) }),
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }),
-      el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Lets a phone use this computer's models",
+      el("c-row", { icon: "laptop", title: "Let my other devices hear me", meta: "When this one has no speech model. Each time says which device it was",
+        end: toggle("Let my other devices hear me", d.others === true, (on) => saveDevice({ others: on })) }),
+      el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Recognises what they send here, and keeps none of it",
         end: toggle("Help my other devices", d.helper, (on) => saveDevice({ helper: on })) }))),
     block("Words and corrections", words, el("div", { className: "card rows" },
       el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),

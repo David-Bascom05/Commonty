@@ -466,6 +466,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
+crate::hooks: pub trait Service: Sync + Send :: fn switched(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
@@ -569,19 +570,22 @@ crate::own: impl Own :: pub fn clear(&self)
 crate::own: impl Own :: pub fn has(&self, key: &Key) -> bool
 crate::own: impl Own :: pub fn hex(&self) -> Vec<String>
 crate::own: impl Own :: pub fn list(&self) -> Vec<Key>
-crate::own: impl Own :: pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>)
+crate::own: impl Own :: pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>, now: Now)
 crate::own: impl Protocols
 crate::own: impl Protocols :: pub fn clear(&self)
+crate::own: impl Protocols :: pub fn end(&self, alpn: &[u8])
 crate::own: impl Protocols :: pub fn serve(&self, alpn: &[u8], handler: Handler)
 crate::own: impl Trust for Both
 crate::own: impl Trust for Own
 crate::own: pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>, protocols: Arc<Protocols>, own: Arc<Own>)
 crate::own: pub fn announce(alpn: &[u8])
 crate::own: pub fn announced() -> Vec<Vec<u8>>
+crate::own: pub fn trusted(ways: &[Way], pending: &[Pending], members: &[Key], me: Option<Key>) -> Vec<Key>
 crate::own: pub struct Both
 crate::own: pub struct Both :: pub first: Arc<dyn Trust>
 crate::own: pub struct Both :: pub second: Arc<dyn Trust>
 crate::own: pub type Handler = Arc<dyn Fn(Conn) + Send + Sync>
+crate::own: pub type Now = Arc<dyn Fn() -> Vec<Key> + Send + Sync>
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>

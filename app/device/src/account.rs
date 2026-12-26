@@ -228,18 +228,22 @@ impl Device {
 
     /// The account's other devices as this log names them now, told to the transport: the list a
     /// helper (or any protocol an app serves for the member's own devices) trusts. Replaced whole at
-    /// each check of the log, so a device the newest link drops is refused from then on. `asked`: from
+    /// each check of the log, and asked again of the account at every use (own.rs). `asked`: from
     /// before the log was fetched, so that a check a lock came in between changes nothing (own.rs).
     fn share_own_devices(&self, asked: crate::own::Asked, st: &State) {
         let Some(account) = self.bound().filter(|b| !b.joining).and_then(|b| b.key()) else { return };
-        let me = self.with_client(|c| Ok(c.device_key().public())).ok();
-        let keys = rules::find(&st.signin, &account)
-            .map(|i| {
-                let a = &st.signin.accounts[i];
-                a.ways.iter().filter(|w| w.kind == commonty_accounts_core::signin::DEVICE && Some(w.key) != me).map(|w| w.key).collect()
-            })
-            .unwrap_or_default();
-        self.net.own().set(asked, &account, keys);
+        let d = self.clone();
+        // the lock drops it, and this handle of the device with it
+        let now = Arc::new(move || d.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|st| d.own_devices(st, &account)).unwrap_or_default());
+        self.net.own().set(asked, &account, self.own_devices(st, &account), now);
+    }
+
+    // by this log and the storage account as it is on this device now; none while locked
+    fn own_devices(&self, st: &State, account: &Key) -> Vec<Key> {
+        let Some(i) = rules::find(&st.signin, account) else { return Vec::new() };
+        let members = self.with_client(|c| Ok((c.device_key().public(), c.account().devices().iter().map(|m| m.sign).collect::<Vec<_>>())));
+        let a = &st.signin.accounts[i];
+        members.map(|(me, all)| crate::own::trusted(&a.ways, &a.pending, &all, Some(me))).unwrap_or_default()
     }
 
     pub fn bound(&self) -> Option<Bound> {

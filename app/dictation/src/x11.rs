@@ -23,11 +23,7 @@ pub fn start_hotkey(device: &Device) {
     if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
         return;
     }
-    let Ok(s) = sitting(device) else { return };
-    if s.memory(|l: &mut Live| std::mem::replace(&mut l.hotkey, true)) != Some(false) {
-        return;
-    }
-    device.behind(APP, run);
+    shortcut(device, run);
 }
 
 struct X {
@@ -59,9 +55,9 @@ fn run(sitting: &Sitting) {
     let mut held: Option<(String, Hotkey)> = None;
     let mut platform = X { typer: None };
     let mut dictator = Dictator::default();
-    while sitting.now() {
+    while working(sitting) {
         let chord = Own::new(device);
-        let settings = Api { files: &chord, now: now(), device: &id, phone: false, mac: false }.current().1;
+        let settings = Api { files: &chord, now: now(), device: &id, mac: false }.current().1;
         if held.as_ref().map(|h| h.0.as_str()) != Some(settings.hotkey.as_str()) {
             held = Hotkey::grab(None, &settings.hotkey).ok().map(|h| (settings.hotkey.clone(), h));
             if held.is_none() {
@@ -82,7 +78,7 @@ fn run(sitting: &Sitting) {
         };
         dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
     }
-    // the sitting ended: a recording in the air is thrown away with its audio
+    // locked or turned off: a recording in the air is thrown away with its audio
     if let Some(rec) = sitting_recorder(device) {
         rec.cancel();
     }

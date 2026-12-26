@@ -6825,7 +6825,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt" ];
+            features = [ "rt" "time" "macros" ];
           }
         ];
         devDependencies = [
@@ -6841,6 +6841,11 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" ];
           }
         ];
 

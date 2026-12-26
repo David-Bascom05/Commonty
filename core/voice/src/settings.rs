@@ -105,20 +105,23 @@ pub struct Device {
     pub chinese: Script,
     pub hotkey: String,
     pub command_hotkey: String,
-    /// Let the member's other devices use this one (computers: on).
+    /// Let the member's other devices use this one: off until the person turns it on.
     pub helper: bool,
+    /// Whether what this device hears may go to another of the member's when it has no speech model itself; none: not asked yet
+    pub others: Option<bool>,
     /// the microphone's name; none: the system's own
     pub microphone: Option<String>,
 }
 
 impl Device {
-    pub fn defaults(phone: bool, mac: bool) -> Device {
+    pub fn defaults(mac: bool) -> Device {
         Device {
             languages: Vec::new(),
             chinese: Script::Simplified,
             hotkey: if mac { "Fn".into() } else { "Ctrl+Alt+Space".into() },
             command_hotkey: if mac { "Fn+Shift".into() } else { "Ctrl+Alt+Shift+Space".into() },
-            helper: !phone,
+            helper: false,
+            others: None,
             microphone: None,
         }
     }
@@ -126,7 +129,7 @@ impl Device {
 
 impl Default for Device {
     fn default() -> Self {
-        Device::defaults(false, false)
+        Device::defaults(false)
     }
 }
 
@@ -158,9 +161,11 @@ mod tests {
     }
 
     #[test]
-    fn phones_are_not_helpers_by_default() {
-        assert!(!Device::defaults(true, false).helper);
-        assert!(Device::defaults(false, true).helper);
-        assert_eq!(Device::defaults(false, true).hotkey, "Fn");
+    fn no_device_helps_or_sends_before_the_person_says_so() {
+        for mac in [true, false] {
+            let d = Device::defaults(mac);
+            assert_eq!((d.helper, d.others), (false, None));
+        }
+        assert_eq!(Device::defaults(true).hotkey, "Fn");
     }
 }
