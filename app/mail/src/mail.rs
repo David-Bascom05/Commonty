@@ -26,7 +26,7 @@ use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter,
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::arrived::{self, One};
-use crate::lists::{self, filter_of, BEHIND};
+use crate::lists::{self, filter_of};
 use crate::asked::Asked;
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
@@ -110,7 +110,7 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     }
     let raw = d.get_file(&message_file(e)).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
-        BEHIND.to_string()
+        NOT_HERE.to_string()
     })?;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
@@ -122,6 +122,8 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
 /// great many at once the rest is shown when it is saved
 const AT_ONCE: usize = 20;
 const HELD: usize = 8 << 20;
+
+const NOT_HERE: &str = "This email is not on this device and cannot be fetched now.";
 
 const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
 
@@ -627,12 +629,10 @@ impl MailExt for Device {
         let v = match op {
             // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
-                let (mut list, behind) = listed(self, filter)?;
+                let (mut list, _) = listed(self, filter)?;
                 // the status is a walk of every file: asked for only when it
                 // is said
-                list.protection_warning = if behind {
-                    Some("Showing your mail as this device last had it.".into())
-                } else if !commonty_storage::protection::ON {
+                list.protection_warning = if !commonty_storage::protection::ON {
                     None
                 } else {
                     let protection = self.with_client(|c| Ok(c.protection_status()))?;
@@ -654,7 +654,7 @@ impl MailExt for Device {
                     eprintln!("mail protection pending: {e}");
                 }
                 let changed = *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
-                json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
+                json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
                 // a message opens from this device's copy when the list

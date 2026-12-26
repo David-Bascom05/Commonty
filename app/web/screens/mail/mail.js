@@ -398,7 +398,6 @@ async function takeIn() {
     const t = await invoke("mail", { action: { do: "takeIn" } });
     if (!screen) return;
     if (t.changed) await read();
-    if (screen && t.warning && view.folder !== "drafts") { screen.protection.hidden = false; screen.protection.text = t.warning; }
   } catch {
     // offline or away: the list stands, and the next look takes it in
   } finally {
