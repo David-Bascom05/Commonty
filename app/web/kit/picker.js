@@ -60,7 +60,7 @@ export function picker(anchor, { label, items, value = null, many = false, some 
   if (again) return null;
 
   const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 36;
-  const chosen = new Set(many ? value : some.length ? [] : [value]), partly = new Set(some);
+  const chosen = new Set(many ? value : [value]), partly = new Set(some);
   const asks = typeof items === "function";
   let all = [], lines = [], options = [], at = 0, made = new Map(), turn = 0, timer = 0, wrong = null, waits = true;
 
@@ -155,7 +155,7 @@ export function picker(anchor, { label, items, value = null, many = false, some 
     list.ariaBusy = "false";
     fill(first());
   };
-  const first = () => (input.value ? 0 : Math.max(0, all.findIndex((o) => chosen.has(o.value) || partly.has(o.value))));
+  const first = () => (input.value ? 0 : Math.max(0, all.findIndex((o) => chosen.has(o.value))));
 
   const pick = (n) => {
     const l = lines[options[n]];
@@ -201,9 +201,8 @@ export function picker(anchor, { label, items, value = null, many = false, some 
   if (now) { all = items.map((o) => ({ ...o })); waits = false; }
   size(now ? all.length + new Set(all.map((o) => o.group).filter(Boolean)).size : SHOWN);
   const on = { el: panel, anchor: () => (anchor?.isConnected ? anchor : (anchor = find?.() ?? anchor)) };
-  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; if ("expanded" in anchor) anchor.expanded = false; onclose?.(); } });
+  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; onclose?.(); } });
   on.close = close;
-  if ("expanded" in anchor) anchor.expanded = true;
   shown = on;
   fill(first());
   if (!now) ask("");
