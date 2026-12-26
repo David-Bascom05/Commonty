@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isOwn, ownName, putEdits, said } from "./files.js";
+import { isOwn, ownName, putEdits, said, lookOf } from "./files.js";
 
 const own = `.commonty/pages/${"ab".repeat(16)}/f/${"0".repeat(16)}/plan.pdf`;
 
@@ -29,4 +29,8 @@ test("a line with words stays, and the files stand behind it", () => {
 test("a card says why a file cannot be opened", () => {
   assert.match(said({ state: "coming" }), /Not on this device yet/);
   for (const s of ["here", "boxes"]) assert.equal(said({ state: s }), "");
+});
+
+test("what a page shows of a file itself", () => {
+  for (const [name, look] of [["a.PNG", "image"], ["b.jpeg", "image"], ["c.mov", "video"], ["d.opus", "audio"], ["e.pdf", ""], ["f.svg", ""], ["png", ""]]) assert.equal(lookOf(name), look, name);
 });
