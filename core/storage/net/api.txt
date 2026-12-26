@@ -9,6 +9,7 @@ crate: pub mod compute_now
 crate: pub mod config
 crate: pub mod copies
 crate: pub mod disks
+crate: pub mod doubts
 crate: pub mod feed
 crate: pub mod front
 crate: pub mod game
@@ -299,6 +300,7 @@ crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, Part
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub every: u64
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub fleet: Vec<FleetService>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub front: Option<String>
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub member_sites: Option<MemberSites>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub others: bool
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub pin_percent: u64
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct CopiesConfig :: pub reserve_cpu_millis: u64
@@ -311,6 +313,10 @@ crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, Part
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct FleetService :: pub memory: u64
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct FleetService :: pub name: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct FleetService :: pub want: usize
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub domain: String
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub doors: PathBuf
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub local: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site :: pub hosts: Vec<String>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site :: pub service: String
@@ -374,6 +380,7 @@ crate::copies: pub fn placement_message(service: &[u8; 32], owner: &Key, gen: u6
 crate::copies: pub fn room_message(key: &Key, cpu_millis: u64, memory: u64, others: bool, fleet: &[String], at: u64) -> String
 crate::copies: pub struct Copies
 crate::copies: pub struct Copies :: pub cfg: CopiesConfig
+crate::copies: pub struct Copies :: pub doors: crate::front::Doors
 crate::copies: pub struct Copies :: pub listed: Arc<Listed>
 crate::copies: pub struct Copies :: pub me: Key
 crate::copies: pub struct Copies :: pub payment: std::sync::OnceLock<Arc<dyn Payment>>
@@ -405,6 +412,25 @@ crate::disks: pub trait Handle: Send + Sync
 crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
 crate::disks: pub trait Handle: Send + Sync :: fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>)
 crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub box_key: Key
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub seen: Seen
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub sig: [u8; 64]
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub at: u64
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub file: String
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub label: String
+crate::doubts: impl Doubt
+crate::doubts: impl Doubt :: pub fn current(&self, t: u64) -> bool
+crate::doubts: impl Doubt :: pub fn from_json(v: &Value) -> Option<Doubt>
+crate::doubts: impl Doubt :: pub fn signed(key: &SigningKey, seen: Seen) -> Doubt
+crate::doubts: impl Doubt :: pub fn to_json(&self) -> Value
+crate::doubts: impl Seen
+crate::doubts: pub const DOUBT_FOR: u64
+crate::doubts: pub const MOST_DOUBTS: usize
+crate::doubts: pub fn file(doors: &Path) -> PathBuf
+crate::doubts: pub fn newest(all: impl IntoIterator<Item = Doubt>, t: u64) -> Vec<Doubt>
+crate::doubts: pub fn read(doors: &Path) -> Vec<Seen>
 crate::feed: impl BoxGate
 crate::feed: impl Gate for BoxGate
 crate::feed: impl Wake for WorkerWake
@@ -413,12 +439,22 @@ crate::feed: pub struct BoxGate :: pub servers: Vec<Arc<PieceServer>>
 crate::feed: pub struct WorkerWake
 crate::feed: pub struct WorkerWake :: pub hub: OnceLock<Weak<Hub>>
 crate::feed: pub struct WorkerWake :: pub worker: crate::arbiter::Worker
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub boxes: Vec<String>
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub copy: String
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub here: bool
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub mine_only: bool
+crate::front: #[derive(Default)] pub struct Doors
+crate::front: impl Door
+crate::front: impl Doors
 crate::front: pub async fn answer(copies: Arc<Copies>, conn: Conn)
 crate::front: pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream)
 crate::front: pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>)
 crate::front: pub const ALPN: &[u8]
+crate::front: pub fn answerer(label: &str, key: &[u8; 32]) -> String
 crate::front: pub fn host_of(head: &[u8]) -> Option<String>
 crate::front: pub fn service_for<'a>(copies: &'a Copies, host: Option<&str>) -> Option<&'a FleetService>
+crate::front: pub fn site_of<'a>(host: &'a str, domain: &str) -> Option<&'a str>
 crate::game: #[cfg(unix)] pub fn wake_hook(router: std::sync::Weak<Router>, socket: PathBuf) -> commonty_network::Wake
 crate::game: impl Game
 crate::game: impl Game :: pub async fn answer(self: Arc<Self>, conn: Conn)
@@ -469,6 +505,7 @@ crate::listed: impl Listed :: pub fn set_peers(&self, keys: Vec<Key>)
 crate::listed: impl Listed :: pub fn spoke(&self, key: &Key) -> u64
 crate::listed: impl Listed :: pub fn take_book(&self, mut other: Book) -> usize
 crate::listed: impl Listed :: pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize
+crate::listed: impl Listed :: pub fn take_doubts(&self, doubts: Vec<crate::doubts::Doubt>) -> usize
 crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Record)
 crate::listed: impl Listed :: pub fn take_own_room(&self, key: Key, room: crate::copies::Room)
 crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize
@@ -515,6 +552,7 @@ crate::public: impl PublicGate
 crate::public: impl PublicGate :: pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer
 crate::public: impl PublicGate :: pub fn new(admins: Vec<String>) -> PublicGate
 crate::public: impl PublicGate :: pub fn sweep(&self, store: &DirStore, at: u64) -> usize
+crate::public: pub fn take_suspended(admins: &[String], boxes: &public::Boxes) -> Result<(), String>
 crate::public: pub fn upstream_builds() -> Result<Vec<u8>, String>
 crate::public: pub struct Gated
 crate::public: pub struct Gated :: pub gate: std::sync::Arc<PublicGate>
@@ -534,6 +572,7 @@ crate::public_fetch: pub struct Resuming :: pub head: Vec<u8>
 crate::public_fetch: pub type Boxes = [(String, Arc<dyn PieceStore>)]
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub declines: Vec<crate::copies::Decline>
+crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub doubts: Vec<crate::doubts::Doubt>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub homes: Vec<Statement>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub named: Vec<Named>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub records: BTreeMap<Key, Record>
@@ -554,6 +593,7 @@ crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub vou
 crate::reach: impl Book
 crate::reach: impl Book :: pub fn apply(&self, boxes: &mut[FleetBox])
 crate::reach: impl Book :: pub fn current(&self, t: u64) -> Book
+crate::reach: impl Book :: pub fn doubted(&self, label: &str) -> Vec<String>
 crate::reach: impl Book :: pub fn fleet_ids(&self) -> std::collections::BTreeSet<[u8; 32]>
 crate::reach: impl Book :: pub fn for_guest(&self) -> Book
 crate::reach: impl Book :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Book

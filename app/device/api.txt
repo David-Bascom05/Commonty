@@ -476,11 +476,12 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
-crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
+crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], out: &std::collections::BTreeSet<Key>, tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn say_spent(&self, say: bool)
+crate::net: impl Net :: pub fn site_doubts(&self, label: &str) -> Vec<String>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
 crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
@@ -709,6 +710,7 @@ crate::signin: pub const DEFAULT_URL: &str
 crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
 crate::signin: pub fn fleet() -> serde_json::Value
+crate::signin: pub fn has(field: &str) -> bool
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
 crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>

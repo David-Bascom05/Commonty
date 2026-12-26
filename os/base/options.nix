@@ -113,6 +113,11 @@
       default = null;
       description = "The git site, which boxes serve public repositories at (docs/design/git.md). null: no box serves git.";
     };
+    sitesDomain = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The domain members' sites stand under (docs/design/sites.md). null: the app offers no site.";
+    };
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;

@@ -30,6 +30,8 @@ crate: pub mod secrets
 crate: pub mod serve
 crate: pub mod shared
 crate: pub mod signed
+crate: pub mod siteapp
+crate: pub mod sites
 crate: pub mod storage
 crate: pub mod talk
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock
@@ -118,6 +120,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Revise { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunLog { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSummary { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
@@ -127,6 +130,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Secrets { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Site { repo: String, change: Option<crate::siteapp::Change>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
@@ -151,6 +155,7 @@ crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
+crate::app: impl Local :: pub fn with_sites(mut self, domain: Option<String>) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
 crate::app: pub fn changed_here(repo: &str)
@@ -166,6 +171,7 @@ crate::app: pub struct Local :: pub github_api: String
 crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
+crate::app: pub struct Local :: pub sites: Option<String>
 crate::app: pub struct Local :: pub username: String
 crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
@@ -609,6 +615,7 @@ crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
 crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
+crate::queue: pub fn scheduled(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, since: u64, until: u64) -> Result<usize, String>
 crate::queue: pub fn set_depth(c: &mut dyn Storage, local: &Local, repo: &str, depth: Option<u8>, checks: &[String]) -> Result<Value, String>
 crate::queue: pub fn set_queued(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, on: bool) -> Result<Value, String>
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind
@@ -848,21 +855,24 @@ crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Nam
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub name: String
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub set: u64
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub workflows: Vec<String>
+crate::secrets: pub const ENVIRONMENTS: [&str; 2]
 crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
-crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
-crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
+crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str) -> Result<(), String>
+crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, environment: Option<&str>, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
+crate::secrets: pub fn forms(value: &str) -> Vec<Zeroizing<String>>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
-crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
+crate::secrets: pub fn holds(bytes: &[u8], forms: &[Zeroizing<String>]) -> bool
+crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<Vec<Named>, String>
 crate::secrets: pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure>
 crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
-crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
 crate::secrets: pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String>
 crate::secrets: pub struct Given
 crate::secrets: pub struct Given :: pub name: String
 crate::secrets: pub struct Given :: pub reference: String
 crate::secrets: pub struct Given :: pub value: Zeroizing<String>
-crate::secrets: pub struct Held(Named, Zeroizing<String>)
+crate::secrets: pub struct Held(Named, Zeroizing<String>, Option<&'static str>)
 crate::serve: impl Drop for Scratch
 crate::serve: impl Read for Scratch
 crate::serve: pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
@@ -888,6 +898,93 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn repo
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(&self) -> u64
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Again { every: Every }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: DropSecret { name: String }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Forget { id: String }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: LetBack
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Live { id: String, hold: bool }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: MineOnly { on: bool }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Previews { open: bool }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Remove
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetSecret { name: String, value: SecretValue, production: bool, preview: bool }
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, output: String}
+crate::siteapp: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct SecretValue(String)
+crate::siteapp: impl Change
+crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
+crate::siteapp: impl Drop for SecretValue
+crate::siteapp: impl Tip
+crate::siteapp: impl std::fmt::Debug for SecretValue
+crate::siteapp: pub const FILE: &str
+crate::siteapp: pub const REFUSED: &str
+crate::siteapp: pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
+crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
+crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
+crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
+crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
+crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
+crate::siteapp: pub fn take_out(c: &mut dyn Storage, local: &Local, repo: &str, boxes: &[[u8; 32]]) -> Result<(), String>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub by: Vec<String>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub path: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now :: pub deployments: Vec<Deployed>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now :: pub live: Live
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now :: pub site: Site
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub branch: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub built: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub bytes: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub commit: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub files: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub id: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub kept: Option<(Kept, Kept)>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub owner: Key
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub pull: Option<u32>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub repo: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub seq: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployed :: pub turn: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept :: pub oid: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept :: pub size: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub branch: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub choice: Choice
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub deleted: bool
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub label: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub mine_only: bool
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub open_previews: bool
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub out: BTreeSet<Key>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub owner: Key
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub repo: String
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub rules: Rules
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub seq: u64
+crate::sites: impl Drop for Scratch
+crate::sites: impl Record for Deployed
+crate::sites: impl Record for Site
+crate::sites: impl Scratch
+crate::sites: pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, doubted: Option<&str>, way: Way) -> Result<Option<Wrong>, String>
+crate::sites: pub fn close(c: &mut dyn Storage, repo: &str, pull: u32, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn Read, way: Way, fresh: &Fresh) -> Result<Option<Deployed>, String>
+crate::sites: pub fn forget(c: &mut dyn Storage, repo: &str, id: &str, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn gone(c: &mut dyn Storage, repo: &str) -> Option<String>
+crate::sites: pub fn let_back(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn mine_only(c: &mut dyn Storage, repo: &str, only: bool, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn now(c: &mut dyn Storage, repo: &str) -> Result<Option<Now>, String>
+crate::sites: pub fn one(c: &mut dyn Storage, repo: &str, id: &str) -> Result<(Deployment, Bundle), String>
+crate::sites: pub fn open_previews(c: &mut dyn Storage, repo: &str, open: bool, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn put_live(c: &mut dyn Storage, repo: &str, id: &str, hold: bool, fresh: &Fresh) -> Result<Now, String>
+crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String>
+crate::sites: pub fn take_out(c: &mut dyn Storage, repo: &str, boxes: &[Key], fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
+crate::sites: pub struct Built<'a>
+crate::sites: pub struct Built<'a> :: pub again: bool
+crate::sites: pub struct Built<'a> :: pub branch: &'a str
+crate::sites: pub struct Built<'a> :: pub commit: &'a str
+crate::sites: pub struct Built<'a> :: pub now: u64
+crate::sites: pub struct Built<'a> :: pub pull: Option<u32>
+crate::sites: pub struct Built<'a> :: pub turn: u64
 crate::storage: impl Storage for Client
 crate::storage: pub trait Storage
 crate::storage: pub trait Storage :: fn boxes(&self) -> &[BoxRec]
