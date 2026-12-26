@@ -29,6 +29,8 @@ struct There {
     good: (String, String),
     refresh_status: u16,
     answer_status: u16,
+    /// what a code is answered with instead of tokens
+    code_status: u16,
     revoke_status: u16,
 }
 
@@ -67,6 +69,9 @@ fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
             if refresh && (t.refresh_status != 200 || f["refresh_token"] != t.good.1) {
                 return (if t.refresh_status == 200 { 400 } else { t.refresh_status }, r#"{"error":"invalid_grant"}"#.into());
             }
+            if !refresh && t.code_status != 0 {
+                return (t.code_status, json!({ "error": "invalid_request", "error_description": format!("redirect_uri does not match for {} and {}", f["code"], f["code_verifier"]) }).to_string());
+            }
             if !refresh {
                 use sha2::Digest;
                 assert_eq!(b64(&sha2::Sha256::digest(f["code_verifier"].as_bytes())), t.came["code_challenge"]);
@@ -80,7 +85,7 @@ fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
         "/revoke" => (t.revoke_status, String::new()),
         _ if auth != format!("Bearer {}", t.good.0) => (401, "{}".into()),
         "/models" => (200, json!({ "models": [{ "slug": "gpt-x", "display_name": "GPT X", "visibility": "list" }, { "slug": "inner", "visibility": "hide" }] }).to_string()),
-        "/responses" if t.answer_status != 200 => (t.answer_status, json!({ "error": { "code": "subscription_sharing_usage_limit_exceeded" } }).to_string()),
+        "/responses" if t.answer_status != 200 => (t.answer_status, json!({ "error": { "code": if t.answer_status == 429 { "subscription_sharing_usage_limit_exceeded" } else { "teapot" } } }).to_string()),
         "/responses" => (200, ["Hel", "lo"].iter().map(|w| format!("data: {}\n\n", json!({ "type": "response.output_text.delta", "delta": w }))).collect::<String>() + "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n"),
         _ => (404, String::new()),
     }
@@ -209,7 +214,7 @@ fn nowhere(dir: &Path, words: &str) {
 #[test]
 fn nothing_is_asked_before_the_press_and_the_answer_comes_after_it() {
     let (_one, tmp, d) = here();
-    assert_eq!(state(&d), json!({ "signedIn": false, "confirm": false, "email": null, "waiting": false, "said": null, "unconfirmed": false, "removed": false }));
+    assert_eq!(state(&d), json!({ "signedIn": false, "confirm": false, "email": null, "waiting": false, "said": null, "unknown": null, "unconfirmed": false, "removed": false }));
     let refused = handle(&d, &json!({ "do": "send", "text": "x", "pin": { "provider": "chatgpt", "model": "gpt-x" } })).unwrap_err();
     assert_eq!(refused, "Sign in with ChatGPT first");
     assert!(there().asked.is_empty());
@@ -334,6 +339,35 @@ fn a_used_up_plan_and_a_refused_refresh_are_said_in_a_line() {
     assert_eq!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).unwrap_err(), "Sign in with ChatGPT again");
     assert_eq!(state(&d)["signedIn"], false);
     d.lock(Why::Asked);
+}
+
+/// The first real sign-in may show answers nobody wrote down: a line for the person, and what they can hand on
+#[test]
+fn an_unknown_answer_gives_a_line_and_details_without_a_token() {
+    let (_one, _tmp, d) = here();
+    there().code_status = 400;
+    let q = pressed(&d);
+    visit(port(&q), "127.0.0.1", &format!("state={}&code=code-made-up&client_id=app_1", q["state"]));
+    until("it is said", || state(&d)["said"] == "OpenAI refused the sign-in");
+    let s = state(&d);
+    assert_eq!((&s["signedIn"], &s["confirm"], &s["unknown"]["line"]), (&json!(false), &json!(false), &s["said"]));
+    let details = s["unknown"]["details"].as_str().unwrap();
+    for has in ["Step: code for tokens", "Status: 400", "Error: invalid_request", "redirect_uri does not match for [left out] and [left out]"] {
+        assert!(details.contains(has), "{has}: {details}");
+    }
+    // the next press begins clean
+    there().code_status = 0;
+    signed_in(&d);
+    assert_eq!(state(&d)["unknown"], Value::Null);
+    // an answer refused in a way not known: the chat has the line, and the state its details
+    there().answer_status = 418;
+    let r = asked(&d);
+    assert_eq!(state(&d)["unknown"]["line"], r["error"]);
+    let whole = state(&d).to_string();
+    assert!(whole.contains("Status: 418") && !whole.contains("made-up"), "{whole}");
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(state(&d)["unknown"], Value::Null);
 }
 
 #[test]

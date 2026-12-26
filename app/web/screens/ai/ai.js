@@ -10,7 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
 import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, readyBox, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
-import { aiSettings, start } from "./settings.js";
+import { aiSettings, chatgptUnknown, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
 
@@ -280,7 +280,7 @@ function message(c, r, comp, redraw, edit) {
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
     words(r) ? body(words(r)) : null,
-    r.error ? el("c-notice", { tone: "warn", text: r.error }) : null,
+    r.error ? r.provenance?.name === "ChatGPT" && ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("c-notice", { tone: "warn", text: r.error }) : null,
     el("div", { className: "ai-foot" },
       sib.length > 1 ? el("span", { className: "ai-branch" },
         el("c-iconbutton", { icon: "back", label: "Previous answer", size: "small", disabled: at === 0, onclick: () => { if (at > 0) { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } } }),

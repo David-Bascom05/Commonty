@@ -101,7 +101,7 @@ export function start() {
   if (settings.on && (some || onBox)) {
     const row = some ? modelRow(some, true) : boxRow(onBox);
     const box = el("div", { className: "ai-start" }, title((some ? local.getting : onBox.getting) ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
-      el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }), chatgptButton());
+      el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }), ...chatgptWay());
     box.progress = row.progress;
     return box;
   }
@@ -109,10 +109,10 @@ export function start() {
   const ways = [...(own ? [modelRow(own, true)] : []), ...boxes().flatMap(boxRows).filter(Boolean)];
   if (ways.length) {
     return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, ...ways),
-      el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey({ first: true }) }), chatgptButton());
+      el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey({ first: true }) }), ...chatgptWay());
   }
   const form = keyForm(async () => { await setOn(true); await reload(); });
-  return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save, chatgptButton());
+  return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save, ...chatgptWay());
 }
 
 // Answers on the person's own ChatGPT plan: signed in to in their browser, by this press only
@@ -135,6 +135,18 @@ ai.removed = () => {
     foot: [el("c-button", { label: "Done", size: "small", onclick: () => { p.close(); act(ask({ do: "chatgptSeen" })); } })] });
 };
 
+// an answer of OpenAI's that is not known here: its line, and Copy details with what tells what it was. No
+// token is in either (chatgpt.rs)
+export function chatgptUnknown() {
+  const { unknown } = ai.state.chatgpt;
+  return unknown ? el("c-notice", { tone: "warn", failure: { text: unknown.line, plain: unknown.line, causes: unknown.details.split("\n") } }) : null;
+}
+
+const NEW = "New, and may not work yet";
+function chatgptWay() {
+  return [chatgptButton(), el("p", { className: "c-popup-text ai-keysat", text: NEW }), chatgptUnknown()].filter(Boolean);
+}
+
 function chatgptButton() {
   return ai.state.chatgpt.waiting
     ? el("c-button", { label: "Cancel sign-in", variant: "quiet", onclick: () => act(ask({ do: "chatgptCancel" })) })
@@ -144,6 +156,7 @@ function chatgptButton() {
 function chatgptRow() {
   const { signedIn, confirm, email, waiting, said } = ai.state.chatgpt;
   const sent = "Sent to OpenAI: chats that use it, and a random id for this device";
+  const fresh = { badge: "New", badgeTone: "blue" };
   if (signedIn) {
     return rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
       onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: signOut }) });
@@ -152,13 +165,14 @@ function chatgptRow() {
     return rowOf({ icon: "spark", title: "ChatGPT", meta: whose(), action: "Use account", onaction: useIt, action2: "Cancel", onaction2: signOut });
   }
   return waiting ? rowOf({ icon: "spark", title: "ChatGPT", meta: "Finish signing in in your browser", action: "Cancel", onaction: () => act(ask({ do: "chatgptCancel" })) })
-    : rowOf({ icon: "spark", title: "ChatGPT", meta: said || sent, action: "Continue with ChatGPT", onaction: signIn });
+    : rowOf({ icon: "spark", title: "ChatGPT", ...fresh, meta: said || `${NEW}. ${sent}`, action: "Continue with ChatGPT", onaction: signIn });
 }
 
 // what OpenAI has not confirmed, and what only the person can do there
 function chatgptLeft() {
   const { unconfirmed, removed } = ai.state.chatgpt;
   return [
+    chatgptUnknown(),
     unconfirmed ? rowOf({ icon: "warn", title: "Sign-out not confirmed by OpenAI", meta: "Disconnect Commonty in ChatGPT's settings" }) : null,
     removed ? rowOf({ icon: "warn", title: "Disconnect Commonty in ChatGPT", meta: REMOVED, action: "Done", onaction: () => act(ask({ do: "chatgptSeen" })) }) : null,
   ].filter(Boolean);

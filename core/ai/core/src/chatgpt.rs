@@ -108,12 +108,49 @@ pub struct SignIn {
     redirect: String,
 }
 
+/// Why something did not work: a line for the person, and for an answer not
+/// known here what they can copy to say what it was. No token is in either
+#[derive(Clone, Debug, PartialEq)]
+pub struct Why {
+    pub words: String,
+    pub details: Option<String>,
+}
+
+impl From<&str> for Why {
+    fn from(words: &str) -> Why {
+        Why { words: words.into(), details: None }
+    }
+}
+
+/// A line of theirs, without anything that could be a secret, an account or an address: each word that holds one
+/// of `secrets`, an e-mail's sign, or a run as long and mixed as a token is left out
+fn harmless(line: &str, secrets: &[&str]) -> String {
+    let token = |w: &str| w.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| run.len() > 20 || run.len() > 8 && run.bytes().any(|b| b.is_ascii_digit()));
+    let kept = |w: &str| w.len() <= 80 && w.is_ascii() && !w.contains(['@', '%']) && !token(w) && !secrets.iter().any(|s| !s.is_empty() && w.contains(s));
+    line.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).take(60).map(|w| if kept(w) { w } else { "[left out]" }).collect::<Vec<_>>().join(" ")
+}
+
+/// What an answer not known here was: its step, its status, the names of what it held, and OpenAI's own words for it
+fn details(step: &str, status: Option<u16>, v: &Value, secrets: &[&str]) -> Option<String> {
+    let mut all = vec!["Commonty, Continue with ChatGPT".to_string(), format!("Step: {step}")];
+    all.extend(status.map(|s| format!("Status: {s}")));
+    let names = |v: &Value| v.as_object().map(|o| o.keys().take(20).map(|k| harmless(&code_of(k), secrets)).collect::<Vec<_>>().join(", "));
+    all.push(format!("Held: {}", names(v).unwrap_or_else(|| "nothing that can be read".into())));
+    let e = &v["error"];
+    for (what, of) in [("Error", e), ("Error", &e["code"]), ("Type", &e["type"]), ("About", &e["param"]), ("Code", &v["code"]), ("Message", &e["message"]), ("Message", &v["error_description"]), ("Message", &v["message"]), ("Message", &v["detail"])] {
+        if let Some(t) = of.as_str().filter(|t| !t.is_empty()) {
+            all.push(format!("{what}: {}", harmless(t, secrets)));
+        }
+    }
+    Some(all.join("\n"))
+}
+
 /// What came of the browser's visit
 #[derive(Debug, PartialEq)]
 pub enum Came {
     /// not this sign-in's answer: nothing is taken from it
     Other,
-    Refused(String),
+    Refused(Why),
     Code { code: String, client: String },
 }
 
@@ -130,9 +167,9 @@ pub struct Tokens {
 #[derive(Debug, PartialEq)]
 pub enum No {
     /// it is over: signed out here
-    Refused,
+    Refused(Why),
     /// it may work later
-    Now(String),
+    Now(Why),
 }
 
 /// A short code of theirs, fit to show; nothing else of an answer is
@@ -186,18 +223,20 @@ impl SignIn {
         if of.get("state") != Some(&self.state) {
             return Came::Other;
         }
+        let secrets = [self.state.as_str(), &self.nonce, &self.verifier, of.get("code").map_or("", |c| c)];
+        let unknown = |words: String| Why { words, details: details("back from the browser", None, &json!(of), &secrets) };
         if let Some(e) = of.get("error") {
             return Came::Refused(match (e.as_str(), &self.client) {
                 ("access_denied", _) => "The sign-in was cancelled".into(),
-                (_, None) => format!("OpenAI did not accept Commonty as an app for ChatGPT ({})", code_of(e)),
-                _ => format!("OpenAI refused the sign-in ({})", code_of(e)),
+                (_, None) => unknown(format!("OpenAI did not accept Commonty as an app for ChatGPT ({})", harmless(&code_of(e), &secrets))),
+                _ => unknown(format!("OpenAI refused the sign-in ({})", harmless(&code_of(e), &secrets))),
             });
         }
-        let Some(code) = of.get("code").filter(|c| !c.is_empty()) else { return Came::Refused("OpenAI answered without a code".into()) };
+        let Some(code) = of.get("code").filter(|c| !c.is_empty()) else { return Came::Refused(unknown("OpenAI answered without a code".into())) };
         let client = match (of.get("client_id"), &self.client) {
             (Some(new), None) if client_ok(new) => new.clone(),
-            (_, None) => return Came::Refused("OpenAI did not accept Commonty as an app for ChatGPT (no client id)".into()),
-            (Some(new), Some(had)) if new != had => return Came::Refused("OpenAI answered for another app".into()),
+            (_, None) => return Came::Refused(unknown("OpenAI did not accept Commonty as an app for ChatGPT (no client id)".into())),
+            (Some(new), Some(had)) if new != had => return Came::Refused(unknown("OpenAI answered for another app".into())),
             (_, Some(had)) => had.clone(),
         };
         Came::Code { code: code.clone(), client }
@@ -205,8 +244,14 @@ impl SignIn {
 
     /// The code exchanged for tokens, and those checked
     pub fn finish(&self, http: &dyn Http, reach: &Reach, code: &str, client: &str) -> Result<Tokens, No> {
-        let v = token(http, reach, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &self.redirect), ("client_id", client), ("code_verifier", &self.verifier), ("resource", RESOURCE)])?;
-        let not = |why: &str| No::Now(why.to_string());
+        let v = token(http, reach, "code for tokens", &[code, &self.verifier, &self.nonce, &self.state], &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &self.redirect), ("client_id", client), ("code_verifier", &self.verifier), ("resource", RESOURCE)])?;
+        let not = |why: &str| {
+            let mut d = details("tokens read", Some(200), &v, &[code, &self.verifier]);
+            if let (Some(d), Some(scope)) = (&mut d, v["scope"].as_str()) {
+                *d += &format!("\nScope: {}", harmless(scope, &[code]));
+            }
+            No::Now(Why { words: why.into(), details: d })
+        };
         // straight from OpenAI over HTTPS: what it says is read without its signature (OpenID Connect Core, 3.1.3.7)
         let said = v["id_token"].as_str().and_then(|t| t.split('.').nth(1)).and_then(|p| URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).ok_or_else(|| not("OpenAI did not say who signed in"))?;
         let ours = said["aud"] == client || said["aud"].as_array().is_some_and(|a| a.iter().any(|a| a == client));
@@ -228,7 +273,7 @@ impl SignIn {
 
 fn tokens(v: &Value, email: Option<String>) -> Result<Tokens, No> {
     let of = |k: &str| v[k].as_str().filter(|t| !t.is_empty() && t.len() <= 64 * 1024 && t.bytes().all(|b| b.is_ascii_graphic())).map(String::from);
-    let access = of("access_token").ok_or_else(|| No::Now("OpenAI answered without a token".into()))?;
+    let access = of("access_token").ok_or_else(|| No::Now(Why { words: "OpenAI answered without a token".into(), details: details("tokens read", Some(200), v, &[]) }))?;
     Ok(Tokens { access, lasts: v["expires_in"].as_u64().unwrap_or(3600).min(86_400), refresh: of("refresh_token"), email })
 }
 
@@ -240,20 +285,21 @@ fn posted(http: &dyn Http, url: &str, of: &[(&str, &str)]) -> Result<(u16, Vec<u
     Ok((status, all))
 }
 
-fn token(http: &dyn Http, reach: &Reach, of: &[(&str, &str)]) -> Result<Value, No> {
-    let (status, body) = posted(http, &reach.token, of).map_err(No::Now)?;
+fn token(http: &dyn Http, reach: &Reach, step: &str, secrets: &[&str], of: &[(&str, &str)]) -> Result<Value, No> {
+    let (status, body) = posted(http, &reach.token, of).map_err(|e| No::Now(e.as_str().into()))?;
     let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let unknown = |words: String| Why { words, details: details(step, Some(status), &v, secrets) };
     match status {
         200 => Ok(v),
-        400 | 401 => Err(No::Refused),
-        403 => Err(No::Now(ELSEWHERE.into())),
-        _ => Err(No::Now(format!("ChatGPT answered {status}"))),
+        400 | 401 => Err(No::Refused(unknown("OpenAI refused the sign-in".into()))),
+        403 => Err(No::Now(unknown(ELSEWHERE.into()))),
+        _ => Err(No::Now(unknown(format!("ChatGPT answered {status}")))),
     }
 }
 
 /// New tokens for the refresh token, which is spent with this. One at a time: the caller's part
 pub fn refresh(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> Result<Tokens, No> {
-    tokens(&token(http, reach, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("resource", RESOURCE)])?, None)
+    tokens(&token(http, reach, "new tokens", &[refresh], &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("resource", RESOURCE)])?, None)
 }
 
 /// Ended at OpenAI too: true once they say so
@@ -276,22 +322,23 @@ const ELSEWHERE: &str = "OpenAI refused this: ChatGPT may not be offered to apps
 #[derive(Debug, PartialEq)]
 pub enum Fail {
     /// the access token is no longer taken: another may be
-    Token,
-    Said(String),
+    Token(Why),
+    Said(Why),
 }
 
-fn refusal(status: u16, body: &[u8]) -> Fail {
+fn refusal(step: &str, status: u16, body: &[u8], access: &str) -> Fail {
     let v: Value = serde_json::from_slice(body).unwrap_or_default();
     let e = &v["error"];
     // UNCERTAIN: whether the word is the error's `code` or its `type`
     let is = |w: &str| [&e["code"], &e["type"], &v["code"]].iter().any(|c| *c == w);
+    let unknown = |words: String| Why { words, details: details(step, Some(status), &v, &[access]) };
     Fail::Said(match status {
-        401 => return Fail::Token,
+        401 => return Fail::Token(unknown("ChatGPT refused the sign-in".into())),
         // before an answer or in the middle of one
         _ if is("subscription_sharing_usage_limit_exceeded") => "Your ChatGPT plan is used up for now".into(),
-        429 => "ChatGPT is asked too much at the moment".into(),
-        403 => ELSEWHERE.into(),
-        _ => format!("ChatGPT answered {status}{}", e["code"].as_str().map_or(String::new(), |c| format!(" ({})", code_of(c)))),
+        429 => unknown("ChatGPT is asked too much at the moment".into()),
+        403 => unknown(ELSEWHERE.into()),
+        _ => unknown(format!("ChatGPT answered {status}{}", e["code"].as_str().map_or(String::new(), |c| format!(" ({})", harmless(&code_of(c), &[access]))))),
     })
 }
 
@@ -307,7 +354,7 @@ pub fn models(http: &dyn Http, reach: &Reach, access: &str) -> Result<Vec<(Strin
     let mut all = vec![];
     body.take(MOST).read_to_end(&mut all).map_err(|_| Fail::Said("ChatGPT could not be reached".into()))?;
     if status != 200 {
-        return Err(refusal(status, &all));
+        return Err(refusal("models", status, &all, access));
     }
     let v: Value = serde_json::from_slice(&all).unwrap_or_default();
     let mut out: Vec<(String, String)> = vec![];
@@ -316,6 +363,9 @@ pub fn models(http: &dyn Http, reach: &Reach, access: &str) -> Result<Vec<(Strin
         if out.iter().all(|(had, _)| had != slug) {
             out.push((slug.into(), m["display_name"].as_str().filter(|n| !n.is_empty()).unwrap_or(slug).chars().filter(|c| !c.is_control()).take(80).collect()));
         }
+    }
+    if out.is_empty() {
+        return Err(Fail::Said(Why { words: "ChatGPT named no model Commonty can use".into(), details: details("models", Some(status), &v, &[access]) }));
     }
     Ok(out)
 }
@@ -352,7 +402,7 @@ fn question(model: &str, messages: &[Message]) -> Result<Value, String> {
 /// An answer, its words as they come. It is whole at `response.completed` and only there
 pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), Fail> {
     let Job::Generate { messages, .. } = job else { return Err(Fail::Said("ChatGPT runs chats here".into())) };
-    let body = question(model, messages).map_err(Fail::Said)?;
+    let body = question(model, messages).map_err(|e| Fail::Said(e.as_str().into()))?;
     let headers = vec![bearer(access), ("content-type".into(), "application/json".into()), ("accept".into(), "text/event-stream".into())];
     let r = Request { method: "POST", url: format!("{}/responses", reach.api), headers, body: Some(body.to_string().into_bytes()) };
     let lost = || Fail::Said("ChatGPT could not be reached".into());
@@ -360,15 +410,24 @@ pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job,
     if status != 200 {
         let mut all = vec![];
         let _ = from.take(64 * 1024).read_to_end(&mut all);
-        return Err(refusal(status, &all));
+        return Err(refusal("an answer", status, &all, access));
     }
+    // the kinds of line that came, for an answer that never says it is whole
+    let mut kinds = std::collections::BTreeSet::new();
+    let cut = |kinds: &std::collections::BTreeSet<String>| {
+        let mut d = details("an answer", Some(200), &Value::Null, &[]);
+        if let Some(d) = &mut d {
+            *d += &format!("\nLines: {}", kinds.iter().cloned().collect::<Vec<_>>().join(", "));
+        }
+        Fail::Said(Why { words: "ChatGPT's answer was cut short".into(), details: d })
+    };
     let mut id = None;
     let mut line = vec![];
     loop {
         line.clear();
-        let n = (&mut from).take(oai::MOST_LINE as u64 + 1).read_until(b'\n', &mut line).map_err(|_| Fail::Said("ChatGPT's answer was cut short".into()))?;
+        let n = (&mut from).take(oai::MOST_LINE as u64 + 1).read_until(b'\n', &mut line).map_err(|_| cut(&kinds))?;
         if n == 0 {
-            return Err(Fail::Said("ChatGPT's answer was cut short".into()));
+            return Err(cut(&kinds));
         }
         if n > oai::MOST_LINE {
             return Err(Fail::Said("a streamed line too long".into()));
@@ -380,6 +439,9 @@ pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job,
         }
         let count = |k: &str| of["usage"][k].as_u64().unwrap_or(0).min(u32::MAX.into()) as u32;
         let usage = Usage { prompt: count("input_tokens"), output: count("output_tokens") };
+        if let Some(k) = v["type"].as_str().filter(|_| kinds.len() < 20) {
+            kinds.insert(harmless(&code_of(k), &[access]));
+        }
         match v["type"].as_str().unwrap_or("") {
             // a refusal is words to the person too
             "response.output_text.delta" | "response.refusal.delta" => {
@@ -390,17 +452,17 @@ pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job,
             }
             "response.completed" => return Ok((Done { usage, finish: Finish::Stop }, id)),
             "response.incomplete" => return Ok((Done { usage, finish: Finish::Length }, id)),
-            "response.failed" => return Err(failed(&of["error"])),
-            "error" => return Err(failed(&v)),
+            "response.failed" => return Err(failed(&of["error"], access)),
+            "error" => return Err(failed(&v, access)),
             _ => {}
         }
     }
 }
 
 // begun and then failed: there is no status to tell of
-fn failed(e: &Value) -> Fail {
-    match refusal(200, json!({ "error": e }).to_string().as_bytes()) {
-        Fail::Said(s) => Fail::Said(s.replacen("ChatGPT answered 200", "ChatGPT failed to answer", 1)),
+fn failed(e: &Value, access: &str) -> Fail {
+    match refusal("an answer, begun", 200, json!({ "error": e }).to_string().as_bytes(), access) {
+        Fail::Said(w) => Fail::Said(Why { words: w.words.replacen("ChatGPT answered 200", "ChatGPT failed to answer", 1), ..w }),
         f => f,
     }
 }
@@ -456,7 +518,8 @@ mod tests {
         // not registered is said as that
         for no in ["&code=c", "&code=c&client_id=dynamic_agent_client", "&error=invalid_client%3Cb%3E"] {
             let Came::Refused(why) = back(&s, no) else { panic!("{no}") };
-            assert!(why.starts_with("OpenAI did not accept Commonty") && !why.contains('<'), "{why}");
+            assert!(why.words.starts_with("OpenAI did not accept Commonty") && !why.words.contains('<'), "{why:?}");
+            assert!(why.details.as_ref().is_some_and(|d| d.contains("Step: back from the browser") && !d.contains(&s.state)), "{why:?}");
         }
         assert_eq!(back(&s, "&error=access_denied"), Came::Refused("The sign-in was cancelled".into()));
         let had = SignIn::new(Some("app_1".into()), 1455).unwrap();
@@ -483,8 +546,8 @@ mod tests {
         let f = fake(200, json!({ "access_token": "a2", "refresh_token": "r2" }).to_string());
         assert_eq!(refresh(&f, &reach(), "app_1", "r1").ok().unwrap().refresh.as_deref(), Some("r2"));
         assert_eq!(sent(&f), "grant_type=refresh_token&refresh_token=r1&client_id=app_1&resource=https%3A%2F%2Fapi.openai.com%2Fv1");
-        assert!(matches!(refresh(&fake(400, r#"{"error":"invalid_grant"}"#), &reach(), "a", "r"), Err(No::Refused)));
-        assert!(matches!(refresh(&fake(503, "r-secret"), &reach(), "a", "r-secret"), Err(No::Now(why)) if !why.contains("secret")));
+        assert!(matches!(refresh(&fake(400, r#"{"error":"invalid_grant"}"#), &reach(), "a", "r"), Err(No::Refused(_))));
+        assert!(matches!(refresh(&fake(503, "r-secret"), &reach(), "a", "r-secret"), Err(No::Now(why)) if !format!("{why:?}").contains("secret")));
         // the address named in the file is another host's
         let f = fake(200, r#"{"revocation_endpoint":"https://auth.openai.com.evil.example/revoke"}"#);
         assert!(!revoke(&f, &reach(), "a", "r") && f.sent.lock().unwrap().len() == 1);
@@ -507,9 +570,11 @@ mod tests {
         assert_eq!(asked(&f, hi()), ("Hello".into(), Ok(Finish::Stop)));
         let body: Value = serde_json::from_str(&sent(&f)).unwrap();
         assert_eq!(body, json!({ "model": "gpt-x", "store": false, "stream": true, "instructions": "be brief", "input": [{ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "hi" }] }] }));
-        assert_eq!(asked(&fake(200, words), hi()), ("Hello".into(), Err(Fail::Said("ChatGPT's answer was cut short".into()))));
+        let (text, Err(Fail::Said(cut))) = asked(&fake(200, words), hi()) else { panic!("whole") };
+        assert_eq!((text.as_str(), cut.words.as_str()), ("Hello", "ChatGPT's answer was cut short"));
+        assert!(cut.details.unwrap().ends_with("Lines: response.output_text.delta"));
         let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\"}}}\n";
-        assert_eq!(asked(&fake(200, failed), hi()).1, Err(Fail::Said("ChatGPT failed to answer (server_error)".into())));
+        assert!(matches!(asked(&fake(200, failed), hi()).1, Err(Fail::Said(w)) if w.words == "ChatGPT failed to answer (server_error)" && w.details.is_some()));
         let pic = Message { parts: vec![Part::Image { mime: "image/png".into(), data: "".into() }], ..Message::text(Role::User, "") };
         let f = fake(200, "");
         assert!(asked(&f, vec![pic]).1.is_err() && f.sent.lock().unwrap().is_empty());
@@ -524,8 +589,30 @@ mod tests {
         for middle in [r#"{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}"#, r#"{"type":"error","code":"subscription_sharing_usage_limit_exceeded"}"#] {
             assert_eq!(said(200, &format!("data: {middle}\n")), Fail::Said("Your ChatGPT plan is used up for now".into()));
         }
-        assert_eq!(said(403, ""), Fail::Said(ELSEWHERE.into()));
-        assert_eq!(said(401, ""), Fail::Token);
+        assert!(matches!(said(403, ""), Fail::Said(w) if w.words == ELSEWHERE && w.details.is_some()));
+        assert!(matches!(said(401, ""), Fail::Token(_)));
+    }
+
+    #[test]
+    fn an_unknown_answer_can_be_told_of_without_a_secret() {
+        let body = json!({ "error": { "code": "unsupported_thing", "param": "resource", "message": "Bad redirect http://127.0.0.1:1455/auth/callback for ann@example.org with eyJhbGciOiJSUzI1NiJ9.abc or sk-proj-Ab12Cd34Ef56 or at-short" }, "rt-field": "refresh-value" }).to_string();
+        let Err(Fail::Said(why)) = models(&fake(418, body), &reach(), "at-short") else { panic!("taken") };
+        assert_eq!(why.words, "ChatGPT answered 418 (unsupported_thing)");
+        let d = why.details.unwrap();
+        for has in ["Step: models", "Status: 418", "Held: error, rt-field", "Error: unsupported_thing", "About: resource", "Bad redirect http://127.0.0.1:1455/auth/callback for [left out] with [left out] or [left out] or [left out]"] {
+            assert!(d.contains(has), "{has}: {d}");
+        }
+        for not in ["ann@", "eyJ", "Ab12", "at-short", "refresh-value"] {
+            assert!(!d.contains(not), "{not}: {d}");
+        }
+        // the tokens of an answer that is wrong in another way
+        let s = SignIn::new(None, 1455).unwrap();
+        let got = json!({ "access_token": "at-secret", "refresh_token": "rt-secret", "id_token": id_token(&s, json!("app_1")), "scope": "openid" }).to_string();
+        let Err(No::Now(why)) = s.finish(&fake(200, got), &reach(), "c-1", "app_1") else { panic!("taken") };
+        let d = why.details.unwrap();
+        assert!(d.contains("Scope: openid") && d.contains("access_token") && !d.contains("secret") && !d.contains("a@b"), "{d}");
+        // nothing named is said, and not an empty choice
+        assert!(matches!(models(&fake(200, "{}"), &reach(), "at"), Err(Fail::Said(w)) if w.details.is_some()));
     }
 
     #[test]
