@@ -793,3 +793,61 @@ fn an_order_to_empty_trash_lies_sealed_with_the_library() {
         assert!(!bytes.windows(hex.len()).any(|x| x == hex.as_bytes()) && !bytes.windows(32).any(|x| x == id), "{}", f.display());
     }
 }
+
+// a device's storage that notes which entries it deletes
+struct Notes<'a>(&'a Device, Mutex<Vec<String>>);
+impl Blobs for Notes<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { if n.starts_with("photos/e/") { self.1.lock().unwrap().push(n.into()); } self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update(n, join, change) }
+    fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update_here(n, join, change) }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.0.change(n, join, seen, before, mine) }
+    fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.0.put_stamped(n, b) }
+}
+
+// Trash emptied on two devices at once: a photo goes once, by the device that
+// is first, or by both when neither has heard of the other's. One put back on
+// either stays, with its original, also when the other deletes before it has
+// heard of that
+#[test]
+fn trash_emptied_on_two_devices_keeps_what_either_put_back() {
+    use commonty_photos_store::Shared;
+    const WEEK: i64 = 7 * 86_400;
+    for heard in [true, false] {
+        let mut w = world();
+        let up = |name: &str, seed| Upload { name: name.into(), bytes: jpeg(seed), from: None, modified: T, given: Given::default() };
+        let more: Vec<[u8; 32]> = { let (b, p) = &mut w.devices[0]; p.add(b, vec![up("c.jpg", 29), up("d.jpg", 31)], T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() };
+        let (goes, back) = ([w.id, w.other], [more[0], more[1]]);
+        for id in goes.iter().chain(&back) { let (b, p) = &mut w.devices[0]; p.change(b, id, T + 1, |l| l.trash(id, T + 1)).unwrap(); }
+        w.sync();
+        let libs = [0, 1].map(|d| Shared::new(Photos::open(&w._dir.path().join(format!("p{d}")), [1; 32], [2; 32]).unwrap()));
+        let on = [0, 1].map(|d| Notes(&w.devices[d].0, Mutex::default()));
+        let sync = |d: usize| w.devices[d].0.client().sync().unwrap();
+        for d in [0, 1] { assert_eq!(libs[d].write().empty(T + 10, false).unwrap(), 4); }
+        for d in [0, 1] { libs[d].write().change(&on[d], &back[d], T + 12, |l| l.restore(&back[d])).unwrap(); }
+        if heard { for d in [0, 1, 0, 1] { sync(d); } }
+        // else the first one has not heard of what the second put back
+        libs[0].emptied(&on[0], T + 20).unwrap();
+        if heard { libs[1].emptied(&on[1], T + 20).unwrap(); }
+        for d in [0, 1, 0, 1] { sync(d); }
+        for d in [1, 0, 1] { libs[d].emptied(&on[d], T + 30).unwrap(); sync(d); }
+        let name = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
+        let deleted: Vec<String> = on.iter().flat_map(|o| o.1.lock().unwrap().clone()).collect();
+        for id in &goes { assert_eq!(deleted.iter().filter(|n| **n == name(id)).count(), 1 + usize::from(heard), "heard {heard}: {deleted:?}"); }
+        for d in [0, 1, 0, 1] { sync(d); }
+        for now in [T + WEEK, T + 3 * WEEK, T + 5 * WEEK] { for d in [0, 1] { libs[d].weekly(&on[d], now).unwrap(); sync(d); } }
+        for d in [0, 1] {
+            libs[d].refresh(&on[d]).unwrap();
+            let p = libs[d].read();
+            assert_eq!(p.library().items.len(), 2, "heard {heard}, device {d}");
+            for id in &back {
+                assert!(p.get(id, false).unwrap().trashed.is_none(), "heard {heard}, device {d}");
+                assert!(!p.original(&on[d], id, false).unwrap().is_empty(), "heard {heard}, device {d}: its original");
+                eprintln!("heard {heard}, device {d}, back {}: tile {:?}, screen {:?}", hex::encode(&id[..2]), p.image(&on[d], commonty_photos_core::pack::Size::Grid, id, false).map(|x| x.len()), p.image(&on[d], commonty_photos_core::pack::Size::Screen, id, false).map(|x| x.len()));
+            }
+        }
+    }
+}

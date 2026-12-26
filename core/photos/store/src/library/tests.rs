@@ -997,3 +997,27 @@ fn a_photo_without_a_tile_waits_for_no_change() {
         assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
     });
 }
+
+// A version that knows no order writes the record without it: the photos are
+// in Trash again, to be put back or emptied anew, and nothing is deleted
+#[test]
+fn an_order_an_older_version_dropped_deletes_nothing() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    for id in &a { p.change(&b, id, T, |l| l.trash(id, T)).unwrap(); }
+    assert_eq!(p.empty(T + 1, false).unwrap(), 2);
+    let trash = |p: &Photos| p.listed(View::Trash, false).len();
+    assert_eq!(trash(&p), 0);
+    let mut kept: serde_json::Value = serde_json::from_slice(&p.disk.get(STATE).unwrap()).unwrap();
+    assert!(kept.as_object_mut().unwrap().remove("order").is_some(), "nothing tested");
+    p.disk.put(STATE, &serde_json::to_vec(&kept).unwrap()).unwrap();
+    drop(p);
+    let p = device(d.path());
+    assert_eq!(trash(&p), 2);
+    let lib = crate::Shared::new(p);
+    lib.write().change(&b, &a[0], T + 5, |l| l.restore(&a[0])).unwrap();
+    assert_eq!(lib.emptied(&b, T + 9).unwrap(), 0);
+    assert_eq!((trash(&lib.read()), b.list("photos/e/").unwrap().len()), (1, 2));
+}
