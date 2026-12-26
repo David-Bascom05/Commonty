@@ -1084,6 +1084,12 @@ sections above:
   Pages' mention atoms replace them. "@" offers the team's people while
   an issue's text or a comment is written, and a comment shows who is named by
   their name.
+- An answer names the comment that began its thread (`to` in the comment's
+  `created` value) and stands under it; one to a comment that is not there
+  stands by itself, as every answer does in a version that does not know `to`.
+- A reaction is the field `react:<account>` of the comment: a list of emoji, up
+  to 20. It counts only where that account wrote it, by a device of its own. A
+  version that does not know it keeps the change and shows nothing.
 - A project's updates reach its lead unless they unfollow, and whoever
   follows it.
 - The "dates moved" kind is in the settings; scheduling (the extras' pull
