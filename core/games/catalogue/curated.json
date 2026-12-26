@@ -524,7 +524,7 @@
    "join": "In Satisfactory, open the Server Manager, choose Add Server, and paste the address with port 7777. The first to join claims the server.",
    "memory_mib": 12288,
    "mods": {
-    "build": "Engine/Binaries/Linux",
+    "build": "Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version",
     "folder": "FactoryGame/Mods",
     "players": "same",
     "source": "ficsit"

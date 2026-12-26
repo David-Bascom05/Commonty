@@ -492,6 +492,11 @@ mod tests {
         };
         let on = || c.handle(Request::Mods).unwrap();
         assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true}));
+        // the build not known: refused whole, and nothing in the mod folder
+        put(0, a, false, "").unwrap();
+        assert_eq!(put(a.len(), b, true, &sum).unwrap_err(), mods::NO_BUILD);
+        assert!(!tmp.path().join("server/FactoryGame").exists());
+        c.server.folder.write("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version", br#"{"Changelist":520140}"#).unwrap();
         assert!(put(9, b, true, &sum).is_err(), "not from its start");
         put(0, a, false, "").unwrap();
         assert!(put(a.len(), b"another end", true, &sum).unwrap_err().contains("whole"));

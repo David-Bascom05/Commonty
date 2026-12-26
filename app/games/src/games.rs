@@ -1347,7 +1347,7 @@ impl Games {
 
     // the build of the game its server says is installed
     fn game_build(&self, on: &Value) -> Result<String, String> {
-        on["build"].as_str().map(String::from).ok_or_else(|| "the server has not said which version of the game it runs: start it first".into())
+        on["build"].as_str().map(String::from).ok_or_else(|| "this server's version of the game can't be read, so no mod was added and nothing on it changed. If it has never run, start it once".into())
     }
 
     // the Minecraft version a server runs, for Modrinth: its setting, or
@@ -1407,7 +1407,13 @@ impl Games {
         let mut installed = vec![];
         for (f, bytes) in files.iter().zip(&whole) {
             // only ficsit.app's take the place of an older one of their name
-            self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, m.source == ModSource::Ficsit)?;
+            if let Err(e) = self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, m.source == ModSource::Ficsit) {
+                // what came along for one the box refuses does not stay alone
+                for name in installed.iter().map(|n: &String| n.trim_end_matches(".zip")).filter(|n| !on["mods"].as_array().into_iter().flatten().any(|m| m["name"] == *n)) {
+                    let _ = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-remove", "name": name })), LOOK_WAIT);
+                }
+                return Err(e);
+            }
             installed.push(f.file_name.clone());
         }
         self.at(src, |st| st.look_again(id))?;
@@ -2038,7 +2044,7 @@ mod tests {
         // nothing goes to a server of another game version, one that has not said its own, or an older box
         for (says, why) in [
             (Ok(json!({ "mods": [], "build": "500000", "pieces": true })), "Smart has no version for a server of this game version"),
-            (Ok(json!({ "mods": [], "build": null, "pieces": true })), "start it first"),
+            (Ok(json!({ "mods": [], "build": null, "pieces": true })), "nothing on it changed"),
             (Err("this game takes no mods".to_string()), "after its update"),
         ] {
             let (r, sent) = add(says);

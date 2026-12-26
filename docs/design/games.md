@@ -469,13 +469,19 @@ Built:
 - Satisfactory's mods (`core/games/mods/src/ficsit.rs`): the newest version of
   each that everything on the server allows (a mod's dependencies, and what
   the mods already there require of them), one that fits left as it is.
-  The runner answers `mods` with the game's build, read from the game's own
-  `.version` file, and takes a mod of up to 256 MB in pieces (`mod-write`),
+  The runner answers `mods` with the game's build, the number
+  in `Changelist` of `Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version`
+  (JSON, written by Unreal; ficsit.app's own ficsit-cli 0.7.1 reads the same),
+  and takes a mod of up to 256 MB in pieces (`mod-write`),
   checks the whole's sha256, unpacks it beside the mod folder with the rules
   every archive has, names it as its `.uplugin` is named and moves it in
   whole, in the place of an older one. A redirect of a download is followed
-  only to a source's own hosts. Tested on recorded answers; not yet on a real
-  server.
+  only to a source's own hosts. With that file missing or without
+  such a number, or a mod whose `GameVersion` asks for another build, the box
+  refuses before it touches the server's folder. Tested with the real SML
+  3.12.1 and Smart! 35.1.8 from ficsit.app (2026-12-26, the two by-hand tests
+  in `core/games/mods` and `core/games/runner`), in a folder laid out like a
+  server's; not yet in one that Steam installed.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by

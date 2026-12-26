@@ -113,6 +113,7 @@ crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Instal
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub on: bool
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub version: Option<String>
 crate::mods: pub const MAX_FILE: u64
+crate::mods: pub const NO_BUILD: &str
 crate::mods: pub fn build(server: &Folder, m: &Mods) -> Option<String>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Installed>
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R, replace: bool) -> std::io::Result<Installed>
