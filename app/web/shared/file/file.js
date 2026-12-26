@@ -33,7 +33,7 @@ adopt("file", `
 .fv [hidden] { display: none; }
 .fv-stage { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 20px 20px; outline: 0 !important; border-radius: 0; overflow: auto; }
 .fv-stage:focus-visible { border-radius: 0; }
-.fv-stage:is([data-kind=picture], [data-kind=pdf], [data-kind=model], [data-kind=drawing], [data-kind=table]) { padding: 0; overflow: hidden; }
+.fv-stage:is([data-kind=picture], [data-kind=pdf], [data-kind=model], [data-kind=drawing], [data-kind=table], [data-kind=sheets], [data-kind=document]) { padding: 0; overflow: hidden; }
 .fv-stage:is([data-kind=text], [data-kind=code], [data-kind=markdown]) { align-items: stretch; }
 .fv-page { width: 860px; max-width: 100%; box-sizing: border-box; overflow: auto; background: var(--paper); color: var(--ink); border-radius: var(--r-sm); }
 .fv-page.plain { padding: 32px 40px; font: var(--t-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

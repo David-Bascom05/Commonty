@@ -15,6 +15,7 @@ import * as avif from "../web/preview/avif.mjs";
 import * as dwgs from "../web/preview/dwgs.mjs";
 import * as objs from "../web/preview/objs.mjs";
 import * as robots from "../web/preview/robots.mjs";
+import * as office from "../web/preview/office.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
@@ -82,6 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
@@ -291,6 +293,76 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
   });
+  piece("spreadsheets", async (p, tab) => {
+  const cell = (r, c) => p.run(`(() => { const at = (q, up) => [...p.querySelectorAll('.pane' + q + ' > .h')].find((h) => h.textContent === up)?.getBoundingClientRect(), y = at('.side:not(.up)', '${r}') ?? at('.up.side', '${r}'), x = at('.up:not(.side)', '${c}') ?? at('.up.side', '${c}'); return x && y ? [...p.querySelectorAll('.c')].filter((e) => { const b = e.getBoundingClientRect(); return Math.abs(b.left - x.left) < 2 && Math.abs(b.top - y.top) < 2; }).map((e) => e.innerText).find(Boolean) ?? '' : 'not in view'; })()`);
+  await p.show("budget.xlsx");
+  const seen = await p.keep(`sheet-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "61 rows, 7 columns. Not shown: a hidden sheet", `a sheet's size, and what of the file isn't shown ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await cell(2, "A") === "Rent" && await cell(2, "B") === "1-Jan-26" && await cell(2, "C") === "$1,250.00", `days and dollars as Excel writes them ${at}: ${[await cell(2, "A"), await cell(2, "B"), await cell(2, "C")]}`);
+  hold(share(seen, BLUE) > 0.01, `the heads are white on blue ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.pv-sheets [role=tab]')].map((t) => t.textContent).join()") === "Budget,Merged", `its sheets are tabs, a hidden one is none ${at}`);
+  await p.run("p.querySelector('.over').scrollTop = 1e9, p.querySelector('.over').scrollLeft = 1e9");
+  await p.rest();
+  hold(await cell(1, "A") === "Item" && await cell(61, "A") === "Savings", `the heads and the first column stand still ${at}: ${[await cell(1, "A"), await cell(61, "A")]}`);
+  await p.run("p.querySelector('.over').scrollLeft = 400");
+  await p.run("p.querySelector('.over').scrollTop = 0");
+  await p.rest();
+  hold(await cell(2, "G") === "########".slice(0, (await cell(2, "G")).length) || /^1.*E\+08$|^123456789$/.test(await cell(2, "G")), `a number is whole, shorter or ####, never cut ${at}: ${await cell(2, "G")}`);
+  await tab("Merged");
+  await p.until("p.view.sheet === 1", "the other sheet");
+  await p.rest();
+  await p.keep(`merged-${width}`);
+  hold(await cell(2, "B") === "Tall and wide" && await cell(3, "A") === "=1+1" && await cell(9, "A") === "#DIV/0!", `cells made one, a text that looks like a formula, an error ${at}`);
+  hold(await p.run("(() => { const a = p.querySelector('.c a'), s = a.firstChild; return a.textContent === 'Where it goes' && s.offsetHeight < 24 && s.scrollWidth <= s.clientWidth + 1 && a.offsetWidth >= s.scrollWidth - 1; })()"), `a link's words are on one line, all of them ${at}`);
+  await p.run("p.querySelector('.c a').click()");
+  await p.until("document.querySelector('.pv-where')", "where a link leads");
+  hold(await p.run("document.querySelector('.pv-where span').textContent") === "https://example.org/budget" && await p.run("p.querySelectorAll('a').length") === 1 && await p.run("window.ran === undefined && !location.hash"), `a link says where it leads and goes nowhere; a script's address is none ${at}`);
+  await p.key("Escape", 27);
+  await p.show("large.xlsx");
+  await p.run("p.querySelector('.over').scrollTop = 1e9");
+  await p.rest();
+  hold(await cell(60001, "A") === "Savings" && await p.run("p.querySelectorAll('.c').length") < 1300, `the last of 60 000 rows, and only those in view are on the page ${at}: ${await cell(60001, "A")}`);
+  await p.show("accounts.ods");
+  hold(await cell(2, "A") === "12,50 €" && await cell(4, "B") === "50%", `an OpenDocument sheet ${at}`);
+  await p.show("budget.xlsx", "budget2.xlsx");
+  const after = await cell(2, "C");
+  await tab("Before");
+  await p.until("p.view.still", "the sheet before");
+  await p.rest();
+  hold(after === "$1,300.00" && await cell(2, "C") === "$1,250.00", `a sheet before and after ${at}: ${after}, ${await cell(2, "C")}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no sheet is wider than the window ${at}`);
+  await p.show("cut.xlsx");
+  hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.xlsx", `a damaged spreadsheet says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
+  piece("documents", async (p, tab) => {
+  await p.show("report.docx");
+  await p.keep(`document-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "3 pages. Not shown: text deleted in tracked changes", `a document's pages, and what isn't shown ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet :is(h1, h2)')].map((h) => h.localName + h.textContent).join()") === "h1Annual report,h2Figures", `its headings are headings ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet .foot')].map((f) => f.textContent).join()") === "Page 1,Page 2,Page 3", `each page has its number ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.sheet .mark')].map((m) => m.textContent).join(' ')") === "1. 2. 2.a) 3. •", `its lists are counted ${at}`);
+  await p.run("[...p.querySelectorAll('.sheet a')].find((a) => a.textContent === 'A link').click()");
+  await p.until("document.querySelector('.pv-where')", "where a link leads");
+  hold(await p.run("document.querySelector('.pv-where span').textContent") === "https://example.org/a?b=1&c=2" && await p.run("window.ran === undefined && ![...p.querySelectorAll('.sheet a')].some((a) => a.textContent === 'no link' || a.href)"), `a link says where it leads and goes nowhere ${at}`);
+  await p.key("Escape", 27);
+  await p.run("p.querySelector('.sheet canvas').scrollIntoView({ block: 'center' })");
+  await p.until("p.querySelector('.sheet canvas.drawn')", "the picture of a page");
+  await p.rest();
+  hold(share(await p.keep(`document-picture-${width}`), BLUE) > 0.02, `its picture is drawn ${at}`);
+  await p.run("[...p.querySelectorAll('.sheet a')].find((a) => a.textContent === 'To the end').click()");
+  await p.rest();
+  hold(await p.run("(() => { const e = [...p.querySelectorAll('.sheet p')].find((x) => x.textContent === 'The end.').getBoundingClientRect(), b = p.querySelector('.pv-paper').getBoundingClientRect(); return e.top >= b.top - 1 && e.bottom <= b.bottom + 1; })()"), `a link inside it goes there ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no document is wider than the window ${at}`);
+  await p.show("letter.odt");
+  await p.keep(`letter-${width}`);
+  hold(await p.run("p.querySelector('.sheet h1')?.textContent === 'A letter' && p.querySelectorAll('.sheet td').length === 3"), `an OpenDocument text ${at}`);
+  await p.show("report.docx", "report2.docx");
+  const after = await p.run("[...p.querySelectorAll('.side:not([hidden]) h1')].map((h) => h.textContent).join()");
+  await tab("Before");
+  hold(after === "Another title" && await p.run("[...p.querySelectorAll('.side:not([hidden]) h1')].map((h) => h.textContent).join()") === "Annual report", `a document before and after ${at}: ${after}`);
+  await p.show("cut.docx");
+  hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.docx", `a damaged document says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
   piece("code", async (p) => {
   // code
   await p.show("clamp.fg");
@@ -497,13 +569,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // What is held of a file, by its reader, its picture and its element: none
   // of it is there after a lock, nor after the file is left
   const more = `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
-    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); if (m.data?.picture) bitmaps.push(m.data.picture); return f(m); }); } }); }
+    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); for (const b of [m.data?.picture, m.data?.bitmap]) if (b?.width) bitmaps.push(b); return f(m); }); } }); }
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
     { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`;
   const holds = (p) => () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"]]) job(`${names} locked and left`, { width: 1000, height: 700 }, async (p) => {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"], ["budget.xlsx"], ["report.docx"], ["report.docx", "report2.docx"]]) job(`${names} locked and left`, { width: 1000, height: 700 }, async (p) => {
     const held = holds(p);
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
@@ -567,6 +639,15 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
   hold(await p.run("p.innerText") === "This table takes too long to be shown.\nthe text of stock.csv" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.run("mute = false, 0");
+  for (const [name, why, from] of [["large.xlsx", "This spreadsheet takes too long to be shown.", ".over"], ["report.docx", "This document takes too long to be shown.", ".pv-paper"]]) {
+    await p.show(name);
+    await p.until("due.size === 0", "each answer ends its wait");
+    await p.run(`mute = true, p.querySelector('${from}').scrollTop = 1e6`);
+    if (name === "report.docx") await p.run("mute = true, p.querySelector('.sheet canvas').scrollIntoView()");
+    await p.until("p.dataset.state === 'plain'", `${name} that answers no more gives way`);
+    hold(await p.run("p.innerText") === `${why}\nthe text of ${name}` && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+    await p.run("mute = false, 0");
+  }
   await p.show("lamp.kicad_pcb");
   await p.until("p.view.still", "the board is drawn");
   await p.until("due.size === 0", "each picture ends its wait");
@@ -615,7 +696,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
 {
   // a window made narrow and wide again under each: nothing goes wrong in the
   // page, a notice that a size was changed while sizes were told among it
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) job(`${names.join(" and ")} in other windows`, { width: 1100, height: 800 }, async (p) => {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"], ["budget.xlsx"], ["report.docx"]]) job(`${names.join(" and ")} in other windows`, { width: 1100, height: 800 }, async (p) => {
     await p.show(...names);
     for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) await p.size(w, h);
     const wrong = await p.run("wrong.splice(0).join('; ')");
@@ -628,8 +709,8 @@ for (const [width, height, coarse] of [[1280, 800, false], [1024, 600, false], [
     const show = window.show; window.show = async (...a) => { await show(...a); const view = el("div"); view.style.cssText = "height: 100vh; overflow: auto"; const gap = (px) => { const g = el("div"); g.style.height = px + "px"; return g; };
       document.body.replaceChildren(view); view.append(gap(420), window.p, gap(40)); }; })()`);
   // (a table is as high as its rows, at most this)
-  const whole = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
-  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"]]) job(`${names.join(" and ")} as high as ${width}x${height}`, { width, height, coarse }, async (p) => {
+  const whole = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table, .pv-sheet, .pv-paper').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
+  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"], ["budget.xlsx", "budget2.xlsx"], ["report.docx", "report2.docx"]]) job(`${names.join(" and ")} as high as ${width}x${height}`, { width, height, coarse }, async (p) => {
     await placed(p);
     await p.show(...names);
     await p.run("p.querySelector('.pv-path').click()");

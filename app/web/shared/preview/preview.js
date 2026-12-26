@@ -27,6 +27,7 @@ for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
 KINDS.dxf = "dxf"; KINDS.dwg = "dwg";
 for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"]) KINDS[e] = "image";
+KINDS.xlsx = KINDS.xlsm = "xlsx"; KINDS.ods = "ods"; KINDS.docx = KINDS.docm = "docx"; KINDS.odt = "odt";
 export function kindOf(name) {
   const end = /\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase();
   return Object.hasOwn(KINDS, end) ? KINDS[end] : null;

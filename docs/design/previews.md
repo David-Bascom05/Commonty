@@ -134,6 +134,10 @@ Pictures and tables on the same machine, the page held as they open:
 
 All of them scroll, move and grow at 60 pictures a second.
 
+Measured on 2026-12-26 on four shared processors of a cloud machine, headless
+Chrome: an Excel file of 200 000 rows and 8 columns is shown in 2.9 s, an
+OpenDocument text of 104 pages in 0.5 s. No task held the page for 50 ms.
+
 A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 
 ## Types
@@ -156,6 +160,8 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | DXF, as text | layers with their colours, those off in the file off here too; lines, bends, curves, hatching, blocks, dimensions, texts in our own strokes. What stands on a sheet of paper isn't shown, solids are counted beside the size | the same |
 | DWG since AutoCAD 2000, on Linux | the model space, worked out by the same program that draws STEP files: layers with their colours, those off or frozen off here too, blocks, line types, hatching, dimensions, texts in strokes. Sheets of paper aren't shown, nor what hides other things (a wipeout); solids and pictures are counted beside the size. An older file says that it is one | the same, by entity |
 | CSV, TSV | rows and columns; the first row names them. Lines of notes before it, begun with #, stand whole above the table | by cell, and rows and columns added or removed; the changed rows alone, or all |
+| Excel (.xlsx, .xlsm) and OpenDocument (.ods) | the sheets as tabs; each cell as Excel shows it (days, money, percent, colours of its format), or in the words an .ods keeps; widths and heights, cells made one, rows and columns that stand still, plain looks, links. A formula shows its result as last saved; none is worked out. A number without room is shorter or ####, never cut. Charts, pictures, comments, colours by value, macros and hidden sheets are left out and named beside the size | after or before, sheet by sheet; not marked what changed |
+| Word (.docx, .docm) and OpenDocument (.odt) | pages one under the other: headings, looks of letters, lists with their numbers, tables, pictures, links, notes, what stands at the head and foot. A page ends where the document says so or where its program last ended one; where the file doesn't say, there are no page numbers. On a phone the words take the width there is. Text put in by tracked changes is shown, deleted text is left out; formulas, shapes, charts, comments and macros too, and named beside the size | after or before |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.
@@ -272,6 +278,10 @@ and `tests/window/previews.mjs` (a real browser).
 | its source changed under us | fetched by its commit, which git and Nix check | the build stops |
 | a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |
 | a change made not to be seen: another value with the same short number | such a number only finds what may be the same; the same is said after comparing the whole of both. Past a budget of tries what stayed may be shown as changed, never the other way about | cells of one number, in a row, in a name, in every row (tests/web/pictures.test.mjs, tests/window/previews.mjs); items of a drawing all given one number, a letter of another script changed (tests/web/kicad.test.mjs) |
+| a Word, Excel or OpenDocument file that runs or fetches: macros, a remote picture or template, a link to a script | nothing but the package's own files is read, macros never; the page is made of our own elements, with words set as text. Only http, https and mail addresses are links, and one that is pressed says where it leads, to be copied: it opens nothing | nothing is read from outside the package (tests/web/office.test.mjs); a link goes nowhere (window) |
+| such a file that stands for far more than it holds: a row repeated a million times, a note called for again and again, tags in tags | one budget for the file: 5 million cells, a million blocks and runs, 40 million characters, repeats counted each time; tables 24 deep, tags 250; a style after itself ends | a small file that asks for too much ends soon (tests/web/office.test.mjs) |
+| a sheet shown otherwise than Excel shows it | a cell out of its order or its row, two in one place, a number that is none refuse the file; a number's format we don't know is said beside the size | a sheet that says two things of one place is refused; numbers, days and hours as Excel writes them (tests/web/office.test.mjs) |
+| a file with a password, or from before 2007, taken for a damaged one | each has a sentence of its own | refused in words (tests/web/office.test.mjs) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
 | a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces in the device's memory, for its sitting only, and not past its last piece or 10 s with nobody asking on; after a move, rename or delete of any repository it is read again; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |
