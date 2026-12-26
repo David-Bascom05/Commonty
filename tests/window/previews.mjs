@@ -60,6 +60,8 @@ const made = {
   "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
   "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
   "empty.csv": Buffer.from("\n"),
+  "noted.csv": Buffer.from("# rings, for bores\n# units: mm\nsize,d1\n8,8.4\n"), "noted2.csv": Buffer.from("# rings, for bores\n# units: inch\nsize,d1\n8,8.4\n"),
+  "empty.gbr": Buffer.from("%FSLAX46Y46*%\n%MOMM*%\nM02*\n"),
   "plate.stl": binary(plate(60, 40, 6, [20, 20], 9)),
   "plate2.stl": binary([...plate(60, 40, 6, [24, 20], 9), ...block([48, 5, 6], [56, 13, 14])]),
   "words.stl": text([["block", block([0, 0, 0], [20, 10, 5])], ["ball", ball([30, 5, 5], 5, 16)]]),
@@ -298,6 +300,14 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("cut.kicad_sch");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
+  // notes before a table are none of its rows, and tell when they change
+  await p.show("noted.csv");
+  hold(await p.run("p.querySelector('.pv-notes').innerText") === "# rings, for bores\n# units: mm" && await p.run("p.querySelector('.size').textContent") === "1 row, 2 columns" && await p.run("p.querySelector('.top .c').textContent") === "size", `a table's notes ${at}: ${await p.run("p.innerText")}`);
+  await p.show("noted.csv", "noted2.csv");
+  hold(await p.run("p.querySelector('.size').textContent") === "The same cells, notes changed" && await p.run("p.querySelector('.pv-notes .new').textContent") === "# units: inch", `changed notes ${at}: ${await p.run("p.innerText")}`);
+  await p.keep(`notes-${width}`);
+  await p.show("empty.gbr");
+  hold(await p.run("p.innerText") === "There is nothing drawn in this file.\nthe text of empty.gbr", `an empty layer says so ${at}: ${await p.run("p.innerText")}`);
   // a robot, of meshes beside it
   await p.show("urdf/arm.urdf");
   hold(await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "foot,upper,lower,hand", `a robot's links ${at}`);

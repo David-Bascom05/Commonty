@@ -20,6 +20,17 @@ function plain(b) {
   return wide ? new TextEncoder().encode(new TextDecoder(wide).decode(b)) : b;
 }
 
+// Lines of notes before the table, each begun with #: how many bytes they are.
+// One alone, with as many cells as the line after it, names the columns
+const NOTES = 64 << 10;
+function noted(b) {
+  let i = 0, lines = 0;
+  while (b[i] === 35) { const end = b.indexOf(LF, i); if (end < 0 || end > NOTES) return 0; i = end + 1; lines++; }
+  if (lines !== 1) return lines ? i : 0;
+  const end = b.indexOf(LF, i), next = b.subarray(i, end < 0 ? b.length : end), cut = parting(next), cells = (l) => l.reduce((n, v) => n + (v === cut ? 1 : 0), 0);
+  return cells(b.subarray(0, i)) === cells(next) ? 0 : i;
+}
+
 // What parts the cells: the one that is in the first lines most evenly
 function parting(b) {
   const counts = [44, 59, 9, 124].map((c) => [c, [0]]), end = Math.min(b.length, 64 << 10);
@@ -37,7 +48,8 @@ export class Sheet {
   // cells one after the other: `from[i]` where the i-th begins, `to[i]` where
   // it ends; `row[r]` the first of row r
   constructor(bytes, kind) {
-    const b = (this.b = plain(bytes)), cut = kind === "tsv" ? 9 : parting(b);
+    const all = plain(bytes), begins = noted(all), b = (this.b = all.subarray(begins)), cut = kind === "tsv" ? 9 : parting(b);
+    this.notes = begins ? utf8.decode(all.subarray(0, begins)).trimEnd().split(/\r?\n/) : [];
     const from = new Grow(Uint32Array, MOST_CELLS, TOO_MANY), to = new Grow(Uint32Array, MOST_CELLS, TOO_MANY), row = new Grow(Uint32Array, MOST_CELLS, TOO_MANY);
     this.columns = 0;
     let i = 0;

@@ -101,7 +101,7 @@ export function gerber(b, name = "") {
   const plan = new Plan(), layer = plan.layer("drawing"), steps = new Budget(20_000_000, TOO_MUCH);
   const macros = new Map(), tools = new Map(), scale = () => unit;
   let unit = 1, whole = 3, fine = 6, trailing = false, steady = true, tool = null, way = 1, quarter = false, op = 2, dark = true;
-  let at = place(), region = null, ring = null, look = { mirror: "N", turn: 0, size: 1 }, said = "", ended = false, seen = false;
+  let at = place(), region = null, ring = null, look = { mirror: "N", turn: 0, size: 1 }, said = "", ended = false, seen = false, given = false;
   // what is drawn goes to the plan, or into the block or the repeat that is open
   const open = [];
   let into = null;
@@ -185,6 +185,7 @@ export function gerber(b, name = "") {
   function parameter(text) {
     const two = text.slice(0, 2), rest = text.slice(2);
     if (two === "FS") {
+      given = true;
       const m = /^([LTD]?)([AI]?)(?:N\d)?(?:G\d)?X(\d)(\d)Y\d\d/.exec(rest);
       if (!m) throw new Bad(NOT_ONE);
       trailing = m[1] === "T"; steady = m[2] !== "I"; whole = Number(m[3]); fine = Number(m[4]);
@@ -246,7 +247,8 @@ export function gerber(b, name = "") {
     i = end + 1;
   }
   while (open.length) shut(open.at(-1).kind);
-  if (!seen && !tools.size) throw new Bad(NOT_ONE);
+  // a layer with nothing on it is one too: it says how its numbers are written
+  if (!seen && !tools.size && !given) throw new Bad(NOT_ONE);
   layer.colour = FOR.find(([is]) => is.test(said))?.[1] ?? FOR[ENDS.find(([is]) => is.test(name))?.[1]]?.[1] ?? "#c2c2c2";
   return { plan, layers: null, ground: GROUND, cut: null };
 }

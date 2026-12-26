@@ -8,7 +8,7 @@ import { GROUND } from "./board.js";
 import { Plan, arc } from "./plan.js";
 
 const NOT_ONE = "This isn't a drill file this can read.", TOO_MUCH = "This drawing has more in it than can be shown here.";
-const COLOURS = ["#c2c200", "#4fcbcb", "#ce7d2c", "#7fc87f", "#db628b", "#a7a5c6", "#e8b2a7", "#5994dc"];
+const COLOURS = ["#c2c200", "#4fcbcb", "#ce7d2c", "#7fc87f", "#db628b", "#a7a5c6", "#e8b2a7", "#5994dc", "#f2eda1", "#d864ff", "#8fd14f", "#ff8f8f", "#4d7fc4", "#e0a63a", "#9fe3d6", "#c98bd9"];
 const UP = [1, 0, 0, -1, 0, 0], TAU = Math.PI * 2, HOLES = 1_000_000;
 
 export function drill(b) {
@@ -80,7 +80,7 @@ export function drill(b) {
     else if (way === 1) line([...from, ...at]);
     else line(bend(from, at, way === 3, m[4] && length(m[4]), m[5] && length(m[5]), m[6] && length(m[6])));
   }
-  if (!known || (!count && !sizes.size)) throw new Bad(NOT_ONE);
+  if (!known) throw new Bad(NOT_ONE);
   plan.left += left;
   // the same width under two numbers is one row, the smallest first
   const rows = new Map();

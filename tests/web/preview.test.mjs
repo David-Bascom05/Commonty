@@ -295,6 +295,16 @@ test("many small parts are drawn as few pieces, each where it stands", async () 
   }
 });
 
+// by its triangles alone, a plate would be a box under six finely made screws
+test("a large plain part keeps its shape beside small fine ones", () => {
+  const plate = stl(binary(ball([0, 0, 0], 100, 40))).parts[0], screw = stl(binary(ball([0, 0, 0], 5, 200))).parts[0], here = (x) => [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0];
+  const found = { parts: [plate, screw], placed: [{ part: 0, m: here(0) }, ...Array.from({ length: 6 }, (_, i) => ({ part: 1, m: here(120 + i * 12) }))], left: 0 };
+  const g = gathered(found), l = light(g.welded, g.all);
+  assert.equal(l.parts[0].pos.length, plate.soup.length);
+  assert.ok(l.parts[1].pos.length / 9 > 100);
+  assert.ok([...l.placed].reduce((n, k) => n + l.parts[g.all[k].part].pos.length / 9, 0) <= LIGHT.triangles * 1.3);
+});
+
 test("a large model has a light one of the same size and place, a small one none", () => {
   assert.equal(handed(stl(binary(block([0, 0, 0], [1, 1, 1])))).light, null);
   for (const faces of [ball([3, 4, 5], 10, 200), [...ball([0, 0, 0], 10, 150), ...block([20, 0, 0], [21, 1, 1])]]) {
