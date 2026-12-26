@@ -59,13 +59,17 @@ impl Pages {
 
     /// A page's blocks as they were, with what the pages in them are called now
     pub(super) fn named(&self, blocks: &[Block]) -> Vec<Value> {
-        let mut names: HashMap<String, (String, String)> = HashMap::new();
-        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon)))); }
+        let mut names: HashMap<String, (String, String, bool)> = HashMap::new();
+        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon, n.kind == "database")))); }
         let mut out: Vec<Value> = blocks.iter().map(|b| {
             let mut v = block_json(b);
             if let Some(p) = target(b) {
                 v[LINE] = json!(p);
-                if let Some((title, icon)) = names.get(p) { v["title"] = json!(title); v["icon"] = json!(icon); }
+                if let Some((title, icon, table)) = names.get(p) {
+                    v["title"] = json!(title);
+                    v["icon"] = json!(icon);
+                    if *table && b.props.get("inline") == Some(&json!(true)) { v["inline"] = json!(true); }
+                }
             }
             v
         }).collect();

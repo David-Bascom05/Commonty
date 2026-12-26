@@ -797,7 +797,8 @@ the document model in JavaScript).
 - Restore is an edit like any other: the times after it stay in the list, and
   Undo gives them back. Copy takes the whole page as it was, with its looks.
 - The title and the icon are those of today: a page's past has its lines only.
-  A table made as a database stands as its line, for its rows have their own past.
+  A database that stood in the page is shown as a table with today's rows, for
+  they have their own past and Restore does not change them.
 
 ## The handle of a line
 
