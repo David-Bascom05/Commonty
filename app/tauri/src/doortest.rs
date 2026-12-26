@@ -278,6 +278,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
         json!({ "do": "draftRemove", "draft": { "id": id, "stamp": "1" } }),
         json!({ "do": "draftKeepOpen", "open": null }),
+        json!({ "do": "checkSend", "to": "bob", "subject": "x", "body": "y" }),
         json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "look", "id": id, "index": 0 }),

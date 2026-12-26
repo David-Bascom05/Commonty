@@ -200,3 +200,27 @@ fn a_persons_own_emoji_is_seen_by_the_recipient() {
         assert_eq!((m["html"].is_null(), m["text"].as_str().map(str::trim_end), &m["attachments"], &e["attachments"]), (true, Some(s.body.as_str()), &json!([]), &json!(0)));
     }
 }
+
+// what the screen asks before a mail waits for its Undo: a name that is no
+// member's is said at once, and a good one sends nothing yet
+#[test]
+fn a_check_says_what_a_send_would_and_sends_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (bob, bob_box) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let s = draft(ann, '9', "not yet", None);
+    let check = |to: &str| ann.mail(&Mail::CheckSend { to: to.into(), subject: s.body.clone(), body: s.body.clone(), confirm: None, files: vec![] });
+    assert!(check("nobody").unwrap_err().contains("not a member"));
+    assert_eq!(check("bob").unwrap(), json!({ "ok": true }));
+    let kept = ann.mail(&Mail::Drafts).unwrap();
+    assert_eq!((kept[0]["id"].as_str(), kept[0]["maybeSent"].as_bool(), count(ann, true, &s.body)), (Some(s.id.as_str()), Some(false), 0));
+    bob.test_box_fetch(bob_box);
+    bob.mail(&Mail::TakeIn).unwrap();
+    assert_eq!(count(bob, false, &s.body), 0);
+    send(ann, &s).unwrap();
+    bob.test_box_fetch(bob_box);
+    bob.mail(&Mail::TakeIn).unwrap();
+    assert_eq!(count(bob, false, &s.body), 1);
+}

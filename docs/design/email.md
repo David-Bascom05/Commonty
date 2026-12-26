@@ -231,6 +231,13 @@ never deleted, and said.
 
 ## Sending
 
+Send first asks whether the mail could go (`checkSend`: whom it reaches, its
+size), and says at once what is wrong. Then the mail waits six seconds, with Undo;
+Undo opens it again as it was. It goes at once when the person locks, closes or
+leaves the app. Until it has gone it is a draft: an app that ends before that, or
+a lock by itself, leaves it under Drafts, and Mail opens on it. A mail that is
+refused then is told, with a way to its draft.
+
 A draft's message has one id, made from the draft's own random id (which
 only the sender's devices know) and everything the message says. Sent again
 unchanged, from this device or another, it is the same message: the hold

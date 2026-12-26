@@ -174,7 +174,7 @@ export const mail = {
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
   const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e), "error"); return null; });
-  if (at?.id && screen === mine) go("compose", { draft: at.id, at });
+  if (at?.id && screen === mine && !outgoing.some((o) => o.id === at.id)) go("compose", { draft: at.id, at });
 }
 
 // on a phone there is no folder pane: what else it and the list's head offer
@@ -354,7 +354,7 @@ async function readDrafts(mine) {
   mine.draftsRead = true;
   mine.draftsFailed = null;
   const all = Array.isArray(read) ? read : [];
-  mine.drafts = all.filter((d) => !d.problem && !discards.some((x) => x.id === d.id));
+  mine.drafts = all.filter((d) => !d.problem && ![...discards, ...outgoing].some((x) => x.id === d.id));
   mine.problems = all.flatMap((d) => d.problem ?? []);
   // a damaged one is said by one look only: not left to the Drafts list. One
   // that every look finds is said once, not at each of them
@@ -1112,6 +1112,58 @@ function discarded(ref, text) {
   discards.push(it);
   return it;
 }
+// A mail that Send was pressed for: it goes once its Undo has passed, or at
+// once when the person locks, closes or leaves the app. One that ends before
+// that has it under Drafts, and Mail opens on it
+const HELD = 6000;
+let outgoing = [];
+function sendSoon(message) {
+  const id = message.draft.id;
+  let shown = null;
+  const drop = () => { clearTimeout(timer); outgoing = outgoing.filter((o) => o !== it); shown?.then((shut) => shut?.()); if (undo === it.undo) undo = null; };
+  const it = {
+    id,
+    going: null,
+    go() {
+      clearTimeout(timer);
+      return it.going ??= (async () => {
+        shown?.then((shut) => shut?.());
+        if (undo === it.undo) undo = null;
+        try {
+          const sent = await mailDo(message);
+          // the alias passed on to somebody else since it was looked up
+          if (!sent.ok) throw new Error(`${message.to} now reaches ${sent.aliasOf}: not sent`);
+          toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
+          if (!writing) await forgetOpen();
+        } catch (e) {
+          fail(e);
+          toast("The mail is under Drafts", "", [["Open", () => go("compose", { draft: id })]]);
+        } finally {
+          drop();
+          if (screen) readDrafts(screen);
+        }
+      })();
+    },
+    undo() {
+      if (it.going) return;
+      drop();
+      go("compose", { draft: id });
+    },
+    drop,
+  };
+  const timer = setTimeout(it.go, HELD);
+  outgoing.push(it);
+  shown = toast("Sending", "", it.undo);
+  undo = it.undo;
+  if (!writing) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); // it is under Drafts all the same
+}
+const sendNow = () => Promise.all(outgoing.map((o) => o.go()));
+window.addEventListener("commonty-finish", (e) => e.detail.push(sendNow()));
+document.addEventListener("visibilitychange", () => { if (document.hidden) sendNow(); });
+window.addEventListener("commonty-closing", sendNow);
+// locked by something else than the person's button: it stays a draft
+window.addEventListener("commonty-locked", () => outgoing.filter((o) => !o.going).forEach((o) => o.drop()));
+
 const discardNow = () => Promise.all(discards.map((d) => d.go()));
 
 // the draft the window has open
@@ -1283,7 +1335,9 @@ function writer(p, over, under = null) {
       try {
         await atOnce();
         const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
-        const sent = await mailDo(message);
+        // a draft that is kept goes after its Undo; what is wrong with it is said here
+        const held = Boolean(message.draft) && !mine.failed;
+        const sent = await mailDo(held ? { do: "checkSend", to: message.to, subject: message.subject, body: message.body, confirm: confirmed, files } : message);
         // an alias: only the mail service says whose it is, so the sender confirms
         if (sent.ok === false && sent.aliasOf) {
           say(`${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`, "wait");
@@ -1291,7 +1345,10 @@ function writer(p, over, under = null) {
           confirm.hidden = false;
           return;
         }
-        if (sent.ok) {
+        if (sent.ok && held) {
+          await done();
+          sendSoon(message);
+        } else if (sent.ok) {
           toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
           await done();
         }
