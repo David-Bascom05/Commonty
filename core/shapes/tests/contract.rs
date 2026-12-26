@@ -1,7 +1,7 @@
 //! What commonty-shapes promises its dependents: an answer or plain words,
 //! never a hang, and nothing left running.
 #![cfg(target_os = "linux")]
-use commonty_shapes::{by, Of, MOST};
+use commonty_shapes::{by, Of, MOST, NOWHERE};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ fn how_it_ended_is_said_plainly() {
         let e = by(&p, LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err();
         assert!(e.contains(says), "{end}: {e}");
     }
-    assert!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err().contains("not on this computer"));
+    assert_eq!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err(), NOWHERE);
     assert!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(vec![0; MOST + 1]), || true).unwrap_err().contains("too large"));
 }
 
