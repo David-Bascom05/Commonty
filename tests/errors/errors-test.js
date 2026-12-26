@@ -8,7 +8,7 @@ import { popup } from "./kit/popup.js";
 
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;
-const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], ["addresses"], ["files"], ["file", { name: `${MARK}.pdf` }], ["buckets"],
+const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], ["mailSettings"], ["files"], ["file", { name: `${MARK}.pdf` }], ["buckets"],
   ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer", "music", "projects"].map((tab) => ["settings", { tab }]),
   ["addDevice"], ["addPasskey"], ["addKey"], ["password"], ["changePin"], ["addBox"], ["closeAccount"], ["bugReport"],
   ...["/", "/new", "/notifications", "/ann", "/ann/plans", "/search?q=x"].map((to) => ["git", { to }]),
