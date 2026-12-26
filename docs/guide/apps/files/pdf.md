@@ -1,6 +1,6 @@
 ---
 title: Mark and change a PDF
-description: Highlight, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
+description: Highlight, underline, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
@@ -10,6 +10,7 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
 1. Open the PDF in Files and choose **Mark**.
 2. Choose what to put on the page:
    - **Highlight**: drag over the words, or click one. On a scanned page, drag a box.
+   - **Underline** or **Strike out**: drag over the words, or click one.
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
    - **Text**: click where it goes and write. Choose its size and colour.
@@ -17,7 +18,7 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
 3. Choose **Save**. You stay in the marks.
 4. Choose **Done** to go back to reading.
 
-To change a mark, click it. A highlight or a line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
+To change a mark, click it. A highlight, an underline or a drawn line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
@@ -84,7 +85,7 @@ Both use the PDF as you last saved it. You can print up to 50 pages at a time. A
 - A page you deleted. Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
-- A highlight or a line you deleted. It no longer shows, but its place stays in the file.
+- A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.
 

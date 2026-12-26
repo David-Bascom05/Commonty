@@ -57,6 +57,38 @@ fn a_highlight_is_where_it_was_drawn_however_the_page_is_turned() {
 }
 
 #[test]
+fn a_line_under_or_through_words_is_where_it_was_drawn_and_turns_with_its_page() {
+    let want = vec![[40.0, 80.0, 120.5, 100.0], [40.0, 110.25, 90.0, 130.0]];
+    for through in [false, true] {
+        for turn in 0..4 {
+            let mut a = Arrangement::of(4);
+            a.rotate(1, turn);
+            let d = open(table(&objects(4)));
+            let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+            let m = Mark { color: [200, 30, 30], shape: Shape::Line { boxes: want.clone(), through }, text: "why".into() };
+            let new = put(&d, &[], &[(1, m.clone())]).unwrap();
+            let got = on(&new, 1);
+            let Shape::Line { boxes, through: is } = &got[0].1.shape else { panic!("{got:?}") };
+            assert!(near(boxes, &want) && *is == through && got[0].1.text == "why", "turn {turn}: {got:?}");
+            // its look, as any program draws it: red in the line, and nothing above it
+            let page = &new.pages(&Cancel::new()).unwrap()[1];
+            let b = new.render_page(page, 4.0, &Cancel::new()).unwrap();
+            let line = 80.0 + 20.0 * if through { 0.6 } else { 0.95 };
+            let at = |y: f64| b.pixel(100 * 4, (y * 4.0) as usize);
+            assert_eq!((at(line)[0], at(line)[1] < 60, at(line - 3.0)[0] == 200), (200, true, false), "turn {turn}");
+            // the page turned under it: the line lies as the words do, so it is left to the picture
+            let mut a = Arrangement::of(4);
+            a.rotate(1, 1);
+            let turned = save(&new, &a, &Cancel::new()).unwrap();
+            assert!(on(&turned, 1).is_empty());
+        }
+    }
+    // without its places, or in one off the page, there is no line
+    let off = |boxes| put(&open(table(&objects(4))), &[], &[(1, Mark { color: YELLOW, shape: Shape::Line { boxes, through: false }, text: String::new() })]).err();
+    assert_eq!((off(vec![]), off(vec![[9000.0, 0.0, 9001.0, 9.0]]), off(vec![[f64::NAN, 0.0, 1.0, 9.0]])), (Some(Refused::OffPage), Some(Refused::OffPage), Some(Refused::TooMuch)));
+}
+
+#[test]
 fn marks_are_added_to_those_there_and_taken_off_again() {
     let d = open(table(&objects(3)));
     let one = put(&d, &[], &[(0, over(&[[1.0, 1.0, 2.0, 2.0]])), (2, over(&[[3.0, 3.0, 4.0, 4.0]]))]).unwrap();

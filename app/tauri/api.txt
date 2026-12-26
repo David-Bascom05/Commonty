@@ -179,6 +179,7 @@ crate::page_export: impl Export :: pub fn take(&mut self, at: &Value) -> Result<
 crate::page_export: impl Export :: pub fn wrote(&mut self, place: PathBuf) -> Value
 crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
 crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
+crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open
 crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
@@ -187,6 +188,8 @@ crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
 crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
+crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
+crate::pdf: pub struct Turn
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
@@ -264,8 +267,8 @@ crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_pdf: pub fn file(n: usize) -> Vec<u8>
 crate::walk_pdf: pub fn handle(action: &Value) -> Result<Value, String>
-crate::walk_pdf: pub fn open() -> Result<Value, String>
-crate::walk_pdf: pub fn scheme(path: &str) -> tauri::http::Response<Vec<u8>>
+crate::walk_pdf: pub fn open(name: &str) -> Result<Value, String>
+crate::walk_pdf: pub fn scheme(path: String, responder: tauri::UriSchemeResponder)
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>
