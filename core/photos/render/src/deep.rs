@@ -20,13 +20,19 @@ pub struct Deep {
 
 impl Deep {
     /// Decoded, or why this device cannot (a file it does not draw).
-    pub fn open(original: &[u8]) -> Result<Deep, String> {
-        let mut levels = vec![crate::edit::source(original)?];
+    pub fn open(original: &[u8]) -> Result<Deep, String> { Ok(Self::of(crate::edit::source(original)?)) }
+
+    /// The same with its edits drawn, so that zoomed in it is the photo seen
+    /// fitted.
+    pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> { Ok(Self::of(crate::edit::drawn(original, recipe)?)) }
+
+    fn of(whole: RgbImage) -> Deep {
+        let mut levels = vec![whole];
         while levels.len() < LEVELS {
             let half = halved(&levels[levels.len() - 1]);
             levels.push(half);
         }
-        Ok(Deep { levels })
+        Deep { levels }
     }
 
     /// The upright original's size.

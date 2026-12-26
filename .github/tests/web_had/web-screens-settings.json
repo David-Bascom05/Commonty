@@ -1,0 +1,19 @@
+{
+  "colour": {
+    "app/web/screens/settings/org.css": 1
+  },
+  "dropped": {
+    "app/web/screens/settings/apps.js": 3,
+    "app/web/screens/settings/settings.js": 4
+  },
+  "made": {
+    "app/web/screens/settings/about.js": 2,
+    "app/web/screens/settings/monty.js": 1,
+    "app/web/screens/settings/org.js": 2,
+    "app/web/screens/settings/settings.js": 4
+  },
+  "size": {
+    "app/web/screens/settings/org.css": 3,
+    "app/web/screens/settings/settings.css": 16
+  }
+}

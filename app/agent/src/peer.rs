@@ -396,12 +396,36 @@ pub fn chain(pid: u32) -> Vec<Proc> {
     out
 }
 
+// the browsers the extension is made for, by the file each runs as
+const BROWSERS: &[&str] = &[
+    "chrome", "google chrome", "chromium", "chromium-browser", "msedge", "microsoft edge", "microsoft-edge", "brave", "brave browser", "brave-browser",
+];
+
+/// Where a chain is our own command started by a browser itself: the
+/// browser. Stricter than `choose`, which looks past shells and launchers: a
+/// script that a browser starts, another extension's host, is not the browser
+fn browser_in(chain: &[Proc], ours: &dyn Fn(&Proc) -> bool) -> Option<usize> {
+    let (host, parent) = (chain.first()?, chain.get(1)?);
+    (matches!(base(host).as_str(), "commonty" | "commonty-cli") && ours(host) && !root(parent) && BROWSERS.contains(&base(parent).as_str())).then_some(1)
+}
+
+/// The browser that started this caller as its extension's host
+/// (docs/design/extension.md, Safety), or None
+pub fn browser(pid: u32) -> Option<Program> {
+    let c = chain(pid);
+    let k = known();
+    identity(&c[browser_in(&c, &|p| k.plumbing(p))?])
+}
+
 /// The program behind a caller, or None when the system will not say
 pub fn program(pid: u32) -> Option<Program> {
     let c = chain(pid);
     let k = known();
-    let i = choose(&c, &|p| k.plumbing(p))?;
-    let p = &c[i];
+    identity(&c[choose(&c, &|p| k.plumbing(p))?])
+}
+
+// a process as the program it is known as: its file's bytes, or itself
+fn identity(p: &Proc) -> Option<Program> {
     if !remembered(&p.exe, KERNEL_HANDLE) || !plain(p.pid) {
         return Some(Program { path: p.exe.clone(), digest: String::new(), process: Some(Process { pid: p.pid, start: p.start }) });
     }
@@ -654,6 +678,30 @@ mod tests {
 
     fn p(pid: u32, exe: &str) -> Proc {
         Proc { pid, ppid: pid - 1, start: 1000 - pid as u64, exe: PathBuf::from(exe), mine: true }
+    }
+
+    // extension.md, only_the_browser_itself: a browser counts for its
+    // extension only as our own command's direct parent
+    #[test]
+    fn a_browser_is_one_that_started_our_command_itself() {
+        let ours = |q: &Proc| !q.exe.starts_with("/tmp");
+        let chain = |exes: &[&str]| exes.iter().enumerate().map(|(i, e)| p(90 - i as u32, e)).collect::<Vec<_>>();
+        assert_eq!(browser_in(&chain(&["/home/a/.local/bin/commonty", "/opt/google/chrome/chrome", "/usr/bin/gnome-shell"]), &ours), Some(1));
+        assert_eq!(browser_in(&chain(&["C:\\p\\commonty-cli.exe", "C:\\p\\msedge.exe"]), &ours), Some(1));
+        for c in [
+            &["/home/a/.local/bin/commonty", "/bin/sh", "/opt/google/chrome/chrome"][..],
+            &["/home/a/.local/bin/commonty", "/usr/bin/python3", "/opt/google/chrome/chrome"],
+            &["/home/a/.local/bin/commonty", "/bin/bash"],
+            &["/home/a/.local/bin/commonty"],
+            &["/tmp/commonty", "/opt/google/chrome/chrome"],
+            &["/bin/sh", "/opt/google/chrome/chrome"],
+            &["/opt/google/chrome/chrome", "/opt/google/chrome/chrome"],
+        ] {
+            assert_eq!(browser_in(&chain(c), &ours), None, "{c:?}");
+        }
+        let mut others = chain(&["/home/a/.local/bin/commonty", "/opt/google/chrome/chrome"]);
+        others[1].mine = false;
+        assert_eq!(browser_in(&others, &ours), None, "another user's browser");
     }
 
     // the pure rule, every name taken as installed where it should be
