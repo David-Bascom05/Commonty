@@ -970,6 +970,29 @@ impl Repo {
         Ok(p)
     }
 
+    /// The files' paths as far as their folders' lists are here (a first copy
+    /// being made), and whether some are not
+    pub fn paths_here(&self, reference: Option<&str>, default_branch: &str) -> R<(Vec<String>, bool)> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        let (mut out, mut lacks) = (Vec::new(), false);
+        let mut stack = vec![(String::new(), self.entries(self.tree_of(commit)?)?)];
+        while let Some((base, entries)) = stack.pop() {
+            for e in entries {
+                let path = if base.is_empty() { e.name } else { format!("{base}/{}", e.name) };
+                if e.mode.is_tree() {
+                    match self.entries(e.id) {
+                        Ok(within) => stack.push((path, within)),
+                        Err(_) => lacks = true,
+                    }
+                } else if e.mode.is_blob() && out.len() < 100_000 {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
+        Ok((out, lacks))
+    }
+
     // For each entry of the tree at `path`, the last commit that changed
     // it: newest first by committer time, as history is shown
     pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>> {
