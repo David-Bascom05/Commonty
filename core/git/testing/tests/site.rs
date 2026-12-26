@@ -206,7 +206,7 @@ fn seen_while_it_is_built(w: &World) {
     begin("7", Some(3));
     assert_eq!(seen(), Value::Null, "a pull request's build is not the site's");
     let one = begin("8", None);
-    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true }));
+    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true, "workflow": ".commonty/workflows/site.yml" }));
     queue.take(&one.job).unwrap();
     assert_eq!(seen()["waits"], false);
     queue.runs().report(&one, Conclusion::Success, Default::default(), &queue, 20).unwrap();
