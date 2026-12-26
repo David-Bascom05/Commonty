@@ -1389,6 +1389,10 @@ test("no passkey is made unasked, for another site, or after a no", async () => 
   await freshCounts(); seen = [];
   const said = () => seen.filter((l) => /^(newPasskey|made a passkey)/.test(l));
   const p = await visit("/none", "www.library.test"); await browsers(p);
+  // for its own name, said whole
+  await makes(p, { rp: "www.library.test" }); const own = await askUp(p);
+  assert.equal(await own.locator("h1").textContent(), "Save a passkey for www.library.test?");
+  await own.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(p), "gone");
   // for the name it is under, and by itself without a press: not ours
   await makes(p); await wait(1200); assert.ok(!askOf(p));
   const evil = await visit("/none", "evil.test"); await browsers(evil);
