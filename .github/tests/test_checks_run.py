@@ -111,6 +111,7 @@ FILES = {
     "tests/web/preview.test.mjs": (".github/tests/test_web.py", "tests/web/preview.test.mjs"),
     "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
     "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
+    "tests/web/isolation.test.mjs": (".github/tests/test_web.py", "tests/web/isolation.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
