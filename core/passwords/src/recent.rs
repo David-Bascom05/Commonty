@@ -1,6 +1,6 @@
 //! The passwords made last (docs/design/passwords.md, Passwords made): one
 //! used in a form that is then never saved is still there. The last twenty,
-//! none older than thirty days, sealed as one value under a key made for them
+//! each for thirty days, sealed as one value under a key made for them
 //! from the entries' own user key and padded to a multiple of 1 KiB, in one
 //! file of this device's own data folder, mode 0600: never in the vault's
 //! storage, so it is not synced and no Bitwarden app sees it. Read only while
@@ -42,8 +42,9 @@ fn held(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
     Ok(serde_json::from_str(opened.trim()).unwrap_or_default())
 }
 
-fn young(all: &[Value], now: i64) -> Vec<Value> {
-    all.iter().filter(|m| m["at"].as_i64().is_some_and(|at| now - at < KEEP_MS)).take(MOST).cloned().collect()
+/// Whether any are kept, readable or not
+pub fn any(dir: &Path) -> bool {
+    file(dir).exists()
 }
 
 /// Keeps a password that was made and used, on top; one that is there already moves up
@@ -51,23 +52,36 @@ pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String> {
     if password.is_empty() || password.len() > LONGEST {
         return Err("not a password that was made here".into());
     }
-    let now = now_ms();
-    let mut all = vec![json!({ "password": password, "at": now })];
+    let mut all = vec![json!({ "password": password, "at": now_ms() })];
     all.extend(held(dir, user)?.into_iter().filter(|m| m["password"] != password));
-    write_sealed(&file(dir), &key(user), &Value::from(young(&all, now)).to_string())
+    all.truncate(MOST);
+    write_sealed(&file(dir), &key(user), &Value::from(all).to_string())
 }
 
-/// Those kept, newest first; what is too old goes from the disk too
+/// Those kept, newest first
 pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
+    held(dir, user)
+}
+
+/// Their thirty days, at `now`, a confirmed time and never only this device's
+/// clock, which could take today's away: they begin when one is first seen by
+/// it (`seen`; one from later than `now` is none), and what is through them goes
+pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
     let all = held(dir, user)?;
-    let left = young(&all, now_ms());
+    let mut left = all.clone();
+    for m in &mut left {
+        // five minutes: two clocks are never quite one
+        if m["seen"].as_i64().is_none_or(|t| t > now.saturating_add(5 * 60 * 1000)) {
+            m["seen"] = now.into();
+        }
+    }
+    left.retain(|m| m["seen"].as_i64().is_some_and(|t| now.saturating_sub(t) < KEEP_MS));
     if left.is_empty() && !all.is_empty() {
         drop_all(dir);
-    } else if left.len() < all.len() {
-        // not written now: read again, it is left out again
-        let _ = write_sealed(&file(dir), &key(user), &Value::from(left.clone()).to_string());
+    } else if left != all {
+        write_sealed(&file(dir), &key(user), &Value::from(left).to_string())?;
     }
-    Ok(left)
+    Ok(())
 }
 
 /// Gone, all of them
@@ -112,17 +126,36 @@ mod tests {
     #[test]
     fn after_thirty_days_one_is_gone_from_the_disk_too() {
         let d = dir("old");
-        let day = 86_400_000;
-        let write = |ages: &[i64]| {
-            let all: Vec<Value> = ages.iter().map(|a| json!({ "password": format!("{a} days"), "at": now_ms() - a * day })).collect();
-            write_sealed(&file(&d), &key(&user(1)), &Value::from(all).to_string()).unwrap();
+        let (day, now) = (86_400_000, now_ms());
+        let left = |at: i64| {
+            age(&d, &user(1), at).unwrap();
+            words(&read(&d, &user(1)).unwrap()).join(" ")
         };
-        write(&[1, 29, 31]);
-        assert_eq!(words(&read(&d, &user(1)).unwrap()), ["1 days", "29 days"]);
-        assert_eq!(words(&held(&d, &user(1)).unwrap()), ["1 days", "29 days"], "on the disk");
-        write(&[31]);
-        assert!(read(&d, &user(1)).unwrap().is_empty());
-        assert!(!file(&d).exists());
+        keep(&d, &user(1), "first").unwrap();
+        assert_eq!(left(now), "first");
+        keep(&d, &user(1), "second").unwrap();
+        assert_eq!(left(now + 29 * day), "second first");
+        assert_eq!(left(now + 31 * day), "second", "its own days begin when it was first seen");
+        assert_eq!(left(now + 60 * day), "");
+        assert!(!any(&d) && !file(&d).exists());
+    }
+
+    // Threat: a wrong clock takes today's away. One kept while the clock said
+    // 2020, or 2090, and never seen at a confirmed time, has all its days; so
+    // has one with a note from the future
+    #[test]
+    fn a_wrong_clock_takes_none_away() {
+        let d = dir("clock");
+        let (day, now) = (86_400_000, now_ms());
+        let all = json!([{ "password": "2020", "at": now - 2500 * day }, { "password": "2090", "at": now + 23_000 * day }, { "password": "noted", "at": now, "seen": now + 40 * day }]);
+        write_sealed(&file(&d), &key(&user(1)), &all.to_string()).unwrap();
+        let left = |at: i64| {
+            age(&d, &user(1), at).unwrap();
+            read(&d, &user(1)).unwrap().len()
+        };
+        assert_eq!(read(&d, &user(1)).unwrap().len(), 3, "read at any time");
+        keep(&d, &user(1), "next").unwrap();
+        assert_eq!((left(now), left(now + 29 * day), left(now + 31 * day)), (4, 4, 0));
     }
 
     #[test]

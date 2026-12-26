@@ -55,6 +55,7 @@ crate: pub mod vault
 crate: pub struct Passwords
 crate: pub use commonty_loopback::SUPPORTED
 crate::api: impl Api
+crate::api: impl Api :: pub fn age_made(&self, dir: &std::path::Path, now: i64)
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
@@ -356,6 +357,8 @@ crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
 crate::recent: pub const MOST: usize
+crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
+crate::recent: pub fn any(dir: &Path) -> bool
 crate::recent: pub fn drop_all(dir: &Path)
 crate::recent: pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String>
 crate::recent: pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String>
