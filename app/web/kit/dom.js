@@ -8,7 +8,8 @@ export function el(tag, props = {}, ...children) {
     if (v === undefined) continue;
     if (k === "text" && !tag.includes("-")) e.textContent = v;
     else if (k === "dataset") Object.assign(e.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") e.addEventListener(k.slice(2), v);
+    // a part's own handler is a property it calls (`handlers`), not an event
+    else if (k.startsWith("on") && typeof v === "function" && !e.constructor.handlers?.includes(k)) e.addEventListener(k.slice(2), v);
     else e[k] = v;
   }
   for (const c of children.flat()) {

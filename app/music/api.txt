@@ -3,6 +3,47 @@ crate: impl Service for Music
 crate: pub fn register()
 crate: pub mod music
 crate: pub mod prelude
+crate::catalogue: impl Ask for Https
+crate::catalogue: impl Default for Https
+crate::catalogue::archive: impl Archive
+crate::catalogue::archive: impl Catalogue for Archive
+crate::catalogue::keep: impl Keep
+crate::catalogue::keep: impl Keep :: pub fn all<T: DeserializeOwned>(&self, what: What) -> Result<Vec<T>, String>
+crate::catalogue::keep: impl Keep :: pub fn bytes(&self, what: What, name: &str) -> Result<Option<(u64, Vec<u8>)>, String>
+crate::catalogue::keep: impl Keep :: pub fn clear(&self, what: What) -> Result<(), String>
+crate::catalogue::keep: impl Keep :: pub fn get<T: DeserializeOwned>(&self, what: What, name: &str) -> Option<(u64, T)>
+crate::catalogue::keep: impl Keep :: pub fn new(dir: PathBuf, key: [u8; 32]) -> Keep
+crate::catalogue::keep: impl Keep :: pub fn prune(&self, what: What)
+crate::catalogue::keep: impl Keep :: pub fn put<T: Serialize>(&self, what: What, name: &str, at: u64, v: &T) -> Result<(), String>
+crate::catalogue::keep: impl Keep :: pub fn put_bytes(&self, what: What, name: &str, at: u64, bytes: &[u8]) -> Result<(), String>
+crate::catalogue::keep: impl Keep :: pub fn remove(&self, what: What, name: &str) -> Result<(), String>
+crate::catalogue::keep: impl What
+crate::catalogue::radio: impl Catalogue for Radio
+crate::catalogue::radio: impl Radio
+crate::catalogue::shelf: impl Ask for Through<'_>
+crate::catalogue::shelf: impl Shelf
+crate::catalogue::shelf: impl Shelf :: pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String>
+crate::catalogue::shelf: impl Shelf :: pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String>
+crate::catalogue::shelf: impl Shelf :: pub fn cover(&self, source: &str, id: &str) -> Result<Vec<u8>, String>
+crate::catalogue::shelf: impl Shelf :: pub fn forget_played(&self) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn forget_search(&self, words: &str) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn forget_searches(&self) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn found(&self, source: &str, id: &str) -> Result<Found, String>
+crate::catalogue::shelf: impl Shelf :: pub fn has_played(&self, f: &Found) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn home(&self) -> Value
+crate::catalogue::shelf: impl Shelf :: pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf
+crate::catalogue::shelf: impl Shelf :: pub fn press(&self) -> u64
+crate::catalogue::shelf: impl Shelf :: pub fn recent(&self) -> Result<Vec<String>, String>
+crate::catalogue::shelf: impl Shelf :: pub fn refresh(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn())
+crate::catalogue::shelf: impl Shelf :: pub fn row(&self, source: &str, key: &str, kept: bool) -> Result<Value, String>
+crate::catalogue::shelf: impl Shelf :: pub fn search(&self, source: &str, words: &str, turn: u64, kept: bool, pause: &dyn Fn()) -> Result<Value, String>
+crate::catalogue::shelf: impl Shelf :: pub fn searched(&self, words: &str) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn still_pressed(&self, press: u64) -> bool
+crate::catalogue::shelf: impl Shelf :: pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String>
+crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp: u64, own: impl FnOnce() -> Vec<Name>) -> Value
+crate::catalogue::suggest: impl Index
+crate::catalogue::suggest: impl Index :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Name>
+crate::catalogue::suggest: impl Index :: pub fn new(names: impl IntoIterator<Item = Name>) -> Index
 crate::music: impl Backend for DeviceBackend
 crate::music: impl Backend for NoStorage
 crate::music: impl Blobs for Store<'_>
@@ -14,6 +55,7 @@ crate::music: impl MusicExt for Device
 crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
+crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
 crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
 crate::music: pub fn revoked()
@@ -55,6 +97,7 @@ crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Remote
 crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>
+crate::music_remote: impl Remote :: pub fn prefetch(&self, bytes: u64)
 crate::music_remote: pub const BLOCK: u64
 crate::music_remote: pub const MOST_SIZE: u64
 crate::music_remote: pub fn local_host(url: &str) -> bool
