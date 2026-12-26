@@ -48,13 +48,13 @@
   window.__before = (check = window.__check) => {
     window.__check = check;
     const note = window.__note;
-    window.__was = holds(check)[0];
+    window.__heldBefore = holds(check)[0];
     window.__note = note;
   };
 
   window.__look = async (step, check, still, most) => {
     const t0 = Date.now(), e0 = window.__errors.length;
-    const was = window.__was;
+    const was = window.__heldBefore;
     let ok = false, why = "";
     for (;;) {
       const late = Date.now() - t0 >= SETTLE;
