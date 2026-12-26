@@ -127,6 +127,45 @@ These diagnostic clocks never authorize retention expiry. See
 [retention protocol](storage-retention-protocol.md) for persisted results and
 independent expiry evidence.
 
+## Testing a restore
+
+A backup counts once it has been brought back. `restore::restore`
+(`core/storage/store/src/restore.rs`) does that from the recovery key and the
+boxes alone, holding nothing of the account beforehand. It is one piece of
+code for a scheduled run and for a person who asks.
+
+It takes the newest valid account chain any box has, opens every key
+generation with the recovery key, takes in every device's catalog, and picks
+files: a random sample up to a number of bytes, or everything, older versions
+included. For each bundle of those files it reads every piece, the spares too,
+rebuilds the bundle, and compares each file with its recorded hash. Recovery
+commits are not needed: they exist only with home-loss protection on.
+
+| Threat | Met by |
+| --- | --- |
+| The test itself harms the account | the boxes are reached through a type that can only fetch and list; nothing is written on the device |
+| A green result over a loss | every piece is read, not just enough of them; an account with no file to bring back is never good |
+| A box gives back an older state | each box's chain and catalogs are held against the other boxes', each catalog's mark, what other devices took in, and what the asker knew before |
+| All boxes give back the same older state | found only by what the asker knew before; said as not proved |
+| A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
+| A log or an artifact tells of the person | what is printed has no key and no name of a file, a device or a box |
+
+It ends in one of: good; weakened (every file came back, and something is
+wrong: a missing or altered piece, a silent box, an old or altered record);
+failed (a file did not come back); nothing to test. Without a readable account
+it says why: no box answered, a wrong key, a replaced key, or an altered
+record. With each result it says what it did not prove: files not read, files
+their device has not sent whole, the loss of a home, what others share with
+the account, and anything newer that every box holds back.
+
+A silent box is asked twice, then not waited for again. The boxes know the
+account by its first root, so after a replaced recovery key the account's name
+is needed beside the key.
+
+Tests: `core/storage/store/tests/restore.rs` puts in each fault;
+`core/storage/net/tests/net.rs` runs it over real box servers and compares
+their disks before and after.
+
 ## How it is built
 
 - Our own thin layer, in Rust. Nothing existing fits: the systems that encrypt
