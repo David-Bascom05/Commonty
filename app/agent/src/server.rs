@@ -1326,7 +1326,8 @@ mod tests {
         let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
         c.call(&Request::ComputersList).unwrap();
         assert_eq!(*guard(&backend.0), ["use Computers", "see your logins for more than 30 sites in a minute",
-            "fill more than 30 different logins in an hour", "search through more than 100 of your logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example"].map(String::from));
+            "fill more than 30 different logins in an hour", "search through more than 100 of your logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example",
+            "sign in to bank.example with the passkey of \u{201c}Bank\u{201d}"].map(String::from));
         server.stop();
     }
 
