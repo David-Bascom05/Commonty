@@ -206,19 +206,13 @@ class Checks(unittest.TestCase):
     # 4 GB and a minute: never beside other work on somebody's own machine
     @unittest.skipUnless(os.environ.get("VM_PLAN_NEEDS_NIX"), "evaluates every check: os.yml's checks job does")
     def test_the_names_read_are_the_flake_s(self):
-        def flake(apply):
-            done = subprocess.run(
-                ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-                 "--apply", apply], capture_output=True, text=True)
-            # what nix said, when it failed: its exit status alone told nobody why
-            self.assertEqual(done.returncode, 0, f"nix eval --apply {apply!r} ended with {done.returncode}:\n{done.stderr[-6000:]}")
-            return json.loads(done.stdout)
-
-        read = checks()
-        self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))
         # a NixOS test has a driver: vm.yml runs exactly these
-        self.assertEqual(sorted(n for n, vm in read.items() if vm),
-                         sorted(flake("cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)")))
+        done = subprocess.run(
+            ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
+             "--apply", "builtins.mapAttrs (_: c: c ? driverInteractive)"], capture_output=True, text=True)
+        # what nix said, when it failed: its exit status alone told nobody why
+        self.assertEqual(done.returncode, 0, f"nix eval ended with {done.returncode}:\n{done.stderr[-6000:]}")
+        self.assertEqual({n: bool(vm) for n, vm in checks().items()}, json.loads(done.stdout))
 
 
 class Files(unittest.TestCase):
