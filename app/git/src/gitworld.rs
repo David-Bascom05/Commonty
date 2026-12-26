@@ -63,7 +63,8 @@ pub(crate) struct Lent {
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        COPIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
+        let copy = std::sync::Arc::new(self.c.read_copy());
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert(self.at.clone(), copy);
     }
 }
 
@@ -131,6 +132,8 @@ impl World {
     /// The world's agent, started once: it ends when this process does
     /// (its standard input closes)
     pub fn agent(&self) -> Result<PathBuf, String> {
+        // stock git is about to push through it: the copy is older then
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.storage());
         static AGENTS: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::process::Child)>> = std::sync::Mutex::new(Vec::new());
         let mut agents = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, a, _)) = agents.iter().find(|(s, _, _)| *s == self.storage()) {
@@ -221,12 +224,10 @@ impl World {
     pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
         let began = std::time::Instant::now();
         if !crate::git::writes(&action) && !crate::git::wants_sync(&action) {
-            let mut c = self.beside()?;
-            waited(&action, began);
+            let mut c = self.beside(|| waited(&action, began))?;
             return self.answer(local, &mut c, action);
         }
-        let mut lent = self.lend()?;
-        waited(&action, began);
+        let mut lent = self.lend_then(|| waited(&action, began))?;
         if crate::git::wants_sync(&action) {
             let _ = lent.c.sync();
         }
@@ -242,7 +243,12 @@ impl World {
     /// The client, once whoever has it gives it back; reads meanwhile have a
     /// copy of it as it is now
     pub(crate) fn lend(&self) -> Result<Lent, String> {
+        self.lend_then(|| ())
+    }
+
+    fn lend_then(&self, had: impl FnOnce()) -> Result<Lent, String> {
         let lent = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+        had();
         let c = self.open()?;
         let copy = std::sync::Arc::new(c.read_copy());
         COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert(self.storage(), copy);
@@ -251,16 +257,20 @@ impl World {
 
     /// What a read has: the client's copy, never waiting for a change or a
     /// sync to end, as the device's reads never do (beside.rs)
-    fn beside(&self) -> Result<Beside<'_>, String> {
+    fn beside(&self, had: impl FnOnce()) -> Result<Beside<'_>, String> {
         loop {
-            if let Some(view) = COPIES.lock().unwrap_or_else(|e| e.into_inner()).get(&self.storage()) {
-                return Ok(Beside { world: self, view: view.clone() });
+            // nobody has it: opened as it is, with what git's agent pushed
+            if let Ok(_free) = CLIENT.try_read() {
+                had();
+                return Ok(Beside { world: self, view: std::sync::Arc::new(self.open()?) });
             }
-            // nobody has it, or whoever does is about to leave a copy
-            match CLIENT.try_read() {
-                Ok(_free) => return Ok(Beside { world: self, view: std::sync::Arc::new(self.open()?) }),
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            // the copy whoever has it made, or who had it before
+            let copy = COPIES.lock().unwrap_or_else(|e| e.into_inner()).get(&self.storage()).cloned();
+            if let Some(view) = copy {
+                had();
+                return Ok(Beside { world: self, view });
             }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 
