@@ -374,8 +374,10 @@ await look({
         await answer();
       }
       await writes("the whole answer");
+      // a mail waits 6 s for its Undo: here less, or this check would take a minute
+      await p.run(`(() => { const was = window.setTimeout; window.setTimeout = (does, ms, ...more) => was(does, ms === 6000 ? 1500 : ms, ...more); })()`);
       // a slow line: it says that it is sending, and the text stands
-      const slowly = () => p.run(`window.__held = "send"; [...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
+      const slowly = () => p.run(`window.__held = "checkSend"; [...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
       await slowly();
       await see(`document.querySelector(".reply .send button")?.disabled && document.querySelector(".reply .send").textContent === "Sending" && document.querySelector(".reply textarea").readOnly`, "a mail being sent does not say so");
       // left while it is sent: the person stays where they went, and hears of it
@@ -399,8 +401,30 @@ await look({
       await open1();
       await answer();
       await writes("the whole answer");
-      await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
-      await see(`window.__mail.some((a) => a.do === "send" && a.to === "bob" && a.body === "the whole answer") && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
+      // sent, and taken back while it waits: it never went, and is written on
+      const sending = `[...document.querySelectorAll(".reply .send button, .compose .send button")].find((b) => b.checkVisibility())?.click()`;
+      const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
+      const gone = `window.__mail.some((a) => a.do === "send" && a.to === "bob" && a.body === "the whole answer")`;
+      await p.run(`window.__mail = window.__mail.filter((a) => a.do !== "send"); document.querySelectorAll(".c-toast").forEach((t) => t.remove()); ${sending}`);
+      await see(`${tells("Sending")} && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
+      await p.run(`[...${tells("Sending")}?.querySelectorAll("button") ?? []].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-body")?.value === "the whole answer" && !${tells("Sending")}`, "Undo does not bring back what was sent");
+      await p.run("new Promise((r) => setTimeout(r, 2000))");
+      if (await p.run(gone)) found.push("a mail taken back is sent");
+      // its time passes, and it goes; one refused then is told, with its draft
+      await p.run(sending);
+      await see(tells("Sending"), "a mail sent does not say so");
+      await p.run(`window.__fails = "send"; window.__why = "the line is down"`);
+      await see(`${tells("The mail is under Drafts")} && ${gone}`, "a mail that could not go is not said to be");
+      await p.run(`window.__fails = null; window.__mail = window.__mail.filter((a) => a.do !== "send"); [...${tells("The mail is under Drafts")}?.querySelectorAll("button") ?? []].find((b) => b.textContent === "Open")?.click()`);
+      await see(`document.querySelector("#compose-body")?.value === "the whole answer"`, "the mail that could not go does not open again");
+      // the app ends before that: it goes at once
+      await p.run(sending);
+      await see(tells("Sending"), "a mail sent again does not say so");
+      if (await p.run(gone)) found.push("a mail goes before its Undo has passed");
+      await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
+      await see(gone, "a mail that waits does not go when the app ends");
+      await see(tells("Sent"), "a mail that went is not said to be sent");
       // Drafts are not filtered: no filter stands over them
       await mail();
       await press("Drafts");
@@ -507,11 +531,11 @@ await look({
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "a long letter"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "a long letter")`, "a draft is not saved");
       await pause();
-      await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard")).click()`);
+      await p.run(`window.__before = window.__mail.length; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard")).click()`);
       await see(`[...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "a draft discarded has no Undo");
       await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
-      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove")`)) found.push("a draft discarded is removed before its Undo has passed");
+      if (await p.run(`window.__mail.slice(window.__before).some((a) => a.do === "draftRemove" && a.draft.id === window.__mail.findLast((x) => x.do === "draftSave").id)`)) found.push("a draft discarded is removed before its Undo has passed");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
       await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own

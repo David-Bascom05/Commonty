@@ -1562,6 +1562,7 @@ fn desktop() -> Vec<Step> {
         // answered under it, with its text quoted, and sent: the message stays
         s("MailReply", "__w.click('.cmdbar .cmd', 'Reply')", "=document.querySelector('.reader .reply textarea')?.checkVisibility() && document.querySelector('.reader .text-body')?.checkVisibility()"),
         s("MailQuote", "__w.click('.reply button', 'Quote')", "=((t) => t.includes('sam wrote:') && t.includes('> It') && t.includes('in the closet now'))(document.querySelector('.reply textarea')?.value ?? '')"),
+        // it waits for its Undo, then it goes
         s("MailReplySent", "__w.click('.reply .send button')", "=!document.querySelector('.reply') && document.querySelector('.reader .text-body') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.trim().startsWith('Sent'))"),
         s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.looked c-preview')?.dataset.state === 'done'"),
         // J, and ? for the list of keys

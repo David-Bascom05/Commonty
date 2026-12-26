@@ -312,6 +312,13 @@ fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
     used.into_iter().filter_map(|i| picture(ids[i])).map(|(name, png)| message::Picture { name, png }).collect()
 }
 
+/// What `send_member_mail` is to do: send, a draft's text or any, or say
+/// whether it would
+pub enum Go<'a> {
+    Send(Option<&'a DraftRef>),
+    Check,
+}
+
 /// What mail.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
@@ -335,7 +342,7 @@ pub trait MailExt {
         body: &str,
         confirm: Option<&str>,
         files: &[Attached],
-        draft: Option<&DraftRef>,
+        go: Go,
     ) -> Result<Sent, String>;
     #[allow(clippy::too_many_arguments)]
     fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
@@ -790,9 +797,13 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
-            Mail::Send { to, subject, body, confirm, files, draft } => {
+            Mail::Send { to, subject, body, confirm, files, .. } | Mail::CheckSend { to, subject, body, confirm, files } => {
+                let go = match op {
+                    Mail::Send { draft, .. } => Go::Send(draft.as_ref()),
+                    _ => Go::Check,
+                };
                 let attached = crate::drafts::attached(self, files)?;
-                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached, draft.as_ref())?;
+                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached, go)?;
                 match sent {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
@@ -825,7 +836,7 @@ impl MailExt for Device {
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[], None)? {
+        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[], Go::Send(None))? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
             Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
@@ -867,8 +878,12 @@ impl MailExt for Device {
         body: &str,
         confirm: Option<&str>,
         files: &[Attached],
-        draft: Option<&DraftRef>,
+        go: Go,
     ) -> Result<Sent, String> {
+        let (check, draft) = match go {
+            Go::Send(draft) => (false, draft),
+            Go::Check => (true, None),
+        };
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
         let address = to.strip_suffix(&domain).unwrap_or(&to).to_string();
@@ -937,6 +952,9 @@ impl MailExt for Device {
             &emoji_in(self, body),
             &hex::encode(id),
         )?;
+        if check {
+            return Ok(Sent::Done(None));
+        }
         let summary = Summary {
             to: address.clone(),
             subject: subject.to_string(),

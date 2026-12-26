@@ -555,6 +555,9 @@ pub enum Mail {
     /// kept in the sender's own inbox as sent
     /// `files` are the draft's; `draft` is done with once it is sent
     Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    /// whether `Send` of the same would send it: whom it reaches, its size.
+    /// Nothing leaves the device
+    CheckSend { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile> },
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
