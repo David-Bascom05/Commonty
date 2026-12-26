@@ -127,6 +127,34 @@ fn whole(tmp: &Path, name: &str, c: &mut Client) -> Local {
     local
 }
 
+/// A device whose line drops during a large pack, while `down`
+struct Dropped<'a> {
+    c: &'a mut Client,
+    down: bool,
+}
+
+impl Storage for Dropped<'_> {
+    fn owner(&self) -> Key { Storage::owner(self.c) }
+    fn signers(&self) -> Signers { Storage::signers(self.c) }
+    fn device_key(&self) -> Arc<dyn DeviceKey> { Storage::device_key(self.c) }
+    fn dir(&self) -> &Path { Storage::dir(self.c) }
+    fn boxes(&self) -> &[BoxRec] { Storage::boxes(self.c) }
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { Storage::store(self.c, place) }
+    fn list(&self) -> Vec<Listed> { Storage::list(self.c) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let large = || Storage::list(self.c).iter().any(|l| l.path == name && l.size > commonty_git::early::SMALL);
+        if self.down && name.contains("/packs/") && large() { return Err("the line dropped".into()) }
+        Storage::get(self.c, name)
+    }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Storage::put(self.c, name, data) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { Storage::delete(self.c, name) }
+    fn sync(&mut self) -> Result<(), String> { Ok(()) }
+    fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String> { Storage::put_reader(self.c, name, reader) }
+    fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String> {
+        self.get(name).map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read>)
+    }
+}
+
 /// Every object of it is there and sound, and main is where it was pushed
 fn sound(tmp: &Path, local: &Local) {
     let bare = local.bare(&repo());
@@ -268,6 +296,63 @@ fn one_made_public_meanwhile_gets_none() {
     let before = stored(&c);
     assert!(!local.keep_front(&mut c, &repo(), &front).unwrap() && local.front(&mut c, &repo()).unwrap().is_none());
     assert_eq!(stored(&c), before);
+}
+
+/// The small pack comes and the line drops in the large one: what was made of
+/// the files meanwhile is made again once all are here
+#[test]
+fn what_came_after_the_line_dropped_is_found_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work/zones");
+    std::fs::create_dir_all(&work).unwrap();
+    // too large for the front, and searched
+    std::fs::write(work.join("almanac.py"), format!("# hollyhock\n{}", hex(&noise(5, 150_000)))).unwrap();
+    let (d, slow) = pushed(tmp.path(), 24, true);
+    let mut a = second(&d, &tmp.path().join("two"), &slow);
+    let la = whole(tmp.path(), "two", &mut a);
+    let front = la.front(&mut a, &repo()).unwrap().unwrap();
+    assert!(la.keep_front(&mut a, &repo(), &front).unwrap());
+    let mut b = second(&d, &tmp.path().join("three"), &slow);
+    let local = Local::new(&tmp.path().join("three/git"), "maria");
+    let mirror = |b: &mut Client, down| local.run(&mut Dropped { c: b, down }, act(json!({ "do": "refresh", "repo": repo() }))).unwrap(); // as the window does behind each page
+    let found = |b: &mut Client| local.run(b, act(json!({ "do": "searchCode", "q": "hollyhock" }))).unwrap()["total"].clone();
+    let languages = |b: &mut Client| {
+        local.count_about(&repo(), None).unwrap();
+        local.run(b, act(json!({ "do": "about", "repo": repo() }))).unwrap()["languages"].to_string()
+    };
+    mirror(&mut b, true);
+    assert_eq!(found(&mut b), 0, "the large pack was there: nothing is shown by this");
+    let partly = languages(&mut b);
+    assert!(partly.contains("rust") && !partly.contains("python"), "{partly}");
+    // as an app before this kept it, which takes it for finished
+    let kept = local.kept(&repo());
+    let index = std::fs::read_dir(tmp.path().join("three/git/index")).unwrap().next().unwrap().unwrap().path();
+    let about = std::fs::read_dir(&kept).unwrap().map(|e| e.unwrap().path()).find(|p| p.to_str().unwrap().contains("about-")).unwrap();
+    let old = [&index, &about].map(|p| (p.clone(), std::fs::read(p).unwrap()));
+
+    // a second try that fails too leaves it as it is, and the third is whole
+    mirror(&mut b, true);
+    assert_eq!(found(&mut b), 0);
+    let card = mirror(&mut b, false);
+    assert_eq!(found(&mut b), 1);
+    let all = languages(&mut b);
+    assert!(all.contains("python") && all.contains("rust"), "{all}");
+    assert_eq!(card["language"], "python", "{card}");
+
+    for (p, bytes) in &old {
+        std::fs::write(p, bytes).unwrap();
+    }
+    for mark in ["held", "indexed"] {
+        std::fs::remove_file(kept.join(mark)).unwrap();
+    }
+    assert_eq!(found(&mut b), 0);
+    mirror(&mut b, false);
+    assert_eq!((found(&mut b), languages(&mut b)), (json!(1), all));
+    // once: from then on it stands
+    let made = || std::fs::metadata(&index).unwrap().modified().unwrap();
+    let was = made();
+    mirror(&mut b, false);
+    assert_eq!(made(), was);
 }
 
 /// The app itself: behind the look a person's page asks for, which waits for
