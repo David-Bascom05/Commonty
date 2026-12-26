@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # WebAssembly, today's storage and control beside the released ones, and
 # buckets against the real AWS, rclone, restic and Nix clients
 CHECKS = """
+widths-window
 merge-queue public-facts fleet-keys storage-alone power-report icon-lines docs-links no-addresses scripts cookies
 image-builds-say firmware early-boot worker git-site photos-video app-errors long-lists app-states arm storage-config
 mail-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
