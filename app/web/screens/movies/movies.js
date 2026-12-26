@@ -750,8 +750,8 @@ function play(t, v, resume, convert = false, burn = null) {
   }, () => {}).then(() => { // not reached now: said as it was, and read at another time
     reading = false;
     if (playing?.video !== video) return;
-    if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
     inLanguage();
+    if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
   });
   const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
