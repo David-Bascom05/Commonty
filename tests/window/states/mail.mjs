@@ -212,7 +212,9 @@ await look({
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
-        await p.key("k", 75, "k");
+        // not waited for: the frame it is pressed in goes with it, and Chromium
+        // then may never say that the press was taken. What it did is looked at
+        p.key("k", 75, "k").catch(() => {});
         await see(`document.querySelector(".reader h2")?.textContent === "What Ann wrote"`, "after a click into an HTML message the keys do nothing");
         const key = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
         await mail();
