@@ -224,6 +224,8 @@ await step("an empty section, and the settings", async (p) => {
   const picked = () => p.run(`(() => { const on = document.querySelector(".pw-side [aria-selected=true]"), off = document.querySelector(".pw-side [aria-selected=false]"); return [getComputedStyle(on).backgroundColor, getComputedStyle(off).backgroundColor]; })()`);
   for (const [label, line, action] of [["Cards", "No cards yet", "Add a card"], ["Identities", "No identities yet", "Add an identity"], ["Shared links", "No shared links yet", "Share a secret"]]) {
     await section(label);
+    // (its words are a part that comes when it is first needed)
+    await p.until(`document.querySelector(".pw-list c-empty")?.innerText.trim()`, `what ${label} says when it is empty`);
     const [on, off] = await picked();
     assert.notEqual(on, off, "the picked section stands out");
     const at = await p.run(`(() => { const e = document.querySelector(".pw-list c-empty"), r = e.getBoundingClientRect(), side = document.querySelector(".pw-side").getBoundingClientRect(); return { text: e.innerText, off: Math.abs(r.x + r.width / 2 - (side.right + innerWidth) / 2), view: document.querySelector(".pw-view").checkVisibility() }; })()`);
