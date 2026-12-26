@@ -60,6 +60,8 @@
 .pages-screen .phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pages-screen .phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .emoji { display: inline-grid; place-items: center; width: 16px; font-size: 14px; line-height: 1; }
+.pages-screen .emoji .ownemoji, .pages-side .emoji .ownemoji { display: block; width: 16px; height: 16px; }
+.pages-screen .picon .emoji, .pages-screen .picon .ownemoji { width: 40px; height: 40px; font: inherit; }
 .pages-screen .iconone { margin: 40px 0; text-align: center; color: var(--ink-3); font-size: 14px; }
 .pages-screen .pgacts { display: flex; }
 .pages-screen .pbody.pwide { max-width: none; padding-left: 40px; padding-right: 40px; }

@@ -816,6 +816,11 @@ the document model in JavaScript).
 - The list, the search and the picker are `app/web/shared/emoji`, for every
   app: `iconButton` for the icon of a thing, `pickEmoji` beside a cursor,
   `emojiFor` for a word. The list is read when it is first needed.
+- One of the person's own can be a page's icon: `own` in the page's entry of the
+  sidebar, `["the page's copy", "the icon it was put beside"]`. The icon stays as it
+  is, and an app that does not know `own` shows that one and keeps both, as files that
+  0.14 and a later one saved show in the tests. An icon chosen anywhere later
+  holds, since `own` names another one then.
 - ":" and a word in a text offers the emoji of that name; `/emoji` opens the
   picker where the cursor is. One chosen is a letter of the text, so every
   version of the app shows it, and it stands first in the picker next time.

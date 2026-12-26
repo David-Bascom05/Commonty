@@ -21,7 +21,7 @@ import { filterBody, given, inForce } from "./filter.js";
 import { columnId, fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
 import { iconButton } from "../../shared/emoji/picker.js";
-import { picture } from "../../shared/emoji/own.js";
+import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
@@ -73,7 +73,7 @@ export const sendNow = async () => {
   cells.refused = (await cell) === false;
 };
 window.addEventListener("commonty-locked", () => {
-  edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget();
+  edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -163,11 +163,11 @@ function drawTaken(v, data) {
   const { mirror, title, icon: field, ed } = v;
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
-  field.show(data.icon ?? "");
-  Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  field.show(data.icon ?? "", data.own ? signOf.image(data) : null);
+  Object.assign(mirror, { title: now, icon: data.icon, own: data.own, drawn: data.drawn });
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = ed.body.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -566,7 +566,7 @@ async function databaseView(page, wrap) {
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
     oninput: () => { sendOf(page)({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } } });
-  return el("article", { className: "pbody pwide" }, iconPicker(page, d.icon ?? "", sendOf(page)), title, holder);
+  return el("article", { className: "pbody pwide" }, iconPicker(page, d, sendOf(page)), title, holder);
 }
 
 // a row is a page: its fields stand under its title, and below them what is written
@@ -773,7 +773,7 @@ function childrenOf(parent, section) {
 
 // a section's pages, each with those inside it
 function sideTree(section, title, page) {
-  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: n.icon, icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
+  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
   return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: ".pghead",
     pick: (e) => go("pages", { page: e.path }),
     acts: (e) => el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14)),
@@ -787,11 +787,10 @@ function sideTree(section, title, page) {
 const inSide = (page, now) => { for (const t of document.querySelectorAll(".pages-side c-tree")) t.change(page, now); };
 
 // inside another page, or to the top of its section
-const placeIcon = (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16));
 // a line, with what goes along, to the end of another page
 async function moveOut(b, mirror) {
   const v = mirror.v, lines = v.ed.whole(b, mirror), page = mirror.id;
-  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: placeIcon, lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
+  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: (n) => pageIcon(n), lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
     p.close();
     const i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
     try {
@@ -809,7 +808,7 @@ async function moveOut(b, mirror) {
 // a template's lines at the cursor's: ready-made, or copied from a page
 async function template(b, mirror) {
   const { READY } = await import("./templates.js");
-  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: placeIcon, lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
+  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: (n) => pageIcon(n), lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
     p.close();
     try {
       await flush();
@@ -825,7 +824,7 @@ async function movePage(id, parent, page) {
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
-    icon: placeIcon, pick: (to) => { p.close(); movePage(page, to, page); } }) });
+    icon: (n) => pageIcon(n), pick: (to) => { p.close(); movePage(page, to, page); } }) });
 }
 
 async function newPage(parent, section) {
@@ -886,15 +885,26 @@ async function copyPage(page) {
 }
 
 // the page's icon, kept with the page
-function iconPicker(page, current, send) {
-  return iconButton({ current, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
+function iconPicker(page, now, send) {
+  // the page and its rows as they are from here on
+  const set = (v, own) => {
+    for (const x of [tree.find((n) => n.id === page), mirrors.get(page)]) if (x) Object.assign(x, { icon: v, own });
+    inSide(page, { mark: markOf({ icon: v, own }) });
+  };
+  const at = () => tree.find((n) => n.id === page) ?? mirrors.get(page) ?? now;
+  const field = iconButton({ current: now.icon ?? "", sign: now.own ? signOf.image(now) : null, own: async (e) => {
+    try {
+      const own = (await ask({ do: "emoji_use", page, id: e.id })).file, icon = at().icon ?? "";
+      send({ do: "set_icon", own });
+      set(icon, own);
+      field.show(icon, signOf.image({ icon, own }));
+    } catch (x) { fail(x); }
+  }, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
     if (v) used(v);
-    const n = tree.find((x) => x.id === page);
-    if (n) n.icon = v;
-    if (mirrors.has(page)) mirrors.get(page).icon = v;
     send({ do: "set_icon", icon: v });
-    inSide(page, { mark: v });
+    set(v, null);
   } });
+  return field;
 }
 
 // the page's past, in a bar beside it: { panel, shut, past } while it is open
@@ -937,9 +947,9 @@ async function pastEl(page, lines) {
     body.addEventListener(type, (e) => { if (!e.target.closest("video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
   }
   // (in its own size, so that the title stays where it is)
-  const head = iconButton({ current: n?.icon ?? "", used: () => [], choose: () => null });
+  const head = iconButton({ current: n?.icon ?? "", sign: n?.own ? signOf.image(n) : null, used: () => [], choose: () => null });
   head.inert = true;
-  if (!n?.icon) head.classList.add("pthenbare");
+  if (!n?.icon && !n?.own) head.classList.add("pthenbare");
   return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
 }
 
@@ -1016,7 +1026,7 @@ async function deletedPages(section) {
   try {
     const { pages: list } = await ask({ do: "deleted", section });
     goneList("Deleted pages", list.map((g) => ({ title: g.title,
-      icon: g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
+      icon: pageIcon(g),
       more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
       back: async () => { cameBack(await ask({ do: "put_back", page: g.id })); go("pages", { page: g.id }); } })));
   } catch (e) { fail(e); }
@@ -1075,7 +1085,9 @@ function importMenu(section, anchor) {
 
 // ---- the page's blocks ----
 
-const pageIcon = (n, size = 16) => (n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", size));
+const signOf = signs((a) => ask(a)), pageIcon = signOf.sign;
+// in the sidebar's tree
+const markOf = (n) => (n.own ? () => signOf.image(n) : n.icon);
 
 // ---- pages inside a page ----
 
@@ -1188,8 +1200,8 @@ async function linkedFrom(page, into) {
 function pathOf(page) {
   const up = [];
   for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
-  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [
-    el("c-button", { variant: "quiet", icon: n.icon ? "" : n.kind === "database" ? "all" : "file", label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
+  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [n.own ? signOf.image(n) : "",
+    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
 }
 
 // ---- a table that stands in a page (its line has `inline`) ----
@@ -1381,6 +1393,12 @@ function linkEl(sp, words, v) {
       if (sp.gone) return;
       stepInto(sp.page, v.mirror.id, e.currentTarget.closest("[data-id]")?.dataset.id);
     } }, el("span", {}, words));
+  // (nothing may stand in it but its text: the picture is behind it)
+  if (sp.own && !sp.gone) pictureOf(ask, sp.own).then((src) => {
+    a.dataset.now = sp.title || "Untitled";
+    a.style.backgroundImage = `url(${src})`;
+    a.classList.add("signed");
+  }, () => { /* the icon is seen */ });
   return a;
 }
 function used(v) {
@@ -1474,7 +1492,7 @@ const hostOf = (v, aside) => ({
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
     const only = v.who === q.from;
     const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))];
+    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
     // (nothing is called so: the words may go on, and a command stand in them)
     return hits.length ? { query: q.query, hits } : null;
   },
@@ -1484,9 +1502,7 @@ const hostOf = (v, aside) => ({
     const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
     return has ? { name: has.text.split(":")[1], file: has.emoji } : ask({ do: "emoji_use", page: mirror.id, id });
   },
-  // the person's own is here already; the page's copy, where it is another's or gone from the list
-  picture: async (file) => await picture(file.split("/").at(-1).replace(".png", "")).catch(() => null) // the page's is asked for next
-    ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`),
+  picture: (file) => pictureOf(ask, file),
   become: becomeDatabase,
   previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
@@ -1533,7 +1549,7 @@ async function readWhole(page, still) {
 }
 // (`aside`: beside the page looked at)
 function pageView(page, data, aside = false) {
-  const mirror = { id: page, title: data.title ?? "", icon: data.icon, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
+  const mirror = { id: page, title: data.title ?? "", icon: data.icon, own: data.own, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
   const others = sheets().map((v) => v.mirror.id);
   for (const id of mirrors.keys()) if (!edits.waits(id) && !others.includes(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
@@ -1545,7 +1561,7 @@ function pageView(page, data, aside = false) {
       const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; if (page === shown) sideName(mirror.title); }
       if (v.of) { clearTimeout(v.t); v.t = setTimeout(() => flush().then(() => drawTables(v.of)), 400); } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
-  const field = iconPicker(page, data.icon ?? "", send);
+  const field = iconPicker(page, data, send);
   Object.assign(v, { title, icon: field });
   const ed = v.ed = editor(hostOf(v, aside)), { body } = ed;
   ed.redraw(mirror);

@@ -46,10 +46,10 @@ impl Pages {
         for b in blocks { spans(b, &mut all); }
         let mut spans: Vec<&mut Value> = all.into_iter().filter(|s| s["page"].is_string()).collect();
         if spans.is_empty() { return; }
-        let names: HashMap<String, (String, String)> = self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon))).collect();
+        let names: HashMap<String, PageNode> = self.all_nodes().into_iter().map(|(_, n, _)| (n.page.clone(), n)).collect();
         for s in &mut spans {
             match s["page"].as_str().and_then(|p| names.get(p)) {
-                Some((title, icon)) => { s["title"] = json!(title); s["icon"] = json!(icon); }
+                Some(n) => { s["title"] = json!(n.title); s["icon"] = json!(n.icon); if let Some(o) = own_icon(&n.own) { s["own"] = json!(o); } }
                 None => s["gone"] = json!(true),
             }
         }
@@ -60,7 +60,7 @@ impl Pages {
         let hits: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| n.page != page).filter_map(|(section, n, _)| {
             let b = self.pages.get(&unhex(&n.page)?)?.blocks().into_iter().find(|b| leads(b, page))?;
             let words: String = table::words(&b).join(" ").chars().take(160).collect();
-            Some(json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "section": section, "block": b.id, "text": words }))
+            Some(json!({ "id": n.page, "title": n.title, "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "section": section, "block": b.id, "text": words }))
         }).collect();
         json!({ "pages": hits })
     }

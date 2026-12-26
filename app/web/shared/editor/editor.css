@@ -132,6 +132,7 @@
 .editor .plink { color: var(--navy); cursor: pointer; border-bottom: 1px solid var(--edge); text-decoration: none; }
 .editor .plink::before { content: attr(data-now); }
 .editor .plink > span { font-size: 0; }
+.editor .plink.signed { padding-left: 1.45em; background: left center / 1.2em no-repeat; }
 .editor .plink.gone { color: var(--ink-4); cursor: default; text-decoration: line-through; }
 /* one of the person's own emoji: the name is its text, the picture what is seen */
 .pemo::before { content: attr(data-now); color: var(--ink-3); }

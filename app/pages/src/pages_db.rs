@@ -160,7 +160,7 @@ impl Pages {
 
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
+        let PageNode { title, icon, own, .. } = self.find(&page).ok_or("no such page")?.1;
         // (one that stands in a page is not the page looked at)
         if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted, views) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len(), views::list(d)) };
@@ -259,7 +259,7 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
+        Ok(json!({ "title": title, "icon": icon, "own": own_icon(&own), "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
             "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 

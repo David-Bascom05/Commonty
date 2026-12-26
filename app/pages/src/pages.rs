@@ -254,7 +254,7 @@ impl Pages {
     fn open(&mut self) -> Value {
         let rows = self.row_names();
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
@@ -432,7 +432,7 @@ impl Pages {
                 }
                 let (section, node) = self.find(page).ok_or("no such page")?;
                 // changed by another device since: theirs stays
-                if (if what == "title" { &node.title } else { &node.icon }) != now { continue; }
+                if (match what.as_str() { "title" => &node.title, "own" => &node.own, _ => &node.icon }) != now { continue; }
                 let sb = self.sidebar(&section)?;
                 sb.set_page(&node.id, what, was).map_err(err)?;
                 let sid = sb.id();
@@ -474,7 +474,7 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
-        let mut out = json!({ "title": node.title, "icon": node.icon, "blocks": blocks });
+        let mut out = json!({ "title": node.title, "icon": node.icon, "own": own_icon(&node.own), "blocks": blocks });
         if let Some((db, row)) = self.row_of(page) {
             out["title"] = json!(self.row_names().get(page));
             out["row"] = json!({ "db": db, "id": row });
@@ -853,7 +853,7 @@ impl Pages {
         let on: std::collections::HashSet<String> = if gone.iter().any(|g| g.kind == rows::ROW) { self.all_nodes().into_iter().map(|(_, n, _)| n.page).collect() } else { Default::default() };
         let mut seen = std::collections::HashSet::new();
         gone.retain(|g| g.kind != rows::ROW || (!on.contains(&g.page) && seen.insert(g.page.clone())));
-        gone.iter().map(|g| json!({ "id": g.page, "title": g.title, "icon": g.icon, "kind": g.kind, "at": g.at, "inside": g.inside })).collect()
+        gone.iter().map(|g| json!({ "id": g.page, "title": g.title, "icon": g.icon, "own": own_icon(&g.own), "kind": g.kind, "at": g.at, "inside": g.inside })).collect()
     }
 
     fn put_back(&mut self, page: &str) -> Result<Value, String> {
@@ -972,15 +972,21 @@ impl Pages {
                 self.name_row(page, t)?;
             }
             Some("set_icon") => {
-                // one emoji or a few characters, never markup-sized
-                let i = s("icon")?;
-                if !an_icon(i) { return Err("not an icon".into()); }
+                // one emoji or a few characters, never markup-sized; or `own`, the page's copy
+                // of one of the person's own emoji, beside the icon it has, which stays
+                let own = e["own"].as_str();
                 let (section, node) = self.find(page).ok_or("no such page")?;
+                let i = if own.is_some() { &node.icon } else { s("icon")? };
+                if !an_icon(i) || own.is_some_and(|o| !files::a_picture(o)) { return Err("not an icon".into()); }
+                let own = own.unwrap_or_default();
                 let sb = self.sidebar(&section)?;
-                sb.set_page(&node.id, "icon", i).map_err(err)?;
+                if *i != node.icon { sb.set_page(&node.id, "icon", i).map_err(err)?; }
+                if own != node.own { sb.set_page(&node.id, "own", own).map_err(err)?; }
                 let sid = sb.id();
                 self.touched.push(sid);
-                self.page_doc(page)?.track_other("icon", &node.icon, i);
+                let d = self.page_doc(page)?;
+                d.track_other("own", &node.own, own);
+                d.track_other("icon", &node.icon, i);
             }
             Some("set_text") => {
                 let t = s("text")?;
@@ -1262,6 +1268,9 @@ pub fn web_address(v: &str) -> bool {
     let l = v.to_ascii_lowercase();
     (l.starts_with("https://") || l.starts_with("http://")) && v.len() <= 2048 && !v.chars().any(|c| c.is_control() || c.is_whitespace())
 }
+
+// the picture for a page's icon as the window is told of it: what another device wrote is looked at
+fn own_icon(own: &str) -> Option<&str> { Some(own).filter(|o| files::a_picture(o)) }
 
 fn an_icon(i: &str) -> bool {
     i.chars().count() <= 8 && !i.chars().any(|c| c.is_control() || c == '<' || c == '>')
@@ -4157,6 +4166,44 @@ pub(crate) mod tests {
         }
         edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
+    }
+
+    #[test]
+    fn a_pages_icon_can_be_ones_own_emoji() {
+        let mut p = pages();
+        let (a, _) = first(&mut p);
+        let own = file_path(&a, &format!("{}.png", "0a".repeat(16))).unwrap();
+        let seen = |p: &mut Pages, page: &str| { let r = p.handle(&json!({ "do": "read", "page": page })).unwrap(); (r["icon"].clone(), r["own"].clone()) };
+        edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "🏠", "step": 1 }]));
+        edit(&mut p, &a, json!([{ "do": "set_icon", "own": own, "step": 2 }]));
+        let (both, plain) = ((json!("🏠"), json!(own)), (json!("🏠"), Value::Null));
+        assert_eq!(seen(&mut p, &a), both, "today's icon stays");
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["tree"][0]["own"], json!(own));
+        for bad in [json!("x.png"), json!(own.replace(".png", ".svg")), json!("")] {
+            assert!(p.handle(&json!({ "do": "edit", "page": a, "edits": [{ "do": "set_icon", "own": bad }] })).is_err(), "{bad}");
+        }
+        // back and forth; another icon takes its place, and that is taken back too
+        p.handle(&json!({ "do": "undo", "page": a })).unwrap();
+        assert_eq!(seen(&mut p, &a), plain);
+        p.handle(&json!({ "do": "redo", "page": a })).unwrap();
+        assert_eq!(seen(&mut p, &a), both);
+        edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "🚀", "step": 3 }]));
+        assert_eq!(seen(&mut p, &a), (json!("🚀"), Value::Null));
+        p.handle(&json!({ "do": "undo", "page": a })).unwrap();
+        assert_eq!(seen(&mut p, &a), both);
+        // the copy has it, and Deleted shows it
+        let copy = p.handle(&json!({ "do": "duplicate", "page": a })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(seen(&mut p, &copy), both);
+        let section = p.find(&copy).unwrap().0;
+        p.handle(&json!({ "do": "delete_page", "page": copy })).unwrap();
+        assert_eq!(p.deleted(&section)[0]["own"], json!(own));
+        // an app that does not know it chose another icon: that one holds
+        let (section, node_a) = p.find(&a).unwrap();
+        p.sidebar(&section).unwrap().set_page(&node_a.id, "icon", "🌱").unwrap();
+        assert_eq!(seen(&mut p, &a), (json!("🌱"), Value::Null));
+        // and the same icon chosen here again takes the picture away
+        edit(&mut p, &a, json!([{ "do": "set_icon", "own": own }, { "do": "set_icon", "icon": "🌱" }]));
+        assert_eq!(seen(&mut p, &a), (json!("🌱"), Value::Null));
     }
 
     // a file put into a page, as the app does it: stored first, then named by a block

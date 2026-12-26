@@ -4,6 +4,7 @@ crate: #[derive(Clone, Debug)] pub struct Gone :: pub at: i64
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub icon: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub inside: usize
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub kind: String
+crate: #[derive(Clone, Debug)] pub struct Gone :: pub own: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub page: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect
@@ -24,6 +25,7 @@ crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Pag
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub icon: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub id: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub own: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub page: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span

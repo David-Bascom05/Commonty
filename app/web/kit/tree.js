@@ -3,8 +3,8 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // Things in folders, for a sidebar: each folder opens and closes in place.
 // `items`: the top's entries [{ name, path, dir, kids, icon, mark, fixed }]:
 //   `path` tells one from every other, `kids` are the entries in it, `dir` a
-//   folder whose entries `load(path)` promises, `mark` a sign (an emoji) in
-//   place of the icon, `fixed` one that is not dragged
+//   folder whose entries `load(path)` promises, `mark` a sign (an emoji, or a
+//   function that makes an element) in place of the icon, `fixed` one that is not dragged
 // `open`: the paths shown open; a Set is the screen's own, kept up to date.
 // `current`: the path shown. `label`: what the tree is of.
 // `pick(entry)`: pressing a name goes there, a folder's too, and its arrow
@@ -43,7 +43,7 @@ class Tree extends Kit {
   within(e) { return e.kids ?? this.kids.get(e.path) ?? []; }
   row(e, depth) {
     const { path } = e, on = path === this.opt("current"), folder = e.kids ? e.kids.length > 0 : Boolean(e.dir), open = folder && this.opened.has(path);
-    const inner = [e.mark ? el("span", { className: "mark", text: e.mark, ariaHidden: "true" }) : icon(e.icon ?? (e.dir ? "folder" : "file"), 16), el("span", { className: "label", text: e.name, title: this._pick ? e.name : path })];
+    const inner = [e.mark ? el("span", { className: "mark", ariaHidden: "true" }, typeof e.mark === "function" ? e.mark() : e.mark) : icon(e.icon ?? (e.dir ? "folder" : "file"), 16), el("span", { className: "label", text: e.name, title: this._pick ? e.name : path })];
     const goes = !this._pick && !e.dir;
     const name = goes ? link(this._href ? this._href(path, false) : "#", { className: "name", tabIndex: -1 }, ...inner)
       : el("span", { className: "name", onclick: () => (this._pick ? this._pick(e) : this.toggle(path)) }, ...inner);
