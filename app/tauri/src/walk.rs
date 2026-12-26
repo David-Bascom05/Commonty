@@ -1244,6 +1244,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(n) = value["uploadsWaiting"].as_u64() {
             w.uploads = (n, value["uploadsError"].as_str().map(String::from));
         }
+        if let Some(on) = value["photosEdited"].as_bool() {
+            *SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = (on, None);
+        }
         if let Some(on) = value["photosMany"].as_bool() {
             PHOTOS_MANY.store(on, Ordering::SeqCst);
         }
@@ -1491,11 +1494,18 @@ const HELPERS: &str = "window.__w = {\
       clearInterval(poll); window.__acts = t.textContent; window.__toasts = document.querySelectorAll('.c-toast.acts').length; [...t.querySelectorAll('button')].find((b) => b.textContent === press)?.click(); window.__saved = await ask('walk_saved'); setTimeout(async () => { window.__opened = await ask('walk_opened'); }, 300); }, 100);\
     if (before) { document.querySelector('.pages-screen .pmenu-open').click(); this.click('.pmenu button', 'Export'); document.querySelector('.pexport input[value=' + before + ']').click(); } },\
   popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title; },\
+  /* a click on something that comes in its own time: waited for, then clicked */\
+  async press(sel, text) { for (let i = 0; i < 1000 && ![...document.querySelectorAll(sel)].some((x) => !text || x.textContent.includes(text)); i++) await new Promise((done) => setTimeout(done, 20)); this.click(sel, text); },\
   homeWithout(...off) { return window.__home.filter((n) => !off.includes(n)).join(); },\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
-  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 5, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4999', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
+  async largeTabs(name) { const got = {}, wait = (ms) => new Promise((r) => setTimeout(r, ms));\
+    for (const tab of ['Issues', 'Pull requests', 'Commits', 'Branches', 'Tags', 'Releases', 'Packages', 'Actions', 'Activity', 'Images', 'Settings', 'Code']) {\
+      const t = performance.now(); this.click('c-repohead .tabs a', tab); got[tab] = -1;\
+      while (performance.now() - t < 2500) { await wait(20); const main = document.querySelector('.git-page'); if (document.querySelector('c-repohead .tabs a[aria-selected=true]')?.textContent.startsWith(tab) && main?.textContent.trim() && !main.textContent.includes('Loading…')) { got[tab] = Math.round(performance.now() - t); break; } } }\
+    got.whole = (await this.world({ gitWhole: name })).whole; window.__tabs = got; },\
+  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 9, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4999', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
     const o = new MutationObserver(() => { for (const [k, there] of Object.entries(at)) if (!(k in l) && there()) l[k] = Math.round(performance.now() - t); if (Object.keys(l).length === 3) { o.disconnect(); this.world({ gitWhole: name }).then((w) => { l.whole = w.whole; }); } });\
     o.observe(document.body, { childList: true, subtree: true, characterData: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
@@ -1982,7 +1992,7 @@ fn desktop() -> Vec<Step> {
         // added, then closed: the upload goes on, its progress on the covers
         s("MoviesImportAdding", "__w.click('.mv-pop .c-popup-foot button', 'Add 2 films')", "=!document.querySelector('.mv-pop') && document.querySelectorAll('.mv-shelf.adding .mv-card.adding .mv-progress i').length === 2"),
         s("MoviesImportProgress", "", "=(() => { const w = [...document.querySelectorAll('.mv-card.adding .mv-progress i')].map((i) => parseFloat(i.style.width)); return w.length === 2 && w.every((x) => x > 10); })()"),
-        s("MoviesImportDone", "", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
+        s("MoviesImportDone", "__w.world({ moviesArrived: true })", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
         // a title's ribbon over the library: the same veil, below the header
         s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && getComputedStyle(document.querySelector('.mv-main')).filter.includes('blur') && document.querySelector('.mv-title'); })()"),
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
@@ -2370,7 +2380,7 @@ fn desktop() -> Vec<Step> {
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
         s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200); setTimeout(() => { window.__whole = document.querySelector('.ph-whole')?.textContent ?? 'not asked'; __w.click('.ph-tools-row .ph-btn', 'Add without the blur'); }, 1800)", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-sq'); document.querySelectorAll('.ph-sq')[1].click(); await tool('Add 2 photos'); await __w.press('.ph-whole'); window.__whole = document.querySelector('.ph-whole').textContent; await tool('Add without the blur'); })()", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
@@ -2628,6 +2638,12 @@ fn desktop() -> Vec<Step> {
         s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
         s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
         s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
+        // each tab beside Code, the large part still held back
+        s("GitLargeTabs", "__w.largeTabs('workshop')", "=(window.__note = `tabs meanwhile: ${JSON.stringify(window.__tabs)}`) && window.__tabs?.whole === false && Object.values(window.__tabs).every((ms) => ms === false || ms >= 0)"),
+        // any file is found, and a folder behind the large ones opens
+        s("GitLargeFind", "(() => { const i = document.querySelector('.files-pop').parentElement.querySelector('input'); i.value = 'kernel/src/part299'; i.dispatchEvent(new Event('input', { bubbles: true })); __w.world({ gitWhole: 'workshop' }).then((w) => { window.__whole = w.whole; }); })()", "=window.__whole === false && [...document.querySelectorAll('.files-pop a.item')].map((a) => a.textContent).join() === 'crates/kernel/src/part299.rs'"),
+        s("GitLargeFolder", "window.__whole = null; __w.click('.tree-card .frow .fname', 'tests'); __w.world({ gitWhole: 'workshop' }).then((w) => { window.__whole = w.whole; })", "=window.__whole === false && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === '..,shapes' && document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 0'"),
+        s("GitLargeCode", "__w.click('c-repohead .tabs a', 'Code')", "=document.querySelectorAll('.tree-card .frow .fname').length === 9"),
         s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0, gitHold: false }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
         s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),
         // the account's year again, over all its repositories
@@ -3750,9 +3766,13 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoButtonsStay", "window.__h = null; window.__hands.buttons(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoButtonsStayZoomed", "window.__h = null; window.__hands.buttons(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoWheel", "window.__h = null; window.__hands.wheel().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoPercent", "window.__h = null; window.__hands.percent().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShown", "window.__h = null; __w.world({ photosEdited: true }).then(() => window.__hands.edited()).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShownDone", "window.__h = null; __w.world({ photosEdited: false }).then(async () => { (await import('./screens/photos/photos.js')).forgetMonths(); (await import('./app.js')).go('photos'); window.__h = []; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
@@ -3760,6 +3780,40 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     // a photo open again, as the steps after these find it
     ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
 ];
+// Photos opened with 20,000 photos, from Home, from Trash and back from a
+// photo: from the click until every place on the screen has its own picture,
+// the longest wait for a frame meanwhile, and the grid where it was left.
+// Then scrolled: the time between frames, and places passed without a picture
+#[cfg(target_os = "linux")]
+const MANY_OPEN_OK: &str = "=window.__open20 && (window.__note = JSON.stringify(window.__open20)) && ['fromHome', 'fromTrash', 'fromPhoto'].every((k) => window.__open20[k]?.[1] < 100) && window.__open20.kept === 50 && window.__open20.scroll1500.blank === 0 && window.__open20.scroll6000.blank === 0";
+#[cfg(target_os = "linux")]
+const MANY_OPEN: &str = r#"(async () => {
+    window.__open20 = null;
+    const q = (s) => document.querySelector(s), wait = (n) => new Promise((d) => setTimeout(d, n)), out = {};
+    const until = async (f, most = 8000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > most) throw new Error('waited: ' + f); await new Promise(requestAnimationFrame); } };
+    await __w.world({ photosMany: true });
+    await window.__hands.many();
+    // every place on the screen with its own picture
+    const full = () => { const s = q('.ph-scroll'); if (!s) return false; const v = s.getBoundingClientRect(); const on = [...s.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); return on.length > 8 && on.every((t) => t.classList.contains('none') || t.querySelector('img, canvas:not(.rough):not(.glance)')); };
+    const visit = async (name, go) => { let longest = 0, last = performance.now(), on = true; const f = (t) => { longest = Math.max(longest, t - last); last = t; if (on) requestAnimationFrame(f); }; const t0 = performance.now(); requestAnimationFrame(f); go(); const task = performance.now() - t0; await wait(0); await until(full); out[name] = [Math.round(task), Math.round(performance.now() - t0), Math.round(longest)]; await wait(700); on = false; };
+    __w.click('c-header .home'); await until(() => q('.home-page .app')); await wait(600);
+    await visit('fromHome', () => __w.click('.home-page .app', 'Photos'));
+    await visit('trash', () => __w.click('.ph-nav button', 'Trash'));
+    await visit('fromTrash', () => __w.click('.ph-nav button', 'Photos'));
+    const s = q('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; await wait(1500);
+    q('.ph-tile').click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
+    await visit('fromPhoto', () => q('.ph-act[aria-label=Back]').click());
+    out.kept = Math.round(q('.ph-scroll').scrollTop / q('.ph-scroll').scrollHeight * 100);
+    // scrolled steadily for two seconds, at a reading and at a searching pace
+    for (const speed of [1500, 6000]) {
+        const sc = q('.ph-scroll'), gaps = [], from = sc.scrollTop, t0 = performance.now(); let last = t0; window.__photos.blank = 0; window.__photos.drawMax = 0;
+        await new Promise((done) => { const f = (t) => { gaps.push(t - last); last = t; sc.scrollTop = from + (t - t0) * speed / 1000; if (t - t0 < 2000) requestAnimationFrame(f); else done(); }; requestAnimationFrame(f); });
+        gaps.sort((a, b) => a - b);
+        out[`scroll${speed}`] = { p50: Math.round(gaps[gaps.length >> 1]), p95: Math.round(gaps[Math.floor(gaps.length * 0.95)]), max: Math.round(gaps.at(-1)), blank: window.__photos.blank, draw: Math.round(window.__photos.drawMax) };
+        await wait(600);
+    }
+    window.__open20 = out;
+})().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
 const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
 #[cfg(target_os = "linux")]
@@ -4256,7 +4310,10 @@ fn walk_month(m: u32) -> Value {
     let n = month_count(u32::from(m != 202512));
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
         "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
-        "tile": !no_tile(m, i) })).collect::<Vec<_>>())
+        "tile": !no_tile(m, i) })).map(|mut e| {
+            if let Some((_, n, r)) = walk_edit(e["id"].as_str().unwrap_or("")) { let (_, _, w, h) = r.frame(8640, 5760); (e["edit"], e["w"], e["h"]) = (json!(n), json!(w), json!(h)); }
+            e
+        }).collect::<Vec<_>>())
 }
 // months asked while `.0` are answered only when `.1` moves on
 static MONTHS_LATE: (Mutex<(bool, u64)>, std::sync::Condvar) = (Mutex::new((false, 0)), std::sync::Condvar::new());
@@ -4276,6 +4333,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(commonty_app_photos::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
+        "deep" if action["edit"].is_i64() => walk_deep_edited(action["id"].as_str().unwrap_or("")).map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "deep" => walk_deep().map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "pixels" => {
             use base64::Engine;
@@ -4291,11 +4349,23 @@ fn photos(action: &Value) -> Result<Value, String> {
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
-            Ok(json!({ "ok": true }))
+            let mut at = SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner());
+            if at.0 { at.1 = Some((action["id"].as_str().unwrap_or("").into(), at.1.as_ref().map_or(1, |e| e.1 + 1), serde_json::from_value(action["recipe"].clone()).unwrap_or_default())); }
+            Ok(json!({ "ok": true, "edit": at.1.as_ref().map(|e| e.1) }))
         }
         "walkTextExport" => text_export(action),
+        // how far from grey the picture at an address is: the page may not
+        // read the pixels of what the scheme gave it
+        "walkColour" => {
+            let (bytes, _, _) = photo(action["path"].as_str().unwrap_or(""))?;
+            let g = commonty_photos_render::glance(&bytes).ok_or("not a picture")?;
+            Ok(json!(g.chunks(3).map(|c| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0)).max()))
+        }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
+        "download" => { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); Ok(json!({ "saved": true })) }
+        // what each Download asked for, since it was last looked at
+        "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
@@ -4338,6 +4408,17 @@ fn photos(action: &Value) -> Result<Value, String> {
 }
 
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+// with the world's `photosEdited`, the photo saved last shows with its edits,
+// drawn as the device draws them (photos.rs, with_edits): its id, which edit
+type ShownEdit = (String, i64, commonty_photos_core::recipe::Recipe);
+static SHOWN_EDIT: Mutex<(bool, Option<ShownEdit>)> = Mutex::new((false, None));
+fn walk_edit(id: &str) -> Option<ShownEdit> {
+    let of = id.split('.').next().unwrap_or("");
+    SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()).1.clone().filter(|e| e.0 == of)
+}
+fn walk_edited(id: &str, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+    walk_edit(id).map_or(Ok(picture.clone()), |e| commonty_photos_render::edited(&picture, &e.2))
+}
 static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 
 // A large import running beside the walk's Photos steps: the real library
@@ -4348,6 +4429,7 @@ static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DOWNLOADS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world
@@ -4634,6 +4716,18 @@ fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
     D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8640, 5760, 90))).as_ref().map_err(Clone::clone)
 }
 
+// the same with the edits it shows with
+fn walk_deep_edited(id: &str) -> Result<std::sync::Arc<commonty_photos_render::Deep>, String> {
+    type Made = Option<(i64, std::sync::Arc<commonty_photos_render::Deep>)>;
+    static D: Mutex<Made> = Mutex::new(None);
+    let (_, n, r) = walk_edit(id).ok_or("no edits")?;
+    let mut d = D.lock().unwrap_or_else(|e| e.into_inner());
+    if d.as_ref().is_none_or(|d| d.0 != n) {
+        *d = Some((n, std::sync::Arc::new(commonty_photos_render::Deep::edited(&commonty_photos_render::sample(8640, 5760, 90), &r)?)));
+    }
+    Ok(d.as_ref().ok_or("no edits")?.1.clone())
+}
+
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
@@ -4642,10 +4736,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     // the page's own time on a CPU, asked and waited for (`work` in HELPERS)
     if rest == "cpu" { return Ok((web_cpu().to_string().into_bytes(), "application/json", true)); }
     let id = rest.rsplit('/').next().unwrap_or("");
-    let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let n = id.split('.').next().unwrap_or("").bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
-            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h, 16).ok());
+            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h.split('.').next()?, 16).ok());
             if let (Some(m), Some(i)) = (num(id.get(..32)), num(id.get(32..))) {
                 if no_tile(m, i) { return Err("no tile for that photo".into()); }
             }
@@ -4667,7 +4761,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
                 return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true));
             }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
-            Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
+            Ok((walk_edited(id, pics[n % pics.len()].clone())?, "image/jpeg", true))
         }
         // a view's photos in 16 colours each, as photos_glance.rs gives them
         "gl" => walk_glances(),
@@ -4680,6 +4774,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "d" => {
             let mut at = rest.split(['/', '-']).filter_map(|n| n.parse().ok());
             let (Some(level), Some(c), Some(r)) = (at.next(), at.next(), at.next()) else { return Err("no such picture".into()) };
+            if id.contains('.') { return Ok((walk_deep_edited(id)?.piece(level as usize, c, r)?, "image/jpeg", false)); }
             Ok((walk_deep()?.piece(level as usize, c, r)?, "image/jpeg", false))
         }
         // the map's built-in world, as the app serves it
@@ -4693,7 +4788,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| commonty_app_photos::photos::fit_size(d)).ok_or("no such picture")?;
-            Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
+            Ok((walk_fitted().get(id, size, |s| walk_edited(id, walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
     }
