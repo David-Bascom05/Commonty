@@ -474,7 +474,9 @@ function storageTab() {
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
   return el("c-sections", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread)),
+    // about the account's boxes, not this device
+    notOnBoxes || homes || sharedRow ? section("Protection", rows(notOnBoxes, homes, sharedRow)) : null);
 }
 
 function device() {

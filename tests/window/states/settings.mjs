@@ -8,7 +8,7 @@ const APP = `(() => {
   const ways = [{ key: "1", name: "Laptop", kind: "device", thisDevice: true, vouched: true }, { key: "2", name: "Pixel", kind: "device", vouched: true }, { key: "3", name: "YubiKey", kind: "security key", vouched: true }, { key: "4", name: "", kind: "password" }];
   const removals = [{ key: "2222222222", name: "Pixel", asker: "device", by: "Laptop", until: now + 86400 }];
   window.__asked = [];
-  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, developer: true, signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
+  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, protects: true, developer: true, signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
     settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [], homesShort: full() ? 1 : 0,
     account: { username: "ann", admin: true, vouched: true, ways: full() ? ways : ways.slice(0, 1), removals: full() ? removals : [] } });
   const box = (key, more) => ({ key, lifecycle: "active", seen: now, owner: "ann", ...more });
@@ -50,6 +50,7 @@ await look({
   views: [
     tab("account", { full: [["Signing in", true], ["YubiKey", true], ["Removals waiting", true]], empty: [["Set", true], ["Removals waiting", false]] }),
     tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
+    tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]] }),
     ...FORMS.map((f) => form(f)),
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
