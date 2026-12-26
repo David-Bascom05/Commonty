@@ -87,6 +87,9 @@ friendship is over no box knows that key, and after another 30 days, as for a ye
 is over here too. Those 30 days count from the first box that said so, not from the
 message's date, and it takes a box that says so again: a device that was off asks before
 it ends anything (`a_device_back_after_one_unknown_answer_asks_again_before_it_ends_a_friendship`).
+What no box takes holds up nothing for anybody else, and the page does not speak of it: it
+says that something waits for a box only while none can be reached
+(`what_waits_is_said_to_wait_for_a_box_only_without_one`).
 The old name and picture are gone after 30 days
 (`a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it`,
 `a_yes_nobody_read_leaves_no_friend_on_one_side`,
