@@ -387,6 +387,26 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
     r
 })}
 
+/// A repository's site in the member's own browser: one deployment of it
+/// (`open`), or its public address (`visit`). The address is made here, never
+/// one the window names
+#[tauri::command(async)]
+pub fn git_site(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use tauri_plugin_opener::OpenerExt;
+    commonty_app_git::git::action(action.clone())?;
+    let repo = action["repo"].as_str().filter(|_| action["do"] == "site").ok_or("not a site to open")?;
+    let address = match (action["open"].as_str(), action["visit"].as_object()) {
+        (Some(id), None) => commonty_app_git::sites::open(&device, repo, id)?,
+        (None, Some(v)) => {
+            let pull = v.get("pull").map(|n| serde_json::from_value(n.clone())).transpose().map_err(|e| e.to_string())?;
+            commonty_app_git::sites::address(&device, repo, pull)?
+        }
+        _ => return Err("not a site to open".into()),
+    };
+    app.opener().open_url(address, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+})}
+
 /// The add-a-device code read with this phone's camera, given to the
 /// window as if typed (Settings, Add a device). Not on computers
 #[tauri::command(async)]

@@ -25,7 +25,7 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
+const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : action.do === "site" && (action.open || action.visit) ? "git_site" : "git", { action }), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
@@ -38,6 +38,8 @@ const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)
   get readOnly() { return Boolean(status?.gitReadOnly); },
+  // repositories can have sites (fleet.json, sitesDomain)
+  get sites() { return Boolean(status?.sites); },
   me,
   get data() { return own; },
   go: (href) => go("git", { to: href }),

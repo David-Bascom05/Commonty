@@ -154,6 +154,8 @@ pub enum Action {
     RunSave { repo: String, run: String, name: String },
     // a run's summary.md, to show
     RunSummary { repo: String, run: String },
+    // the end of a run's log, to show
+    RunLog { repo: String, run: String },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -189,6 +191,11 @@ pub enum Action {
     EnvironmentDelete { repo: String, name: String },
     EnvironmentWaiting { repo: String },
     EnvironmentApprove { repo: String, run: String, environment: String },
+    Site {
+        repo: String,
+        #[serde(default)]
+        change: Option<crate::siteapp::Change>,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -660,6 +667,9 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
+    // the domain members' sites stand under (fleet sitesDomain); none: no
+    // site can be set up
+    pub sites: Option<String>,
     // where GitHub's actions are copied from (https://github.com; a test's
     // own folder)
     pub github: String,
@@ -682,6 +692,7 @@ pub struct Local {
 // "name", then "name (2)", ... Only the last part of `name` is used.
 /// The most of a run's summary shown
 const MOST_SUMMARY: u64 = 256 << 10;
+const MOST_LOG: u64 = 256 << 10;
 
 fn downloads(name: &str) -> Result<PathBuf, String> {
     free_name(&downloads_dir()?, name)
@@ -772,6 +783,7 @@ impl Local {
             dir: dir.to_path_buf(),
             username: username.to_string(),
             site: None,
+            sites: None,
             github: "https://github.com".into(),
             github_api: "https://api.github.com".into(),
             counter: None,
@@ -796,6 +808,11 @@ impl Local {
 
     fn cards<R>(&self, f: impl FnOnce(&mut BTreeMap<PathBuf, Mirrored>) -> R) -> Option<R> {
         MIRRORED.with(|| (self.still)(), f)
+    }
+
+    pub fn with_sites(mut self, domain: Option<String>) -> Local {
+        self.sites = domain;
+        self
     }
 
     pub fn with_github(mut self, url: &str, api: &str) -> Local {
@@ -1795,6 +1812,27 @@ impl Local {
                 let _ = std::fs::remove_file(&dest);
                 Ok(serde_json::json!({ "text": text? }))
             }
+            Action::RunLog { repo, run } => {
+                use std::io::{Read as _, Seek as _};
+                // each read has a file of its own: two logs may be open at once
+                static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let nth = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+                let dest = self.dir.join(format!("log-{}-{nth}.tmp", std::process::id()));
+                let text = crate::ci::read(c, &repo, &run, "log", &dest).and_then(|size| {
+                    let from = size.saturating_sub(MOST_LOG);
+                    let mut end = Vec::new();
+                    let mut file = std::fs::File::open(&dest).map_err(|e| e.to_string())?;
+                    file.seek(std::io::SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+                    file.take(MOST_LOG).read_to_end(&mut end).map_err(|e| e.to_string())?;
+                    // cut in the middle of a line: from the next one on
+                    let whole = if from == 0 { 0 } else { end.iter().position(|b| *b == b'\n').map_or(0, |n| n + 1) };
+                    Ok((String::from_utf8_lossy(&end[whole..]).into_owned(), from > 0))
+                });
+                let _ = std::fs::remove_file(&dest);
+                let (text, cut) = text?;
+                Ok(serde_json::json!({ "text": text, "cut": cut }))
+            }
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
             Action::SecretSet { repo, name, value, branches, workflows, environment } => {
                 let value = zeroize::Zeroizing::new(value);
@@ -1833,6 +1871,7 @@ impl Local {
                 crate::environments::approve(c, &crate::dispatch::Queue::at(&self.dir), &repo, &run, &environment)?;
                 Ok(Value::Null)
             }
+            Action::Site { repo, change } => crate::siteapp::run(c, self, &repo, change),
             Action::OnFailure { repo, choice } => {
                 if let Some(choice) = &choice {
                     crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;

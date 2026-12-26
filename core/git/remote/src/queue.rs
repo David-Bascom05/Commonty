@@ -38,6 +38,23 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     jobs(c, local, repo, pushed, built, None).map(drop)
 }
 
+/// The jobs of `file` for what the default branch is at now, as its push
+/// raises them: for a push whose own could not be raised. How many wait for a
+/// box now.
+pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String> {
+    let (l, _) = local.fill(c, repo)?;
+    let (_, meta) = l.meta.as_ref().ok_or("no such repository")?;
+    let r = named(local, repo, meta);
+    let on = format!("refs/heads/{}", r.default_branch);
+    let Some(tip) = l.target(&on) else { return Ok(0) };
+    let events = crate::dispatch::push_events(&r, &[(on, commonty_ci_workflow::event::ZERO.into(), tip)], &local.bare(repo), &local.username);
+    raise_events(c, local, repo, &r, &local.bare(repo), events, None, None, Some(file))
+}
+
+fn named(local: &Local, repo: &str, meta: &crate::record::Meta) -> commonty_ci_workflow::event::Repo {
+    commonty_ci_workflow::event::Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public }
+}
+
 /// The workflows of `commit` once more (git.md, Programs): for the branches
 /// and tags at it, queued here and now; for open pull requests with it as
 /// head, at the next pass over them. What already passed on the commit is not
@@ -88,9 +105,9 @@ pub(crate) fn prove(held: &[commonty_git_core::protect::CheckRun], specs: &[crat
 /// The jobs of these events, queued; how many are left to run. `rerun`: asked
 /// for once more, `true` for all of them
 fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)], rerun: Option<bool>) -> Result<usize, String> {
-    use commonty_ci_workflow::event::{Event, Repo};
+    use commonty_ci_workflow::event::Event;
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
-    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
+    let r = named(local, repo, &meta);
     let bare = local.bare(repo);
     // a branch or tag that is gone has no workflow left to be wrong
     let runs = crate::dispatch::Queue::at(&local.dir).runs();
@@ -103,12 +120,13 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    raise_events(c, local, repo, &r, &bare, events, rerun, None)
+    raise_events(c, local, repo, &r, &bare, events, rerun, None, None)
 }
 
-/// The jobs `events` make, queued; how many are left to run (`jobs`)
+/// The jobs `events` make, queued; how many are left to run (`jobs`).
+/// Of the workflow `only`, if one is named
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>) -> Result<usize, String> {
+pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>, only: Option<&str>) -> Result<usize, String> {
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -116,7 +134,8 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
     let mut queued = BTreeSet::new();
     for event in events {
-        let files = crate::dispatch::workflow_files(bare, &event.sha, &settings.folder)?;
+        let mut files = crate::dispatch::workflow_files(bare, &event.sha, &settings.folder)?;
+        files.retain(|(p, _)| only.is_none_or(|o| o == p));
         // every action the workflows use pinned, imported on first use; a
         // workflow whose actions cannot be is listed with why, as invalid
         let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
@@ -141,8 +160,12 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
         }
         let invalid: Vec<(String, String)> = failed.into_iter().chain(invalid).collect();
         queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
-        for (path, why) in invalid {
+        for (path, why) in &invalid {
             eprintln!("git: {repo}: {path}: {why}");
+        }
+        if event.name == "push" && event.git_ref == format!("refs/heads/{}", r.default_branch) {
+            let why = invalid.iter().find(|(p, _)| p == crate::siteapp::FILE).map(|(_, why)| why.as_str());
+            crate::siteapp::note_unbuilt(local, repo, &event.sha, why)?;
         }
     }
     Ok(queue.list().iter().filter(|s| queued.contains(&s.job)).count())

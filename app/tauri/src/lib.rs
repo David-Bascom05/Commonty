@@ -123,6 +123,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::git_keys,
         commands::git_save,
+        commands::git_site,
         commands::projects,
         commands::passwords,
         commands::explain,

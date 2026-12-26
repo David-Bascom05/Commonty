@@ -81,6 +81,8 @@ accounts (accounts.md) for grants, organisations and moderation.
 
 ## Sites (hosting)
 
+Static sites, what is built of them and their threats: [sites.md](sites.md).
+
 - One foundation (David's choice, 2026-12-08): a site is built from its
   repository into a server plus static files.
 - The framework is detected from the repository, as Railpack and buildpacks

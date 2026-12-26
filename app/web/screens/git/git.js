@@ -24,6 +24,7 @@ import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
+import { previewSide, siteData, sitePage } from "./site.js";
 
 // ---- addresses
 
@@ -55,6 +56,7 @@ export const to = {
   contributors: (o, r) => `/${enc(o)}/${enc(r)}/contributors`,
   activity: (o, r) => `/${enc(o)}/${enc(r)}/activity`,
   settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
+  site: (o, r) => `/${enc(o)}/${enc(r)}/site`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
@@ -105,6 +107,7 @@ export function parse(href) {
       return segs.length <= 4 && SECTIONS.some(([key]) => key === section) ? { view: "settings", ...base, section } : { view: "missing" };
     }
     case "activity": return segs.length === 3 ? { view: "activity", ...base } : { view: "missing" };
+    case "site": return segs.length === 3 ? { view: "site", ...base } : { view: "missing" };
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
@@ -311,13 +314,13 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, site, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
   if (!(host.web && p.view === "home")) root.append(frameRow(p, host, to, up(href)));
   const appOnly = ["newIssue", "newPull", "notifications"].includes(p.view) && !host.screens?.[p.view];
-  if (!view || ((host.web || host.readOnly) && (["new", "settings", "keys"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
+  if (!view || ((host.web || host.readOnly) && (["new", "settings", "site", "keys"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -574,6 +577,7 @@ function repoPage(p, host, root, active, fill) {
       ...(host.web ? [] : [{ key: "activity", label: "Activity", href: to.activity(p.owner, p.repo) }]),
       ...(host.web ? [{ key: "contributors", label: "Contributors", href: to.contributors(p.owner, p.repo) }] : []),
       ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
+      ...(host.web || host.readOnly || p.owner !== host.me() || !host.sites ? [] : [{ key: "site", label: "Site", href: to.site(p.owner, p.repo) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
@@ -1829,6 +1833,18 @@ function settings(p, host, root) {
   });
 }
 
+// what the site's parts need of this screen
+const shows = (p) => ({ ago, copy: copyButton, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
+
+// the repository's site (docs/design/sites.md)
+function site(p, host, root) {
+  if (p.owner !== host.me() || !host.sites) { problem("Not found", root); return; }
+  repoPage(p, host, root, "site", (main) => {
+    main.classList.add("site-main");
+    sitePage(p, host, main, shows(p));
+  });
+}
+
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
 
 const STATE = { open: ["Open", "green"], closed: ["Closed", "grey"], merged: ["Merged", "blue"] };
@@ -2123,6 +2139,7 @@ function thread(p, host, root) {
             const [cw, ct] = CONCLUSION[k.conclusion] ?? [k.conclusion ? String(k.conclusion) : "Running", "blue"];
             return el("div", { className: "check-row" }, el("c-badge", { text: cw, tone: ct }), el("b", { text: k.name }), el("span", { className: "mono wf", text: k.workflow }));
           }) : [el("span", { className: "note", text: "No checks on this revision" })])));
+        if (host.sites && !host.web && !host.readOnly && p.owner === me) side.push(previewSide(p, host, t, shows(p)));
         if (t.merge && !host.readOnly) {
           const method = el("c-select", { label: "How to merge", bare: true, size: "small", options: [
             { value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }] });
@@ -2534,6 +2551,7 @@ export function appData(call, me, onChange) {
     watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
     fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     ...ciData(call, wrote),
+    ...siteData(call, k, at, me),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),

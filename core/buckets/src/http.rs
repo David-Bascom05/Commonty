@@ -58,8 +58,10 @@ pub fn router(server: Arc<Server>) -> Router {
     Router::new().fallback(handle).with_state(server)
 }
 
+type Answers = dyn Fn(&public::Request, u64) -> public::Answer + Send + Sync;
+
 struct Served {
-    public: Arc<Public>,
+    answers: Box<Answers>,
     chunks: Arc<dyn Chunks>,
 }
 
@@ -85,7 +87,7 @@ async fn serve(State(served): State<Arc<Served>>, ConnectInfo(peer): ConnectInfo
             headers: &headers,
             address: peer.ip(),
         };
-        answering.public.serve(&req, now())
+        (answering.answers)(&req, now())
     })
     .await;
     let Ok(reply) = reply else {
@@ -123,5 +125,13 @@ async fn serve(State(served): State<Arc<Served>>, ConnectInfo(peer): ConnectInfo
 /// Serve with `into_make_service_with_connect_info::<SocketAddr>()`: the
 /// address is counted in memory against abuse, and kept nowhere.
 pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router {
-    Router::new().fallback(serve).with_state(Arc::new(Served { public, chunks }))
+    answering(move |req, time| public.serve(req, time), chunks)
+}
+
+/// The same for anything that answers with chunks (commonty-sites).
+pub fn answering(
+    answers: impl Fn(&public::Request, u64) -> public::Answer + Send + Sync + 'static,
+    chunks: Arc<dyn Chunks>,
+) -> Router {
+    Router::new().fallback(serve).with_state(Arc::new(Served { answers: Box::new(answers), chunks }))
 }

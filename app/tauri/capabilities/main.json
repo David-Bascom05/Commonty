@@ -44,6 +44,7 @@
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",
+    "allow-git-site",
     "allow-projects",
     "allow-passwords",
     "allow-explain",

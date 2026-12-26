@@ -226,3 +226,34 @@ fn the_files_service_takes_none_of_the_protections_requests() {
     s.delete(&format!("{owner}pieces/ab/x")).unwrap();
     assert_eq!(files(&root).into_iter().filter(|n| n != "commonty-box").collect::<Vec<_>>(), Vec::<String>::new());
 }
+
+// A program strangers talk to (members' sites) is given the store's socket to
+// read by: a fault in it must not change or take away anybody's files
+#[cfg(target_os = "linux")]
+#[test]
+fn an_account_that_may_only_read_changes_nothing() {
+    use commonty_storage::retention_rpc::{serve_listener_to, Disk};
+    use std::os::unix::fs::MetadataExt;
+    let me = std::fs::metadata("/proc/self").unwrap().uid();
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap());
+    let name = format!("o/{}/pieces/ab/x", "ab".repeat(32));
+    store.put(&name, b"hers").unwrap();
+    let ask = |socket: &str, readers: Vec<u32>| {
+        let socket = dir.path().join(socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let disk = Arc::new(Disk::new(store.clone(), 0));
+        std::thread::spawn(move || serve_listener_to(listener, vec![Some(disk)], readers).unwrap());
+        DirStore::remote(&dir.path().join("state"), &socket, 0)
+    };
+    let reader = ask("reader", vec![me]);
+    assert_eq!(reader.get(&name).unwrap(), b"hers");
+    assert_eq!(reader.get_range(&name, 1, 2).unwrap(), b"er");
+    assert_eq!(reader.list("o/").unwrap(), [name.clone()]);
+    assert_eq!(reader.delete(&name).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(reader.put(&name, b"another's").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(store.get(&name).unwrap(), b"hers");
+    // everybody else's as before
+    ask("other", vec![me + 1]).put(&name, b"hers, later").unwrap();
+    assert_eq!(store.get(&name).unwrap(), b"hers, later");
+}

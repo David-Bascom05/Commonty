@@ -137,6 +137,7 @@ pub enum Git {
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
+    RunLog { repo: String, run: String },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -171,6 +172,15 @@ pub enum Git {
     EnvironmentDelete { repo: String, name: String },
     EnvironmentWaiting { repo: String },
     EnvironmentApprove { repo: String, run: String, environment: String },
+    /// the repository's site, and a change to it, which commonty_git reads;
+    /// or a deployment of it, opened in the member's browser (app/git's sites.rs)
+    Site {
+        repo: String,
+        #[serde(default)]
+        change: Option<serde_json::Value>,
+        #[serde(default)]
+        open: Option<String>,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -573,7 +583,7 @@ impl Git {
                     Ok(())
                 },
             ),
-            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } => repo(r).and(run_ok(run)),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
             Git::SecretSet { repo: r, name, value, branches, workflows, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)).and(
@@ -583,6 +593,12 @@ impl Git {
                     Ok(())
                 },
             ),
+            Git::Site { repo: r, change, open } => repo(r).and(match (change, open) {
+                (Some(_), Some(_)) => Err("a change or a deployment to open, not both".into()),
+                (Some(c), _) if c.to_string().len() > 16 << 10 => Err("too long".into()),
+                (_, Some(id)) if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Err("not a deployment".into()),
+                _ => Ok(()),
+            }),
             Git::Environments { repo: r } | Git::EnvironmentWaiting { repo: r } => repo(r),
             Git::EnvironmentDelete { repo: r, name } => repo(r).and(environment_name(name)),
             Git::EnvironmentSet { repo: r, name, branches, .. } => repo(r).and(environment_name(name)).and(
@@ -734,6 +750,12 @@ mod tests {
         assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","branches":["a\nb"]}"#));
         assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
         assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
+        assert!(ok(r#"{"do":"site","repo":"a","change":{"to":"remove"}}"#));
+        assert!(!ok(&format!(r#"{{"do":"site","repo":"a","change":"{}"}}"#, "x".repeat(17 << 10))));
+        let id = "0a".repeat(32);
+        assert!(ok(&format!(r#"{{"do":"site","repo":"a","open":"{id}"}}"#)));
+        assert!(!ok(&format!(r#"{{"do":"site","repo":"a","open":"{id}","change":{{"to":"remove"}}}}"#)));
+        assert!(!ok(r#"{"do":"site","repo":"a","open":"../x"}"#));
         assert!(ok(r#"{"do":"environmentSet","repo":"a","name":"release","approve":true}"#));
         assert!(!ok(r#"{"do":"environmentSet","repo":"a","name":"../x"}"#));
         assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","environment":"a/b"}"#));
@@ -741,6 +763,8 @@ mod tests {
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
         assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
+        assert!(ok(r#"{"do":"runLog","repo":"a","run":"1f"}"#));
+        assert!(!ok(r#"{"do":"runLog","repo":"a","run":"../x"}"#));
     }
 
     #[test]

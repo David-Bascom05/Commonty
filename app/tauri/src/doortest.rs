@@ -185,6 +185,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
+        ("git_site", json!({ "action": { "do": "site", "repo": "x", "open": "a".repeat(64) } })),
+        ("git_site", json!({ "action": { "do": "site", "repo": "x", "visit": {} } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -435,6 +437,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     ]);
     git.extend([
         repo("runSummary", r#","run":"a1""#),
+        repo("runLog", r#","run":"a1""#),
         repo("secrets", ""),
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),
@@ -444,6 +447,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("environmentWaiting", ""),
         repo("environmentApprove", r#","run":"a1","environment":"release""#),
         repo("onFailure", ""),
+        repo("site", ""),
+        repo("site", r#","change":{"to":"remove"}"#),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),

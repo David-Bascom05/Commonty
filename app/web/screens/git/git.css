@@ -449,6 +449,9 @@ c-repohead .forked a { color: var(--link); }
 .git .tside .check-row .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .tside.merge.ready { border-color: var(--green); }
 .git .tside.merge .why { color: var(--ink-2); }
+.git .tside.site-preview .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .tside.site-preview .address { overflow-wrap: anywhere; }
+.git .tside.site-preview c-button { align-self: flex-start; }
 .git .tside.merge .row { display: flex; gap: 10px; }
 .git .tside.merge c-select { flex: 1; min-width: 0; }
 
@@ -533,8 +536,19 @@ c-repohead .forked a { color: var(--link); }
 .git .ci-secrets .rrows .rrow { padding-left: 0; padding-right: 0; }
 .git .note { color: var(--ink-3); }
 .git .run-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--r); }
+.git .run-log pre { margin: 8px 0 0; padding: 10px 14px; max-height: 420px; overflow: auto; background: var(--bar); border: 1px solid var(--edge); border-radius: var(--r); font: var(--t-sm)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .set .grow-row.ci-fails { flex-direction: column; align-items: flex-start; gap: 4px; }
 .git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
+
+.git .site-form { display: flex; flex-direction: column; gap: 14px; }
+.git .set p.note { margin: 0; }
+.git .site-main { max-width: 880px; gap: 20px; padding-top: 28px; }
+.git .set .grow-row.site-switch { flex-direction: column; align-items: flex-start; gap: 4px; }
+.git .with-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.git .site-unbuilt .mono { overflow-wrap: anywhere; }
+.git .site-address h2 { overflow-wrap: anywhere; }
+.git .site-row .by { flex-wrap: wrap; row-gap: 2px; }
+@media (max-width: 640px) { .git .site-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
 
 /* Keys, and a repository's deploy keys (keys.js) */
 .git .keys, .git .keys-body, .git .key-form, .git .keys-top { display: flex; flex-direction: column; gap: 14px; }

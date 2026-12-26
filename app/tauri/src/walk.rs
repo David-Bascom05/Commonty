@@ -105,6 +105,8 @@ struct World {
     // a slow network: each of the window's git calls waits this long first,
     // as a far box would make it
     git_slow_ms: u64,
+    // the fleet has a domain for members' sites
+    sites: bool,
     // the same for every call that would reach a service (all but the
     // device's own: status, unlock, lock, activity, settings)
     net_slow_ms: u64,
@@ -135,6 +137,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     offline: false,
     clock_wrong: false,
     git_slow_ms: 0,
+    sites: false,
     net_slow_ms: 0,
     status_slow_ms: 0,
     space: None,
@@ -215,6 +218,7 @@ fn status_now() -> Value {
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         "filesFolder": { "path": "/home/you/Commonty", "mounted": false, "problem": "no-fuse" },
+        "sites": w.sites,
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
         "developer": cfg!(desktop),
@@ -493,7 +497,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let made = crate::walk_passwords::passwords(&args["action"])?;
             crate::walk_save::save(crate::save::of_passwords(&args["action"]).unwrap_or_default(), &crate::save::bytes_of(&made)?, "PasswordsSaveDialog")
         }
-        "git" | "git_save" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+        "git" | "git_save" | "git_site" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
         }),
         // Hidden asks for the device's PIN when the walk's world needs one
@@ -1181,8 +1185,27 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(on) = value["sites"].as_bool() {
+            w.sites = on;
+        }
+        // a page pushed and its build queued; a box takes it
+        if let Some(repo) = value["gitQueued"].as_str() {
+            walk_git()?.queue_site(repo, value["page"].as_str().unwrap_or("a page"))?;
+        }
+        if value["gitBuilds"].as_bool() == Some(true) {
+            walk_git()?.build_site()?;
+        }
+        // a page pushed to the repository, and what its build leaves
+        if let Some(repo) = value["gitSite"].as_str() {
+            walk_git()?.push_site(repo, value["page"].as_str().unwrap_or("a page"))?;
+        }
         if let Some(repo) = value["gitPart"].as_str() {
             walk_git()?.push_part(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
+        // a pull request's preview, or no site any more
+        if let Some(repo) = value["gitPreview"].as_str() {
+            walk_git()?.preview(repo, value["pull"].as_u64().map(|n| (n as u32, "beans")))?;
             commonty_git::app::tell_moved(repo);
         }
         if let Some(wrong) = value["clockWrong"].as_bool() {
@@ -2056,6 +2079,8 @@ fn desktop() -> Vec<Step> {
         s("GitPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=document.querySelectorAll('.pull-file').length > 0 && document.querySelectorAll('.pull-file').length === document.querySelectorAll('.pull-file-row').length - 1 && document.querySelector('c-diff button.n')"),
         s("GitPullLine", "document.querySelector('c-diff button.n').click(); setTimeout(() => { __w.type('.line-form textarea', 'How far apart?'); __w.click('.line-form c-button button', 'Comment'); }, 300)", "=document.querySelector('c-diff .under .line-talk')?.textContent.includes('How far apart?') && !document.querySelector('.line-form')"),
         s("GitPullBack", "__w.click('.thread-main c-tabs a', 'Conversation')", "=document.querySelector('.tcomment a.where')?.textContent.endsWith('revision 1') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
+        s("GitPullPreview", "__w.world({ sites: true, gitPreview: 'garden', pull: 2 }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-repohead .tabs a', 'Pull requests'); setTimeout(() => __w.click('.trow .ttitle', 'Where the beans go'), 400); })", "=!document.querySelector('.site-preview')?.hidden && document.querySelector('.site-preview .note')?.textContent === 'Only you can open it.' && [...document.querySelectorAll('.site-preview c-button')].map((b) => b.label).join() === 'Open'"),
+        s("GitPullNoSite", "__w.world({ sites: false, gitPreview: 'garden' }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-repohead .tabs a', 'Pull requests'); setTimeout(() => __w.click('.trow .ttitle', 'Where the beans go'), 400); })", "=document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge' && document.querySelector('.site-preview')?.hidden !== false"),
         s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
         s("GitMergedBranch", "0", "=[...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch' && c.textContent.includes('beans'))"),
         s("GitMergedBranchGone", "__w.click('.tside c-button button', 'Delete branch'); setTimeout(() => __w.click('.c-popup button', 'Delete branch'), 300)", "=![...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch') && !document.querySelector('.c-popup')"),
@@ -2090,6 +2115,25 @@ fn desktop() -> Vec<Step> {
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
+        // the Site tab is there only once the fleet has a domain for sites
+        s("GitSiteNone", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('c-repohead .tabs a') && ![...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent.trim() === 'Site')"),
+        s("GitSiteTab", "__w.world({ sites: true }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent.trim() === 'Site')"),
+        s("GitSite", "__w.click('c-repohead .tabs a', 'Site')", "=document.querySelector('.site-form c-field input')?.value === 'garden' && document.querySelector('.site-form .note.mono')?.textContent === 'garden--david.sites.example' && [...document.querySelectorAll('.site-form c-field')].at(-1)?.value === '.'"),
+        s("GitSiteBadName", "__w.type('.site-form c-field input', 'Gar den'); __w.click('.site-form c-button button')", "=document.querySelector('.site-form c-notice')?.textContent.includes('lower-case letters') && !document.querySelector('.site-form c-button button').disabled"),
+        s("GitSiteMade", "__w.type('.site-form c-field input', 'garden'); __w.click('.site-form c-button button')", "=document.querySelector('.rrows c-empty')?.textContent === 'No deployments yet' && [...document.querySelectorAll('.card.set h2')].some((h) => h.textContent === 'garden--david.sites.example')"),
+        // the page stays open: the build shows on it, and what it leaves goes live
+        s("GitSiteQueued", "__w.world({ gitQueued: 'garden', page: 'The first page' })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Queued' && !document.querySelector('.site-address c-button')"),
+        s("GitSiteBuilding", "__w.world({ gitBuilds: true })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Building'"),
+        s("GitSiteLive", "__w.world({ gitSite: 'garden' })", "=!document.querySelector('.site-building') && document.querySelector('.site-address c-button')?.label === 'Visit' && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
+        s("GitSiteNext", "__w.world({ gitSite: 'garden', page: 'The second page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/Live,The first page/'"),
+        s("GitSiteLog", "__w.click('.site-row .outs button', 'Build log')", "=document.querySelector('.site-row .run-log pre')?.textContent === 'built: The second page'"),
+        s("GitSiteBackAsked", "__w.click('.site-row c-button button', 'Go back to this')", "=document.querySelector('.c-popup h2')?.textContent === 'Go back to this?'"),
+        s("GitSiteBack", "__w.click('.c-popup-foot button', 'Go back')", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/,The first page/Live' && document.querySelector('c-notice')?.textContent.includes('New pushes wait')"),
+        s("GitSiteMineOnly", "document.querySelector('c-toggle button[aria-label=\\'My hardware only\\']').click()", "=document.querySelector('c-toggle button[aria-label=\\'My hardware only\\']')?.ariaChecked === 'true' && document.querySelector('c-toggle button[aria-label=\\'Anyone can open previews\\']')?.ariaChecked === 'false'"),
+        s("GitSiteForgotten", "__w.click('.site-row c-iconbutton button'); setTimeout(() => __w.click('.c-popup-foot button', 'Delete'), 300)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-row b')].map((b) => b.textContent).join() === 'The first page'"),
+        s("GitSiteDown", "__w.click('.danger-zone c-button button', 'Take down'); setTimeout(() => __w.click('.c-popup-foot button', 'Take down'), 300)", "=!document.querySelector('.c-popup') && document.querySelector('.site-form c-field input')?.value === 'garden'"),
+        s("GitSiteFilesStay", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).sort().join() === '.commonty,README.md,docs,index.html,src'"),
+        s("GitSiteSettings", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", "=[...document.querySelectorAll('.danger-zone button')].some((b) => b.textContent === 'Delete')"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
         s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         // A repository opened cold, as after a restart (nothing of Git's kept

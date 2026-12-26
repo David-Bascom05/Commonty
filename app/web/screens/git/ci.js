@@ -15,6 +15,7 @@ export function ciData(call, wrote) {
     workflows: (r, ref) => call({ do: "workflows", repo: r, ref: ref ?? null }),
     runWorkflow: (r, workflow, ref, inputs) => wrote(call({ do: "runWorkflow", repo: r, workflow, ref: ref ?? null, inputs })),
     runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
+    runLog: (r, run) => call({ do: "runLog", repo: r, run }),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
     deleteSecret: (r, name, environment) => wrote(call({ do: "secretDelete", repo: r, name, environment: environment ?? null })),
@@ -48,18 +49,33 @@ export function liveRun(run, commitLink) {
 // a button that shows the summary under the run, and hides it again
 export function summaryOf(p, host, run) {
   if (!(run.outputs ?? []).some((o) => o.name === "summary.md")) return [];
-  const body = el("div", { className: "md run-summary", hidden: true });
-  const button = el("button", { type: "button", className: "out", text: "Summary", ariaExpanded: "false", onclick: async () => {
+  const [button, body] = shown("Summary", "md run-summary", host, async () => markdown((await host.data.runSummary(p.repo, run.run)).text, { link: () => null }));
+  return [el("div", { className: "outs" }, button), body];
+}
+
+// a run's log as it reads without a terminal: colours dropped
+const COLOURS = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+export const logOf = (p, host, run, label = "Build log") => shown(label, "run-log", host, async () => {
+  const { text, cut } = await host.data.runLog(p.repo, run);
+  const lines = text.replace(COLOURS, "").trimEnd();
+  return el("pre", { tabIndex: 0, ariaLabel: label, text: `${cut ? "The start is left out: the whole log is under Actions.\n\n" : ""}${lines || "The build said nothing."}` });
+});
+
+// a button, and what it shows under itself once asked for, and hides again
+function shown(label, className, host, load) {
+  const body = el("div", { className, hidden: true });
+  const button = el("button", { type: "button", className: "out", text: label, ariaExpanded: "false", onclick: async () => {
     if (body.childNodes.length) body.hidden = !body.hidden;
     else {
       button.disabled = true;
-      try { body.append(markdown((await host.data.runSummary(p.repo, run.run)).text, { link: () => null })); body.hidden = false; }
+      try { body.append(await load()); body.hidden = false; }
       catch (e) { host.fail(e); }
       finally { button.disabled = false; }
     }
     button.ariaExpanded = String(!body.hidden);
   } });
-  return [el("div", { className: "outs" }, button), body];
+  return [button, body];
 }
 
 const list = (text) => text.split(",").map((s) => s.trim()).filter(Boolean);
