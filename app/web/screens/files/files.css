@@ -160,13 +160,14 @@
 .fs-dir:hover { background: var(--panel); }
 .fv-box { flex: 1; min-width: 0; min-height: 0; align-self: stretch; display: flex; justify-content: center; }
 
-/* Buckets (buckets.js): its forms and a new key's lines */
+/* Buckets (buckets.js): its forms */
 .files-page { flex: 1; padding: 32px 48px; display: flex; flex-direction: column; gap: 20px; }
 .files-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .files-top h1 { flex: 1; min-width: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
 .files-top h1 .up { border: 0; background: none; padding: 0; font: 600 26px var(--sans); color: var(--ink-2); cursor: pointer; }
 .files-top h1 .sep { color: var(--ink-off); font-weight: 400; }
-.buckets form, .buckets .bucket-made { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+/* (not a popup's, which is on the page too) */
+.buckets form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .buckets form c-button { align-self: flex-start; }
 .bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
 .switch-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

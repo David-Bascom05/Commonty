@@ -42,7 +42,7 @@
     "allow-computers",
     "allow-crash",
     "allow-buckets",
-    "allow-git-keys",
+    "allow-api-keys",
     "allow-git-save",
     "allow-projects",
     "allow-passwords",

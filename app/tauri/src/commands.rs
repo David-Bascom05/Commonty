@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::buckets;
-use commonty_app_git::keys as gitkeys;
+use commonty_app_git::keys;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -477,8 +477,7 @@ impl buckets::Holds for Window {
     }
 }
 
-/// Buckets and their keys (docs/design/buckets.md); a key's secret is in the
-/// answer only when it was just made
+/// Buckets (docs/design/buckets.md)
 #[tauri::command(async)]
 pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
@@ -500,13 +499,15 @@ pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
 })}
 
-/// Keys for git over HTTP on this computer (docs/design/git.md, Programs)
+/// Every key of the account, whichever services it reaches
+/// (docs/design/limited-keys.md); a secret is in the answer only when its key
+/// was just made
 #[tauri::command(async)]
-pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {
+pub fn api_keys(app: tauri::AppHandle, action: keys::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
     device.in_one_sitting(|| {
     device.unlocked_here()?;
-    gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
+    keys::act(&Window(app.clone()), buckets::PORT, keys::PORT, action)
 })}
 
 /// Remote computers (docs/design/compute.md): made, listed, started,

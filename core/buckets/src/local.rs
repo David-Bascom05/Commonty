@@ -8,7 +8,7 @@ use crate::asking::Waiting;
 use crate::s3::Server;
 use crate::store::{Bucket, Store};
 use commonty_accounts_limited::level::Level;
-use commonty_accounts_limited::rules::{Grant, Reach};
+use commonty_accounts_limited::rules::{Grant, Part, Reach};
 use commonty_accounts_limited::services::{Actions, Bucket as Action, Place};
 pub use commonty_accounts_limited::store::{Keep, Made};
 use commonty_accounts_limited::store::Store as KeyStore;
@@ -42,6 +42,21 @@ impl May {
             May::Everything => 6,
         };
         &Action::EACH[..n]
+    }
+}
+
+/// The most a key's files may hold at once.
+pub const MOST_BYTES: u64 = 10 << 30;
+
+/// What a new key gets of these buckets: the names under `under` (empty: all).
+/// `asks`: replacing and deleting wait for the person's yes ([`crate::asking`]);
+/// else what was chosen is done, as nobody is at an S3 program to be asked.
+pub fn part(buckets: &[Bucket], under: &str, may: May, asks: bool, max_bytes: u64) -> Part {
+    Part {
+        reach: buckets.iter().map(|b| Reach { service: Action::SERVICE.id.into(), thing: *b, parts: vec![format!("{under}*")], level: None }).collect(),
+        actions: may.actions().iter().map(|a| a.def().id.to_string()).collect(),
+        level: if asks { Level::Default } else { Level::All },
+        max_bytes,
     }
 }
 
@@ -117,13 +132,14 @@ impl Local {
         self.put(&mut state, next)
     }
 
-    /// Stops serving a bucket, and every key for it. Its files stay.
+    /// Stops serving a bucket and takes it out of the keys that reach it: a key
+    /// keeps the rest of what it reaches. Its files stay.
     pub fn remove_bucket(&self, name: &str, now: u64) -> Result<(), String> {
         let mut state = lock(&self.state);
         let mut next = state.clone();
         let thing = next.buckets.remove(name).ok_or("no such bucket")?;
-        // the keys first: stopped even if the bucket then cannot be saved
-        self.keys.stop_where(|g| g.reach.iter().any(|r| r.service == "bucket" && r.thing == thing), now)?;
+        // the keys first: they lose it even if the bucket then cannot be saved
+        self.keys.unreach(Action::SERVICE.id, &thing, now)?;
         self.drop_questions();
         self.put(&mut state, next)
     }
@@ -135,15 +151,14 @@ impl Local {
     /// A key for one bucket, or the names under `under` in it (empty: all).
     #[allow(clippy::too_many_arguments)]
     pub fn make_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
-        // nobody is at an S3 program to be asked: what was chosen is done
-        self.new_key(name, bucket, under, may, Level::All, life, max_bytes, now)
+        self.new_key(name, bucket, under, may, false, life, max_bytes, now)
     }
 
     /// The same, but replacing and deleting wait for the person's yes
     /// ([`crate::asking`]).
     #[allow(clippy::too_many_arguments)]
     pub fn make_asking_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
-        self.new_key(name, bucket, under, may, Level::Default, life, max_bytes, now)
+        self.new_key(name, bucket, under, may, true, life, max_bytes, now)
     }
 
     pub fn waiting(&self, now: u64) -> Vec<Waiting> {
@@ -154,31 +169,16 @@ impl Local {
         lock(&self.server.asks).answer(id, yes, now)
     }
 
-    // a stopped key's questions go with it
-    fn drop_questions(&self) {
-        let kept: std::collections::HashSet<String> = self.keys.keys().into_iter().map(|(id, _, _)| id).collect();
-        lock(&self.server.asks).keep_only(|id| kept.contains(id));
+    /// A question goes with its key, and with what the key no longer reaches.
+    pub fn drop_questions(&self) {
+        let kept: BTreeMap<String, Grant> = self.keys.keys().into_iter().map(|(id, g, _)| (id, g)).collect();
+        lock(&self.server.asks).keep_only(|id, thing| kept.get(id).is_some_and(|g| g.names(Action::SERVICE.id, thing)));
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn new_key(&self, name: &str, bucket: &str, under: &str, may: May, level: Level, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
+    fn new_key(&self, name: &str, bucket: &str, under: &str, may: May, asks: bool, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
         let thing = *lock(&self.state).buckets.get(bucket).ok_or("no such bucket")?;
-        let mut actions: Vec<String> = may.actions().iter().map(|a| a.def().id.to_string()).collect();
-        actions.sort();
-        self.keys.make(
-            Grant {
-                name: name.into(),
-                reach: vec![Reach { service: "bucket".into(), thing, parts: vec![format!("{under}*")] }],
-                actions,
-                level,
-                no_asking: false,
-                made: now,
-                ends: now.saturating_add(life),
-                from: Vec::new(),
-                max_bytes,
-            },
-            now,
-        )
+        self.keys.make(Grant::of(name, vec![part(&[thing], under, may, asks, max_bytes)], life, now), now)
     }
 
     pub fn replace_key(&self, old: &str, now: u64) -> Result<Made, String> {
@@ -202,8 +202,8 @@ impl Local {
             .filter(|(_, g, _)| g.reach.iter().any(|r| r.service == "bucket"))
             .map(|(id, g, last_used)| Shown {
                 id,
-                bucket: state.buckets.iter().find(|(_, t)| g.reach.iter().any(|r| r.thing == **t)).map(|(n, _)| n.clone()),
-                asks: g.level == Level::Default,
+                bucket: state.buckets.iter().find(|(_, t)| g.names("bucket", t)).map(|(n, _)| n.clone()),
+                asks: g.reach.iter().any(|r| r.service == "bucket" && r.level.unwrap_or(g.level) == Level::Default),
                 name: g.name,
                 actions: g.actions,
                 ends: g.ends,

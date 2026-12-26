@@ -1,11 +1,14 @@
 //! Stock git over HTTP with a limited key, against a member's computer with
 //! one box (a directory).
 
+use commonty_accounts_limited::level::Level;
+use commonty_accounts_limited::rules::{Grant, Part, Reach};
 use commonty_accounts_limited::store::{Keep, Made, Store};
+use commonty_accounts_limited::services::Repository;
 use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::{Backend, Reply};
 use commonty_git_keys::server::{serve, Owner, Running};
-use commonty_git_keys::{give_id, grant, id_of, May};
+use commonty_git_keys::{chosen, give_id, id_of, thing, May, MOST_PUSH};
 use commonty_git_testing::{open, FileBackend, TestAgent};
 use commonty_storage::client::Client;
 use std::path::{Path, PathBuf};
@@ -87,7 +90,7 @@ impl World {
     fn key(&self, repos: &[&str], may: May) -> Made {
         let mut c = open(&self.tmp.path().join("laptop")).unwrap();
         let repos: Vec<[u8; 16]> = repos.iter().map(|r| give_id(&mut c, &self.tmp.path().join("ids"), r).unwrap()).collect();
-        self.keys.make(grant("ci", &repos, may, 3600, now()), now()).unwrap()
+        self.keys.make(Grant::of("ci", vec![chosen(&repos, may)], 3600, now()), now()).unwrap()
     }
 
     fn url(&self, key: &Made, repo: &str) -> String {
@@ -213,4 +216,62 @@ fn a_key_reaches_only_its_repositories_and_stops_when_stopped() {
 
     w.keys.stop(&read.id, now()).unwrap();
     w.fails("r", &["fetch", "origin"], "Authentication failed");
+}
+
+// a bucket's part of a key: `asks` in it, as Files offers
+fn bucket(thing: [u8; 32], asks: bool) -> Part {
+    let actions = ["bucket.find", "bucket.list", "bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"];
+    Part {
+        reach: vec![Reach { service: "bucket".into(), thing, parts: vec!["*".into()], level: None }],
+        actions: actions.map(String::from).to_vec(),
+        level: if asks { Level::Default } else { Level::All },
+        max_bytes: 1 << 20,
+    }
+}
+
+#[test]
+fn a_key_for_a_bucket_is_refused_and_a_mixed_one_is_held_to_its_repositories() {
+    let w = World::new(&["garden", "shed"]);
+    let id = |repo: &str| give_id(&mut open(&w.tmp.path().join("laptop")).unwrap(), &w.tmp.path().join("ids"), repo).unwrap();
+    let make = |parts| w.keys.make(Grant::of("k", parts, 3600, now()), now()).unwrap();
+    // even one whose bucket has the repository's own id
+    let s3 = make(vec![bucket(thing(&id("garden")), false)]);
+    w.fails(".", &["clone", &w.url(&s3, "garden"), "b"], "403");
+
+    // replacing asks in the bucket: a push that replaces history was chosen, and goes on
+    // it may keep more in the bucket than git ever takes at once
+    let roomy = Part { max_bytes: 10 << 30, ..bucket([1; 32], true) };
+    let both = make(vec![roomy, chosen(&[id("garden")], May { releases: true, ..ALL })]);
+    let release = |adds| commonty_git_keys::may(&w.keys, &both.id, thing(&id("garden")), Repository::Release, "", adds, now()).is_some();
+    assert!(release(MOST_PUSH) && !release(MOST_PUSH + 1));
+    w.start(&both, "a");
+    w.git("a", &["commit", "-q", "--amend", "-m", "again"]);
+    w.git("a", &["push", "-q", "--force", "origin", "main"]);
+    w.fails(".", &["clone", &w.url(&both, "shed"), "s"], "403");
+    // and what only the bucket's part may do gives git nothing
+    let reads = make(vec![bucket([1; 32], false), chosen(&[id("garden")], May::default())]);
+    w.git("a", &["remote", "set-url", "origin", &w.url(&reads, "garden")]);
+    w.commit("a", "x", b"x");
+    w.git("a", &["fetch", "-q"]);
+    w.fails("a", &["push", "origin", "main"], "403");
+
+    // the bucket goes: the repository is still reached
+    w.keys.unreach("bucket", &[1; 32], now()).unwrap();
+    w.git(".", &["clone", "-q", &w.url(&both, "garden"), "c"]);
+    w.keys.stop(&both.id, now()).unwrap();
+    w.fails("c", &["fetch", "origin"], "Authentication failed");
+}
+
+#[test]
+fn a_repository_made_later_under_the_name_is_not_an_old_keys() {
+    let w = World::new(&["garden"]);
+    let old = w.key(&["garden"], ALL);
+    w.start(&old, "a");
+    let talk = |action: serde_json::Value| w.agent.backend.serve(Request::GitTalk { action }, None, &mut |_| Ok(true)).map(|_| ());
+    talk(serde_json::json!({ "do": "delete", "repo": "garden" })).unwrap();
+    talk(serde_json::json!({ "do": "create", "repo": "garden" })).unwrap();
+    let new = w.key(&["garden"], ALL);
+    w.git("a", &["push", "-q", &w.url(&new, "garden"), "main"]);
+    w.fails("a", &["fetch", "origin"], "403");
+    w.fails("a", &["push", "--force", "origin", "main"], "403");
 }

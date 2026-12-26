@@ -1,39 +1,14 @@
 // Buckets (docs/design/buckets.md): S3 storage for programs on this computer.
-// A bucket is private until made public at a site; a key is made for one bucket and one kind of use, and
-// its secret is shown once
+// A bucket is private until made public at a site; its keys are the account's
+// (shared/keys/keys.js)
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import { invoke, go, fail, when } from "../../app.js";
+import { keyList, keysMoved, keysNow, reachesIt } from "../../shared/keys/keys.js";
+import { invoke, go, fail } from "../../app.js";
 
 const ask = (action) => invoke("buckets", { action });
-
-const MAY = [
-  { value: "read", label: "Read" },
-  { value: "add", label: "Read and add" },
-  { value: "change", label: "Read, add and replace" },
-  { value: "everything", label: "Everything, delete too" },
-];
-
-const may = (actions) => MAY[[3, 4, 5, 6].indexOf(actions.length)]?.label ?? "";
-
-// a key's row: what it may, when it was used, replaced or stopped in one press
-export function keyRow(k, done, secret) {
-  const used = k.last_used ? `used ${when(k.last_used)}` : "never used";
-  const row = el("c-row", { icon: "key", title: k.name, action: "Stop", danger: true, action2: "Replace",
-    confirm: `Programs using ${k.name} will stop working.`,
-    meta: `${k.bucket ?? ""} · ${may(k.actions)} · ${used} · ends ${when(k.ends, false)}` });
-  row.onaction = async () => { try { done(await ask({ do: "stop", id: k.id })); } catch (e) { fail(e); } };
-  row.onaction2 = async () => { try { const v = await ask({ do: "replace", id: k.id }); done(v); secret?.(v.made); } catch (e) { fail(e); } };
-  return row;
-}
-
-function secretCard(address, made) {
-  const line = (label, value) => el("div", { className: "bucket-line" }, el("span", { text: label }), el("c-codebox", { value }));
-  return el("div", { className: "card-in bucket-made" },
-    line("Address", address), line("Access key", made.id), line("Secret, shown only now", made.secret));
-}
 
 // private: a site to make it public at. Public: where it is, what the box is
 // set up with, and sending changes or taking it back
@@ -77,22 +52,14 @@ function waitingRows(waiting, done) {
   });
 }
 
-function keyForm(bucket, done) {
-  const name = el("c-field", { id: `key-name-${bucket}`, label: "What it is for", placeholder: "Backups" });
-  const use = el("c-choice", { cols: 2, value: "read", ariaLabel: "What it may do", options: MAY });
-  let chosen = "read";
-  use.addEventListener("change", (e) => { chosen = e.detail; });
-  const under = el("c-field", { id: `key-under-${bucket}`, label: "Only names starting with (empty: all)", mono: true });
-  const first = el("c-choice", { cols: 2, value: "no", ariaLabel: "Before it replaces or deletes",
-    options: [{ value: "no", label: "Never ask" }, { value: "yes", label: "Ask before replacing or deleting" }] });
-  let asks = false;
-  first.addEventListener("change", (e) => { asks = e.detail === "yes"; });
-  const make = el("c-button", { label: "Make key", type: "submit", variant: "secondary", size: "small" });
-  return el("form", { className: "card-in", onsubmit: async (e) => {
-    e.preventDefault();
-    try { done(await ask({ do: "key", bucket, name: name.value.trim(), under: under.value, may: chosen, asks })); }
-    catch (err) { fail(err); }
-  } }, name, use, first, under, make);
+// what removing it does to the keys that reach it: a key for more than this
+// bucket goes on with the rest
+function removing(name, keys) {
+  const its = keys.filter((k) => reachesIt(k, { bucket: name }));
+  const rest = (k) => k.buckets.reach - 1 + (k.repos?.reach ?? 0) > 0;
+  const names = (some) => some.map((k) => k.name).join(", ");
+  const stop = its.filter((k) => !rest(k)), lose = its.filter(rest);
+  return [stop.length ? `These keys stop: ${names(stop)}.` : "", lose.length ? `These keys no longer reach it: ${names(lose)}.` : "", "Its files are kept."].filter(Boolean).join(" ");
 }
 
 export const buckets = {
@@ -122,14 +89,18 @@ export const buckets = {
         try { draw(await ask({ do: "make", name: newName.value.trim() })); } catch (err) { fail(err); }
       } }, newName, el("c-button", { label: "Make bucket", type: "submit", size: "small" }));
       const sections = view.buckets.map((name) => {
-        const keys = view.keys.filter((k) => k.bucket === name);
         const shown = view.public?.[name];
         const forget = el("c-row", { icon: "folder", title: name, badge: shown ? "Public" : "Private", action: "Remove",
-          danger: true, confirm: "Its keys stop and it is no longer public. Its files are kept." });
-        forget.onaction = async () => { try { draw(await ask({ do: "forget", name })); } catch (e) { fail(e); } };
+          danger: true, confirm: "Keys no longer reach it, and one for nothing else stops. Its files are kept." });
+        // the keys as they are now, and at each change of them
+        const told = (v) => forget.update({ confirm: `${shown ? "It is no longer public. " : ""}${removing(name, v.keys)}` });
+        const moved = (e) => (forget.isConnected ? told(e.detail) : window.removeEventListener("commonty-keys", moved));
+        window.addEventListener("commonty-keys", moved);
+        keysNow().then(told, () => {}); // not read: the list beside it says so, and the question stays the general one
+        forget.onaction = async () => { try { draw(await ask({ do: "forget", name })); keysMoved(); } catch (e) { fail(e); } };
         return el("section", { className: "sect" },
-          el("div", { className: "card rows" }, forget, ...keys.map((k) => keyRow(k, draw))),
-          keyForm(name, draw),
+          el("div", { className: "card rows" }, forget),
+          keyList({ bucket: name }),
           publicCard(name, shown, draw));
       });
       drawn = "";
@@ -142,7 +113,6 @@ export const buckets = {
         el("div", { className: "card rows" }, el("c-row", { icon: "globe", title: view.address,
           meta: "S3 address on this computer. It answers while Commonty is unlocked." })),
         asked,
-        ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
     import("../../kit/empty.js");

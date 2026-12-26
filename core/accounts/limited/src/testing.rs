@@ -51,7 +51,7 @@ pub fn conformance<A: Actions>(mut serve: impl FnMut(&Trial<A>) -> bool) {
             let def = action.def();
             let grant = |actions: Vec<String>| Grant {
                 name: "conformance".into(),
-                reach: vec![Reach { service: service.id.into(), thing: THING, parts: vec!["in/*".into()] }],
+                reach: vec![Reach { service: service.id.into(), thing: THING, parts: vec!["in/*".into()], level: None }],
                 actions,
                 level: Level::All,
                 no_asking: false,
