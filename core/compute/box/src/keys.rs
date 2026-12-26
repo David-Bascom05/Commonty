@@ -58,13 +58,14 @@ impl Record {
             Change::Add { key, name } => {
                 let key = bare(&key)?;
                 let name: String = name.trim().chars().filter(|c| !c.is_control()).take(NAME).collect();
-                self.key_names.insert(key.clone(), name.clone());
                 if have.contains(&key) {
+                    self.key_names.insert(key, name);
                     return Ok(());
                 }
                 if have.len() >= MOST {
                     return Err(format!("a computer lets in {MOST} keys at most: remove one first"));
                 }
+                self.key_names.insert(key.clone(), name.clone());
                 have.push(key.clone());
                 (Due { key, name, add: true }, "key-added")
             }
@@ -89,9 +90,10 @@ impl Record {
 }
 
 impl Host {
-    /// A key changed in the record of the computer at `node`; its id
-    pub fn change_key(&mut self, node: &str, change: Change) -> Result<String, String> {
-        let r = self.state.computers.values_mut().find(|r| r.settings.networks.iter().any(|n| n.node == node)).ok_or("no such computer on this box")?;
+    /// A key changed in the record of the computer at `node` of `network`,
+    /// its owner's by their account key; its id
+    pub fn change_key(&mut self, network: &str, node: &str, change: Change) -> Result<String, String> {
+        let r = self.state.computers.values_mut().find(|r| r.settings.networks.iter().any(|n| n.network == network && n.node == node)).ok_or("no such computer on this box")?;
         if r.trashed.is_some() {
             return Err("that computer is in Trash".into());
         }
@@ -142,25 +144,57 @@ pub type Agent = Box<dyn FnMut(&Value) -> Result<Value, String>>;
 
 /// `settle` through another way to the guest agent (tests)
 pub fn settle_with(host: &Mutex<Host>, id: &str, agent: impl FnOnce(&host::Config, &Record) -> Result<Agent, String>) -> Result<(), String> {
-    let (config, r) = {
-        let h = host::lock(host);
-        let Some(r) = h.state.computers.get(id).filter(|r| !r.keys_due.is_empty() && !h.is_busy(&r.settings.id)) else { return Ok(()) };
-        (h.config.clone(), r.clone())
-    };
-    if !host::running(&config, id) {
+    if !host::running(&host::lock(host).config.clone(), id) {
         return Ok(());
     }
-    let mut agent = agent(&config, &r)?;
-    for d in &r.keys_due {
-        for a in asks(&r.user, d) {
-            agent(&a)?;
+    // one at a time for each computer: another change made meanwhile is
+    // taken by the one at work, after what it is at, never beside it
+    if !host::lock(host).settling.insert(id.to_string()) {
+        return Ok(());
+    }
+    let mut at_work = Settling { host, id, over: false };
+    let mut agent = Some(agent);
+    let mut line: Option<Agent> = None;
+    loop {
+        // the first change still to take, as the record has it now
+        let (config, r, d) = {
+            let mut h = host::lock(host);
+            let next = h.state.computers.get(id).filter(|_| !h.is_busy(id)).and_then(|r| Some((r.clone(), r.keys_due.first()?.clone())));
+            let Some((r, d)) = next else {
+                // left under the lock a change is made under: none is missed
+                h.settling.remove(id);
+                at_work.over = true;
+                return Ok(());
+            };
+            (h.config.clone(), r, d)
+        };
+        if let Some(open) = agent.take() {
+            line = Some(open(&config, &r)?);
+        }
+        let Some(line) = line.as_mut() else { return Ok(()) };
+        for a in asks(&r.user, &d) {
+            line(&a)?;
         }
         // taken: unless it was changed again meanwhile
         let mut h = host::lock(host);
         if let Some(now) = h.state.computers.get_mut(id) {
-            now.keys_due.retain(|x| x != d);
+            now.keys_due.retain(|x| *x != d);
         }
         h.save()?;
     }
-    Ok(())
+}
+
+/// A computer being told of its changes: no longer, however that ends
+struct Settling<'a> {
+    host: &'a Mutex<Host>,
+    id: &'a str,
+    over: bool,
+}
+
+impl Drop for Settling<'_> {
+    fn drop(&mut self) {
+        if !self.over {
+            host::lock(self.host).settling.remove(self.id);
+        }
+    }
 }

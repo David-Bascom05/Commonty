@@ -840,13 +840,25 @@ Built:
   where the box's release says `compute-rename`.
 - The SSH keys a computer lets in change on its box, asked by one of its
   owner's devices over the same ALPN as Now (`key` in the ask;
-  commonty-compute-box `keys.rs`). The controller has no part in it, and so
+  commonty-compute-box `keys.rs`). The box's network service takes it only
+  from a device whose key the connection proved and the owner's account chain
+  lists, and hands on the id of that owner's network, made from their account
+  key; the box checks whose computer it is on every order. The controller has no part in it, and so
   no way to let a key in. The box's record holds the keys and their names,
   one to 16; the computer is told through its guest agent, at once when it
   runs, else every ten seconds until it has taken the change, which the
   page shows as on its way. Only keys put there this way, or as it was made,
   are taken out: what its owner wrote in `authorized_keys` inside stays.
   Someone signed in with a removed key stays so until they leave.
+- Planned, not built: another size for a computer that is there.
+  1. Cores and memory are fixed as it starts, so a change needs a restart;
+     boxes take the order already (`resize`, which game servers use).
+  2. Disks only grow, and the file system inside follows at the next start.
+  3. Its box must have the room and the owner the allowance, counted by the
+     larger of the old and new size until the box answers.
+  4. Its disks are on its own box and nothing copies them, so a size that
+     does not fit there is refused; moving to another box is its own work.
+  5. To build: the controller's part and the page, and no box release.
 - Computers settings and a computer's own (`screens/computers/settings.js`),
   in Settings' layout: sections on the left, the picked one's rows on the
   right over the window's width. New computers: the size, system and place

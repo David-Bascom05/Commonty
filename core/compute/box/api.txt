@@ -155,8 +155,9 @@ crate::keys: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate::keys: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Due :: pub add: bool
 crate::keys: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Due :: pub key: String
 crate::keys: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Due :: pub name: String
+crate::keys: impl Drop for Settling<'_>
 crate::keys: impl Host
-crate::keys: impl Host :: pub fn change_key(&mut self, node: &str, change: Change) -> Result<String, String>
+crate::keys: impl Host :: pub fn change_key(&mut self, network: &str, node: &str, change: Change) -> Result<String, String>
 crate::keys: impl Host :: pub fn keys_due(&self) -> Vec<String>
 crate::keys: impl Record
 crate::keys: pub const MOST: usize

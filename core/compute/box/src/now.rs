@@ -203,7 +203,8 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`, with `key` to change a key
+/// One ask on `now.sock`: `{"node":"name.owner"}`, with `key` to change a
+/// key, and then the `network` the asker is its owner on
 pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -211,6 +212,8 @@ pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
         node: String,
         #[serde(default)]
         key: Option<crate::keys::Change>,
+        #[serde(default)]
+        network: Option<String>,
     }
     let r = serde_json::from_str::<Ask>(line).map_err(|e| format!("not an ask: {e}")).and_then(|a| {
         if a.node.len() > 253 || a.node.is_empty() {
@@ -219,7 +222,7 @@ pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
         match a.key {
             None => now.answer(host, &a.node),
             Some(change) => {
-                let id = host::lock(host).change_key(&a.node, change)?;
+                let id = host::lock(host).change_key(a.network.as_deref().ok_or("a key is changed on its owner's network")?, &a.node, change)?;
                 // told at once if it is up; else the record's own round does
                 if let Err(e) = crate::keys::settle(host, &id) {
                     eprintln!("computer {id}: its keys later: {e}");

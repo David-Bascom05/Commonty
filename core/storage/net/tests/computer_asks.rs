@@ -125,7 +125,10 @@ async fn only_the_owners_own_device_changes_a_key() {
     let [hers, his, guest] = fleet_of(tmp.path());
     let change = |node: &str| serde_json::json!({ "node": node, "key": { "add": { "key": "ssh-ed25519 AAAA", "name": "Phone" } } });
     let got = ask_for(&hers, compute_now::ALPN, change("dev.alice")).await.unwrap();
-    assert_eq!(got["asked"], change("dev.alice"), "{got}");
+    // handed on with her network's id, made from her account key
+    let mut handed = change("dev.alice");
+    handed["network"] = hex::encode(NetId::of("member", &[10; 32]).0).into();
+    assert_eq!(got["asked"], handed, "{got}");
     // a plain look asks for no change, as a box before this reads it
     let got = ask(&hers, compute_now::ALPN, "dev.alice").await.unwrap();
     assert_eq!(got["asked"], serde_json::json!({ "node": "dev.alice" }));

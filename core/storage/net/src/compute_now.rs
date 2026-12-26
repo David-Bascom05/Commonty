@@ -8,6 +8,7 @@
 // must be on this box. An ask with `key` changes which SSH keys the computer
 // lets in (commonty-compute-box keys.rs, which checks the key); nothing else
 // is changed by one.
+use commonty_network::addr::NetId;
 use commonty_network::rules::{Kind, Network, Role};
 use commonty_network::Router;
 use commonty_transport::{Conn, Kind as PeerKind, NodeKey};
@@ -34,15 +35,15 @@ pub fn may_ask(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bo
     })
 }
 
-/// Whether `peer` may change which keys `node` lets in: one that may hear of
-/// it, and by the record the member's own device in full, never one that
-/// another member brought to the network
-pub fn may_change(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bool {
-    may_ask(nets, me, peer, node)
-        && nets.iter().filter(|n| n.kind == Kind::Member).any(|n| {
-            n.nodes.iter().any(|c| c.hosted && c.carrier == *me && c.key() == node && c.owner == n.label)
-                && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.owner == n.label && d.role == Role::Full)
-        })
+/// The member's network on which `peer` may change which keys `node` lets
+/// in: by the record `peer` is there as the member's own device in full,
+/// never one that another member brought. Its id goes with the change, and
+/// the box checks whose computer it is by it
+pub fn may_change(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> Option<NetId> {
+    nets.iter().filter(|n| n.kind == Kind::Member).find(|n| {
+        n.nodes.iter().any(|c| c.hosted && c.carrier == *me && c.key() == node && c.owner == n.label)
+            && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.carrier != *me && d.owner == n.label && d.role == Role::Full)
+    }).map(|n| n.id)
 }
 
 pub struct ComputeNow {
@@ -99,10 +100,10 @@ impl ComputeNow {
         // unless one was asked
         let mut line = serde_json::json!({ "node": a.node });
         if let Some(key) = a.key {
-            if !may_change(&self.router.networks(), &self.router.key(), peer, &a.node) {
-                return Err("only its owner's own devices change who it lets in".into());
-            }
+            let on = may_change(&self.router.networks(), &self.router.key(), peer, &a.node)
+                .ok_or("only its owner's own devices change who it lets in")?;
             line["key"] = key.into();
+            line["network"] = hex::encode(on.0).into();
         }
         Ok(line.to_string())
     }
@@ -162,5 +163,10 @@ mod tests {
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "laptop.alice"), "a device, not a computer");
         assert!(!may_ask(&nets, &me, &me, "dev.alice"), "the box itself");
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "nothing.alice"));
+        // a key is changed on the network of the member whose device asks
+        assert_eq!(may_change(&nets, &me, &NodeKey([2; 32]), "dev.alice"), Some(NetId([7; 32])));
+        for (peer, node) in [(3, "dev.alice"), (4, "mc.alice"), (2, "far.alice"), (2, "laptop.alice"), (1, "dev.alice")] {
+            assert_eq!(may_change(&nets, &me, &NodeKey([peer; 32]), node), None, "{peer} {node}");
+        }
     }
 }

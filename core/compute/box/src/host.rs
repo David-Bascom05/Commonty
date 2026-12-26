@@ -264,6 +264,8 @@ pub struct Host {
     pub state: State,
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
+    /// computers being told of their key changes (keys.rs `settle`)
+    pub(crate) settling: std::collections::BTreeSet<String>,
     time: TimeFn,
 }
 
@@ -283,7 +285,7 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, busy: BTreeMap::new(), settling: Default::default(), time: roughtime() })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
