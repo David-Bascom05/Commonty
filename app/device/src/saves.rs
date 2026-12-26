@@ -134,7 +134,8 @@ enum Kind {
     Text,
     // let go, storage not told
     Removed,
-    // in this device's storage, on its way to the boxes
+    // in this device's storage, on its way to the boxes; what is here goes
+    // once they have it
     Sent,
     // on the boxes: which version the last save became
     Done,
@@ -147,7 +148,8 @@ struct Kept {
     kind: Kind,
     app: String,
     at: u64,
-    // the first save storage has nothing of
+    // the first save storage has nothing of. 0 in one that is `Sent`: its
+    // text is still here, for a device set up again before the boxes have it
     since: u64,
     size: u64,
     base: Option<VersionId>,
@@ -361,7 +363,32 @@ pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
     done
 }
 
+/// The saves in `old`, a storage folder being replaced, that its storage took
+/// in and whose text is still there wait again: the storage that takes its
+/// place may not have them
+pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in rd {
+        let path = e?.path();
+        // one that cannot be read is carried as it is
+        let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
+        if k.kind == Kind::Sent && k.since == 0 {
+            kept::write(&path, &Kept { kind: Kind::Text, since: k.at, given: None, ..k }.encode())?;
+        }
+    }
+    Ok(())
+}
+
 impl Folder {
+    /// The versions storage made of saves whose text is still here
+    pub(crate) fn carried(&self) -> std::collections::BTreeSet<VersionId> {
+        let here = |k: &&Kept| k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+        self.heads(|all| all.values().filter(here).filter_map(|k| k.given).map(|g| g.1).collect())
+    }
+
     fn slot(&self, file: &str) -> Arc<Slot> {
         guard(&self.slots).entry(file.to_string()).or_default().clone()
     }
@@ -773,8 +800,14 @@ impl Folder {
             return Err("a save under another's name".into());
         }
         if k.kind == Kind::Sent {
-            if c.on_boxes(&name) {
-                k.kind = Kind::Done;
+            let there = match k.given {
+                Some((_, v)) => c.told_of(&name, v),
+                None => c.on_boxes(&name),
+            };
+            if there {
+                // the name alone stays
+                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
+                k = Kept { kind: Kind::Done, since: k.at, gen, sealed, ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
             }
             return Ok(0);
@@ -791,11 +824,9 @@ impl Folder {
         c.save().map_err(text)?;
         match version {
             Some(v) => {
-                k = Kept { kind: Kind::Sent, given: Some((k.at, v)), gone: vec![], ..k };
-                // the text is storage's now: the name alone stays
-                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
-                (k.gen, k.sealed) = (gen, sealed);
+                k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), gone: vec![], ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
+                c.carried(&name, v);
             }
             None => {
                 std::fs::remove_file(self.dir.join(file)).map_err(|e| e.to_string())?;

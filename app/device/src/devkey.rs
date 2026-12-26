@@ -9,6 +9,9 @@ use zeroize::Zeroizing;
 pub const DEVICE_KEY: &str = "device-key";
 /// the key a device being set up again makes, until it signs in with it
 pub const DEVICE_KEY_AGAIN: &str = "device-key-again";
+/// The same while the first name's key is the only one to the storage in
+/// place (again.rs)
+pub const DEVICE_KEY_AGAIN_2: &str = "device-key-again-2";
 /// what an unlock says when the key store's key is gone (keystore Error::Gone)
 pub const KEY_GONE: &str = "this device's key is gone";
 
@@ -126,11 +129,11 @@ pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> R
     Ok(())
 }
 
-/// The key a device set up again made, kept as its device key from now on
+/// The key a device set up again made, under `name`, kept as its device key from now on
 /// (read back under `pin`); the one it replaces is not opened
-pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String> {
+pub fn promote(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<(), String> {
     let secret = store
-        .get(DEVICE_KEY_AGAIN, pin)
+        .get(name, pin)
         .map_err(|e| if matches!(e, commonty_app_keystore::Error::Gone) { KEY_GONE.to_string() } else { e.to_string() })?
         .ok_or("no new key was made for this device")?;
     crate::again::step();

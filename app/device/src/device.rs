@@ -284,6 +284,8 @@ pub struct Parts {
     back: std::sync::Condvar,
     // held by the unlock under way
     unlocking: Mutex<()>,
+    // held while the keys this device had are taken out of the account
+    pub(crate) old_keys: Mutex<()>,
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
@@ -642,6 +644,7 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             unlocking: Mutex::new(()),
+            old_keys: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
             #[cfg(test)]
@@ -734,6 +737,7 @@ impl Device {
         let crash_waiting = crate::crash::waiting(&settings);
         let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
+        let here_alone = if unlocked { Some([0; 2]) } else { commonty_storage::unsent::files_alone(&self.storage_dir()) };
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -764,7 +768,8 @@ impl Device {
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
             protects: commonty_storage::protection::ON,
-            files_alone: if unlocked { Some(0) } else { commonty_storage::unsent::files_alone(&self.storage_dir()) },
+            files_alone: here_alone.map(|n| n[0]),
+            apps_alone: here_alone.map(|n| n[1]),
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
@@ -867,6 +872,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.set_carried(crate::saves::folder(&self.storage_dir()).carried());
         client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
@@ -986,6 +992,9 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
+        if let Err(e) = self.old_keys_out() {
+            eprintln!("this device's old key is still in the account: {e}");
+        }
         // the order of git repositories' records, at the users service (hooks.rs)
         crate::hooks::users_ready(self);
         // the fleet owner's app takes the pinned boxes nobody owns yet

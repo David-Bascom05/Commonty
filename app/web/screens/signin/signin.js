@@ -73,16 +73,22 @@ function named(id, p) {
 function againPin(p, id = "signin-pin") {
   return p?.again && needsPin() ? el("c-pin", { id, label: "New device PIN" }) : pinField(id);
 }
-// files saved here and not yet in the person's storage open with the old key
-// alone: said before they sign in another way, and nothing when there are none
+// files saved here and not yet in the person's storage, and what the apps keep
+// there, open with the old key alone: said before they sign in another way, and
+// nothing when there are none
 function leftBehind() {
-  const n = status?.filesAlone;
-  if (n === 0 || n === undefined) return null;
-  const what = n === null ? "Some files on this device may not be in your storage yet."
-    : n === 1 ? "1 file on this device is not in your storage yet." : `${n.toLocaleString()} files on this device are not in your storage yet.`;
+  const { filesAlone: files, appsAlone: apps, keyGone } = status ?? {};
+  if (!files && !apps && files !== null) return null;
+  const n = (files ?? 0) + (apps ?? 0);
+  const some = [
+    files ? `${files.toLocaleString()} ${files === 1 ? "file" : "files"} on this device` : null,
+    apps ? `${apps.toLocaleString()} ${apps === 1 ? "change" : "changes"} in apps such as Passwords and Pages` : null,
+  ].filter(Boolean).join(" and ");
+  const what = files === null ? "Some files or changes in apps on this device may not be in your storage yet."
+    : `${some} ${n === 1 ? "is" : "are"} not in your storage yet.`;
   const lost = n === 1 ? "it is lost" : "they are lost";
   return el("c-notice", { id: "left-behind", tone: "warn",
-    text: status.keyGone ? `${what} Without this device's key ${lost}.`
+    text: keyGone ? `${what} Without this device's key ${lost}.`
       : `${what} If you sign in another way ${lost}. Unlock with your PIN to keep ${n === 1 ? "it" : "them"}.` });
 }
 // where getting in starts: a phone with a camera starts at scanning

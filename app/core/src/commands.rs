@@ -163,6 +163,8 @@ pub struct Status {
     /// locked: files on this device alone, which setting it up again leaves
     /// behind (storage's unsent.rs); none when not known
     pub files_alone: Option<usize>,
+    /// the same of what the apps keep for themselves, such as passwords and pages
+    pub apps_alone: Option<usize>,
     /// files whose pieces are on no box and in no cache here, by two looks a
     /// day apart (storage's missing.rs)
     pub not_on_boxes: Vec<String>,

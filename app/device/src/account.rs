@@ -883,7 +883,7 @@ impl Device {
             .presence("Commonty: confirm it is you")
             .map_err(|e| format!("not confirmed: {e}"))?;
         if self.again.load(std::sync::atomic::Ordering::SeqCst) {
-            return HeldKey::load_named(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(p));
+            return HeldKey::load_named(self.store.as_ref(), crate::again::key_name(&self.dir).map_err(|e| e.to_string())?, pin(p));
         }
         HeldKey::load(self.store.as_ref(), pin(p))
     }
@@ -945,7 +945,7 @@ impl Device {
             // a new try starts clean: the storage an earlier one made is not used
             self.again.store(true, Ordering::SeqCst);
             crate::again::begin(&self.dir).map_err(|e| e.to_string())?;
-            HeldKey::make(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(&pin_typed))?;
+            HeldKey::make(self.store.as_ref(), crate::again::key_name(&self.dir).map_err(|e| e.to_string())?, pin(&pin_typed))?;
         }
         let step = match way {
             SignIn::Join { name, pin } => self.join(name, pin),
@@ -999,13 +999,15 @@ impl Device {
         let old_key = commonty_storage::kept::read(&self.dir.join(crate::device::DEVICE_PUBLIC))
             .map_err(|e| format!("this device's old key cannot be read now: {e}"))?
             .and_then(|h| hex_key(String::from_utf8_lossy(&h).trim()).ok());
+        let name = crate::again::key_name(&self.dir).map_err(|e| e.to_string())?;
+        let new_key = HeldKey::load_named(self.store.as_ref(), name, pin(p))?.public();
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
         // from here on the next start goes on with it, wherever this stops
-        crate::again::taking(&self.dir).map_err(|e| e.to_string())?;
-        if let Err(e) = crate::devkey::promote(self.store.as_ref(), pin(p)) {
-            let _ = crate::again::taken(&self.dir);
+        let before = crate::again::taking(&self.dir, name, &new_key, old_key).map_err(|e| e.to_string())?;
+        if let Err(e) = crate::devkey::promote(self.store.as_ref(), name, pin(p)) {
+            let _ = crate::again::not_taken(&self.dir, before);
             return Err(e);
         }
         self.again.store(false, Ordering::SeqCst);
@@ -1018,28 +1020,42 @@ impl Device {
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
-        // the old key opens nothing now: cut off at the boxes, its removal
-        // asked at the users service (it waits as any device's does)
-        let me = self.with_client(|c| Ok(c.device_key()))?;
-        if let Some(old_key) = old_key.filter(|k| *k != me.public()) {
-            let cut = self.with_client_mut(|c| {
-                let id = c.account().devices().iter().find(|d| d.sign == old_key).map(|d| format!("{:x}", d.id));
-                match id {
-                    Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
-                    None => Ok(()),
-                }
-            });
-            let account = self.account_key()?;
-            let asked = self.users().and_then(|u| raced(|| u.remove_way(&account, &Speak(me.as_ref()), &old_key)));
-            if let Err(e) = cut.and(asked) {
-                step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
-            }
+        if let Err(e) = self.old_keys_out() {
+            step.pending = Some(format!("This device's old key is still in your account ({e}). Commonty tries again when you unlock."));
         }
         if let Err(e) = moved {
             eprintln!("saves made while locked wait in {}: {e}", self.dir.join(crate::device::AGAIN).display());
             step.pending.get_or_insert_with(|| "Some files saved while locked are not in your storage yet. Commonty tries again when it starts.".into());
         }
         Ok(step)
+    }
+
+    // The keys this device had open nothing now: cut off at the boxes, their
+    // removal asked at the users service (it waits as any device's does).
+    // Behind every unlock until it is done
+    pub(crate) fn old_keys_out(&self) -> Result<(), String> {
+        let _one = self.old_keys.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::again::old_keys(&self.dir).map_err(|e| e.to_string())?;
+        if old.is_empty() {
+            return Ok(());
+        }
+        let me = self.with_client(|c| Ok(c.device_key()))?;
+        let account = self.account_key()?;
+        for key in old.into_iter().filter(|k| *k != me.public()) {
+            self.with_client_mut(|c| {
+                let id = c.account().devices().iter().find(|d| d.sign == key).map(|d| format!("{:x}", d.id));
+                id.map_or(Ok(()), |id| c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()))
+            })?;
+            let users = self.users()?;
+            let state = self.fresh_state()?;
+            let there = state.signin.accounts.iter().find(|a| a.account == account);
+            // out of it already, or asked before this was cut short
+            let asked = there.is_some_and(|a| !a.ways.iter().any(|w| w.key == key) || commonty_accounts_core::signin::pending_of(&a.pending, &key).is_some());
+            if !asked {
+                raced(|| users.remove_way(&account, &Speak(me.as_ref()), &key))?;
+            }
+        }
+        crate::again::old_keys_out(&self.dir).map_err(|e| e.to_string())
     }
 
     // The new storage is in place under the new key: what the device kept as
@@ -1055,10 +1071,8 @@ impl Device {
     /// Before an unlock: a setting up again that the app's end cut short after
     /// its sign-in goes on, under the PIN it was made with
     pub(crate) fn go_on_again(&self, p: Option<&str>) -> Result<(), String> {
-        if !crate::again::is_taking(&self.dir) {
-            return Ok(());
-        }
-        crate::devkey::promote(self.store.as_ref(), p)?;
+        let Some(name) = crate::again::taking_key(&self.dir).map_err(|e| e.to_string())? else { return Ok(()) };
+        crate::devkey::promote(self.store.as_ref(), name, p)?;
         crate::again::place(&self.dir).map_err(|e| e.to_string())?;
         self.set_up_anew()?;
         if let Err(e) = crate::again::carry(&self.dir) {

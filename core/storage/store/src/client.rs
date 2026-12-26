@@ -3153,7 +3153,6 @@ impl Client {
         if self.tell(&key, &listed)? == 0 {
             return Ok(false);
         }
-        self.told_alone();
         let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
         // the note stays while a bundle still being filled waits (unsent.rs)
         if all_up && self.writes.sent(count) && self.waiting_uploads() == 0 {
@@ -6442,6 +6441,9 @@ impl Client {
         }
         for place in told {
             self.told.insert(place, (key.to_string(), now));
+        }
+        if have > 0 {
+            self.told_alone();
         }
         Ok(have)
     }
