@@ -151,7 +151,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
-            "chatgpt": { "signedIn": w.chatgpt == "in", "email": (w.chatgpt == "in").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null },
+            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": ["in", "came"].contains(&w.chatgpt).then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
         })),
         Some("set") => {
@@ -175,14 +175,23 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_millis(600));
                     if let Some(w) = world().as_mut() {
-                        w.chatgpt = "in";
+                        w.chatgpt = "came";
                     }
                     tell(json!({ "local": true, "chatgpt": true }));
                 });
             }
             Ok(json!({ "ok": true }))
         }
-        Some("chatgptCancel") | Some("chatgptSignOut") => {
+        Some("chatgptAccept") => {
+            w.chatgpt = "in";
+            Ok(json!({ "ok": true }))
+        }
+        // OpenAI "does not confirm" it, and a device with a sign-in was removed
+        Some("chatgptSignOut") => {
+            w.chatgpt = "left";
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptCancel") | Some("chatgptSeen") => {
             w.chatgpt = "";
             Ok(json!({ "ok": true }))
         }

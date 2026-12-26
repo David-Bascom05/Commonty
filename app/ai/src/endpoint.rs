@@ -194,13 +194,14 @@ fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-fn same_user(peer: SocketAddr, local_port: u16) -> bool {
+pub(crate) fn same_user(peer: SocketAddr, local_port: u16) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
     let ours = SocketAddr::from(([127, 0, 0, 1], local_port));
     peer.ip().is_loopback() && me.is_some() && peer_uid(peer, ours) == me
 }
 
+/// Not known here
 #[cfg(not(target_os = "linux"))]
 fn same_user(_: SocketAddr, _: u16) -> bool {
     false

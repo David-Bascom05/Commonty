@@ -855,6 +855,9 @@ JSON"):
   back to `127.0.0.1`. The app listens only while it waits, ten minutes at
   most, takes the one answer with this sign-in's `state`, and closes. It is
   port 1455, OpenAI's own example; when another program has it, the page says so.
+  The address can be read from the browser's start command, so on Linux an
+  answer brought by another user of the computer is not taken, and on every
+  system the page shows whose account came: nothing uses it before a yes.
 - The first sign-in registers the app: OpenAI gives it a client id, kept
   and used from then on, and another one in an answer is refused. This
   device's id there is made up and says nothing of whose it is.
@@ -862,11 +865,16 @@ JSON"):
   its own, in `ai/chatgpt/<device>`; OpenAI replaces it at every use, so
   each device signs in for itself. The access token is in memory only. No
   page, error or log has either.
-- Signed out here at once, with no network: the salt goes from storage with
-  every version of it, and the token is ended at OpenAI behind it. When
-  OpenAI does not confirm, the page says what is left to do. A refresh that
-  OpenAI refuses signs out too. A device removed from the account has its
-  sign-in ended by the account's other devices.
+- Signed out here at once, with no network. The token is then ended at
+  OpenAI behind the window. It is kept, sealed and used for nothing else,
+  until OpenAI confirms that, and tried again after each unlock and sync;
+  until then the page says so. Once confirmed, its salt goes from storage
+  with every version of it. A refresh that OpenAI refuses signs out too.
+- A device removed from the account has its sign-in ended the same way by
+  the account's other devices. It may have a newer token than the one that
+  was synced, so the person is told to disconnect Commonty in ChatGPT's
+  settings as well. Closing the account ends the sign-ins of all its devices
+  and says so when one is not confirmed.
 - Sent to OpenAI: the messages of the chats that use it, and the made-up
   id. `store: false` is asked for. No pictures and no tools: OpenAI takes
   none from apps this way.
@@ -1212,9 +1220,9 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | A box serving others past its owner's cap | The front counts slots per class against the owner's signed cap | With a half cap, the third of four slots for others is refused while the owner's request still runs |
 | A web page reaching the OpenAI-compatible endpoint | Loopback only; `Host` must be the loopback name and port; no CORS headers; a key in every request | A request with a foreign `Host` (DNS rebinding) and a browser preflight: refused, no CORS header answered |
 | Another account's address opened by this one's switch | The switch is the account's own on this device; an address belongs to the sitting that opened it | A second account unlocked in the same run: nothing opens, and its off leaves the first one's |
-| A ChatGPT sign-in taken over at its callback | Loopback only while it is waited for; `Host` and `state` checked, one answer taken; PKCE; the id token's `nonce` and `aud` checked; the client id never changes | A visit with another `state` or `Host` gets nothing and asks nothing of OpenAI; after the one answer the port is closed; a lock or Cancel closes it |
+| A ChatGPT sign-in taken over at its callback | Loopback only while it is waited for; `Host` and `state` checked, one answer taken, on Linux only from this user's own programs; PKCE; the id token's `nonce` and `aud` checked; the client id never changes; whose account came is shown and a yes asked before its first use | A visit with another `state` or `Host` gets nothing and asks nothing of OpenAI; after the one answer the port is closed; a lock or Cancel closes it; another user's visit gets nothing; before the yes no question is sent |
 | A ChatGPT token leaking | The refresh token sealed under a salt of its own, the access token in memory only; sent to OpenAI's own hosts only; errors carry OpenAI's short code and nothing else of an answer | Every file of the device and what the page gets are scanned for both; a revocation address on another host is not used |
-| A ChatGPT sign-in outliving its device or its sign-out | Its salt goes from storage with every version; the token is revoked; a removed device's by another device of the account | Signed out: no salt is left and OpenAI is asked to end it; a device removed: its file is gone and its token revoked |
+| A ChatGPT sign-in outliving its device or its sign-out | The token is revoked, tried until OpenAI confirms it, and only then is its salt taken from storage with every version; a removed device's by another device of the account, a closed account's all at once; the person is told what only they can end | Signed out: no salt is left and OpenAI is asked to end it; not confirmed, it is asked again after a restart; a device removed: its file stays while OpenAI answers 500 and is gone after a 200; an account closed: every token is revoked |
 
 ## Build plan
 

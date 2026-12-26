@@ -4,7 +4,7 @@
 //! account: OpenAI gives a new one for each used, so no two devices share one.
 //! The access token is only in the sitting's memory. Neither is in the page,
 //! an error or a log.
-use crate::{ai, copies, held, keys, names, purge, tell, this_device, Https, APP};
+use crate::{ai, copies, held, keys, names, purge, tell, this_device, Brief, Https, APP};
 use commonty_ai::chat::new_id;
 use commonty_ai::chatgpt::{self as api, reach, Came, Fail, No, SignIn, Tokens, ID, NAME};
 use commonty_ai::provider::Key;
@@ -15,7 +15,7 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ use zeroize::Zeroizing;
 const FOLDER: &str = "ai/chatgpt/";
 /// How long the browser's answer is waited for
 const WAITED: Duration = Duration::from_secs(600);
+const LEFT: &str = "OpenAI has not confirmed that your ChatGPT sign-ins ended. Disconnect Commonty in ChatGPT's settings";
 const AGAIN: &str = "Sign in with ChatGPT again";
 
 /// What this device keeps of it, sealed with the account's files
@@ -37,8 +38,42 @@ struct Kept {
     /// the refresh token, sealed with a salt of its own; none: signed out
     key: Option<Key>,
     email: Option<String>,
+    /// the person saw whose account it is and said yes: used only from then on
+    accepted: bool,
+    /// sign-ins that are over here, until OpenAI has confirmed that they are there
+    ending: Vec<Ending>,
     /// salts of sign-ins that are over, until storage has let them go
     over: Vec<String>,
+    /// devices removed from the account while they had a sign-in
+    removed: Vec<Removed>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Ending {
+    key: Key,
+    client: String,
+    /// OpenAI was asked and did not confirm it
+    #[serde(default)]
+    tried: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Removed {
+    /// its record's name
+    name: String,
+    /// the person was told what is theirs to do
+    seen: bool,
+}
+
+impl Kept {
+    /// The sign-in is over here: nothing uses it from now on
+    fn end(&mut self) {
+        self.accepted = false;
+        self.email = None;
+        if let Some((key, client)) = self.key.take().zip(self.client.clone()) {
+            self.ending.push(Ending { key, client, tried: false });
+        }
+    }
 }
 
 /// Of this sitting only
@@ -47,7 +82,7 @@ struct Now {
     access: Option<(Arc<Zeroizing<String>>, Instant)>,
     /// the sign-in waiting for the browser; set, it is given up
     waiting: Option<Arc<AtomicBool>>,
-    /// why the last sign-in did not work, or what the sign-out left to do
+    /// why the last sign-in did not work
     said: Option<String>,
 }
 
@@ -89,14 +124,18 @@ fn sitting(d: &Device) -> Result<Sitting, String> {
 }
 
 fn signed_in(d: &Device) -> bool {
-    own(d).and_then(|n| read(d, &n)).is_ok_and(|(k, _)| k.key.is_some())
+    own(d).and_then(|n| read(d, &n)).is_ok_and(|(k, _)| k.key.is_some() && k.accepted)
 }
 
 /// As the page may see it
 pub fn state(d: &Device) -> Value {
     let kept = own(d).and_then(|n| read(d, &n)).map(|(k, _)| k).unwrap_or_default();
     let (waiting, said) = d.this_sitting().and_then(|s| s.memory(|n: &mut Now| (n.waiting.is_some(), n.said.clone()))).unwrap_or_default();
-    json!({ "signedIn": kept.key.is_some(), "email": kept.key.and(kept.email), "waiting": waiting, "said": said })
+    let there = kept.key.is_some();
+    json!({
+        "signedIn": there && kept.accepted, "confirm": there && !kept.accepted, "email": kept.key.and(kept.email), "waiting": waiting, "said": said,
+        "unconfirmed": kept.ending.iter().any(|e| e.tried), "removed": kept.removed.iter().any(|r| !r.seen),
+    })
 }
 
 /// The address for the person's browser, and the wait for what it brings back
@@ -183,6 +222,9 @@ fn wait(s: &Sitting, l: TcpListener, port: u16, one: &SignIn, stop: &Arc<AtomicB
             break Came::Refused("The sign-in was not finished in the browser".into());
         }
         match l.accept() {
+            // the address could be read from the browser's start command: another user of
+            // this computer does not finish it with an account of theirs
+            Ok((_, peer)) if !by_this_user(peer, port) => {}
             Ok((c, _)) => match visit(c, port, one) {
                 Came::Other => {}
                 came => break came,
@@ -194,11 +236,22 @@ fn wait(s: &Sitting, l: TcpListener, port: u16, one: &SignIn, stop: &Arc<AtomicB
     drop(l);
     let result = match came {
         Came::Code { code, client } => match one.finish(&Https, &reach(), &code, &client) {
-            Ok(t) if on() => keep(s, t, client),
-            // given up meanwhile: what came is given back
+            Ok(t) if s.now() => {
+                let given_up = !on();
+                let kept = keep(s, t, client);
+                if given_up {
+                    // what came is given back
+                    if let Err(e) = kept.and_then(|()| sign_out(s.device()).map(drop)) {
+                        eprintln!("AI: a sign-in given up is not ended yet: {e}");
+                    }
+                    return;
+                }
+                kept
+            }
+            // locked meanwhile: nothing can be kept to try again
             Ok(t) => {
                 if let Some(r) = t.refresh {
-                    api::revoke(&Https, &reach(), &client, &r);
+                    api::revoke(&Brief, &reach(), &client, &r);
                 }
                 return;
             }
@@ -214,6 +267,17 @@ fn wait(s: &Sitting, l: TcpListener, port: u16, one: &SignIn, stop: &Arc<AtomicB
             Err(why) => json!({ "local": true, "error": why }),
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+fn by_this_user(peer: SocketAddr, port: u16) -> bool {
+    crate::endpoint::same_user(peer, port)
+}
+
+/// Not known here: the person sees whose account it is before it is used (`accept`)
+#[cfg(not(target_os = "linux"))]
+fn by_this_user(_: SocketAddr, _: u16) -> bool {
+    true
 }
 
 /// One visit to the callback. It is answered with a page of a few words, and nothing of it is kept
@@ -264,17 +328,23 @@ fn keep(s: &Sitting, t: Tokens, client: String) -> Result<(), String> {
     let secret = t.refresh.clone().ok_or("no way to stay signed in")?;
     let sealed = keys::seal(d, &Key { id: new_id(), provider: ID.into(), name: NAME.into(), secret, base: None, removed: None, added: now() })?;
     change(d, |k| {
-        k.over.extend(k.key.take().map(|k| k.id));
+        k.end();
         k.client = Some(client.clone());
         k.key = Some(sealed.clone());
         k.email = t.email.clone();
     })?;
     remember(s, &t).ok_or("locked")?;
-    d.behind(APP, |s| clear(s.device()));
+    d.behind(APP, |s| end_over(s.device()));
     Ok(())
 }
 
-/// Signed out on this device, at once and with no network
+/// The account that came is the person's: used from now on
+pub fn accept(d: &Device) -> Result<Value, String> {
+    change(d, |k| k.accepted = k.key.is_some())?;
+    Ok(json!({ "ok": true }))
+}
+
+/// OpenAI ended it: nothing is left to end there
 fn forget(d: &Device) -> Result<(), String> {
     if let Some(s) = d.this_sitting() {
         s.memory(|n: &mut Now| n.access = None);
@@ -282,29 +352,34 @@ fn forget(d: &Device) -> Result<(), String> {
     change(d, |k| {
         k.over.extend(k.key.take().map(|k| k.id));
         k.email = None;
+        k.accepted = false;
     })?;
     d.behind(APP, |s| clear(s.device()));
     Ok(())
 }
 
+/// Signed out on this device, at once and with no network; at OpenAI behind, tried until it is confirmed
 pub fn sign_out(d: &Device) -> Result<Value, String> {
-    let (kept, _) = read(d, &own(d)?)?;
-    // opened before its salt goes
-    let was = kept.key.as_ref().and_then(|k| keys::open(d, k)).zip(kept.client);
-    forget(d)?;
-    d.behind(APP, move |s| {
-        if was.is_some_and(|(k, client)| api::revoke(&Https, &reach(), &client, &k.secret)) {
-            return;
-        }
-        s.memory(|n: &mut Now| n.said = Some("Signed out here. OpenAI did not confirm it: disconnect Commonty in ChatGPT's settings".into()));
-        tell(&json!({ "local": true }));
-    });
+    if let Some(s) = d.this_sitting() {
+        s.memory(|n: &mut Now| n.access = None);
+    }
+    change(d, Kept::end)?;
+    d.behind(APP, |s| end_over(s.device()));
+    Ok(json!({ "ok": true }))
+}
+
+/// Told what is left to do in ChatGPT's settings
+pub fn seen(d: &Device) -> Result<Value, String> {
+    change(d, |k| k.removed.iter_mut().for_each(|r| r.seen = true))?;
     Ok(json!({ "ok": true }))
 }
 
 /// An access token that still lasts, and is not `spent`
 fn access(d: &Device, spent: Option<&str>) -> Result<Arc<Zeroizing<String>>, String> {
     let s = sitting(d)?;
+    if !signed_in(d) {
+        return Err(AGAIN.into());
+    }
     let there = || s.memory(|n: &mut Now| n.access.clone()).flatten().filter(|(t, until)| *until > Instant::now() && Some(t.as_str()) != spent).map(|(t, _)| t);
     if let Some(t) = there() {
         return Ok(t);
@@ -316,7 +391,13 @@ fn access(d: &Device, spent: Option<&str>) -> Result<Arc<Zeroizing<String>>, Str
     }
     let name = own(d)?;
     let (mut kept, on) = read(d, &name)?;
-    let (Some(sealed), Some(client)) = (kept.key.clone(), kept.client.clone()) else { return Err(AGAIN.into()) };
+    let (Some(sealed), Some(client), true) = (kept.key.clone(), kept.client.clone(), kept.accepted) else { return Err(AGAIN.into()) };
+    // ended from another device, as the account was closed
+    if over(d, &sealed) {
+        forget(d)?;
+        tell(&json!({ "local": true }));
+        return Err(AGAIN.into());
+    }
     let key = keys::open(d, &sealed).ok_or(AGAIN)?;
     // made ready before the old one is spent: a lock meanwhile keeps the new one too
     let sealing = keys::sealing_of(d, &sealed)?;
@@ -330,13 +411,20 @@ fn access(d: &Device, spent: Option<&str>) -> Result<Arc<Zeroizing<String>>, Str
         }
     };
     if let Some(new) = &t.refresh {
-        kept.key = Some(keys::seal_with(&sealing, &Key { secret: new.clone(), ..sealed })?);
+        let new = keys::seal_with(&sealing, &Key { secret: new.clone(), ..sealed })?;
+        kept.key = Some(new.clone());
         match d.saves(APP).save_now(&name, &serde_json::to_vec(&kept).map_err(|e| e.to_string())?, on) {
             Ok(_) => {}
-            // signed out meanwhile: it stays so, and what came is given back
+            // changed meanwhile. Signed out, it stays so, and the new one is what is left to end
             Err(NotSaved::Changed) => {
-                api::revoke(&Https, &reach(), &client, new);
-                return Err(AGAIN.into());
+                let k = change(d, |k| {
+                    for had in k.key.iter_mut().chain(k.ending.iter_mut().map(|e| &mut e.key)).filter(|had| had.id == new.id) {
+                        *had = new.clone();
+                    }
+                })?;
+                if k.key.is_none_or(|k| k.id != new.id) {
+                    return Err(AGAIN.into());
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -388,28 +476,122 @@ pub fn clear(d: &Device) {
     }
 }
 
-/// A device removed from the account cannot sign itself out: another one of
-/// the account's ends its sign-in and takes it from storage
-pub fn clear_removed(d: &Device) {
-    let removed = (|| {
-        let there = names(d, FOLDER)?;
-        let gone: Vec<String> = d.with_client(|c| Ok(c.devices().into_iter().filter(|x| x.2 && !x.3).map(|x| format!("{FOLDER}{:016x}", x.0)).collect()))?;
-        for name in gone.into_iter().filter(|n| there.contains(n)) {
-            let (kept, _) = read(d, &name)?;
-            let mut all: Vec<String> = kept.over.iter().chain(kept.key.as_ref().map(|k| &k.id)).map(|id| format!("{}{id}", keys::SALTS)).collect();
-            let was = kept.key.as_ref().and_then(|k| keys::open(d, k)).zip(kept.client);
-            all.push(name);
-            purge(d, &all)?;
-            if let Some((k, client)) = was {
-                if !api::revoke(&Https, &reach(), &client, &k.secret) {
-                    eprintln!("AI: OpenAI did not confirm that a removed device's sign-in ended");
+/// Every sign-in that is over is ended at OpenAI too: this device's, and those of devices removed from the
+/// account. One not confirmed is kept, and tried again after the next unlock or sync
+pub fn end_over(d: &Device) {
+    let _one = held(&ai().ending);
+    // a refresh under way first: its token is then the one to end
+    drop(held(&ai().refreshing));
+    for (what, ended) in [("a sign-in that is over", end_own(d)), ("a removed device's sign-in", end_removed(d))] {
+        if let Err(e) = ended {
+            eprintln!("AI: {what} is not ended yet: {e}");
+        }
+    }
+    clear(d);
+}
+
+/// Its salt is gone from the account, which is only done to one OpenAI has confirmed the end of
+fn over(d: &Device, k: &Key) -> bool {
+    matches!(d.saves(APP).read(&format!("{}{}", keys::SALTS, k.id)), Ok(None))
+}
+
+/// Whether OpenAI confirmed the end of `e`
+fn ended(d: &Device, e: &Ending) -> bool {
+    over(d, &e.key) || keys::open(d, &e.key).is_some_and(|k| api::revoke(&Brief, &reach(), &e.client, &k.secret))
+}
+
+fn end_own(d: &Device) -> Result<(), String> {
+    let left = read(d, &own(d)?)?.0.ending;
+    if left.is_empty() {
+        return Ok(());
+    }
+    for e in left {
+        let yes = ended(d, &e);
+        // not changed for nothing: each change is one more version to sync
+        if !yes && e.tried {
+            continue;
+        }
+        change(d, |k| {
+            if yes {
+                k.ending.retain(|x| x.key.id != e.key.id);
+                if !k.over.contains(&e.key.id) {
+                    k.over.push(e.key.id.clone());
+                }
+            } else {
+                k.ending.iter_mut().filter(|x| x.key.id == e.key.id).for_each(|x| x.tried = true);
+            }
+        })?;
+    }
+    tell(&json!({ "local": true }));
+    Ok(())
+}
+
+/// The sign-ins in a device's record, those it could not end itself among them
+fn sign_ins(kept: &Kept) -> Vec<Ending> {
+    let now = kept.key.clone().zip(kept.client.clone()).map(|(key, client)| Ending { key, client, tried: false });
+    kept.ending.iter().cloned().chain(now).collect()
+}
+
+/// A device removed from the account cannot sign itself out: another one of the account's ends its sign-in, and
+/// only then takes it from storage. It may have a newer token than the one that came here: the person is told
+fn end_removed(d: &Device) -> Result<(), String> {
+    let there = names(d, FOLDER)?;
+    let gone: Vec<String> = d.with_client(|c| Ok(c.devices().into_iter().filter(|x| x.2 && !x.3).map(|x| format!("{FOLDER}{:016x}", x.0)).collect()))?;
+    for name in gone.into_iter().filter(|n| there.contains(n)) {
+        let (kept, _) = read(d, &name)?;
+        let all = sign_ins(&kept);
+        if !all.is_empty() && !read(d, &own(d)?)?.0.removed.iter().any(|r| r.name == name) {
+            change(d, |k| {
+                if !k.removed.iter().any(|r| r.name == name) {
+                    k.removed.push(Removed { name: name.clone(), seen: false });
+                }
+            })?;
+            tell(&json!({ "local": true, "removed": true }));
+        }
+        // every one is asked for, also after one that is not confirmed
+        if all.iter().filter(|e| !ended(d, e)).count() > 0 {
+            eprintln!("AI: OpenAI did not confirm yet that a removed device's sign-in ended");
+            continue;
+        }
+        let mut files: Vec<String> = kept.over.iter().chain(all.iter().map(|e| &e.key.id)).map(|id| format!("{}{id}", keys::SALTS)).collect();
+        files.push(name);
+        purge(d, &files)?;
+    }
+    Ok(())
+}
+
+/// The account is closed: the sign-ins of all its devices end. What the person has to do themself, if OpenAI
+/// did not confirm one; it is tried again after the next unlock
+pub fn end_all(d: &Device) -> Option<String> {
+    let taken = (|| {
+        if let Some(s) = d.this_sitting() {
+            s.memory(|n: &mut Now| n.access = None);
+        }
+        let mine = own(d)?;
+        let mut others = vec![];
+        for name in names(d, FOLDER)?.into_iter().filter(|n| *n != mine) {
+            others.extend(sign_ins(&read(d, &name)?.0).into_iter().filter(|e| !over(d, &e.key)));
+        }
+        if others.is_empty() && sign_ins(&read(d, &mine)?.0).is_empty() {
+            return Ok(false);
+        }
+        change(d, |k| {
+            k.end();
+            for e in &others {
+                if !k.ending.iter().any(|x| x.key.id == e.key.id) {
+                    k.ending.push(e.clone());
                 }
             }
-        }
-        Ok(())
+        })?;
+        end_over(d);
+        Ok::<bool, String>(!read(d, &mine)?.0.ending.is_empty())
     })();
-    if let Err(e) = removed {
-        let e: String = e;
-        eprintln!("AI: a removed device's sign-in is not cleared yet: {e}");
+    match taken {
+        Ok(false) => None,
+        Ok(true) => Some(LEFT.into()),
+        Err(e) => {
+            eprintln!("AI: the ChatGPT sign-ins of a closed account: {e}");
+            Some(LEFT.into())
+        }
     }
 }

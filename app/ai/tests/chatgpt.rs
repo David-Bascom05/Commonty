@@ -5,6 +5,7 @@
 mod common;
 
 use commonty_ai::chatgpt::{Reach, INSTEAD};
+use commonty_app_ai::chatgpt::{end_all, end_over};
 use commonty_app_ai::handle;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
@@ -167,7 +168,15 @@ fn signed_in(d: &Device) {
     let q = pressed(d);
     let said = visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
     assert!(said.starts_with("HTTP/1.1 200") && said.contains("Go back to Commonty."), "{said}");
-    until("signed in", || state(d)["signedIn"] == true);
+    accepted(d);
+}
+
+/// Whose account came is shown, and used only after a yes
+fn accepted(d: &Device) {
+    until("it came", || state(d)["confirm"] == true);
+    assert_eq!((&state(d)["signedIn"], &state(d)["email"]), (&json!(false), &json!("ann@example.org")));
+    ok(d, json!({ "do": "chatgptAccept" }));
+    assert_eq!((&state(d)["signedIn"], &state(d)["confirm"]), (&json!(true), &json!(false)));
 }
 
 /// Asked in a new chat, and the whole answer
@@ -200,12 +209,11 @@ fn nowhere(dir: &Path, words: &str) {
 #[test]
 fn nothing_is_asked_before_the_press_and_the_answer_comes_after_it() {
     let (_one, tmp, d) = here();
-    assert_eq!(state(&d), json!({ "signedIn": false, "email": null, "waiting": false, "said": null }));
+    assert_eq!(state(&d), json!({ "signedIn": false, "confirm": false, "email": null, "waiting": false, "said": null, "unconfirmed": false, "removed": false }));
     let refused = handle(&d, &json!({ "do": "send", "text": "x", "pin": { "provider": "chatgpt", "model": "gpt-x" } })).unwrap_err();
     assert_eq!(refused, "Sign in with ChatGPT first");
     assert!(there().asked.is_empty());
     signed_in(&d);
-    assert_eq!(state(&d), json!({ "signedIn": true, "email": "ann@example.org", "waiting": false, "said": null }));
     assert_eq!(ok(&d, json!({ "do": "models", "key": "chatgpt" })), json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } }));
     let r = asked(&d);
     assert_eq!((&r["parts"][0]["text"], &r["error"]), (&json!("Hello"), &Value::Null));
@@ -228,12 +236,25 @@ fn the_callback_takes_this_sign_ins_one_answer_and_is_then_closed() {
     let (p, good) = (port(&q), format!("state={}&code=c1&client_id=app_1", q["state"]));
     assert!(visit(p, "127.0.0.1", "state=x&code=c1&client_id=app_1").starts_with("HTTP/1.1 404"));
     assert!(visit(p, "localhost", &good).starts_with("HTTP/1.1 404"));
+    // another user of this computer who read the address (only root can try)
+    let by = std::process::Command::new("setpriv").args(["--reuid=12345", "--clear-groups", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/$0; printf 'GET /auth/callback?%s HTTP/1.1\r\nHost: 127.0.0.1:%s\r\n\r\n' \"$1\" \"$0\" >&3; cat <&3; echo ran", &p.to_string(), &good]).output();
+    match by.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()) {
+        Ok(said) if said.contains("ran") => assert_eq!(said.trim(), "ran"),
+        _ => eprintln!("not root: the other user's visit is not tried"),
+    }
     assert_eq!(paths("/token"), 0);
     // a connection that says nothing holds nobody up for long
     let quiet = TcpStream::connect(("127.0.0.1", p)).unwrap();
     assert!(visit(p, "127.0.0.1", &good).starts_with("HTTP/1.1 200"));
     drop(quiet);
-    until("signed in", || state(&d)["signedIn"] == true);
+    // not this person's account: not used, and ended
+    until("it came", || state(&d)["confirm"] == true);
+    for a in [json!({ "do": "models", "key": "chatgpt" }), json!({ "do": "send", "text": "x", "pin": { "provider": "chatgpt", "model": "gpt-x" } })] {
+        assert!(handle(&d, &a).is_err());
+    }
+    ok(&d, json!({ "do": "chatgptSignOut" }));
+    assert_eq!((&state(&d)["confirm"], &state(&d)["signedIn"]), (&json!(false), &json!(false)));
+    until("ended at OpenAI", || paths("/revoke") == 1);
     assert_eq!(visit(p, "127.0.0.1", &good), "closed");
     assert_eq!(paths("/token"), 1);
     d.lock(Why::Asked);
@@ -317,57 +338,122 @@ fn a_used_up_plan_and_a_refused_refresh_are_said_in_a_line() {
 
 #[test]
 fn signed_out_its_token_ends_there_and_opens_nothing_here() {
-    let (_one, _tmp, d) = here();
+    let (_one, tmp, d) = here();
     let first = pressed(&d);
     visit(port(&first), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", first["state"]));
-    until("signed in", || state(&d)["signedIn"] == true);
-    let salts = || d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("ai/salts/")).count())).unwrap() + d.saves("ai").waiting().iter().filter(|w| w.name.as_deref().is_some_and(|n| n.starts_with("ai/salts/"))).count();
-    assert_eq!(salts(), 1);
+    accepted(&d);
+    let salts = |d: &Device| d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("ai/salts/")).count())).unwrap() + d.saves("ai").waiting().iter().filter(|w| w.name.as_deref().is_some_and(|n| n.starts_with("ai/salts/"))).count();
+    assert_eq!(salts(&d), 1);
     ok(&d, json!({ "do": "chatgptSignOut" }));
     assert_eq!((&state(&d)["signedIn"], &state(&d)["email"]), (&json!(false), &Value::Null));
     until("ended at OpenAI", || paths("/revoke") == 1);
     assert!(there().asked.iter().any(|(p, f)| p == "/revoke" && f["token"] == "refresh-made-up-1"));
-    until("its salt gone", || salts() == 0);
+    until("its salt gone", || salts(&d) == 0);
     // again: the same device, the app it was registered as, and no name
     let q = pressed(&d);
     assert_eq!((first["client_id"].as_str(), q["client_id"].as_str()), ("dynamic_agent_client", "app_1"));
     assert_eq!(first["ext_agent_host_id"], q["ext_agent_host_id"]);
     assert!(first.contains_key("agent_name_hint") && !q.contains_key("agent_name_hint"));
     visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
-    until("signed in", || state(&d)["signedIn"] == true);
+    accepted(&d);
     // not confirmed: signed out here all the same, and the person knows what is left to do
     there().revoke_status = 500;
     ok(&d, json!({ "do": "chatgptSignOut" }));
-    assert_eq!(state(&d)["signedIn"], false);
-    until("said", || state(&d)["said"].as_str().is_some_and(|s| s.contains("disconnect Commonty in ChatGPT's settings")));
+    assert_eq!((&state(&d)["signedIn"], &state(&d)["email"]), (&json!(false), &Value::Null));
+    assert!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).is_err());
+    until("said", || state(&d)["unconfirmed"] == true);
+    // still so after a lock and a restart, and asked again each time
+    let asked = paths("/revoke");
     d.lock(Why::Asked);
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    until("asked again", || paths("/revoke") > asked);
+    assert_eq!((&state(&d)["unconfirmed"], salts(&d)), (&json!(true), 1));
+    there().revoke_status = 200;
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    until("confirmed", || state(&d)["unconfirmed"] == false && salts(&d) == 0);
+    assert_eq!(there().asked.iter().rfind(|(p, _)| p == "/revoke").unwrap().1["token"], "refresh-made-up-2");
+    // closed right after the press: nothing was asked yet, and the next start does it
+    signed_in(&d);
+    there().revoke_status = 500;
+    ok(&d, json!({ "do": "chatgptSignOut" }));
+    d.lock(Why::Asked);
+    drop(d);
+    there().revoke_status = 200;
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    until("ended", || there().asked.iter().any(|(p, f)| p == "/revoke" && f["token"] == "refresh-made-up-3") && salts(&d) == 0);
+    assert_eq!(state(&d)["unconfirmed"], false);
+    d.lock(Why::Asked);
+}
+
+/// This device's sign-in, and one of a laptop's that came with a sync
+fn two(tmp: &Path) -> (Device, String) {
+    let dir = tmp.join("phone");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (d, slow) = with_slow_box(&dir);
+    ok(&d, json!({ "do": "set", "on": true }));
+    let laptop = second(&d, &tmp.join("laptop"), &slow);
+    let id = laptop.devices().into_iter().find(|x| x.3).unwrap().0;
+    signed_in(&d);
+    let me = d.with_client(|c| Ok(c.devices().into_iter().find(|x| x.3).unwrap().0)).unwrap();
+    let mine = format!("ai/chatgpt/{me:016x}");
+    let kept = d.saves("ai").read(&mine).unwrap().unwrap();
+    let its = format!("ai/chatgpt/{id:016x}");
+    typed_elsewhere(&d, &its, &kept.bytes);
+    // and this one has another
+    d.saves("ai").save_now(&mine, b"{}", Some(kept.stamp)).unwrap();
+    signed_in(&d);
+    assert_eq!(paths("/revoke"), 0);
+    (d, its)
 }
 
 #[test]
 fn a_device_removed_from_the_account_has_its_sign_in_ended_by_another() {
     let (_one, tmp, old) = here();
     old.lock(Why::Asked);
-    let dir = tmp.path().join("phone");
-    std::fs::create_dir_all(&dir).unwrap();
-    let (d, slow) = with_slow_box(&dir);
-    if d.sitting().is_none() {
-        d.unlock(Some(PIN)).unwrap();
-    }
-    ok(&d, json!({ "do": "set", "on": true }));
-    let laptop = second(&d, &tmp.path().join("laptop"), &slow);
-    let id = laptop.devices().into_iter().find(|x| x.3).unwrap().0;
-    signed_in(&d);
-    // the laptop signed in as this one did, and its file came with a sync
-    let me = d.with_client(|c| Ok(c.devices().into_iter().find(|x| x.3).unwrap().0)).unwrap();
-    let kept = d.saves("ai").read(&format!("ai/chatgpt/{me:016x}")).unwrap().unwrap().bytes;
-    let its = format!("ai/chatgpt/{id:016x}");
-    typed_elsewhere(&d, &its, &kept);
+    let (d, its) = two(tmp.path());
     let there_is = || d.with_client(|c| Ok(c.list().iter().any(|l| l.path == its))).unwrap();
-    commonty_app_ai::chatgpt::clear_removed(&d);
+    end_over(&d);
     assert!(there_is() && paths("/revoke") == 0, "it is still the account's");
     d.with_client_mut(|c| c.retire("laptop").map(drop).map_err(|e| e.to_string())).unwrap();
-    commonty_app_ai::chatgpt::clear_removed(&d);
+    // OpenAI does not confirm it: the token stays, for the next sync to try again, and the person knows
+    there().revoke_status = 500;
+    end_over(&d);
+    end_over(&d);
+    assert!(there_is());
+    assert_eq!((paths("/revoke"), &state(&d)["removed"]), (2, &json!(true)));
+    ok(&d, json!({ "do": "chatgptSeen" }));
+    there().revoke_status = 200;
+    end_over(&d);
     assert!(!there_is());
-    assert_eq!(paths("/revoke"), 1);
+    assert!(there().asked.iter().filter(|(p, _)| p == "/revoke").all(|(_, f)| f["token"] == "refresh-made-up-1"));
+    // told once; this device's own is not touched
+    assert_eq!((&state(&d)["removed"], &state(&d)["signedIn"]), (&json!(false), &json!(true)));
+    end_over(&d);
+    assert_eq!(paths("/revoke"), 3);
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_closed_account_ends_the_sign_ins_of_all_its_devices() {
+    let (_one, tmp, old) = here();
+    old.lock(Why::Asked);
+    let (d, _) = two(tmp.path());
+    there().revoke_status = 500;
+    let left = end_all(&d).unwrap();
+    assert!(left.contains("Disconnect Commonty in ChatGPT's settings"), "{left}");
+    assert_eq!((&state(&d)["signedIn"], &state(&d)["unconfirmed"]), (&json!(false), &json!(true)));
+    // tried again after the next unlock
+    there().revoke_status = 200;
+    there().asked.clear();
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    until("both confirmed", || state(&d)["unconfirmed"] == false);
+    let ended: std::collections::BTreeSet<String> = there().asked.iter().filter(|(p, _)| p == "/revoke").map(|(_, f)| f["token"].clone()).collect();
+    assert_eq!(ended, ["refresh-made-up-1", "refresh-made-up-2"].map(String::from).into());
+    assert_eq!(end_all(&d), None);
     d.lock(Why::Asked);
 }

@@ -193,7 +193,11 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
             return Err("downloading everything is done from a computer".into());
         }
     }
-    device.manage(&action)
+    let mut step = device.manage(&action)?;
+    if matches!(action, Manage::CloseAccount { .. }) {
+        step.pending = commonty_app_ai::chatgpt::end_all(&device);
+    }
+    Ok(step)
 })}
 
 #[tauri::command(async)]

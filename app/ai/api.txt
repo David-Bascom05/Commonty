@@ -1,6 +1,7 @@
 # commonty-app-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl AiDevice for Device
 crate: impl Begun
+crate: impl Http for Brief
 crate: impl Http for Https
 crate: impl Runner for AppRunner<'_>
 crate: impl Service for Told
@@ -22,13 +23,17 @@ crate: pub struct AppRunner<'a> :: pub remember: bool
 crate: pub struct Https
 crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
+crate::chatgpt: impl Kept
 crate::chatgpt: impl OfSitting for Now
+crate::chatgpt: pub fn accept(d: &Device) -> Result<Value, String>
 crate::chatgpt: pub fn cancel(d: &Device) -> Result<Value, String>
 crate::chatgpt: pub fn clear(d: &Device)
-crate::chatgpt: pub fn clear_removed(d: &Device)
+crate::chatgpt: pub fn end_all(d: &Device) -> Option<String>
+crate::chatgpt: pub fn end_over(d: &Device)
 crate::chatgpt: pub fn models(d: &Device) -> Result<Value, String>
 crate::chatgpt: pub fn ready(d: &Device) -> Result<(), String>
 crate::chatgpt: pub fn run(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String>
+crate::chatgpt: pub fn seen(d: &Device) -> Result<Value, String>
 crate::chatgpt: pub fn sign_in(d: &Device) -> Result<String, String>
 crate::chatgpt: pub fn sign_out(d: &Device) -> Result<Value, String>
 crate::chatgpt: pub fn state(d: &Device) -> Value

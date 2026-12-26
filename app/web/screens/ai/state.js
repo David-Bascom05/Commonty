@@ -14,7 +14,8 @@ export const ai = {
   live: new Map(),       // answer id -> { chat, id, text } being written
   names: new Map(),      // key id -> its provider's models
   draw: null,            // the page's redraw, while one of AI's is shown
-  connected: null,       // what is shown once ChatGPT is signed in
+  came: null,            // whose ChatGPT account came is shown, before it is used
+  removed: null,         // a removed device had a ChatGPT sign-in: what is the person's to do
 };
 
 export const localModels = () => ai.state?.local?.models ?? [];
@@ -43,8 +44,12 @@ export const words = (r) => r.parts?.filter((p) => p.type === "text").map((p) =>
 window.addEventListener("commonty-ai", ({ detail: d }) => {
   if (d.local) {
     if (d.error) toast(d.error, "error");
-    if (d.chatgpt) { ai.names.delete("chatgpt"); ai.connected?.(); } // another account, other models
-    loadState().then(() => ai.draw?.()).catch(fail);
+    if (d.chatgpt) ai.names.delete("chatgpt"); // another account, other models
+    loadState().then(() => {
+      ai.draw?.();
+      if (d.chatgpt) ai.came?.();
+      if (d.removed) ai.removed?.();
+    }).catch(fail);
     return;
   }
   if (d.download) {

@@ -75,10 +75,22 @@ export function start() {
 
 // Answers on the person's own ChatGPT plan: signed in to in their browser, by this press only
 const signIn = () => (ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "chatgptSignIn" })).catch(fail).then(reload);
-ai.connected = () => {
-  const p = popup({ title: "ChatGPT is connected", className: "small",
-    body: el("p", { className: "c-popup-text", text: "Its answers use your ChatGPT plan." }),
-    foot: [el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+const signOut = () => ask({ do: "chatgptSignOut" }).then(reload);
+const useIt = () => ask({ do: "chatgptAccept" }).then(reload);
+const whose = () => ai.state.chatgpt.email ?? "OpenAI did not say whose account it is";
+// whose account it is, seen before its first use: another person may have finished the sign-in
+ai.came = () => {
+  if (!ai.state.chatgpt.confirm) return;
+  const p = popup({ title: "Use this ChatGPT account?", className: "small",
+    body: el("p", { className: "c-popup-text", text: whose() }),
+    foot: [cancel(() => { p.close(); act(ask({ do: "chatgptSignOut" })); }), el("c-button", { label: "Use account", size: "small", onclick: () => { p.close(); act(ask({ do: "chatgptAccept" })); } })] });
+};
+const REMOVED = "A removed device may still be signed in. Disconnect Commonty in ChatGPT's settings";
+ai.removed = () => {
+  if (!ai.state.chatgpt.removed) return;
+  const p = popup({ title: "Disconnect Commonty in ChatGPT", className: "small",
+    body: el("p", { className: "c-popup-text", text: REMOVED }),
+    foot: [el("c-button", { label: "Done", size: "small", onclick: () => { p.close(); act(ask({ do: "chatgptSeen" })); } })] });
 };
 
 function chatgptButton() {
@@ -88,14 +100,26 @@ function chatgptButton() {
 }
 
 function chatgptRow() {
-  const { signedIn, email, waiting, said } = ai.state.chatgpt;
+  const { signedIn, confirm, email, waiting, said } = ai.state.chatgpt;
   const sent = "Sent to OpenAI: chats that use it, and a random id for this device";
   if (signedIn) {
     return rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
-      onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: () => ask({ do: "chatgptSignOut" }).then(reload) }) });
+      onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: signOut }) });
+  }
+  if (confirm) {
+    return rowOf({ icon: "spark", title: "ChatGPT", meta: whose(), action: "Use account", onaction: useIt, action2: "Cancel", onaction2: signOut });
   }
   return waiting ? rowOf({ icon: "spark", title: "ChatGPT", meta: "Finish signing in in your browser", action: "Cancel", onaction: () => act(ask({ do: "chatgptCancel" })) })
     : rowOf({ icon: "spark", title: "ChatGPT", meta: said || sent, action: "Continue with ChatGPT", onaction: signIn });
+}
+
+// what OpenAI has not confirmed, and what only the person can do there
+function chatgptLeft() {
+  const { unconfirmed, removed } = ai.state.chatgpt;
+  return [
+    unconfirmed ? rowOf({ icon: "warn", title: "Sign-out not confirmed by OpenAI", meta: "Disconnect Commonty in ChatGPT's settings" }) : null,
+    removed ? rowOf({ icon: "warn", title: "Disconnect Commonty in ChatGPT", meta: REMOVED, action: "Done", onaction: () => act(ask({ do: "chatgptSeen" })) }) : null,
+  ].filter(Boolean);
 }
 
 const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close });
@@ -175,7 +199,7 @@ function sections() {
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map(modelRow)) : null,
-    section("ChatGPT plan", chatgptRow()),
+    section("ChatGPT plan", chatgptRow(), ...chatgptLeft()),
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",

@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -1226,8 +1227,12 @@ export const closeAccount = {
   sub: true,
   render() {
     return flow("Close your account", false, form(async () => {
-      await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
+      const { pending } = await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
       await refresh();
+      if (pending) {
+        const p = popup({ title: "Disconnect Commonty in ChatGPT", className: "small", body: el("p", { className: "c-popup-text", text: pending }),
+          foot: [el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+      }
     },
     el("p", { text: "For 90 days you can still restore it or download everything in it, from any of your devices. Then everything in it is erased from every box for good: files, photos, mail and their history." }),
     el("p", { text: "Your username stays reserved, so nobody else can take it." }),

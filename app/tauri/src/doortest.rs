@@ -354,7 +354,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm",
-            "chatgptSignIn", "chatgptCancel", "chatgptSignOut",
+            "chatgptSignIn", "chatgptCancel", "chatgptAccept", "chatgptSignOut", "chatgptSeen",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
         ]),
         ("apps", &["read", "set", "order", "stop"]),

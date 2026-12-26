@@ -107,6 +107,8 @@ struct Ai {
     going_on: Mutex<()>,
     /// the person's turn at the address for programs, or the unlock's: neither opens it over the other's off
     switching: Mutex<()>,
+    /// sign-ins that are over, ended at OpenAI one at a time
+    ending: Mutex<()>,
     /// ChatGPT's tokens are replaced one at a time
     refreshing: Mutex<()>,
 }
@@ -160,13 +162,15 @@ impl Service for Told {
     // network keeps for long and which may give way
     fn keep_keys(&self, sitting: &Sitting, _: &Client) {
         sitting.device().behind(APP, |s| go_on(s.device()));
+        // beside it: with no network this takes a while
+        sitting.device().behind(APP, |s| chatgpt::end_over(s.device()));
     }
 
     // what another device wrote into a chat deleted here goes too; behind, so a sync waits for none of it
     fn after_sync(&self, device: &Device) {
         device.behind(APP, |s| clear(s.device()));
         // it asks OpenAI, and nothing waits for that
-        device.behind(APP, |s| chatgpt::clear_removed(s.device()));
+        device.behind(APP, |s| chatgpt::end_over(s.device()));
     }
 
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
@@ -194,16 +198,31 @@ pub struct Https;
 /// The most a provider may take to list its models
 const LISTED: Duration = Duration::from_secs(20);
 
+/// The same, for a question whose answer is a word: over in ten seconds
+pub(crate) struct Brief;
+
 impl Http for Https {
     fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+        // a list of models, whole; an answer may begin late and take long
+        sent(r, (r.method == "GET").then_some(LISTED))
+    }
+}
+
+impl Http for Brief {
+    fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+        sent(r, Some(Duration::from_secs(10)))
+    }
+}
+
+fn sent(r: &Request, whole: Option<Duration>) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+    {
         let (_, plain_ok) = provider::base_ok(&r.url)?;
         let config = ureq::Agent::config_builder();
         // a proxy would read the key: over plain HTTP it goes to the server itself or nowhere
         let config = if plain_ok { config.proxy(None) } else { config };
         let agent: ureq::Agent = config
             .https_only(!plain_ok)
-            // a list of models, whole; an answer may begin late and take long
-            .timeout_global((r.method == "GET").then_some(LISTED))
+            .timeout_global(whole)
             .timeout_recv_response(Some(Duration::from_secs(300)))
             .max_redirects(0)
             .http_status_as_error(false)
@@ -667,7 +686,9 @@ impl AiDevice for Device {
             // `open`: OpenAI's address for the system's browser, which the window never sees
             Some("chatgptSignIn") => Ok(json!({ "open": chatgpt::sign_in(self)? })),
             Some("chatgptCancel") => chatgpt::cancel(self),
+            Some("chatgptAccept") => chatgpt::accept(self),
             Some("chatgptSignOut") => chatgpt::sign_out(self),
+            Some("chatgptSeen") => chatgpt::seen(self),
             Some("models") if action["key"] == api::ID => chatgpt::models(self),
             Some("models") => {
                 let id = action["key"].as_str().ok_or("which key")?;
