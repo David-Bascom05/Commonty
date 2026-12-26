@@ -243,7 +243,6 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-comment { border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s2) var(--s3); background: var(--paper); }
 .pj-comment .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-size: 13px; }
 .pj-comment .who .gap { flex: 1; }
-.pj-comment .who :is(.pj-react, .pj-answer):hover { color: var(--accent); }
 .pj-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: var(--s2) 0 0 32px; }
 .pj-reacts button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); color: var(--ink-3); font: 600 12px var(--sans); cursor: pointer; }
 .pj-reacts button:hover { background: var(--panel); } .pj-reacts button[aria-pressed="true"] { border-color: var(--accent); background: var(--pick); color: var(--ink); }
