@@ -247,6 +247,15 @@ pub struct Job {
     pub off: Option<OffFn>,
 }
 
+impl Job {
+    /// The game server this job stops on its owner's word, if it does: the
+    /// one stop whose players may be given a moment first
+    pub fn stopping_game(&self) -> Option<&Record> {
+        let r = self.record.as_ref()?;
+        (matches!(self.order, Order::Stop { .. }) && !self.sleep && r.settings.os == Os::Games && r.running && !r.asleep).then_some(r)
+    }
+}
+
 /// What a finished job does to the record
 // one at a time, handed straight to the record
 #[allow(clippy::large_enum_variant)]
@@ -388,6 +397,24 @@ impl Host {
         }
         self.busy.insert(id, (uid, room.0, room.1));
         Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone(), off: self.off.clone() })
+    }
+
+    /// A stop that is not carried out yet, written down as ordered before it
+    /// is answered: should the box's service end in between, `left_on` finds
+    /// it. Its room stays taken until the job is done
+    pub fn stop_ordered(&mut self, id: &str) -> Result<(), String> {
+        let Some(r) = self.state.computers.get_mut(id) else { return Ok(()) };
+        r.running = false;
+        let need = r.settings.needs();
+        if let Some(b) = self.busy.get_mut(id) {
+            (b.1, b.2) = (need.cpu_millis, need.memory);
+        }
+        self.save()
+    }
+
+    /// The computers ordered stopped that `on` still finds running
+    pub fn left_on(&self, on: impl Fn(&str) -> bool) -> Vec<String> {
+        self.state.computers.iter().filter(|(_, r)| !r.running && !r.asleep && r.trashed.is_none()).map(|(id, _)| id.clone()).filter(|id| on(id)).collect()
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -1049,6 +1076,42 @@ mod tests {
         assert_eq!(h.came_back("boot2", "/nix/store/a-system"), "box-restarted");
         let mut h = Host::open(cfg).unwrap();
         assert_eq!(h.came_back("boot3", "/nix/store/b-system"), "box-updated", "kept on disk");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // a game server's stop answered before it is done: it is written down as
+    // ordered, another computer's orders go on, its own waits its turn, and
+    // one the service ended before stopping is found again
+    #[test]
+    fn a_stop_that_waits_holds_up_only_its_own_server() {
+        let d = scratch("waiting");
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 8000, "memory": 32u64 << 30,
+        })).unwrap();
+        let mut h = Host::open(cfg.clone()).unwrap();
+        let ids = ["0123456789abcdef", "1123456789abcdef"];
+        for (n, id) in ids.iter().enumerate() {
+            let mut r: Record = serde_json::from_value(json!({
+                "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 100 + n,
+                "generation": 1, "backing": "/x/games-1.qcow2", "running": true, "saves": 0, "trashed": null
+            })).unwrap();
+            r.settings.id = (*id).into();
+            r.settings.os = Os::Games;
+            h.state.computers.insert((*id).into(), r);
+        }
+        let stop = |id: &str| Order::Stop { id: id.into() };
+        let job = h.begin(stop(ids[0])).unwrap();
+        assert!(job.stopping_game().is_some());
+        h.stop_ordered(ids[0]).unwrap();
+        assert!(h.begin(stop(ids[1])).unwrap().stopping_game().is_some(), "another server's order goes on");
+        assert!(h.begin(stop(ids[0])).is_err(), "its own waits its turn");
+        assert_eq!(h.left_on(|_| true), [ids[0]]);
+        let h = Host::open(cfg).unwrap();
+        assert!(!h.state.computers[ids[0]].running, "kept on disk before the order is answered");
+        assert_eq!(h.left_on(|id| id == ids[0]), [ids[0]]);
+        assert!(h.left_on(|_| false).is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
 
