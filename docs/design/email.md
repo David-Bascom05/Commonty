@@ -102,7 +102,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   browser only from the app, after a click.
 - A search looks through the inbox, the archive and the sent mail at once, and
   through spam from there.
-- The list works from the keyboard; `?` shows the keys.
+- The list works from the keyboard; `?` shows the keys. Several messages are
+  archived, marked spam or marked read as one change of the list.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
   is under Archive, its labels, its address and a search. It is kept as the
   label `archived`, which no one can give by hand, so it syncs and merges as

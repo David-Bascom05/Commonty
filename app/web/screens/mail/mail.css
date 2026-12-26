@@ -47,6 +47,18 @@
 .msg .time { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .msg .time .icon { width: 14px; height: 14px; }
 .msg .subj { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.msg .below .subj { flex: 1; min-width: 0; }
+/* a row's box: under the mouse, and on every row while some are picked */
+.msg .pick { display: none; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px 0; border: 1.5px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; position: relative; }
+.msg .pick::after { content: ""; position: absolute; inset: -8px; }
+.msg:hover .pick, .msg:focus-visible .pick, .picking .msg .pick { display: flex; }
+.msg.picked { background: var(--picked); }
+.msg.picked .pick { background: var(--navy); border-color: var(--navy); color: var(--paper); }
+.pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
+.pick-bar b { padding: 0 2px; white-space: pre; }
+.pick-bar .grow { flex: 1; }
+.picking .list .list-head { display: none; }
 .msg.unread .who { font-weight: 700; }
 .msg.unread .subj { font-weight: 600; color: var(--ink); }
 
@@ -137,6 +149,9 @@
 .addresses .problem { margin: 0 20px 16px; width: auto; }
 
 /* a small window: the list and the message get the room */
+@media (min-width: 721px) and (max-width: 1000px) {
+  .pick-bar b span { display: none; }
+}
 @media (max-width: 1000px) {
   .list { width: 260px; }
   .reader-in { padding: 24px; }
@@ -144,6 +159,9 @@
 
 @media (max-width: 720px) {
   .cmdbar { display: none; }
+  /* only while a finger is on it: text that cannot be selected is not found */
+  .msg.held { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .picking .list .phone-tabs { display: none; }
   .folders { display: none; }
   .list { width: 100%; border-right: 0; background: var(--ground); }
   .list-head { display: none; }
