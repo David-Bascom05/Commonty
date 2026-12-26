@@ -8,7 +8,7 @@
       "apps/photos/index", "apps/photos/add", "apps/photos/view", "apps/photos/edit-a-photo", "apps/photos/albums", "apps/photos/share-an-album", "apps/photos/map", "apps/photos/hidden", "apps/photos/trash", "apps/photos/backup", "apps/photos/import", "apps/photos/command-line", "apps/photos/shortcuts"
     ] },
     { "title": "Git", "pages": [
-      "apps/git/index", "apps/git/create", "apps/git/first-push", "apps/git/clone", "apps/git/browse", "apps/git/previews", "apps/git/kicad", "apps/git/history", "apps/git/compare", "apps/git/branches", "apps/git/search", "apps/git/members", "apps/git/issues", "apps/git/pull-requests", "apps/git/review", "apps/git/merge", "apps/git/fork", "apps/git/notifications", "apps/git/runs", "apps/git/secrets", "apps/git/actions", "apps/git/releases", "apps/git/packages", "apps/git/settings", "apps/git/rename", "apps/git/delete"
+      "apps/git/index", "apps/git/create", "apps/git/first-push", "apps/git/clone", "apps/git/browse", "apps/git/previews", "apps/git/kicad", "apps/git/history", "apps/git/compare", "apps/git/branches", "apps/git/search", "apps/git/members", "apps/git/stars", "apps/git/issues", "apps/git/pull-requests", "apps/git/review", "apps/git/merge", "apps/git/fork", "apps/git/notifications", "apps/git/runs", "apps/git/secrets", "apps/git/actions", "apps/git/releases", "apps/git/packages", "apps/git/settings", "apps/git/rename", "apps/git/delete"
     ] },
     { "title": "Pages", "pages": [
       "apps/pages/index", "apps/pages/write", "apps/pages/organise", "apps/pages/databases", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/shortcuts"

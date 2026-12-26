@@ -12,7 +12,8 @@ The search box at the top of **Git** looks through your own repositories and the
 1. Type words in **Search code and repositories** and press Enter.
 2. Choose **Repositories** or **Code** at the side. Each shows how many it found.
 3. Under **Owner** or **Language**, tick one to narrow the list. Click it again to undo that.
-4. Click a result to open it. **More results** shows the next ones.
+4. For repositories, click **Most stars** over the results to have the most starred first.
+5. Click a result to open it. **More results** shows the next ones.
 
 Every word must match, and as a whole word: `plant` does not find `plants`. Only names of repositories and owners are also found by a part. Code search looks in files and their paths, on each repository's default branch.
 

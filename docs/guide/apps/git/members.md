@@ -20,6 +20,7 @@ If you know the name but do not see it, [search for it](search.md).
 - [Write an issue](issues.md) or comment on one.
 - [Review a pull request](review.md).
 - [Clone it](clone.md), or [fork it](fork.md) to change your own copy.
+- [Star it](stars.md) to find it again.
 - [Follow it](notifications.md#choose-for-one-repository) to hear of what happens.
 
 ## If something goes wrong

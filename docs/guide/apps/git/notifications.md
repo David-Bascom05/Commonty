@@ -18,6 +18,8 @@ Each line says why you got it:
 - **Participating**: you wrote there before.
 - **Watching**: you follow the whole repository.
 
+To hear when someone stars a repository of yours, tick **Tell me about new stars** at the top.
+
 ## Choose for one repository
 
 1. Open the repository. Beside a small bell under **Code** is a list.

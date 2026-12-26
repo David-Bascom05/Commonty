@@ -26,6 +26,7 @@ On an Android phone you can read code, write issues, comment and review. Making,
 - [Make and delete branches](branches.md)
 - [Search code and repositories](search.md)
 - [See another member's repositories](members.md)
+- [Star a repository](stars.md)
 
 ## Work together
 
