@@ -183,7 +183,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
       wrong.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${name}”, beside this PDF.${was ? " The signature is only good in the original." : ""}` }));
     } catch (e) {
       if (closed) return;
-      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+      wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     }
     saving = false;
     show();
