@@ -12,12 +12,13 @@
 
 mod append;
 mod arrange;
+pub mod lines;
 mod marks;
 mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
-pub use marks::{mark, marks, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
+pub use marks::{laid, mark, marks, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
 pub use rewrite::may_delete;
 
 use std::fmt;
@@ -37,6 +38,8 @@ pub enum Refused {
     TooMuch,
     /// a mark that is nowhere on its page
     OffPage,
+    /// a letter that text put on a page cannot have yet
+    Letter(char),
     /// what was made did not read back as it should
     ReadBack(&'static str),
     Pdf(commonty_pdf::Error),
@@ -51,6 +54,7 @@ impl fmt::Display for Refused {
             Refused::OtherFile => write!(f, "these changes are not for this file"),
             Refused::TooMuch => write!(f, "more than one save takes"),
             Refused::OffPage => write!(f, "the mark is not on the page"),
+            Refused::Letter(c) => write!(f, "the font has no {c:?}"),
             Refused::ReadBack(what) => write!(f, "the saved file did not read back: {what}"),
             Refused::Pdf(e) => e.fmt(f),
         }

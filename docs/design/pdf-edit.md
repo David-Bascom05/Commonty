@@ -2,7 +2,7 @@
 
 `core/pdf/edit` (crate `commonty-pdf-edit`) is the editor's half of our PDF library ([pdf.md](pdf.md)). It
 reads with `commonty-pdf` and has no parser of its own. Built: pages turned, taken out and put in another
-order, in the viewer's Pages view; text highlighted, notes and drawings put on, in the page being read.
+order, in the viewer's Pages view; text highlighted, notes, drawings and text put on, in the page being read.
 
 ## A save
 
@@ -47,8 +47,8 @@ with who made it, its comment and the answers to it.
 
 - The window draws the marks over the page's picture, which is made without them (`unmarked`), so that one can
   be changed and undone without the page drawn again
-  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes and drawings, for reading too.
-  Other kinds are in the picture as they look, and cannot be changed yet.
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings and plain text
+  boxes, for reading too. Other kinds are in the picture as they look, and cannot be changed yet.
 - `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
@@ -60,6 +60,13 @@ with who made it, its comment and the answers to it.
 - A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
+- Text on the page is the PDF's own `FreeText` annotation, in Helvetica, which every program has: no font goes
+  into the file. It has the letters of Western Europe only, and another letter is refused with which one, before
+  it is on the page. `lines.rs` breaks lines, for the window too (`lay`), and is where another font would go.
+  The window draws the lines in the app's font, each made as wide as it is in Helvetica.
+- Another program's text box that has a frame, a background or styles of its own stays in the picture as it
+  looks, and cannot be changed yet. A plain one can be, and is then in our font.
+- A note or a text is dragged elsewhere with its own tool. From the keyboard it goes where the arrow keys are.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 

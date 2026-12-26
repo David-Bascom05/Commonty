@@ -23,6 +23,8 @@
 .pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
 .pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
 .pdfv .pdfv-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pdfv .pdfv-marks text { font-family: var(--sans); white-space: pre; }
+.pdfv .pdfv-draws .pdfv-held i { touch-action: none; cursor: move; }
 .pdfv .pdfv-sign .icon { width: 70%; height: 70%; }
 .pdfv .pdfv-says i { z-index: 1; pointer-events: auto; cursor: pointer; }
 .pdfv .pdfv-draws .pdfv-text { pointer-events: none; }
