@@ -13,15 +13,48 @@ use commonty_people::list::{Door, State, ASK_LIFE};
 use commonty_people::servers::{parse, text, Joining, Step, AGAIN};
 use commonty_people::Key;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// A server on a box with no invite list here has none, or a list that is on
-/// its way to this device: a first one is made only after this long
+/// its way to this device: a first one is made only after this long. With a box
+/// followed that is counted from when the server was seen without a list, not
+/// from the first who joins: any list the box had would have come by then
 const LIST_COMES: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
-/// This sitting's: since when a server is seen without a list
-pub(crate) type Bare = BTreeMap<String, Instant>;
+/// This sitting's: the servers seen without a list
+pub(crate) type Bare = BTreeMap<String, NoList>;
+
+#[derive(Clone)]
+pub(crate) struct NoList {
+    seen: Instant,
+    // since when somebody is to be put on it
+    wanted: Option<Instant>,
+    // looked at again when the time is over
+    again: bool,
+}
+
+// how long still until a first list may be made
+fn left(none: &NoList, following: Option<Instant>, now: Instant) -> Duration {
+    // no box followed: nothing says what is on its way before somebody joins
+    let from = following.map_or(none.wanted.unwrap_or(now), |f| f.max(none.seen));
+    LIST_COMES.saturating_sub(now.saturating_duration_since(from))
+}
+
+// each server that is shown, or somebody is to join, and has no list here:
+// noted from now on
+fn look_bare(sitting: &Sitting, me: &Key, all: &Kept) {
+    let device = sitting.device();
+    let bare = |n: &str| device.privnet.has_server(me, n) && device.privnet.server_list(me, n).is_none();
+    let shown = all.servers.choices.iter().filter(|(_, c)| c.on).map(|(n, _)| n);
+    let now_bare: BTreeSet<&String> = shown.chain(all.servers.joining.keys()).filter(|n| bare(n)).collect();
+    sitting.memory(|h: &mut Held| {
+        h.bare.retain(|n, _| now_bare.contains(n));
+        for n in now_bare {
+            h.bare.entry(n.clone()).or_insert_with(|| NoList { seen: Instant::now(), wanted: None, again: false });
+        }
+    });
+}
 
 fn friend(all: &Kept, who: &str) -> bool {
     all.people.get(who).is_some_and(|r| r.state == State::Friend)
@@ -143,7 +176,10 @@ pub(crate) fn take(sitting: &Sitting, me: &Key, item: &Item, beside: &[u8]) -> R
 /// yet (a list still on its way here) is done in a later round
 pub(crate) fn settle(sitting: &Sitting, me: &Key) {
     let names: Vec<String> = match reading(sitting) {
-        Ok(r) => r.all.servers.joining.into_keys().collect(),
+        Ok(r) => {
+            look_bare(sitting, me, &r.all);
+            r.all.servers.joining.into_keys().collect()
+        }
         Err(e) => return eprintln!("people: {e}"),
     };
     for name in names {
@@ -167,12 +203,22 @@ fn one(sitting: &Sitting, me: &Key, name: &str) -> Result<(), String> {
         None if todo.add.is_empty() && !device.privnet.has_server(me, name) => Default::default(),
         None if !device.privnet.has_server(me, name) => return Err("the server is on no box now".into()),
         None => {
-            let (first, since) = sitting.memory(|h: &mut Held| (!h.bare.contains_key(name), *h.bare.entry(name.into()).or_insert_with(Instant::now))).ok_or("locked")?;
-            if since.elapsed() < LIST_COMES {
-                if first {
+            let (now, following) = (Instant::now(), device.feed.following_since());
+            let (left, again) = sitting
+                .memory(|h: &mut Held| {
+                    let b = h.bare.entry(name.into()).or_insert(NoList { seen: now, wanted: None, again: false });
+                    b.wanted.get_or_insert(now);
+                    let left = left(b, following, now);
+                    (left, std::mem::replace(&mut b.again, !left.is_zero()))
+                })
+                .ok_or("locked")?;
+            if !left.is_zero() {
+                if !again {
                     // whoever joins is let in when that is over, not at the next sync
-                    device.behind(crate::APP, |s| {
-                        std::thread::sleep(LIST_COMES);
+                    let name = name.to_string();
+                    device.behind(crate::APP, move |s| {
+                        std::thread::sleep(left);
+                        s.memory(|h: &mut Held| h.bare.get_mut(&name).map(|b| b.again = false));
                         crate::post::run(s);
                     });
                 }
@@ -187,8 +233,7 @@ fn one(sitting: &Sitting, me: &Key, name: &str) -> Result<(), String> {
     let mut invited: Vec<Key> = list.invited.iter().filter(|k| !take.contains(k)).copied().collect();
     invited.extend(add.iter().filter(|k| !list.invited.contains(k) && !list.managers.contains(k)));
     if invited != list.invited {
-        let signer = device.with_client(|c| Ok(c.device_key()))?;
-        device.privnet.sign_invites(me, name, &invited, &list.managers, signer.as_ref())?;
+        device.sign_invites(name, &invited, &list.managers)?;
     }
     // noted once it is so: stopped between the two, it is done again
     changing(sitting, |r| {
@@ -243,4 +288,26 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Hours after the owner's app came on, whoever joins first waits for nothing:
+    // any list the box had is here. Without a box, or right after one is
+    // followed, or for a server only just seen, the time is waited
+    #[test]
+    fn a_first_join_waits_only_while_a_list_may_be_on_its_way() {
+        let t = Instant::now();
+        let at = |s| t + LIST_COMES * s;
+        let none = |seen, wanted| NoList { seen: at(seen), wanted: Some(at(wanted)), again: false };
+        let (whole, no) = (LIST_COMES, Duration::ZERO);
+        assert_eq!(left(&none(0, 9), Some(at(0)), at(9)), no);
+        assert_eq!(left(&none(0, 9), Some(at(9)), at(9)), whole);
+        assert_eq!(left(&none(9, 9), Some(at(0)), at(9)), whole);
+        assert_eq!(left(&none(0, 9), None, at(9)), whole);
+        assert_eq!(left(&none(0, 9), None, at(10)), no);
+        assert_eq!(left(&none(0, 9), Some(at(0)), at(10)), no);
+    }
 }

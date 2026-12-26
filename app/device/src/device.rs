@@ -1615,9 +1615,26 @@ impl Device {
                     Err(_) => self.privnet.ledger_tried(),
                 }
             }
-            self.feed.offer(self.privnet.offered(&users.records(), users.signed_head(), &users.access_held()));
         }
+        self.offer_records();
         self.privnet.run(self.net.router());
+    }
+
+    /// What this device holds for the private networks, offered to the box it
+    /// follows, now and on every box after
+    pub fn offer_records(&self) {
+        let (Ok(users), Ok(view)) = (self.users(), self.read_copy()) else { return };
+        let me = view.device_key().public();
+        self.feed.offer(self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
+    }
+
+    /// The invite list of this account's game server `name`, signed by this
+    /// device and handed to its box at once: the network goes by the box's
+    pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
+        let (account, view) = (self.account_key()?, self.read_copy()?);
+        self.privnet.sign_invites(&account, name, invited, managers, view.device_key().as_ref())?;
+        self.offer_records();
+        Ok(())
     }
 
     /// While unlocked, a sync every few minutes and at once on a new
