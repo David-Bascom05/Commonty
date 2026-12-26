@@ -76,7 +76,7 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
-| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
+| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight (in a company's frame on a shop's page, as far as the shop is honest); https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
 | A site has a passkey made for another, or without anyone knowing | For its own name alone, after a press on the page and one on the question; kept before the site hears of it | `one_is_made_for_the_very_site_alone`, `no passkey is made unasked, for another site, or after a no` |
@@ -137,9 +137,17 @@ so anyone can compare them.
   the message; a sandboxed frame has no site, and one inside another frame is
   not looked at: both get nothing. Such a frame is often as low as its one
   field, so the menu is drawn in the window's page. The frame says a word made
-  for this once to that page, and the browser says which frame it came from; it
-  must be in sight. After one yes each frame of that very site on the page
-  gets what its own fields show, and no other frame gets anything.
+  for this once to that page, and the browser says which frame it came from; a
+  frame that is hidden or covered there gets nothing. After one yes each frame
+  of that very site on the page gets what its own fields show, and no other
+  frame gets anything.
+- **What that sight is worth**: it keeps a card out of a frame that is hidden
+  by chance or forgotten, not out of one the shop means to hide. The shop's
+  page hears the word too, can keep it from us and have a frame in sight say
+  it, so that a hidden frame of the company passes for that one. What holds
+  against such a shop: the card goes to the company that the question names
+  and to nobody else, the shop's own page cannot read it there, and nothing
+  goes without that yes.
 - **What a page can notice**: that some card or address is kept, once a person
   presses in such a field, and after a press on "Others" that there is more
   than one; not how many, the menu being always as high.
@@ -178,7 +186,8 @@ page, every no alike, the site by the browser's word.
   `www.shop.example` cannot have one for `shop.example`. The browser's own
   window comes up there, as it does for a security key.
 - The site gets the public half, and no word of what made it. "The person is
-  proven" is said as above, after the PIN for that one request.
+  proven" is said as above, after the PIN for that one request: the PIN to make
+  one is not good to sign in, nor the other way round.
 
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,
