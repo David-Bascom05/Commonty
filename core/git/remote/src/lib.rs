@@ -5,6 +5,7 @@
 //! (`serve`): the commands hold no key and reach the Commonty app
 //! (docs/design/agent.md).
 
+mod about;
 pub mod actions;
 pub mod app;
 pub mod area;
@@ -14,6 +15,7 @@ pub mod checks;
 pub mod collabapp;
 pub mod ci;
 pub mod device;
+mod early;
 pub mod dispatch;
 pub mod pulls;
 pub mod queue;
@@ -22,6 +24,7 @@ pub mod gixops;
 pub mod images;
 pub mod helper;
 pub mod lfs;
+pub mod manual;
 pub mod mirrors;
 pub mod order;
 pub mod notify;
@@ -29,10 +32,13 @@ pub mod packages;
 pub mod protect;
 pub mod record;
 pub mod releases;
+pub mod rulesets;
 pub mod repo;
 pub mod runs;
 pub mod secrets;
+pub mod environments;
 pub mod signed;
+pub mod schedules;
 pub mod serve;
 pub mod talk;
 

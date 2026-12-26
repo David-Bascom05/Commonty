@@ -145,8 +145,58 @@ Decided 2026-12-08 (David): most people will not want every app.
   between apps), said aloud to screen readers. The order is the account's,
   a second file beside the choices (`.commonty/home-order`), synced and
   sealed the same way, the later order winning; apps turned off keep their
-  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
+
+## Emoji
+
+- The letters every device has are a list in the window, with one search and one
+  picker for every app (`app/web/shared/emoji`).
+- **A person's own**: any picture with a name, made once and used in every app.
+  The list is one sealed record of the account, `.commonty/emoji`: for each, its
+  name, who added it and when (rules: `app/core/src/emoji.rs`). Two devices'
+  changes are joined name by name, and what a later version keeps in it stays.
+  A record that cannot be read is never written over.
+- Each picture is an ordinary file, `.commonty/emoji-pictures/<id>.png`: made at
+  most 128 pixels wide by the window, and refused by the app unless it is a
+  small PNG.
+- **In a text** it is its name between colons, `:party_cat:`, with a mark that
+  names the picture. What cannot draw the picture shows the name: an older
+  version, an export, another program. A page keeps a copy of each picture it
+  uses with its own files, so it has it wherever the page goes, and also when
+  the person takes the emoji out of the list.
+- A version from before this shows the name and keeps the mark when it saves the
+  page; the record and the pictures are not its files, and it leaves them alone.
+- Not yet: a family's or an organisation's own; in the icon of a page, in
+  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+
+## The editor
+
+One text editor for every app (`app/web/shared/editor`): the lines, the "/"
+menu, Markdown as it is typed, the bar over chosen words, lists, checkboxes and
+tables. An app gives it a host; what is kept, and where, is the host's.
+
+- `editor.js` is the editor of a page's lines. Pages is its host: every change
+  goes to it as an edit of one line.
+- `text.js` is the host for a text kept as **Markdown**, for all other apps:
+  `textEditor({ value, label, hint, small, onchange, onleave, open, fail,
+  attach, image, offers, choose })` gives `{ el, value, focus(where), empty() }`.
+  `el` goes into any element; the full form keeps 32px free at its left for the
+  handle of a line, `small` is the form for a comment. `textView(markdown,
+  { open, tick, image })` is the text as it reads: a checklist's mark pressed
+  gives the text with that one mark changed.
+- **What nobody changed comes back letter for letter**: a line keeps the
+  Markdown it came from, and the space around it, until it is edited
+  (`lines.js`). What Markdown has and the editor has not stands as it is
+  written. The kit's reader and this go by the same rules (`kit/mdparts.js`).
+- The "/" menu has what the text can hold: in Markdown no page, database,
+  callout, toggle or colour, and files only where the host takes them
+  (`attach`).
+- A key the text has no use for goes on to the element around it: Ctrl+Enter,
+  Esc when nothing of its own is open, Tab outside a list. One it used does not.
+- It stores nothing, and a lock empties every text there is, with its undo.
+
+Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
 
 ## Getting it and updating
 
@@ -204,12 +254,19 @@ killing the process under the smoke check).
   failure) and are not done.
 - A page that keeps dying (a film that kills it every time) is loaded again
   three times in a minute, then left, and said in the log.
+- A page whose process lives but which does not answer (a film's player
+  waiting for good) is no end WebKit tells of. The app asks it for a word
+  every 5 seconds; one that gave none for 20 is ended and loaded again, within
+  the same limit. Not while the page holds something it could not save, nor
+  while it asks the person something itself, nor in the walk, which has to
+  see a hang.
 - Threats: a loop of restarts (the limit, a unit test); the restart as a way
   round the lock (the lock is the app's, not the page's: a fresh page asks
-  status and gets "locked"); a web process that is alive and does not answer
-  is not an end WebKit tells of (the walk's stacks say it, below).
+  status and gets "locked"); a page only waiting for the person taken for a
+  hung one, and what was typed lost (the exceptions above, a unit test).
 - Test: `smoke` kills the web process once the page has loaded and passes
-  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`).
+  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`),
+  and again with the process stopped instead (`SMOKE_WEB_PROCESS_HANGS`).
 
 ### The walk when the page stops answering
 
@@ -261,6 +318,13 @@ in a window of their own without the variable (`WALK_PLAYER=only`, log
 `walk-player.log`), and the others with it (`WALK_PLAYER=apart`); a test holds
 that the two leave no step out.
 
+It is WebKit's own order, not one the page can avoid: it changes its player's
+state by itself once a seek's picture has come (one hang), and flushes the
+playing film for the seek (another), while the sink waits for the page.
+`WALK_BACK_SEEKS=n` repeats the shortest path found, right after the player
+opens: a seek whose stream begins during a long append, then the bar on and
+back before the next stream has begun.
+
 Photos' tiles are decoded by the page, never in a worker (photos.md,
 Browsing), and the walk keeps the variable set.
 
@@ -302,6 +366,10 @@ sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
 colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
+
+A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
+typed into to narrow it, and takes one or several. Projects' issue rows,
+picked bar and issue page set their fields with it.
 
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is

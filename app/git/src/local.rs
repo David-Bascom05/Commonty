@@ -7,6 +7,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::git::Counter;
+
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
     let fleet: Value = commonty_app_device::signin::fleet();
@@ -18,11 +20,20 @@ pub fn site() -> String {
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device));
+    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device)).with_shapes(shapes(device));
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;
     l
+}
+
+/// `local`, with which a new issue or pull request takes its number as the
+/// window's does, where the users service is there to ask
+pub fn counted(device: &Device, local: Local) -> Local {
+    let (Ok(users), Ok(account)) = (device.users(), device.account_key()) else { return local };
+    let Ok(key) = device.by("git").with_client_mut(|c| Ok(c.device_key())) else { return local };
+    let names_key = local.names_key;
+    local.with_counter(std::sync::Arc::new(Counter { users, account, device: key }), names_key)
 }
 
 // The file a viewer is being handed in pieces, until nobody asks on
@@ -67,6 +78,12 @@ impl Pieces for InSitting {
 /// memory for this sitting
 pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces> {
     std::sync::Arc::new(InSitting(device.clone(), device.this_sitting()))
+}
+
+/// What draws a file's shapes for this sitting: ended by a lock
+pub fn shapes(device: &Device) -> impl Fn(&str, Vec<u8>, commonty_git::app::Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static {
+    let sitting = device.this_sitting();
+    move |path, file, beside| commonty_shapes::shapes(path, file, beside, || sitting.as_ref().is_some_and(|s| s.now()))
 }
 
 #[cfg(test)]

@@ -57,6 +57,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::DeleteBranch { .. }
         | Action::Visibility { .. }
         | Action::RunDelete { .. }
+        // the workflows are read, and their jobs made, with git
+        | Action::Workflows { .. }
+        | Action::RunWorkflow { .. }
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
         | Action::CacheDelete { .. }
@@ -87,6 +90,10 @@ pub fn changes(a: &Action) -> bool {
         | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
+        // rules are records: written without git
+        | Action::Rulesets { .. }
+        | Action::RulesetSave { .. }
+        | Action::RulesetDelete { .. }
         // a saved image and an entry's settings need no git
         | Action::LibrarySave { .. }
         | Action::LibraryChange { .. } => false,
@@ -97,6 +104,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Tags { .. }
         | Action::Tree { .. }
         | Action::Blob { .. }
+        | Action::Archive { .. }
         | Action::Bytes { .. }
         | Action::Commits { .. }
         | Action::Commit { .. }
@@ -105,12 +113,19 @@ pub fn changes(a: &Action) -> bool {
         | Action::SearchCode { .. }
         | Action::Last { .. }
         | Action::Paths { .. }
+        | Action::About { .. }
+        | Action::Activity
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
         | Action::SecretDelete { .. }
+        | Action::Environments { .. }
+        | Action::EnvironmentSet { .. }
+        | Action::EnvironmentDelete { .. }
+        | Action::EnvironmentWaiting { .. }
+        | Action::EnvironmentApprove { .. }
         | Action::OnFailure { .. }
         | Action::Releases { .. }
         | Action::ReleaseSave { .. }
@@ -124,7 +139,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }
-        | Action::Public { .. } => false,
+        | Action::Public { .. }
+        | Action::PublicSave { .. } => false,
     }
 }
 
@@ -195,6 +211,69 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
     })
 }
 
+// The repositories whose first copy is being fetched
+#[derive(Default)]
+struct Fetching(std::collections::BTreeSet<String>);
+impl OfSitting for Fetching {
+    const APP: &'static str = "git";
+}
+
+// Fetches a repository's first copy behind, once however many ask, and
+// answers from what has come of it; None when it cannot, for the usual way
+fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<Result<Value, String>> {
+    let local = local(device, &device.dir.join("git"), me);
+    let sitting = device.this_sitting()?;
+    let going = local.beginning(repo);
+    if sitting.memory(|Fetching(f)| f.insert(repo.to_string())) == Some(true) {
+        let (me, repo) = (me.to_string(), repo.to_string());
+        device.behind("git", move |sitting| {
+            let _going = going;
+            let d = sitting.device();
+            let local = crate::git::local(d, &d.dir.join("git"), &me);
+            if let Err(e) = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
+                eprintln!("git: {repo} not fetched: {e}");
+            }
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+        });
+    } else {
+        drop(going);
+    }
+    local.early(action)
+}
+
+// The repositories being counted for their front pages
+#[derive(Default)]
+struct Counting(std::collections::BTreeSet<(String, Option<String>)>);
+impl OfSitting for Counting {
+    const APP: &'static str = "git";
+}
+
+// a page that showed what is kept and said it is counting: counted here, one
+// count a repository, one after another, ended by a lock
+fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Value, String>) {
+    let Ok(said) = answer else { return };
+    let mut asked: Vec<(String, Option<String>)> = match action {
+        Action::About { repo, reference } if said["counting"] == true => vec![(repo.clone(), reference.clone())],
+        Action::Activity => said["repos"].as_array().into_iter().flatten().filter(|r| r["counting"] == true).filter_map(|r| Some((r["name"].as_str()?.to_string(), None))).collect(),
+        _ => return,
+    };
+    let Some(sitting) = device.this_sitting() else { return };
+    asked.retain(|a| sitting.memory(|Counting(going)| going.insert(a.clone())) == Some(true));
+    if asked.is_empty() {
+        return;
+    }
+    let me = me.to_string();
+    device.behind("git", move |sitting| {
+        let d = sitting.device();
+        for a in asked {
+            if let Err(e) = local(d, &d.dir.join("git"), &me).count_about(&a.0, a.1.as_deref()) {
+                eprintln!("git: not counted: {e}");
+            }
+            sitting.memory(|Counting(going)| going.remove(&a));
+        }
+    });
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -225,6 +304,12 @@ impl GitExt for Device {
         }
         self.unlocked_now()?;
         if let Some(answer) = before_client(&local, &action) {
+            count_behind(self, &me, &action, &answer);
+            return answer;
+        }
+        // the first time a repository is opened here its copy is fetched
+        // behind the page, which draws from what has come (commonty_git's early)
+        if let Some(answer) = commonty_git::app::front(&action).filter(|r| local.cold(r)).and_then(|r| first_copy(self, &me, r, &action)) {
             return answer;
         }
         if changes(&action) {
@@ -269,6 +354,7 @@ impl GitExt for Device {
             // beside whatever has the client: never waited for
             self.git_beside(run)
         };
+        count_behind(self, &me, &action, &answer);
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
@@ -391,10 +477,10 @@ impl Ordering {
 
 /// Issue and pull request numbers from the users Worker (docs/design/git.md,
 /// Numbers), asked with this device's key for its account
-struct Counter {
-    users: std::sync::Arc<commonty_accounts::Users>,
-    account: [u8; 32],
-    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+pub(crate) struct Counter {
+    pub(crate) users: std::sync::Arc<commonty_accounts::Users>,
+    pub(crate) account: [u8; 32],
+    pub(crate) device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
 }
 
 struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);

@@ -57,11 +57,21 @@ impl World {
 
     /// A device that reaches the users service through `transport`
     pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
-        self.device_asking(name, transport, None)
+        self.made(name, transport, None, None)
     }
 
     /// The same, asking `users_url` whether the users service answers
     pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device {
+        self.made(name, transport, None, users_url)
+    }
+
+    /// A device that pins the users service's names key, as a fleet's devices
+    /// do: it takes the service's word on which record is current
+    pub fn device_pinning(&self, name: &str, names_key: Key) -> Device {
+        self.made(name, Arc::new(Http::new(&self.url)), Some(names_key), None)
+    }
+
+    fn made(&self, name: &str, transport: Arc<dyn Transport>, names_key: Option<Key>, users_url: Option<String>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
@@ -73,7 +83,7 @@ impl World {
                 boxes: self.boxes.clone(),
                 mail_url: None,
                 mail_keys: vec![],
-                names_key: None,
+                names_key,
                 users_url,
                 storage_url: None,
                 storage_key: None,
@@ -119,6 +129,26 @@ pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+}
+
+/// As `again`, with a users service that says the time `ahead` seconds from
+/// this device's clock; it does not answer while `ahead` is None
+pub fn told_the_time(dir: &Path, ahead: std::sync::Arc<std::sync::Mutex<Option<i64>>>) -> Device {
+    use commonty_accounts::transport::{Answer, Transport};
+    struct Says(std::sync::Arc<std::sync::Mutex<Option<i64>>>);
+    impl Transport for Says {
+        fn call(&self, _: &str, path: &str, _: &[u8]) -> Result<Answer, String> {
+            let ahead = self.0.lock().unwrap().filter(|_| path == "/v1/info").ok_or("no answer")?;
+            let now = crate::device::now().checked_add_signed(ahead).unwrap();
+            Ok(Answer { status: 200, body: serde_json::json!({ "owner": hex::encode([7; 32]), "now": now }).to_string().into_bytes() })
+        }
+    }
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    cfg.owner = Some([7; 32]);
+    cfg.transport = std::sync::Arc::new(Says(ahead));
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 

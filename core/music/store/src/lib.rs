@@ -29,7 +29,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -49,6 +49,9 @@ pub const LAG: i64 = 86_400;
 pub const TRASH_DAYS: u32 = 30;
 /// How long a Trash-due mark waits before the clean-up frees (music.md, Trash).
 pub const GRACE: i64 = 7 * 86_400;
+/// How long what a person emptied from Trash waits before it is freed: a device that was away for
+/// some weeks still brings its word on a song in time.
+pub const EMPTIED_HOLD: i64 = 30 * 86_400;
 /// A mark dated this far past now is a clock that disagrees: nothing is freed.
 pub const CLOCK_DOUBT: i64 = 86_400;
 /// The smart cache's cap on a phone unless the person sets one.
@@ -88,6 +91,7 @@ own!(Subscriptions, Subscriptions::valid);
 own!(Servers, Servers::valid);
 own!(Folders, Folders::valid);
 own!(Saved, Saved::valid);
+own!(Free, Free::valid);
 own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
@@ -110,6 +114,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::servers().as_str() { Some(join_of::<Servers>) }
     else if name == Personal::folders().as_str() { Some(join_of::<Folders>) }
     else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
+    else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
@@ -299,6 +304,8 @@ struct Own {
     #[serde(default)]
     saved: Saved,
     #[serde(default)]
+    free: Free,
+    #[serde(default)]
     settings: Settings,
 }
 
@@ -334,12 +341,27 @@ struct Local {
     // mark is freed on only after a week by its own date and by this one
     #[serde(default)]
     seen_marks: BTreeMap<String, i64>,
+    // what a person emptied from Trash, on any device: each track with the
+    // Trash time it was emptied for. Put back or in Trash again, it is not emptied
+    #[serde(default)]
+    emptied: BTreeMap<String, i64>,
+    // originals whose song some device freed: any of them may be gone from storage
+    #[serde(default)]
+    freed_files: BTreeSet<String>,
+    // those of them that a song still names and storage does not have: such a song is not
+    // shown, and a device that holds the file whole stores it again (`lost_files`)
+    #[serde(default)]
+    lost: BTreeSet<String>,
+    // entries in storage that could not be read when last looked at. Nothing is freed while
+    // there is one (it may name any file), and it is read again each time
+    #[serde(skip)]
+    unread: BTreeSet<String>,
 }
 
 /// Counted up with each new kind of record of the person's (`Own`): a version
 /// without it stamps such an object as read and keeps nothing of it, so with
 /// another count they are all read once more.
-const READS: u32 = 1;
+const READS: u32 = 2;
 
 /// What `fetch` read from storage with nothing held.
 pub struct Fetched {
@@ -347,7 +369,10 @@ pub struct Fetched {
     tracks: Vec<(String, String)>,
     lyrics: Vec<(String, String)>,
     details: Vec<(String, String)>,
+    gone: Vec<(String, String)>,
     got: BTreeMap<String, Vec<u8>>,
+    // the originals in storage, asked for once a song was freed
+    originals: Option<BTreeSet<String>>,
     settings: Option<Vec<u8>>,
     mine: Vec<(String, String, Vec<u8>)>,
 }
@@ -355,7 +380,17 @@ pub struct Fetched {
 /// Where a refresh starts from: the stamps this device has read, and how
 /// many changes it had made then.
 #[derive(Clone)]
-pub struct Snapshot { stamps: BTreeMap<String, String>, mine_stamps: BTreeMap<String, String>, changes: u64 }
+pub struct Snapshot { stamps: BTreeMap<String, String>, mine_stamps: BTreeMap<String, String>, changes: u64, freed: bool }
+
+/// The word a mark (`music/gone/<id>`) ends with when a person emptied Trash.
+const EMPTIED: &str = "emptied";
+/// A mark's words: the time it was made, the Trash time it is for, and
+/// whether a person emptied Trash.
+fn mark_of(bytes: &[u8]) -> Option<(i64, i64, bool)> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut it = text.split_whitespace();
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next() == Some(EMPTIED)))
+}
 
 const STATE: &str = "music/state";
 /// Changes held back at most while saves are held (`Music::hold_saves`)
@@ -390,6 +425,8 @@ pub struct Adder {
     me: String,
     position: u64,
     small_copies: bool,
+    // what this device knows of storage is of today
+    fresh: bool,
 }
 
 /// An add that is in storage, for `Music::added`.
@@ -418,8 +455,9 @@ impl Adder {
         let fp = fingerprint::text(&fp.finish());
         let head = kept::stored_head(len, hash.finalize().as_bytes());
         // the same bytes once: only when the stored copy's own header (its
-        // length and hash, read back) says they are the same
-        let same = same(&fp)
+        // length and hash, read back) says they are the same; and never on an old view of
+        // storage, where the song that names it may have been emptied since
+        let same = same(&fp).filter(|_| self.fresh)
             .filter(|c| name(Library::original(c)).is_ok_and(|o| b.get_range(&o, 0, kept::HEAD as u64).is_ok_and(|h| h == head)));
         let content = match same {
             Some(c) => c,
@@ -550,6 +588,11 @@ impl Music {
             (Quality::Small, Some(c)) => name(Library::small(c)).ok()?,
             _ => name(Library::original(&t.original)).ok()?,
         };
+        self.whole(object)
+    }
+
+    // a stored object this device holds every part of
+    fn whole(&self, object: String) -> Option<OfflineFile> {
         let size = self.local.downloads.get(&object).map(|d| d.size).or_else(|| self.local.cached.get(&object).map(|c| c.size))?;
         let parts = self.parts(&object);
         if !(0..size.div_ceil(PART)).all(|i| parts.has(&part_name(&object, i))) { return None; }
@@ -592,16 +635,18 @@ impl Music {
     /// The library's tracks, Trash left out: what the screens draw, from
     /// this device alone.
     pub fn tracks(&self) -> impl Iterator<Item = &Track> {
-        self.local.tracks.values().filter(|t| t.entry.trashed.is_none() && !t.entry.freed).map(|t| &t.entry.track)
+        self.local.tracks.values().filter(|t| t.entry.trashed.is_none() && !t.entry.freed && !self.is_lost(&t.entry)).map(|t| &t.entry.track)
     }
+    fn is_lost(&self, e: &Entry) -> bool { self.local.lost.contains(&e.track.original) }
     pub fn track(&self, id: &str) -> Option<&Track> { self.entry(id).map(|e| &e.track) }
     pub fn entry(&self, id: &str) -> Option<&Entry> { self.local.tracks.get(id).map(|t| &t.entry).filter(|e| !e.freed) }
     /// Albums and artists, grouped on this device.
     pub fn grouped(&self) -> commonty_music_core::group::Grouped { commonty_music_core::group::group(self.tracks()) }
     /// What is in Trash, and since when.
     pub fn trash(&self) -> Vec<(&Track, i64)> {
-        self.local.tracks.values().filter(|t| !t.entry.freed).filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
+        self.local.tracks.values().filter(|t| !t.entry.freed && !self.is_emptied(&t.entry) && !self.is_lost(&t.entry)).filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
     }
+    fn is_emptied(&self, e: &Entry) -> bool { e.trashed.is_some() && self.local.emptied.get(&e.track.id).copied() == e.trashed }
     /// Versions written against the library's rights and not taken, newest last.
     pub fn refused(&self) -> &[Refused] { &self.local.refused }
     pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics> { self.local.lyrics.get(track).map(|l| &l.signed.body) }
@@ -619,7 +664,13 @@ impl Music {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot { stamps: self.local.stamps.clone(), mine_stamps: self.local.mine_stamps.clone(), changes: self.changes.load(Ordering::SeqCst) }
+        let mut stamps = self.local.stamps.clone();
+        // an entry looked at once and not taken, as by a version that could not read it, is read again
+        // (in a shared library it may have been refused, which stands)
+        if matches!(self.lib, access::Library::Personal(_)) {
+            stamps.retain(|n, _| !matches!(names::parse_copy(n), Some((Kind::Track, id, _)) if !self.local.tracks.contains_key(id)));
+        }
+        Snapshot { stamps, mine_stamps: self.local.mine_stamps.clone(), changes: self.changes.load(Ordering::SeqCst), freed: self.local.tracks.values().any(|t| t.entry.freed) || !self.local.freed_files.is_empty() }
     }
 
     /// What changed in storage since `from`, read with nothing held. Only
@@ -628,7 +679,7 @@ impl Music {
     pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String> {
         let mut got = BTreeMap::new();
         let mut lists = Vec::new();
-        for (prefix, kind) in [("music/t/", Kind::Track), ("music/l/", Kind::Lyrics), ("music/m/", Kind::LookedUp)] {
+        for (prefix, kind) in [("music/t/", Kind::Track), ("music/l/", Kind::Lyrics), ("music/m/", Kind::LookedUp), ("music/gone/", Kind::Gone)] {
             // conflict copies too: storage keeps both versions of an object two devices changed at once
             let listed: Vec<(String, String)> = b.list(prefix)?.into_iter().filter(|(n, _)| names::parse_copy(n).is_some_and(|(k, _, _)| k == kind)).collect();
             for (n, stamp) in &listed {
@@ -637,6 +688,9 @@ impl Music {
             }
             lists.push(listed);
         }
+        // after the entries: an add stores its file before them
+        let freed = from.freed || got.iter().any(|(n, x)| n.starts_with("music/t/") && serde_json::from_slice::<Entry>(x).is_ok_and(|e| e.freed));
+        let originals = if freed { Some(b.list("music/o/")?.into_iter().map(|(n, _)| n).collect()) } else { None };
         let settings = b.get(Library::settings().as_str()).ok();
         let mut own = Vec::new();
         // copies two devices left of a record are joined into it first (as storage folds them);
@@ -655,10 +709,11 @@ impl Music {
             if from.mine_stamps.get(&n) == Some(&stamp) { continue; }
             own.push((n.clone(), stamp, mine.0.get(&n)?));
         }
+        let gone = lists.pop().unwrap_or_default();
         let details = lists.pop().unwrap_or_default();
         let lyrics = lists.pop().unwrap_or_default();
         let tracks = lists.pop().unwrap_or_default();
-        Ok(Fetched { from, tracks, lyrics, details, got, settings, mine: own })
+        Ok(Fetched { from, tracks, lyrics, details, gone, got, originals, settings, mine: own })
     }
 
     /// What `fetch` read, taken in. True when nothing of this library
@@ -677,15 +732,24 @@ impl Music {
         if !self.stale {
             // each entry's copies together: the path's and any conflict copies
             let mut copies: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+            self.local.unread.clear();
             for (n, stamp) in f.tracks {
                 let Some((_, id, _)) = names::parse_copy(&n) else { continue };
                 let id = id.to_string();
-                if let Some(e) = f.got.get(&n).and_then(|b| serde_json::from_slice::<Entry>(b).ok()) {
-                    if e.track.id == id && names::ok_content(&e.track.original) { copies.entry(id).or_default().push(e); }
+                if let Some(b) = f.got.get(&n) {
+                    match serde_json::from_slice::<Entry>(b).ok().filter(|e| e.track.id == id && names::ok_content(&e.track.original)) {
+                        Some(e) => copies.entry(id).or_default().push(e),
+                        None => {
+                            self.local.stamps.remove(&n);
+                            self.local.unread.insert(n);
+                            continue;
+                        }
+                    }
                 }
                 self.local.stamps.insert(n, stamp);
             }
             for (id, list) in copies { self.take_copies(&id, list, standing); }
+            if let Some(there) = f.originals { self.look_for_lost(&there); }
             let as_edit = |r: Rights| Rights { add: r.edit.clone(), edit: r.edit.clone(), delete: r.edit };
             for (n, stamp) in f.lyrics {
                 let Some((_, id, _)) = names::parse_copy(&n) else { continue };
@@ -719,6 +783,14 @@ impl Music {
                 }
                 self.local.stamps.insert(n, stamp);
             }
+            for (n, stamp) in f.gone {
+                let Some((_, id, false)) = names::parse_copy(&n) else { continue };
+                if let Some((_, trashed, true)) = f.got.get(&n).and_then(|b| mark_of(b)) {
+                    self.local.emptied.insert(id.to_string(), trashed);
+                    self.local.seen_marks.entry(id.to_string()).or_insert(now);
+                }
+                self.local.stamps.insert(n, stamp);
+            }
             // the library's settings: owners and admins only
             let managers = |_: Rights| Rights { add: rights::Holders::Managers, edit: rights::Holders::Managers, delete: rights::Holders::Managers };
             if let Some(s) = f.settings.and_then(|b| serde_json::from_slice::<Signed<LibrarySettings>>(&b).ok()) {
@@ -733,6 +805,14 @@ impl Music {
         }
         self.save()?;
         Ok(current)
+    }
+
+    // the songs whose file a freeing took: `there`, the originals in storage
+    fn look_for_lost(&mut self, there: &BTreeSet<String>) {
+        let freed: BTreeSet<&str> = self.local.tracks.values().filter(|t| t.entry.freed).map(|t| t.entry.track.original.as_str())
+            .chain(self.local.freed_files.iter().map(String::as_str)).collect();
+        self.local.lost = self.local.tracks.values().filter(|t| !t.entry.freed).map(|t| &t.entry.track.original)
+            .filter(|c| freed.contains(c.as_str()) && Library::original(c).is_some_and(|o| !there.contains(o.as_str()))).cloned().collect();
     }
 
     fn refuse(&mut self, track: &str, writer: String, position: u64, action: Action) {
@@ -766,9 +846,11 @@ impl Music {
         let (freed, live): (Vec<Entry>, Vec<Entry>) = list.into_iter().partition(|e| e.freed);
         for e in freed { self.take(id, e, standing); }
         if live.is_empty() { return; }
+        let tomb = self.local.tracks.get(id).filter(|t| t.entry.freed).map(|t| t.entry.trash_rev);
         let mut merged: Option<Entry> = self.local.tracks.get(id).filter(|t| !t.entry.freed).map(|t| t.entry.clone());
         let mut taken = 0;
         for e in live {
+            if tomb.is_some_and(|rev| e.trash_rev <= rev) { continue; }
             let as_version = |t: Option<&Entry>, ing: u64| t.map(|x| Version { writer: x.writer.clone(), position: x.position, ingested: ing, trashed: x.trashed.is_some(), body: x.clone() });
             let versions: Vec<Version<Entry>> = as_version(self.local.tracks.get(id).map(|t| &t.entry), self.position).into_iter()
                 .chain(as_version(Some(&e), self.position)).collect();
@@ -785,12 +867,18 @@ impl Music {
     // A changed entry, folded on what this device took before by the rights
     // every device applies (rights::fold): a refused version leaves the
     // last taken one, and is named. A tombstone (`freed`) is taken only from
-    // an owner, as freeing is; after it, nothing more of that id
+    // an owner, as freeing is; after it, nothing more of that id but a
+    // version whose Trash was changed since the one that was freed (put back
+    // by a device that was away): the freeing did not know of it
     fn take(&mut self, id: &str, e: Entry, standing: &dyn Fn(&str, u64) -> Standing) {
         let prev = self.local.tracks.get(id).cloned();
-        if prev.as_ref().is_some_and(|p| p.entry == e || p.entry.freed) { return; }
+        if prev.as_ref().is_some_and(|p| p.entry == e || (p.entry.freed && e.trash_rev <= p.entry.trash_rev)) { return; }
         let new = Taken { entry: e, ingested: self.position };
         if new.entry.freed {
+            if prev.as_ref().is_some_and(|p| p.entry.trash_rev > new.entry.trash_rev) {
+                self.local.freed_files.insert(new.entry.track.original);
+                return;
+            }
             let (at, floor) = (new.entry.position, prev.as_ref().map_or(0, |p| p.entry.position));
             let owner = match &self.lib {
                 access::Library::Personal(o) => *o == new.entry.writer,
@@ -798,6 +886,7 @@ impl Music {
                     && [at, new.ingested].iter().all(|p| standing(&new.entry.writer, *p).rung == Some(Rung::Owner)),
             };
             if owner {
+                self.local.freed_files.insert(new.entry.track.original.clone());
                 self.local.tracks.insert(id.into(), new);
                 self.local.lyrics.remove(id);
             } else {
@@ -852,6 +941,10 @@ impl Music {
         } else if n == Personal::saved().as_str() {
             if let Ok(s) = serde_json::from_slice::<Saved>(bytes) {
                 if s.valid() { own.saved = own.saved.merge(&s); }
+            }
+        } else if n == Personal::free().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Free>(bytes) {
+                if s.valid() { own.free = own.free.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -963,11 +1056,14 @@ impl Music {
     pub fn adder(&self, b: &dyn Blobs) -> Result<Adder, String> {
         self.writable(b)?;
         self.may(Action::Add)?;
-        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies })
+        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies, fresh: Self::fresh(b).is_ok() })
     }
 
-    /// The stored original with this fingerprint, if a track still names it.
-    pub fn holds(&self, fp: &str) -> Option<String> { self.local.prints.get(fp).filter(|c| self.refers(c)).cloned() }
+    /// The stored original with this fingerprint, if a track that is not in Trash names it: one
+    /// that is may be freed, by a device that does not know of the add yet.
+    pub fn holds(&self, fp: &str) -> Option<String> {
+        self.local.prints.get(fp).filter(|c| !self.local.lost.contains(*c)).filter(|c| self.local.tracks.values().any(|t| !t.entry.freed && t.entry.trashed.is_none() && t.entry.track.original == **c)).cloned()
+    }
 
     /// A stored add taken into this device's view of the library.
     pub fn added(&mut self, a: Added) -> Result<String, String> {
@@ -1067,7 +1163,7 @@ impl Music {
         self.save()
     }
 
-    /// Removing: into Trash (the delete right), kept `TRASH_DAYS`.
+    /// Removing: into Trash (the delete right), until it is put back or a person empties Trash.
     pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
         self.writable(b)?;
         self.may(Action::Trash)?;
@@ -1097,6 +1193,37 @@ impl Music {
     /// them. Anything unsure is kept: a mark from the future (a clock that
     /// disagrees) frees nothing at all. Owner only in a shared library.
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
+        self.free_due(b, mine, now, standing, true)
+    }
+
+    /// A person emptied Trash of these tracks. They leave Trash at once, on
+    /// every device that reads the mark; nothing is destroyed yet, so nothing
+    /// is waited for and it works offline. `finish_emptied` frees them. One
+    /// no longer in Trash is left alone. How many were emptied.
+    pub fn empty_trash(&mut self, b: &dyn Blobs, ids: &[String], now: i64) -> Result<usize, String> {
+        self.writable(b)?;
+        if !self.may_free() { return Err("only an owner empties Trash".into()); }
+        let these: Vec<(String, i64)> = self.trash().into_iter().filter(|(t, _)| ids.contains(&t.id)).map(|(t, at)| (t.id.clone(), at)).collect();
+        for (id, trashed) in &these {
+            Self::put_json_text(b, &name(Library::gone(id))?, &format!("{now} {trashed} {EMPTIED}"))?;
+            self.local.emptied.insert(id.clone(), *trashed);
+            self.local.seen_marks.insert(id.clone(), now);
+        }
+        self.save()?;
+        Ok(these.len())
+    }
+
+    /// Frees what a person emptied `EMPTIED_HOLD` ago or more, by the same rules as
+    /// `purge`, and nothing else: what only lies in Trash stays. Asks
+    /// storage nothing while there is nothing to free.
+    pub fn finish_emptied(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
+        let held = |id: &str| self.local.seen_marks.get(id).is_some_and(|at| now.saturating_sub(*at) >= EMPTIED_HOLD);
+        if !self.local.tracks.values().any(|t| !t.entry.freed && self.is_emptied(&t.entry) && held(&t.entry.track.id)) { return Ok(0); }
+        self.free_due(b, mine, now, standing, false)
+    }
+
+    // `aged`: what has been in Trash for its days too, not only what a person emptied
+    fn free_due(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing, aged: bool) -> Result<usize, String> {
         Self::fresh(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
         // nothing is destroyed on a stale view of the access record
@@ -1105,23 +1232,27 @@ impl Music {
         // read again first: what is decided is decided on storage as it is now, not as this device last saw it
         self.refresh(b, mine, standing, now)?;
         if self.stale || stale_view(self) { return Err("Music is catching up with the organisation's record; try again in a moment".into()); }
+        self.all_read()?;
         let days = i64::from(TRASH_DAYS) * 86_400;
         let due: BTreeMap<String, Entry> = self.local.tracks.iter()
-            .filter(|(_, t)| !t.entry.freed && t.entry.trashed.is_some_and(|at| at + days <= now))
+            .filter(|(_, t)| !t.entry.freed && ((aged && t.entry.trashed.is_some_and(|at| at + days <= now)) || self.is_emptied(&t.entry)))
             .map(|(id, t)| (id.clone(), t.entry.clone())).collect();
-        // the marks in storage: "<day marked> <Trash time it was marked for>"
-        let mut marks: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+        // the marks in storage (`mark_of`); one that no person made is `purge`'s alone
+        let mut marks: BTreeMap<String, (i64, i64, i64)> = BTreeMap::new();
         for (n, _) in b.list("music/gone/")? {
             let Some((names::Kind::Gone, id, false)) = names::parse_copy(&n) else { continue };
-            let text = b.get(&n).map(|x| String::from_utf8_lossy(&x).into_owned()).unwrap_or_default();
-            let mut it = text.split_whitespace().map(|x| x.parse::<i64>());
-            if let (Some(Ok(when)), Some(Ok(trashed))) = (it.next(), it.next()) { marks.insert(id.to_string(), (when, trashed)); } else { b.delete(&n)?; }
+            match b.get(&n).ok().and_then(|x| mark_of(&x)) {
+                Some((when, trashed, by_person)) => { if aged || by_person { marks.insert(id.to_string(), (when, trashed, if by_person { EMPTIED_HOLD } else { GRACE })); } }
+                None => b.delete(&n)?,
+            }
         }
-        let doubt = marks.values().any(|(when, _)| *when > now.saturating_add(CLOCK_DOUBT));
-        self.local.seen_marks.retain(|id, _| marks.contains_key(id));
+        let doubt = marks.values().any(|(when, ..)| *when > now.saturating_add(CLOCK_DOUBT));
+        if aged { self.local.seen_marks.retain(|id, _| marks.contains_key(id)); }
+        // emptied, yet its mark is not in storage: it is in Trash again, for the person to say
+        self.local.emptied.retain(|id, _| marks.contains_key(id));
         let mut ready: Vec<Entry> = Vec::new();
         // a mark whose track is not due (brought back, or in Trash again since) goes; each due track has one
-        for (id, (when, trashed)) in marks.clone() {
+        for (id, (when, trashed, hold)) in marks.clone() {
             let still = due.get(&id).is_some_and(|e| e.trashed == Some(trashed));
             if !still {
                 b.delete(&name(Library::gone(&id))?)?;
@@ -1130,10 +1261,10 @@ impl Music {
                 continue;
             }
             let first = *self.local.seen_marks.entry(id.clone()).or_insert(now);
-            if !doubt && now.saturating_sub(when) >= GRACE && now.saturating_sub(first) >= GRACE { if let Some(e) = due.get(&id) { ready.push(e.clone()); } }
+            if !doubt && now.saturating_sub(when) >= hold && now.saturating_sub(first) >= hold { if let Some(e) = due.get(&id) { ready.push(e.clone()); } }
         }
         for (id, e) in &due {
-            if marks.contains_key(id) { continue; }
+            if marks.contains_key(id) || !aged { continue; }
             let trashed = e.trashed.unwrap_or(0);
             Self::put_json_text(b, &name(Library::gone(id))?, &format!("{now} {trashed}"))?;
             self.local.seen_marks.insert(id.clone(), now);
@@ -1143,6 +1274,7 @@ impl Music {
             if e.track.lyrics { b.delete(&name(Library::lyrics(&e.track.id))?)?; }
             let tomb = Entry { writer: self.me.clone(), position: self.position, freed: true, ..e.clone() };
             Self::put_json(b, &name(Library::track(&e.track.id))?, &tomb)?;
+            self.local.freed_files.insert(e.track.original.clone());
             self.local.tracks.insert(e.track.id.clone(), Taken { entry: tomb, ingested: self.position });
             self.local.lyrics.remove(&e.track.id);
             b.delete(&name(Library::gone(&e.track.id))?)?;
@@ -1152,6 +1284,7 @@ impl Music {
         self.refresh(b, mine, standing, now)?;
         // bytes go only after an up-to-date read of every entry
         if self.stale || stale_view(self) { return Err("Music is catching up with the organisation's record; try again in a moment".into()); }
+        self.all_read()?;
         let gone: Vec<Track> = ready.into_iter().map(|e| e.track).collect();
         for t in &gone {
             if self.refers(&t.original) { continue; }
@@ -1164,6 +1297,29 @@ impl Music {
         Ok(gone.len())
     }
 
+    // an entry that cannot be read may name any file: like one that cannot be fetched
+    fn all_read(&self) -> Result<(), String> {
+        match self.local.unread.first() { None => Ok(()), Some(n) => Err(format!("{n} cannot be read")) }
+    }
+
+    /// The files freed while a song still named them, a device that was away having put it back or
+    /// added it again, that this device holds whole. Each is stored again (`LostFile::store`, with the
+    /// library free for the screens) and then shown again (`found`).
+    pub fn lost_files(&self) -> Vec<LostFile> {
+        if self.local.lost.is_empty() || self.may(Action::Edit).is_err() { return Vec::new(); }
+        let whole = |object: Result<String, String>| object.ok().and_then(|o| self.whole(o));
+        self.local.lost.iter().filter_map(|c| Some(LostFile { content: c.clone(), original: whole(name(Library::original(c)))?, small: whole(name(Library::small(c))) })).collect()
+    }
+
+    /// A lost file is in storage again: its songs are there again, and said once more, since the
+    /// freeing wrote over them.
+    pub fn found(&mut self, b: &dyn Blobs, f: &LostFile) -> Result<(), String> {
+        let songs: Vec<Entry> = self.local.tracks.values().map(|t| &t.entry).filter(|e| !e.freed && e.track.original == f.content).cloned().collect();
+        for e in songs { self.write_entry(b, e.track, e.trashed)?; }
+        self.local.lost.remove(&f.content);
+        self.save()
+    }
+
     /// A track's stored object for `q` (the original when it has no small
     /// copy) and the audio's length.
     pub fn stored(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String> {
@@ -1173,7 +1329,11 @@ impl Music {
                 let object = name(Library::small(c))?;
                 if let Some(n) = self.small_sizes.lock().unwrap_or_else(|e| e.into_inner()).get(&object) { return Ok((object, *n)); }
                 // its length from its kept header, in its first whole block
-                let first = self.block(b, &object, 0)?;
+                let first = match self.block(b, &object, 0) {
+                    // freed once and stored again by a device that held the original alone
+                    Err(_) if self.local.freed_files.contains(&t.original) => return Ok((name(Library::original(&t.original))?, t.size)),
+                    first => first?,
+                };
                 let (_, n) = kept::head(&first)?;
                 self.small_sizes.lock().unwrap_or_else(|e| e.into_inner()).insert(object.clone(), n);
                 Ok((object, n))
@@ -1489,6 +1649,25 @@ impl Music {
         self.save()
     }
 
+    /// The catalogues' songs that are in playlists.
+    pub fn free(&self) -> &Free { &self.local.own.free }
+
+    /// What catalogues' songs are, kept before a playlist names them. Ones that are here already
+    /// are not written again.
+    pub fn keep_free(&mut self, mine: &Mine, songs: Vec<FreeSong>) -> Result<(), String> {
+        let mut c = Free::default();
+        for s in songs {
+            let id = FreeSong::id(&s.source, &s.record, &s.song);
+            if !self.local.own.free.items.contains_key(&id) { c.items.insert(id, s); }
+        }
+        if c.items.is_empty() { return Ok(()); }
+        if !c.valid() { return Err("not a song".into()); }
+        let here = self.local.own.free.clone();
+        let merged = Self::write_own(mine, Personal::free().as_str(), &|there: Option<Free>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many songs in playlists".to_string() } else { e })?;
+        self.local.own.free = merged;
+        self.save()
+    }
+
     pub fn folders(&self) -> &Folders { &self.local.own.folders }
 
     fn say_folders(&mut self, mine: &Mine, change: Folders) -> Result<(), String> {
@@ -1603,6 +1782,35 @@ impl OfflineFile {
         let p = Arc::new(disk.get(&part_name(&self.object, i)).ok_or_else(|| std::io::Error::other("a part does not open"))?);
         *last = Some((i, p.clone()));
         Ok(p)
+    }
+}
+
+/// A file no longer in storage that this device holds whole (`Music::lost_files`).
+pub struct LostFile {
+    content: String,
+    original: OfflineFile,
+    small: Option<OfflineFile>,
+}
+
+impl LostFile {
+    pub fn store(&self, b: &dyn Blobs) -> Result<(), String> {
+        for f in self.small.iter().chain([&self.original]) { b.put_reader(&f.object, &mut Parts { f, at: 0 })?; }
+        Ok(())
+    }
+}
+
+// a stored object as it was, kept header included, from this device's parts
+struct Parts<'a> { f: &'a OfflineFile, at: u64 }
+impl Read for Parts<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.f.size { return Ok(0); }
+        let part = self.f.part(self.at / PART)?;
+        let off = (self.at % PART) as usize;
+        if off >= part.len() { return Err(std::io::Error::other("a part cut short")); }
+        let n = buf.len().min(part.len() - off);
+        buf[..n].copy_from_slice(&part[off..off + n]);
+        self.at += n as u64;
+        Ok(n)
     }
 }
 

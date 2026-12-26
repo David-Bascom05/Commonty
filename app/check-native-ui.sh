@@ -235,6 +235,10 @@ run_case() {
 SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
 grep -qF 'smoke: the page came back after its web process ended' "$ui_logs/smoke.log"
 grep -qF 'web process terminated: Crashed' "$ui_logs/smoke.log"
+# and the same for a page that stops answering while its process lives
+SMOKE_WEB_PROCESS_HANGS=1 run_case smoke 180 1280x800
+grep -qF 'web process: the page has not answered for 20 s' "$ui_logs/smoke.log"
+grep -qF 'smoke: the page came back after its web process hung' "$ui_logs/smoke.log"
 # what a locked app answers, every call: seconds, so before the walk
 run_case door-test 120 1280x800
 grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
@@ -247,7 +251,18 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
-WALK_PLAYER=apart run_case walk 1300 1400x900
+# the walk's computer is met over real ssh (tauri/src/walk_ssh.rs)
+sshd=$(command -v sshd || echo /usr/sbin/sshd)
+if [[ -x $sshd ]]; then
+  export WALK_SSHD=$sshd
+elif [[ -n ${CI:-} ]]; then
+  echo "no ssh server for the walk's computer" >&2; exit 1
+else
+  echo "no ssh server: the walk's computer is a shell of this machine" >&2
+fi
+# Photos' buttons, keys and scroll bar by xdotool, read as core X events
+GDK_CORE_DEVICE_EVENTS=1 WALK_PLAYER=apart run_case walk 1300 1400x900
+[[ -z ${WALK_SSHD:-} ]] || ! grep -q '^walk: ComputerTerminalWay' "$ui_logs/walk.log" || grep -q 'way: ssh on ' "$ui_logs/walk.log"
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
   WALK_PLAYER=only WALK_SECTIONS=movies run_case walk 600 1400x900 walk-player
