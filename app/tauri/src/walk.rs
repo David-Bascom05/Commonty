@@ -537,10 +537,12 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
+        #[cfg(desktop)]
         "passwords" if args["action"]["do"] == "copy" => match (APP.get(), args["action"]["text"].as_str()) {
             (Some(app), Some(t)) => crate::copying::copy(app, zeroize::Zeroizing::new(t.to_string()), std::time::Duration::from_secs(2)).map(|()| json!({ "copied": true })),
             _ => Err("copy what".into()),
         },
+        #[cfg(desktop)]
         "passwords" if args["action"]["do"] == "walk_clipboard" => APP.get().ok_or("no window".to_string()).and_then(|a| crate::copying::walk_clipboard(a, args["action"]["put"].as_str())),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => {
