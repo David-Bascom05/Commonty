@@ -276,7 +276,7 @@ await step("an empty section, and the settings", async (p) => {
 
 // the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it
 await step("a card, an identity and a note", async (p, { sent, press }) => {
-  const section = async (label) => { await p.run(`[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}"`, label); };
+  const section = async (label) => { await p.run(`document.querySelector(".pw-list").dataset.before = ""; [...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}" && !document.querySelector(".pw-list").matches("[data-before]")`, label); };
   const type = (label, text) => p.run(`(() => { const f = [document.querySelector(".pw-name-input"), ...document.querySelectorAll(".pw-form c-field")].find((x) => (x.label ?? x.getAttribute("label")) === ${JSON.stringify(label)}); if (!f) throw new Error("no field " + ${JSON.stringify(label)}); window.__type(f, ${JSON.stringify(text)}); })()`);
   const shot = async (name) => { if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/${name}.png`, await p.shot()); };
   const item = async () => { const a = (await sent("save")).item; await p.run("window.__sent.length = 0"); return a; };
