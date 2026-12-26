@@ -1,7 +1,9 @@
 //! What Friends tells a person outside the window (docs/design/people.md):
 //! somebody asks to be their friend, or a friend invited them to a game server.
-//! The first look after an unlock is what was there already, which the window
-//! shows; only what comes after it is told, once. Nothing of it is kept.
+//! The first look, at the unlock and before any box is asked, is what was there
+//! already, which the window shows. Only what comes after it is told, once: what
+//! came while the app was locked or closed too, for the inbox is read unlocked
+//! only. Nothing of it is kept.
 use crate::{name_of, now, person, reading, Held, APP_LIST};
 use commonty_app_device::sitting::Sitting;
 use commonty_people::list::State;
@@ -29,6 +31,18 @@ impl Seen {
         seen.extend(new.iter().map(|n| n.id.clone()));
         self.1.extend(new.iter().map(|n| n.id.clone()));
         (new, gone.into_iter().collect())
+    }
+}
+
+/// The unlock's look, before any box is asked. A device that never read the
+/// inbox knows nothing yet: what it reads first is not what came since
+pub(crate) fn before(sitting: &Sitting) {
+    let device = sitting.device();
+    if device.bound().is_some_and(|b| b.guest) || crate::post::looked(device) == 0 {
+        return;
+    }
+    if let Err(e) = tell(sitting) {
+        eprintln!("people: what came while locked is not told apart: {e}");
     }
 }
 

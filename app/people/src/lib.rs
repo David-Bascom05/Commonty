@@ -458,6 +458,9 @@ struct People;
 impl Service for People {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
+    fn keep_keys(&self, sitting: &Sitting, _: &commonty_storage::client::Client) {
+        news::before(sitting);
+    }
     fn after_sync(&self, device: &Device) {
         if !device.bound().is_some_and(|b| b.guest) {
             device.people_post();
