@@ -59,7 +59,8 @@
 .link-back:is(c-sections > *) { margin-bottom: var(--s4); }
 .link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
-.sub-pin { display: flex; align-items: center; gap: var(--s3); }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
 .sub-box { display: grid; gap: var(--s4); }
 
 /* Add a device: the code for the new one, then who is asking */
