@@ -11,7 +11,8 @@ The app shows the key once, when you make your account. Print it or write it dow
 
 1. Open the app on a new device. On a phone, tap **Passkey, security key or recovery key** first.
 2. Choose **Use your recovery key**.
-3. Type your **Username** and the **Recovery key**, then click **Continue**.
+3. Type your **Username** and the **Recovery key**. If there is a **Device PIN** field, choose six digits for this device.
+4. Click **Continue**.
 
 ## Check you still have it
 
@@ -32,7 +33,8 @@ While you still have a signed-in device:
 
 1. Open **Settings**, then **Account**. Beside **Lost your recovery key?**, click **New key**.
 2. Click **Continue**, save the new key, type the groups it asks for and click **Ask**.
-3. The new key takes over in 7 days. Your other devices are told, and any of them can call it off.
+3. Your other devices are told, and any of them can call it off. The old key counts until you finish.
+4. After 7 days, open **Settings**, then **Account** on the same device. Beside **New recovery key waiting**, click **Finish**, type the new key and click **Finish**.
 
 If you are told a new key was asked for and you did not ask, click **Call off**.
 

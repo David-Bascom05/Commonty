@@ -278,6 +278,12 @@ test("a path no file matches gets the 404 page with status 404", async () => {
   assert.equal((await worker.fetch(new Request("https://commonty.org/"), found)).status, 200);
 });
 
+test("markdown: a list in a list, and numbers that go on after code", () => {
+  const md = markdown("1. Choose:\n   - **One**: this\n     and more\n   - Two\n2. Run it\n   now:\n\n```\nx\n```\n\n3. Done\n");
+  assert.equal(md.html, "<ol><li>Choose:<ul><li><b>One</b>: this and more</li><li>Two</li></ul></li><li>Run it now:</li></ol>\n<pre><code>x</code></pre>\n<ol start=\"3\"><li>Done</li></ol>");
+  assert.equal(md.text, "Choose: **One**: this and more Two Run it now: x Done");
+});
+
 test("markdown: headings with ids, lists, code, notes and links, escaped", () => {
   const md = markdown("Intro with `a<b>` and [the page](/download/).\n\n## Two words\n\n1. one\n2. **two**\n\n```\nx < y\n```\n\n> **Note.** Kept.\n");
   assert.match(md.html, /<p class="intro">Intro with <code>a&lt;b&gt;<\/code> and <a href="\/download\/">the page<\/a>\.<\/p>/);
@@ -287,6 +293,11 @@ test("markdown: headings with ids, lists, code, notes and links, escaped", () =>
   assert.match(md.html, /class="note"/);
   assert.deepEqual(md.headings, [{ id: "two-words", html: "Two words" }]);
   assert.throws(() => markdown("```\nopen"), /unclosed/);
+  assert.match(markdown("Read `${{ a }}`.\n\n```\n${{ a.b }}\n```\n").html, /<code>\$&#123;&#123; a \}\}<\/code>.*<pre><code>\$&#123;&#123; a\.b \}\}<\/code>/s);
+  const table = markdown("| Call | Works |\n| --- | --- |\n| `a\\|b` | **Yes** |\n| <i> | |\n\nAfter.");
+  assert.match(table.html, /<tr><th>Call<\/th><th>Works<\/th><\/tr><\/thead><tbody><tr><td><code>a\|b<\/code><\/td><td><b>Yes<\/b><\/td><\/tr><tr><td>&lt;i&gt;<\/td><td><\/td><\/tr>/);
+  assert.match(table.html, />After\.<\/p>$/);
+  assert.throws(() => markdown("| a | b |\n| --- | --- |\n| c |"), /another length/);
 });
 
 test("templates refuse a value or partial they don't have", () => {

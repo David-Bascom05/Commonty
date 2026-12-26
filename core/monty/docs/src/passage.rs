@@ -7,6 +7,8 @@ pub struct Passage {
     pub chunk_id: String,
     pub page: String,
     pub page_title: String,
+    /// The Help place the page is found in (`help.<folder>`).
+    pub place: String,
     pub heading_path: Vec<String>,
     /// The app version the docs were made for.
     pub version: String,
@@ -16,7 +18,7 @@ pub struct Passage {
     pub score: f32,
 }
 
-/// Where a citation points: the Help place for the page, and the section in it.
+/// Where a citation points: the page, and the section in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Citation {
     pub page: String,
@@ -27,7 +29,7 @@ pub struct Citation {
 }
 
 impl Citation {
-    /// The website's page for it, which is also what the Help place opens (`workers/site/build.mjs`).
+    /// The website's page for it (`workers/site/build.mjs`).
     pub fn url(&self) -> String {
         if self.anchor.is_empty() { format!("/docs/{}/", self.page) } else { format!("/docs/{}/#{}", self.page, self.anchor) }
     }

@@ -127,6 +127,20 @@ fn a_note_is_typed_locked_and_still_there() {
 }
 // page: end
 
+// shown in docs/guide/developers/build-an-app/shared-spaces.md (core/git/testing/
+// tests/docs.rs): compiled, and not run, as it needs a space and its boxes
+#[allow(dead_code)]
+// page: a shared thing
+fn plan(device: &Device, record: &str, now: u64) -> Result<(), String> {
+    let thing = device.create_shared_namespace(record, "files")?;
+    device.with_shared(thing, true, |content| {
+        content.put("plan.txt", b"Beans in the north bed", now)?;
+        content.commit()?;
+        Ok(())
+    })
+}
+// page: end of it
+
 // Connecting apps: Notes shows a draft of Mail's, and reads it again once told
 #[test]
 fn a_draft_of_mails_is_shown_and_read_again() {

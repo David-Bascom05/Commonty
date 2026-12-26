@@ -2,7 +2,6 @@
 //! cite, the "Show me" routine, and the check that an answer cites only what was retrieved. The model that
 //! writes the answer is W1's hand-off; nothing here calls one.
 
-use crate::help::place_id;
 use crate::passage::{Passage, SearchResult};
 
 /// What an answer may point at.
@@ -13,8 +12,10 @@ pub struct Source {
     pub version: String,
     /// The website's page and section.
     pub url: String,
-    /// The Help place that opens it (`help.<page>`), for `go`.
+    /// The Help place it is found in (`help.<folder>`), for `go`.
     pub place: String,
+    /// The page itself, by its path in the guide.
+    pub page: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,7 +49,7 @@ pub fn plan(res: &SearchResult, quick_max: usize) -> Plan {
 
 fn source(p: &Passage) -> Source {
     let c = p.citation();
-    Source { chunk_id: p.chunk_id.clone(), label: c.label.clone(), version: c.version.clone(), url: c.url(), place: place_id(&p.page) }
+    Source { chunk_id: p.chunk_id.clone(), label: c.label.clone(), version: c.version.clone(), url: c.url(), place: p.place.clone(), page: p.page.clone() }
 }
 
 /// An answer's cited chunk ids must all be among the sources; a model cannot make up a citation or a link.

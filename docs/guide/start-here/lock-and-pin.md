@@ -27,7 +27,7 @@ Some devices ask for a PIN, others use their own lock.
 
 1. Open **Settings**, then **This device**.
 2. Beside **Device PIN**, click **Change**.
-3. Type the **Current PIN** and the **New PIN**, then click **Save PIN**.
+3. Type the **Current PIN** and the **New PIN**, six digits each, then click **Save PIN**.
 
 ## If something goes wrong
 
