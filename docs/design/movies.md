@@ -612,7 +612,7 @@ What people miss and is not there yet, each with its state (2026-12-26):
 | --- | --- |
 | Choosing the soundtrack in the player, beside the subtitles. A film with two languages plays only its first. | Next, after the jump and subtitle mends. The choice is kept per person, by language; the converter already takes a track. |
 | A watched folder on a computer: new films and shows appear by themselves, with the name and year found and a wrong match easy to change. Nothing in the folder is ever changed or deleted. | After the soundtrack. It uses the watched folder Photos has, once that is a shared part (`app/shared`); Movies builds none of its own. |
-| A family library's films converted on boxes (the owner's and the members'), so a phone can play them. Today the viewer's device converts. | A plan first. It touches shared storage: nothing that cleans up or moves shared pieces is built for it. |
+| A family library's films converted on boxes (the owner's and the members'), so a phone can play them. Today the viewer's device converts. | After the watched folder. It waits for no mend in shared storage, and cleans up or moves no shared pieces. |
 | Casting a film that needs converting: its converted pieces relayed to the TV. | Being built, with the TV app. Casting moves to a shared place, as Music needs it too. |
 | An app on the TV. | Being built. |
 
