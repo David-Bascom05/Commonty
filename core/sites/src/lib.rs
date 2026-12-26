@@ -16,6 +16,7 @@ pub mod detect;
 pub mod host;
 pub mod limits;
 pub mod pack;
+pub mod pass;
 pub mod preview;
 pub mod record;
 pub mod rules;
