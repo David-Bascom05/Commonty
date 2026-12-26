@@ -1046,6 +1046,7 @@ in
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
         cp ${./web/preview/boards.mjs} web/preview/boards.mjs
         cp ${./web/preview/robots.mjs} web/preview/robots.mjs
+        cp ${./web/preview/avif.mjs} web/preview/avif.mjs
         cp ${./web/preview/cshp.mjs} web/preview/cshp.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
