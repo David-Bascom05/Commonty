@@ -98,17 +98,23 @@ def at_start():
     return seen
 
 
+def scripts_tests():
+    """The *.test.mjs under tests/ that test_the_windows_scripts runs"""
+    found = [t.relative_to(ROOT).as_posix() for d in ("tests/kit", "tests/movies", "tests/web") for t in sorted((ROOT / d).rglob("*.test.mjs"))]
+    assert found, "no test found"
+    return found
+
+
 class Web(unittest.TestCase):
-    # what a test for each file called, until 2026-12-26
+    # a test for each file called this until 2026-12-26, and open changes still
+    # bring some: such a test needs only that its file is among the found
     def run_node(self, test):
-        self.fail(f"{test} is found and run by test_the_windows_scripts: take this test out")
+        self.assertIn(test, scripts_tests())
 
     # every one there is, found: a new one needs no line here. The guides'
     # (guide.test.mjs) too, which test_guide.py runs alone as well
     def test_the_windows_scripts(self):
-        found = [t.relative_to(ROOT).as_posix() for d in ("tests/kit", "tests/movies", "tests/web") for t in sorted((ROOT / d).rglob("*.test.mjs"))]
-        self.assertGreater(len(found), 0)
-        r = subprocess.run(["node", "--test", *found], cwd=ROOT, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(["node", "--test", *scripts_tests()], cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_the_start_reads_no_late_part(self):
