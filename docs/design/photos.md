@@ -361,7 +361,8 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
   meanwhile, it looks again. Nothing new, nothing is written.
 - A photo's change writes that entry alone, at once, beside the record
   (`photos/state-since`), so a photo just hidden is hidden after a sudden
-  stop too. The next whole record takes it in.
+  stop too. The next whole record takes it in. An album's change likewise
+  (`photos/state-since-albums`).
 
 ## Map
 

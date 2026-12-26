@@ -883,6 +883,41 @@ fn a_change_is_written_alone_and_is_there_after_a_sudden_stop() {
 }
 
 #[test]
+fn an_album_is_written_alone_and_is_there_after_a_sudden_stop() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    one.album(&b, "gone", |l| l.album_new("gone", "Gone", T)).unwrap();
+    one.save().unwrap();
+    let whole = one.disk.get(STATE).unwrap();
+    one.album(&b, "lake", |l| l.album_new("lake", "Lake", T)).unwrap();
+    one.album(&b, "lake", |l| l.album_add("lake", &a)).unwrap();
+    one.album(&b, "gone", |l| { l.albums.remove("gone"); Ok(()) }).unwrap();
+    assert_eq!(one.disk.get(STATE).unwrap(), whole, "20,000 photos written again for one album");
+    // stopped, opened, changed again, stopped: each as it was left last
+    let mut two = device(dir.path());
+    assert!(two.lib.albums["lake"].items.len() == 2 && !two.lib.albums.contains_key("gone"));
+    let early = two.note();
+    two.album(&b, "lake", |l| l.album_remove("lake", &a[..1])).unwrap();
+    early.keep().unwrap();
+    let mut three = device(dir.path());
+    assert_eq!(three.lib.albums["lake"].items, a[1..], "changed after the note was taken");
+    // once the whole is written nothing is noted beside it
+    three.save().unwrap();
+    assert_eq!(three.disk.get(SINCE_ALBUMS).unwrap(), b"{}");
+    assert_eq!(device(dir.path()).lib.albums, three.lib.albums);
+    // what another device did since comes with the next refresh, whatever was noted
+    three.album(&b, "lake", |l| l.album_add("lake", &a[..1])).unwrap();
+    let d2 = tempfile::tempdir().unwrap();
+    let mut other = device(d2.path());
+    other.refresh(&b).unwrap();
+    other.album(&b, "lake", |l| { l.albums.remove("lake"); Ok(()) }).unwrap();
+    let mut four = device(dir.path());
+    four.refresh(&b).unwrap();
+    assert!(four.lib.albums.is_empty() && device(dir.path()).lib.albums.is_empty());
+}
+
+#[test]
 fn a_note_written_late_takes_nothing_newer_away() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
     let mut one = device(dir.path());

@@ -157,7 +157,9 @@ pub struct Note { n: u64, local: Local, disk: Arc<Disk>, written: Arc<Written> }
 // What is on this device's disk: the record as a whole, and the entries
 // changed since, which are written alone and at once
 #[derive(Default)]
-struct Written { whole: Mutex<u64>, since: Mutex<BTreeMap<String, (u64, Item)>> }
+struct Written { whole: Mutex<u64>, since: Mutex<BTreeMap<String, (u64, Item)>>, albums: Mutex<Albums> }
+// each album changed since, none for one deleted
+type Albums = BTreeMap<String, (u64, Option<core::Album>)>;
 
 impl Note {
     pub fn keep(self) -> Result<(), String> {
@@ -166,11 +168,20 @@ impl Note {
         if self.n <= *whole { return Ok(()); }
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)?;
         *whole = self.n;
+        let mut albums = self.written.albums.lock().unwrap_or_else(|e| e.into_inner());
+        if !albums.is_empty() {
+            albums.retain(|_, (n, _)| *n > self.n);
+            put_albums(&self.disk, &albums)?;
+        }
+        drop(albums);
         let mut since = self.written.since.lock().unwrap_or_else(|e| e.into_inner());
         if since.is_empty() { return Ok(()); }
         since.retain(|_, (n, _)| *n > self.n);
         put_since(&self.disk, &since)
     }
+}
+fn put_albums(disk: &Disk, albums: &Albums) -> Result<(), String> {
+    disk.put(SINCE_ALBUMS, &serde_json::to_vec(&albums.iter().map(|(k, (_, a))| (k, a)).collect::<BTreeMap<_, _>>()).map_err(|e| e.to_string())?)
 }
 fn put_since(disk: &Disk, since: &BTreeMap<String, (u64, Item)>) -> Result<(), String> {
     disk.put(SINCE, &serde_json::to_vec(&since.values().map(|(_, i)| i).collect::<Vec<_>>()).map_err(|e| e.to_string())?)
@@ -258,6 +269,7 @@ fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 const STATE: &str = "photos/state";
 // entries changed here since STATE was written
 const SINCE: &str = "photos/state-since";
+const SINCE_ALBUMS: &str = "photos/state-since-albums";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
@@ -652,6 +664,11 @@ impl Photos {
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.id), (0, i.clone()));
             local.lib.take(i);
         }
+        // an album says no time of its own: every refresh reads them all
+        for (k, a) in disk.get(SINCE_ALBUMS).and_then(|b| serde_json::from_slice::<BTreeMap<String, Option<core::Album>>>(&b).ok()).unwrap_or_default() {
+            written.albums.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), (0, a.clone()));
+            match a { Some(a) => { local.lib.albums.insert(k, a); } None => { local.lib.albums.remove(&k); } }
+        }
         Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
     }
 
@@ -708,6 +725,18 @@ impl Photos {
     pub fn note(&mut self) -> Note {
         let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
         Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, disk: self.disk.clone(), written: self.written.clone() }
+    }
+
+    // the same for one album
+    fn save_album(&mut self, id: &str) -> Result<(), String> {
+        let n = self.notes.fetch_add(1, Relaxed) + 1;
+        let many = {
+            let mut albums = self.written.albums.lock().unwrap_or_else(|e| e.into_inner());
+            albums.insert(id.into(), (n, self.lib.albums.get(id).cloned()));
+            if albums.len() <= MOST_SINCE { put_albums(&self.disk, &albums)?; }
+            albums.len() > MOST_SINCE
+        };
+        if many { self.save() } else { Ok(()) }
     }
 
     // one entry changed: it alone is written down, at once (a photo just
@@ -1419,7 +1448,7 @@ impl Photos {
             None => { self.lib.albums.remove(album); }
         }
         if let Some(e) = failed { return Err(e); }
-        self.save()
+        self.save_album(album)
     }
 
     /// The album of this name, made when there is none: an import's albums
