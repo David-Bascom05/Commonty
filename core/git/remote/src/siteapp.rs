@@ -383,6 +383,7 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
                 output,
                 cache: found.as_ref().and_then(|p| p.cache),
                 rules: found.map_or_else(Rules::default, |p| p.rules),
+                server: None,
             };
             let text = workflow(&plan, &branch)?;
             // the record first: the build the push below starts finds it

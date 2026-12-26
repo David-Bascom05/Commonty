@@ -38,7 +38,7 @@ async fn main() {
     }
     let key = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
     let rules = Rules { hashed: vec!["assets/".into()], ..Rules::default() };
-    let d = Deployment { site: SITE.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules, files: pack.files, gzip: pack.gzip };
+    let d = Deployment { site: SITE.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules, files: pack.files, gzip: pack.gzip, server: None };
     let d = d.sign(&key);
     let live = Live::of(SITE, 1, &Choice::default(), &[Build { id: d.id(), turn: 1, pull: None }]);
     let sites = Sites::new("test");

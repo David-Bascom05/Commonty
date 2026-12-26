@@ -7,11 +7,11 @@
 use commonty_buckets::public::{checked, Answer, Body, Chunk, Chunks, Request};
 use commonty_sites::build::workflow;
 use commonty_sites::bundle::{Bundle, Writer};
-use commonty_sites::detect::{detect, Not};
+use commonty_sites::detect::{detect, served, Not};
 use commonty_sites::host::{bring, Host, Told};
 use commonty_sites::pack::Pack;
 use commonty_sites::preview;
-use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed, RECENT};
+use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Server, Signed, Start, MOST_SERVER, RECENT};
 use commonty_sites::rules::{Header, Redirect, Rules};
 use commonty_sites::serve::{router, Sites, Taken};
 use commonty_sites::way::TUNNEL;
@@ -59,6 +59,7 @@ impl Stored {
             rules,
             files: pack.files,
             gzip: pack.gzip,
+            server: None,
         };
         d.sign(&key(1))
     }
@@ -197,6 +198,49 @@ fn a_site_that_needs_a_server_is_said_to_and_not_built_wrong() {
 }
 
 #[test]
+fn a_site_with_a_server_is_built_and_started_as_its_framework_does() {
+    let of = |package: &str, config: Option<(&str, &str)>| {
+        let mut names = vec!["package.json"];
+        names.extend(config.map(|(n, _)| n));
+        served(&names, |n| config.filter(|(c, _)| *c == n).map(|(_, t)| t.to_string()).or_else(|| (n == "package.json").then(|| package.to_string())))
+    };
+    let start = |p: &Option<commonty_sites::detect::Plan>| p.as_ref().and_then(|p| p.server.clone()).map(|s| (s.alone, s.start.command));
+    let next = of(r#"{"scripts":{"build":"next build"},"dependencies":{"next":"16"}}"#, None);
+    assert_eq!(start(&next), Some((Some(".next/standalone".into()), "HOSTNAME=0.0.0.0 node server.js".into())));
+    let w = workflow(&next.unwrap(), "main").unwrap();
+    assert!(w.contains("NEXT_PRIVATE_STANDALONE=true npm run build") && w.contains("name: commonty-site-server\n") && w.contains("name: commonty-site\n"), "{w}");
+    let nuxt = of(r#"{"dependencies":{"nuxt":"3"}}"#, None);
+    assert_eq!(start(&nuxt), Some((Some(".output".into()), "node server/index.mjs".into())));
+
+    // only with the part that makes a server of its own
+    let astro = r#"{"dependencies":{"astro":"7","@astrojs/node":"9"}}"#;
+    assert!(of(astro, Some(("astro.config.mjs", "adapter: node({ mode: 'standalone' })"))).is_some());
+    assert!(of(astro, Some(("astro.config.mjs", "adapter: node({ mode: 'middleware' })"))).is_none());
+    assert!(of(r#"{"devDependencies":{"@sveltejs/kit":"2","@sveltejs/adapter-node":"5"}}"#, None).is_some());
+    assert!(of(r#"{"devDependencies":{"@sveltejs/kit":"2"}}"#, None).is_none());
+
+    // any other says itself how it starts, and may have no files beside it
+    let own = of(r#"{"scripts":{"start":"node index.js"},"dependencies":{"express":"5"}}"#, None);
+    assert_eq!(start(&own), Some((None, "npm start".into())));
+    let w = workflow(&own.unwrap(), "main").unwrap();
+    assert!(w.contains("name: commonty-site-server\n") && !w.contains("name: commonty-site\n"), "{w}");
+    assert!(of(r#"{"dependencies":{"express":"5"}}"#, None).is_none());
+    assert!(of(r#"{"scripts":{"start":"vite"},"devDependencies":{"vite":"7"}}"#, None).is_none(), "a development server");
+}
+
+#[test]
+fn a_servers_folder_cannot_leave_the_repository_or_its_quotes() {
+    let mut p = served(&["package.json"], |_| Some(r#"{"dependencies":{"nuxt":"3"}}"#.into())).unwrap();
+    p.folder = "it's; evil".into();
+    let w = workflow(&p, "main").unwrap();
+    assert!(w.contains(r"--directory './it'\\''s; evil/.output' ."), "{w}");
+    for out in ["../..", "/etc", ""] {
+        p.server.as_mut().unwrap().alone = Some(out.into());
+        assert!(workflow(&p, "main").is_err(), "{out}");
+    }
+}
+
+#[test]
 fn a_command_or_branch_cannot_become_another_part_of_the_workflow() {
     let mut p = detect(&["index.html"], |_| None).unwrap();
     p.build = Some("make\n      - run: evil\"".into());
@@ -254,6 +298,20 @@ fn only_plain_files_a_site_may_have_are_published() {
     assert_eq!(p.left_out, [".env", ".git/config", "sub/.htpasswd"]);
     assert!(!p.files.keys().any(|n| n.contains("env") || n.contains("git")));
     assert_eq!(p.files["exact.bin"].chunks.len(), 7);
+}
+
+#[test]
+fn a_server_is_one_archive_kept_apart_from_the_files() {
+    let mut p = Pack::new(TUNNEL);
+    let bytes = vec![7; (4 << 20) + 1];
+    p.add_server(&mut &bytes[..], 1, &mut |_| Ok("k".into())).unwrap();
+    let f = p.server.clone().unwrap();
+    assert_eq!((f.size, f.chunks.len()), (bytes.len() as u64, 2));
+    assert!(p.files.is_empty());
+    assert!(p.add_server(&mut &bytes[..], 1, &mut |_| Ok("k".into())).unwrap_err().contains("two servers"));
+    let mut p = Pack::new(TUNNEL);
+    let without_end = &mut std::io::Read::take(std::io::repeat(0), MOST_SERVER + 1);
+    assert!(p.add_server(without_end, 1, &mut |_| Ok("k".into())).unwrap_err().contains("256 MiB"));
 }
 
 #[test]
@@ -348,6 +406,30 @@ fn a_switch_is_whole_and_a_rollback_needs_nothing_sent_again() {
     let back = w.back(&first);
     assert_eq!(w.switch(back), Taken::Yes);
     assert_eq!(w.get("/"), (200, "one".into()));
+}
+
+#[test]
+fn a_file_is_answered_first_and_a_server_not_running_is_said_to() {
+    let mut w = World::new();
+    let files = w.stored.deployment(&[("index.html", "one"), ("404.html", "none")], Rules::default());
+    let mut d: Deployment = files.open(SITE, &public(1)).unwrap();
+    assert!(!String::from_utf8_lossy(&files.to_file()).contains("server"), "files alone are signed as before");
+    let archive = d.files["index.html"].clone();
+    d.server = Some(Server { archive, start: Start { folder: String::new(), command: "npm start".into() } });
+    assert!(d.ok());
+    for (folder, command) in [("../up", "x"), ("", " "), ("", "a\nb")] {
+        let start = Start { folder: folder.into(), command: command.into() };
+        assert!(!Deployment { server: d.server.clone().map(|s| Server { start, ..s }), ..d.clone() }.ok(), "{folder:?} {command:?}");
+    }
+    let d = d.sign(&key(1));
+    w.give(&d);
+    let live = w.built(&d.id(), 1, None);
+    assert_eq!(w.switch(live), Taken::Yes);
+    assert_eq!(w.get("/"), (200, "one".into()));
+    let none = w.ask(HOST, "/api/list", &[]);
+    assert_eq!((none.status, header(&none, "cache-control")), (503, Some("no-store")));
+    let post = Request { method: "POST", host: HOST, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() };
+    assert_eq!(w.sites.serve(&post).status, 503);
 }
 
 #[test]

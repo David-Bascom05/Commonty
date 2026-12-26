@@ -425,6 +425,20 @@ fn sites_in_storage() {
     deploy(&mut c, 2, "main", None, &page("the second")).unwrap();
     assert_eq!(check(&answers("200 OK", "the second")), None);
 
+    // a server only where the site is set up with one, started as the member
+    // said, and never without the other half
+    let served = [("commonty-site-server/server.tar.gz", &b"packed"[..]), ("commonty-site/a.css", b"a{}")];
+    assert!(deploy(&mut c, 2, "main", Some(9), &served).unwrap_err().contains("files alone"));
+    let f = fresh(&mut c);
+    let start = commonty_sites::record::Start { folder: String::new(), command: "npm start".into() };
+    sites::serve_with(&mut c, "blog", Some(start), &f).unwrap();
+    assert!(deploy(&mut c, 2, "main", Some(9), &page("no server")).unwrap_err().contains("left no server"));
+    let kept = deploy(&mut c, 2, "main", Some(9), &served).unwrap().unwrap();
+    assert_eq!((kept.files, kept.bytes), (1, 9));
+    let f = fresh(&mut c);
+    sites::close(&mut c, "blog", 9, &f).unwrap();
+    sites::serve_with(&mut c, "blog", None, &f).unwrap();
+
     // the built folder's own rules go with its deployment
     let ruled = [("commonty-site/index.html", &b"the third"[..]), ("commonty-site/_redirects", b"/old /new\n"), ("commonty-site/_headers", b"/*\n  X-One: 1\n")];
     assert_eq!(deploy(&mut c, 2, "main", Some(3), &ruled).unwrap().unwrap().files, 1);

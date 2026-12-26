@@ -5,7 +5,7 @@
 use commonty_ci_workflow::event::{fires, Event, Repo};
 use commonty_ci_workflow::workflow::parse;
 use commonty_sites::build::workflow;
-use commonty_sites::detect::detect;
+use commonty_sites::detect::{detect, served};
 
 #[test]
 fn a_sites_workflow_runs_here_with_no_secret() {
@@ -13,6 +13,7 @@ fn a_sites_workflow_runs_here_with_no_secret() {
     let plans = [
         detect(&["package.json", "pnpm-lock.yaml"], |n| (n == "package.json").then(|| package.into())).unwrap(),
         detect(&["index.html"], |_| None).unwrap(),
+        served(&["package.json"], |_| Some(r#"{"dependencies":{"next":"16"}}"#.into())).unwrap(),
     ];
     for plan in plans {
         // a branch named to break out of its place in the file

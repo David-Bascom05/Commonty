@@ -13,6 +13,8 @@ crate: pub mod serve
 crate: pub mod way
 crate::build: pub const ARTIFACT: &str
 crate::build: pub const MINUTES: u32
+crate::build: pub const SERVER_ARTIFACT: &str
+crate::build: pub const SERVER_FILE: &str
 crate::build: pub fn workflow(plan: &Plan, production: &str) -> Result<String, String>
 crate::bundle: impl Bundle
 crate::bundle: impl Bundle :: pub fn open(path: &Path) -> std::io::Result<Bundle>
@@ -46,8 +48,14 @@ crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub fra
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub install: Option<String>
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub output: String
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub rules: Rules
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub server: Option<Server>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub alone: Option<String>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub gather: Option<String>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub start: Start
 crate::detect: pub const LOCKS: [&str; 5]
 crate::detect: pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not>
+crate::detect: pub fn served(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Option<Plan>
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: Missing(String)
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: No
@@ -72,8 +80,10 @@ crate::pack: #[derive(Debug)] pub struct Pack :: pub gzip: BTreeMap<String, File
 crate::pack: #[derive(Debug)] pub struct Pack :: pub left_out: Vec<String>
 crate::pack: #[derive(Debug)] pub struct Pack :: pub media: u64
 crate::pack: #[derive(Debug)] pub struct Pack :: pub rules: Rules
+crate::pack: #[derive(Debug)] pub struct Pack :: pub server: Option<File>
 crate::pack: impl Pack
 crate::pack: impl Pack :: pub fn add(&mut self, name: &str, from: &mut dyn Read, now: u64, store: &mut Store) -> Result<(), String>
+crate::pack: impl Pack :: pub fn add_server(&mut self, from: &mut dyn Read, now: u64, store: &mut Store) -> Result<(), String>
 crate::pack: impl Pack :: pub fn new(way: Way) -> Pack
 crate::pack: pub const CHUNK: usize
 crate::pack: pub const MOST_BYTES: u64
@@ -106,7 +116,14 @@ crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub gzip: BTreeMap<String, File>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub pull: Option<u32>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub rules: Rules
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub server: Option<Server>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub site: String
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server :: pub archive: File
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server :: pub start: Start
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub command: String
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub folder: String
 crate::record: impl Live
 crate::record: impl Live :: pub fn names(&self, id: &str) -> bool
 crate::record: impl Live :: pub fn of(site: &str, number: u64, choice: &Choice, builds: &[Build]) -> Live
@@ -117,9 +134,12 @@ crate::record: impl Signed :: pub fn from_file(file: &[u8]) -> Option<Signed>
 crate::record: impl Signed :: pub fn id(&self) -> String
 crate::record: impl Signed :: pub fn open<R: Record>(&self, site: &str, by: &[u8; 32]) -> Option<R>
 crate::record: impl Signed :: pub fn to_file(&self) -> Vec<u8>
+crate::record: impl Start
+crate::record: impl Start :: pub fn ok(&self) -> bool
 crate::record: pub const MOST_FILE: u64
 crate::record: pub const MOST_FILES: usize
 crate::record: pub const MOST_PREVIEWS: usize
+crate::record: pub const MOST_SERVER: u64
 crate::record: pub const RECENT: usize
 crate::record: pub fn site_ok(label: &str) -> bool
 crate::record: pub trait Record: Serialize + DeserializeOwned

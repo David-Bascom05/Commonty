@@ -1122,6 +1122,7 @@ crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub repo: String
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub rules: Rules
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub seq: u64
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Site :: pub server: Option<Start>
 crate::sites: impl Drop for Scratch
 crate::sites: impl Record for Deployed
 crate::sites: impl Record for Site
@@ -1137,6 +1138,7 @@ crate::sites: pub fn one(c: &mut dyn Storage, repo: &str, id: &str) -> Result<(D
 crate::sites: pub fn open_previews(c: &mut dyn Storage, repo: &str, open: bool, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn put_live(c: &mut dyn Storage, repo: &str, id: &str, hold: bool, fresh: &Fresh) -> Result<Now, String>
 crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String>
+crate::sites: pub fn serve_with(c: &mut dyn Storage, repo: &str, start: Option<Start>, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>

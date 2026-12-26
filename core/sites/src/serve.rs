@@ -98,11 +98,21 @@ fn says(status: u16, what: &str) -> Answer {
     a
 }
 
+/// Boxes do not run servers yet. Said as something that passes, so that
+/// nobody keeps it: the page is there, only not now.
+fn no_server() -> Answer {
+    let mut a = says(503, "This site's server is not running");
+    set(&mut a, "retry-after", "60".into());
+    a
+}
+
 enum Found {
     /// A file's name, the status it is answered with, and whether it never
     /// changes.
     File(String, u16, bool),
     Moved(String),
+    /// For the site's server to answer.
+    Server,
     Nothing,
 }
 
@@ -135,13 +145,17 @@ fn find(d: &Deployment, path: &str) -> Found {
     if let Some(f) = d.rules.fallback.as_ref().filter(|f| routed && has(f)) {
         return Found::File(f.clone(), 200, false);
     }
+    if d.server.is_some() {
+        return Found::Server;
+    }
     if has("404.html") { Found::File("404.html".into(), 404, false) } else { Found::Nothing }
 }
 
 /// Its chunks' keys as `label/id/key`, so that who reads them knows whose
 /// and which deployment's bytes they are in.
 fn kept_in(mut d: Deployment, at: &str) -> Deployment {
-    for c in d.files.values_mut().chain(d.gzip.values_mut()).flat_map(|f| &mut f.chunks) {
+    let server = d.server.as_mut().map(|s| &mut s.archive);
+    for c in d.files.values_mut().chain(d.gzip.values_mut()).chain(server).flat_map(|f| &mut f.chunks) {
         c.key = format!("{at}/{}", c.key);
     }
     d
@@ -287,14 +301,15 @@ impl Sites {
     }
 
     pub fn serve(&self, req: &Request) -> Answer {
-        if !matches!(req.method, "GET" | "HEAD") {
+        let reads = matches!(req.method, "GET" | "HEAD");
+        // unknown, not yet here and gone all answer alike
+        let Some((label, mut d, preview)) = self.shown(req.host) else { return says(404, "There is no site here") };
+        if !reads && d.server.is_none() {
             let mut a = says(405, "This site only has files to read");
             set(&mut a, "allow", "GET, HEAD".into());
             return a;
         }
-        // unknown, not yet here and gone all answer alike
-        let Some((label, mut d, preview)) = self.shown(req.host) else { return says(404, "There is no site here") };
-        if !preview && !matches!(find(&d, req.path), Found::File(_, 200, _)) {
+        if reads && !preview && !matches!(find(&d, req.path), Found::File(_, 200, _)) {
             d = self.earlier(&label, req.path).unwrap_or(d);
         }
         let down = read(&self.down);
@@ -307,10 +322,11 @@ impl Sites {
             set(&mut a, "location", query(to));
             a
         };
-        let mut answer = if let Some((status, to)) = d.rules.redirect(req.path) {
+        let mut answer = if let Some((status, to)) = d.rules.redirect(req.path).filter(|_| reads) {
             moved(status, to)
         } else {
-            match find(&d, req.path) {
+            match if reads { find(&d, req.path) } else { Found::Server } {
+                Found::Server => no_server(),
                 Found::Moved(to) => moved(308, to),
                 Found::Nothing => says(404, "Nothing here"),
                 Found::File(name, status, ever) => {

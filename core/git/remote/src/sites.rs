@@ -9,11 +9,11 @@ use crate::record::Key;
 use crate::repo::{area, locate, Fresh};
 use crate::signed::{self, Record};
 use crate::storage::Storage;
-use commonty_sites::build::ARTIFACT;
+use commonty_sites::build::{ARTIFACT, SERVER_ARTIFACT, SERVER_FILE};
 use commonty_sites::bundle::{Bundle, Writer};
 use commonty_sites::host::{bring, Host};
 use commonty_sites::pack::Pack;
-use commonty_sites::record::{site_ok, Build, Choice, Deployment, Live, Record as _, Signed};
+use commonty_sites::record::{site_ok, Build, Choice, Deployment, Live, Record as _, Server, Signed, Start};
 use commonty_sites::rules::Rules;
 use commonty_sites::way::Way;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,9 @@ pub struct Site {
     /// My hardware only, for its visitors too.
     pub mine_only: bool,
     pub choice: Choice,
+    /// How its server is started; None for a site of files alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Start>,
     /// Starts at the time it was set up, so a site made again under the same
     /// name is later than all its boxes saw before.
     pub seq: u64,
@@ -98,6 +101,7 @@ impl Record for Site {
         site_ok(&self.label)
             && commonty_git_core::name::ref_ok(format!("refs/heads/{}", self.branch).as_bytes())
             && self.rules.ok()
+            && self.server.as_ref().is_none_or(Start::ok)
             && self.choice.production.as_ref().is_none_or(|p| hex_ok(p, 64))
             && self.seq > 0
     }
@@ -204,6 +208,7 @@ pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules:
         open_previews: old.is_some_and(|s| s.open_previews),
         mine_only: old.is_some_and(|s| s.mine_only),
         choice: old.map(|s| s.choice.clone()).unwrap_or_default(),
+        server: old.and_then(|s| s.server.clone()),
         seq: before.map_or(0, |s| s.seq + 1).max(crate::repo::now()),
         deleted: false,
     };
@@ -216,6 +221,14 @@ pub fn open_previews(c: &mut dyn Storage, repo: &str, open: bool, fresh: &Fresh)
     let at = need(c, repo)?;
     let public = writable(c, repo, fresh)?;
     write(c, repo, public, &Site { open_previews: open, seq: at.site.seq + 1, ..at.site })
+}
+
+/// How the site's server is started, or that it has none, from the next build
+/// on.
+pub fn serve_with(c: &mut dyn Storage, repo: &str, start: Option<Start>, fresh: &Fresh) -> Result<(), String> {
+    let at = need(c, repo)?;
+    let public = writable(c, repo, fresh)?;
+    write(c, repo, public, &Site { server: start, seq: at.site.seq + 1, ..at.site })
 }
 
 /// Whether only the member's own boxes hold the site and answer for it.
@@ -273,6 +286,13 @@ fn pack(archive: &mut dyn Read, way: Way, now: u64, bundle: &Path) -> Result<Opt
         let mut entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path_bytes().into_owned();
         let path = path.strip_prefix(b"./").unwrap_or(&path);
+        if path == format!("{SERVER_ARTIFACT}/{SERVER_FILE}").as_bytes() {
+            if !entry.header().entry_type().is_file() {
+                return Err("the server is a link or a device, not a file".into());
+            }
+            pack.add_server(&mut entry, now, &mut |b| to.put(b))?;
+            continue;
+        }
         let Some(name) = path.strip_prefix(ARTIFACT.as_bytes()).and_then(|p| p.strip_prefix(b"/")) else { continue };
         let kind = entry.header().entry_type();
         if kind.is_dir() {
@@ -285,7 +305,7 @@ fn pack(archive: &mut dyn Read, way: Way, now: u64, bundle: &Path) -> Result<Opt
         pack.add(&name, &mut entry, now, &mut |b| to.put(b))?;
     }
     to.finish()?;
-    Ok(Some(pack).filter(|p| !p.files.is_empty()))
+    Ok(Some(pack).filter(|p| !p.files.is_empty() || p.server.is_some()))
 }
 
 /// Keeps what a finished run made as a deployment, from its archive of
@@ -307,10 +327,16 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
     if !built.at_home {
         return Err("it was built on someone else's box, and sites are built only on your own".into());
     }
-    if !pack.files.contains_key("index.html") {
+    let server = match (before.site.server, pack.server) {
+        (Some(start), Some(archive)) => Some(Server { archive, start }),
+        (None, None) => None,
+        (Some(_), None) => return Err("the build left no server: check the workflow's step that keeps it".into()),
+        (None, Some(_)) => return Err("the build left a server, and the site is set up as files alone".into()),
+    };
+    if server.is_none() && !pack.files.contains_key("index.html") {
         return Err("the build left no index.html: check the site's output folder".into());
     }
-    let (files, bytes) = (pack.files.len() as u64, pack.bytes);
+    let (files, bytes) = (pack.files.len() as u64, pack.bytes + server.as_ref().map_or(0, |s| s.archive.size));
     let d = Deployment {
         site: before.site.label.clone(),
         commit: built.commit.into(),
@@ -320,6 +346,7 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
         rules: pack.rules.over(&before.site.rules),
         files: pack.files,
         gzip: pack.gzip,
+        server,
     };
     if !d.ok() {
         return Err("the build is not a site a box would serve".into());

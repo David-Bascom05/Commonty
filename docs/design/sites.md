@@ -76,6 +76,41 @@ Rules that follow:
   a site is set up. What a job on any other box leaves for the site is refused,
   and the end of its log says why.
 
+## A site with a server
+
+Off, and not whole: a server is found, built, packed and signed, and no box
+starts one yet. Setting up such a site is still refused with what would make it
+static.
+
+- **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
+  Astro and SvelteKit with their Node adapters, and any other repository whose
+  `package.json` has a `start` script and none of the frameworks that make only
+  files. Next.js is built in its standalone form by a variable, so the
+  repository needs no change. A Dockerfile, which wins (compute.md), is not
+  read yet.
+- **Built** by the same workflow, which leaves two artifacts: the files, as for
+  any site, and `commonty-site-server`, one `server.tar.gz` of all the server
+  needs. For Next.js and Nuxt that is the folder they make for it; for the rest
+  the repository as the build left it, packages and all. At most 256 MB packed.
+- **Packed** as it is. The device does not open the archive: only the server's
+  own VM ever does. A build that leaves a server for a site set up as files, or
+  none for one set up with a server, is not deployed, and says so.
+- **Signed** in the deployment beside the files, with how it is started. The
+  command is the member's, from the site's own record, never the build's.
+- **Answered:** redirects first, then a file, then the server, which also gets
+  every request that is not a GET or HEAD. Until a box runs one the answer is
+  503 and is kept nowhere.
+- The server listens on `PORT`, and learns the visitor's address, host and
+  protocol from the usual `x-forwarded-` headers.
+
+Tried on small apps of all five kinds: the workflow's own steps, the archive
+unpacked elsewhere, the server started from it alone. First answers came within
+half a second, and every script a page named was among the files.
+
+A box that does not know servers takes no deployment that has one, and an older
+app does not read such a site's record: neither may be set up before both are
+out.
+
 ## Previews only for members
 
 **Open** beside a deployment on the Site tab shows it in the member's own
@@ -332,6 +367,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A repository's commands or names change the build job's rights | strings only, `${{ }}` refused, no secret in the job | `a_command_or_branch_cannot_become_another_part_of_the_workflow`; `core/ci/workflow/tests/site.rs` |
 | A build leaves links, odd paths, or the repository's `.env` | files taken from the archive one by one, plain names, hidden ones left out | `only_plain_files_a_site_may_have_are_published` |
 | Someone else's record, an old one, or another site's | signed for one site and one kind of record, numbers only go up | `an_older_record_a_strangers_or_another_sites_is_never_served` |
+| A build says how its server is started, or a visitor is sent the server's archive | the command is in the member's own record; the archive is in no list a path is looked up in | `a_file_is_answered_first_and_a_server_not_running_is_said_to`, `sites_in_storage` |
 | A switch seen half done | the deployment is held before the record is taken | `a_switch_is_whole_and_a_rollback_needs_nothing_sent_again` |
 | A member takes another's address, or breaks another's site | a label is served only for the account its username is, from that account's space | `a_member_neither_takes_nor_breaks_anothers_site` (`core/sites/box/tests/homes.rs`) |
 | A box answers for a site it was not given, or no longer | only with a placement it agreed to that still names it | `my_hardware_only_is_never_passed_on_and_a_box_answers_only_for_what_it_took` |
@@ -377,7 +413,7 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: checks by other boxes, taking a lying box out by itself, the tunnel's
+Not yet: running a site's server, checks by other boxes, taking a lying box out by itself, the tunnel's
 wildcard route, the users Worker's order for withdrawals, reports and automatic
 scanning, own domains, and a list of all sites. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
