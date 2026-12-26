@@ -415,6 +415,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-quiet { color: var(--ink-5); font-size: 13px; margin: var(--s2) 0; }
 
 /* links on an issue and a project (Integrations): chips */
+.pj-link-name { display: flex; align-items: flex-end; gap: var(--s2); } .pj-link-name c-field { flex: 1; min-width: 0; }
 .pj-linkchips { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .pj-linkchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 3px 6px 3px 10px; font-size: 13px; background: var(--paper); color: var(--ink-2); }
 .pj-linkchip .icon { color: var(--ink-4); }

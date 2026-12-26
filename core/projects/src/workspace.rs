@@ -626,7 +626,13 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "links": { "git": self.git.here(), "library": self.library.here() }, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites() })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "links": { "git": self.git.here(), "library": self.library.here() }, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites(), "shapes": self.shapes() })
+    }
+
+    // how lists were last shown, by place: when it was chosen, and how
+    fn shapes(&self) -> Value {
+        let one = |v: &View| json!({ "layout": v.layout, "group": v.group, "lanes": v.swimlane, "order": v.order, "filter": v.filter, "hide": v.hide });
+        self.personal.shapes().map(|(place, at, v)| (place.to_string(), json!([at, one(v)]))).collect::<serde_json::Map<_, _>>().into()
     }
 
     // kept among what the person follows, under a name no project has: a
@@ -1110,7 +1116,10 @@ impl Workspace {
             if !crate::fields::link_ok(&url) {
                 return Err("A web address starts with https://".into());
             }
-            json!({ "url": url, "title": bounded(s(a, "title").trim().to_string(), MAX_SUMMARY, "A title")?, "at": was.map_or(now, |r| r.at) })
+            // what a newer app put in it stays
+            let (at, icon, more) = was.map_or((now, String::new(), Default::default()), |r| (r.at, r.icon, r.more));
+            let icon = opt(a, "icon").map_or(icon, |i| i.chars().take(100).collect());
+            json!(Resource { id: String::new(), url, title: bounded(s(a, "title").trim().to_string(), MAX_SUMMARY, "A title")?, icon, at, more })
         };
         self.write(t, now, vec![(Key::new(Entity::Project, &project, &format!("resource:{id}")), value)]);
         Ok(json!({ "id": id }))
@@ -1307,8 +1316,12 @@ impl Workspace {
         }
         filter::parse(&s(a, "filter"))?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
-        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "project", "estimate", "cycle", "due", "assignee"].contains(h)).map(String::from).collect();
-        let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide };
+        // what a newer app put in it stays
+        let was = self.teams[t].team.views().into_iter().find(|v| v.id == id).or_else(|| self.personal.views.get(&id).and_then(|v| v.2.clone())).unwrap_or_default();
+        let known = |h: &str| ["priority", "labels", "project", "estimate", "cycle", "due", "assignee"].contains(&h) || was.hide.iter().any(|w| w == h);
+        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| known(h)).map(String::from).collect();
+        let more = was.more.clone();
+        let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide, more };
         // the person's own until they share it with the team, which keeps its id
         if a.get("mine").and_then(|m| m.as_bool()) == Some(true) {
             self.set_own_view(&id, t, Some(v), now)?;

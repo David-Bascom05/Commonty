@@ -350,7 +350,7 @@ links         Git links, page links, attachments (Integrations)
   pages by their titles, and what is linked in the other apps), its text,
   milestones with progress, updates and issues. Each is changed where it
   stands. A web page is a register of the project's (`resource:<id>`: an
-  http or https address, its title and when it was added), so two added at
+  http or https address, its title, a symbol and when it was added), so two added at
   once both stay; nothing is fetched from it.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
@@ -1064,6 +1064,13 @@ sections above:
   it; a Triage column with nothing in it is left out, as in the list.
 - My issues has three lists over every team: assigned to me, created by me and
   those I am subscribed to, each of open issues.
+- A list's layout, grouping, lanes, order, filter and hidden symbols are
+  remembered per person and place, on every device of theirs, and stored as
+  they are chosen; nothing waits for it. Each is kept among
+  the person's own views, under `shape:<place>`, as a view with no team, so an
+  app that does not know of it keeps it: the later choice wins, 500 places at
+  most. A saved view stays as it was saved.
+  Fields of that file an app does not know are kept as they are.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive

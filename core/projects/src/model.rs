@@ -328,8 +328,14 @@ pub struct Resource {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// a symbol's name; none: the one for a web page
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     #[serde(default)]
     pub at: i64,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +399,9 @@ pub struct View {
     /// what its rows leave out: "priority", "labels", "due", "assignee"
     #[serde(default)]
     pub hide: Vec<String>,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A goal and the projects that lead to it: a project of any team names it.
