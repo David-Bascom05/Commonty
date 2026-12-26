@@ -86,10 +86,12 @@ class Tree extends Kit {
         const to = over;
         end();
         if (!far) return;
-        // it was no press on the name
+        // it was no press on the name; the next press is one, however soon
         const stop = (c) => { c.preventDefault(); c.stopPropagation(); };
+        const done = () => { document.removeEventListener("click", stop, true); document.removeEventListener("pointerdown", done, true); };
         document.addEventListener("click", stop, { capture: true, once: true });
-        setTimeout(() => document.removeEventListener("click", stop, true));
+        document.addEventListener("pointerdown", done, true);
+        setTimeout(done);
         if (to) this._move?.(e.path, to.dataset.path, to);
       };
       const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };
