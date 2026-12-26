@@ -1080,7 +1080,8 @@ in core/storage/NOTES.md, Backups):
   never acknowledges a cleanup mark on a bundle it still needs.
 - Cleanup reads every backup's chunk list (listed, recently deleted, in
   flight) again just before freeing; deletions sync; "Recently deleted" for
-  at least 30 days that the cleaning device watched, then forgotten.
+  at least 30 days, both watched by the cleaning device and past the date the
+  deletion carries, then forgotten, once every box and device was heard.
 - Adaptive zstd per chunk (probe at 1, raw under 2%, 3 to 19 from measured
   speeds, every compressed chunk decoded and compared), with no format
   change; read-back from the boxes, per chunk and per piece; sizes and the

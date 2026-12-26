@@ -776,9 +776,11 @@ crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack
 crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub bad_pieces: Vec<(Hash, u32)>
 crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub bytes_read: u64
 crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub chunks: Vec<(ChunkRef, Check)>
+crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub unknown_pieces: Vec<(Hash, u32)>
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check :: Failed(String)
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check :: Ok
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check :: Unknown(String)
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry :: pub deleted: Option<u64>
 crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry :: pub id: BackupId
@@ -807,7 +809,6 @@ crate::client::backup: impl Client :: pub fn backup_commit(&mut self, s: Session
 crate::client::backup: impl Client :: pub fn backup_delete(&mut self, id: &BackupId, confirm: &str) -> Result<(), Error>
 crate::client::backup: impl Client :: pub fn backup_deleted(&self) -> Vec<BackupEntry>
 crate::client::backup: impl Client :: pub fn backup_estimate(&self, plain: u64, sample: &[u8], how: &Compression) -> Estimate
-crate::client::backup: impl Client :: pub fn backup_expire(&mut self) -> Result<usize, Error>
 crate::client::backup: impl Client :: pub fn backup_get(&self, id: &BackupId) -> Result<BackupRecord, Error>
 crate::client::backup: impl Client :: pub fn backup_list(&self) -> Vec<BackupEntry>
 crate::client::backup: impl Client :: pub fn backup_pin(&mut self, s: SessionId, refs: &[ChunkRef]) -> Result<Vec<bool>, Error>
@@ -820,6 +821,7 @@ crate::client::backup: impl Client :: pub fn backup_verify(&self, chunks: &[Chun
 crate::client::backup: impl ReadBack
 crate::client::backup: impl ReadBack :: pub fn all_ok(&self) -> bool
 crate::client::backup: impl ReadBack :: pub fn failed(&self) -> Vec<Hash>
+crate::client::backup: impl ReadBack :: pub fn unknown(&self) -> Vec<Hash>
 crate::client::backup: impl SessionId
 crate::client::backup: impl SessionId :: pub fn hex(&self) -> String
 crate::client::backup: impl SessionId :: pub fn parse(s: &str) -> Option<SessionId>

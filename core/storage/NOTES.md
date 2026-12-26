@@ -365,7 +365,6 @@ backup_get(&BackupId) -> BackupRecord      the engine's body back, checked
 backup_chunks(&BackupId) -> Vec<ChunkRef>  its chunk list
 backup_delete(&BackupId, confirm)          confirm: the id typed again ("dev/time")
 backup_undelete(&BackupId)                 while it is in "Recently deleted"
-backup_expire() -> usize                   forget what waited long enough (gc calls it)
 backup_verify(&[ChunkRef]) -> ReadBack     read-back from the boxes, per chunk
 backup_size(&BackupId) -> BackupSize       what it takes and what deleting frees
 backup_estimate(plain, sample, &Compression) -> Estimate
@@ -418,11 +417,15 @@ backup_estimate(plain, sample, &Compression) -> Estimate
   holds back its acknowledgement; all devices should still be updated.
 - Deleting: deleted versions of both files, synced like file deletions, so no
   device brings a backup back. A backup stays in "Recently deleted"
-  for at least 30 days, and no other device's clock has a say: each device counts
+  for at least 30 days, by two counts that must both be over. Each device counts
   the days it has watched a deletion wait (`backup-deletions`, a file of its own;
   a look at each sync; core `waiting.rs`), at most three for the time between two
   looks, and lets go at 33. A clock put right once on the way costs nothing, and
-  a device that rarely looks lets go later. Then `backup_expire` forgets both
+  a device that rarely looks lets go later. And 30 days must be over since the
+  date the deletion carries: one that lies ahead keeps the backup until then.
+  It goes only right after a sync that heard every box and read every other
+  device's catalog (`SyncReport::whole`), since any of them may hold that it was
+  put back; other devices' lapsed uploads likewise. Then `backup_expire` forgets both
   paths (synced as forgotten versions), and cleanup frees what nothing else names.
 - Compression (`crypto::Compression`): `Default` is today's level 1 with a
   sample, for every other caller. `Fixed(n)` and `Adaptive` (an
@@ -439,7 +442,8 @@ backup_estimate(plain, sample, &Compression) -> Estimate
   fingerprint, the bundle decoded from those that pass, each chunk opened and
   held to its keyed name (for personal storage that name is the commitment to
   plaintext and key; storage.md, Key hierarchy). Per chunk `Check::Ok` or
-  `Failed`, and every missing or bad piece even when the chunk decodes.
+  `Failed`, and every missing or bad piece even when the chunk decodes. A box
+  that did not answer makes neither: `Check::Unknown` and `unknown_pieces`.
   It reads whole bundles, so a check of a few chunks costs their bundles.
 - Sizes: `backup_size` sums sealed sizes times each stripe's (k+m)/k, and
   what only this backup names (`freed`, reading every other list);

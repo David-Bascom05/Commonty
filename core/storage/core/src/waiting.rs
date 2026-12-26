@@ -35,3 +35,10 @@ pub fn look(w: &Watch, now: u64) -> Watch {
 pub fn over(w: &Watch) -> bool {
     w.waited >= KEPT + STEP
 }
+
+// Let go only when both clocks say so: this device watched it wait long enough,
+// and 30 days are over since the date the deletion itself carries. A date still
+// to come keeps it.
+pub fn goes(w: &Watch, deleted: u64, now: u64) -> bool {
+    if over(w) && now >= deleted { now - deleted >= KEPT } else { false }
+}

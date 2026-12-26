@@ -206,6 +206,14 @@ const UNSENT: &str = "unsent";
 const UPLOADS: &str = "uploads";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
+// why no good copy of a piece came: every box that should have it answered and
+// none does, or one of them did not answer
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoPiece {
+    Bad,
+    Unknown,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
     pub devices: usize,
@@ -5164,20 +5172,34 @@ impl Client {
     }
 
     fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
-        let fp = stripe.fingerprints.get(piece as usize)?;
+        self.ask_piece(stripe, piece).ok()
+    }
+
+    // a piece that checks out, or whether a box that should have one did not
+    // say (away, or could not be asked): then nothing is known of the piece
+    fn ask_piece(&self, stripe: &Stripe, piece: u32) -> Result<Vec<u8>, NoPiece> {
+        let Some(fp) = stripe.fingerprints.get(piece as usize) else {
+            return Err(NoPiece::Bad);
+        };
+        let mut none = NoPiece::Bad;
         for h in self.holders_of(stripe, piece) {
             let Some(store) = self.stores.get(&h.place) else {
+                none = NoPiece::Unknown;
                 continue;
             };
-            if let Ok(file) = store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
-                if let Ok((head, data)) = piece::verify(&file, fp) {
-                    if head.len == stripe.piece_len {
-                        return Some(data.to_vec());
+            match store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
+                Ok(file) => {
+                    if let Ok((head, data)) = piece::verify(&file, fp) {
+                        if head.len == stripe.piece_len {
+                            return Ok(data.to_vec());
+                        }
                     }
                 }
+                Err(e) if crate::boxes::says_absent(&e) => {}
+                Err(_) => none = NoPiece::Unknown,
             }
         }
-        None
+        Err(none)
     }
 
     // the whole bundle from any k good pieces, data pieces tried first
@@ -6654,10 +6676,10 @@ impl Client {
     // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
-        self.sync()?;
+        let heard = self.sync()?;
         let mut report = GcReport::default();
         // backups deleted long enough ago stop naming their chunks
-        self.backup_expire()?;
+        self.backup_expire(heard.whole)?;
         let live = self.live_chunks()?;
         let repack: Vec<(Hash, Vec<Hash>)> = self
             .cat

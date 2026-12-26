@@ -221,7 +221,8 @@ then be refused rather than committed with chunks missing.
 - In the code, three steps of it are proved and used: what is live is what is
   named or pinned (`gc.live_set_union`), a bundle goes only if no live chunk is
   in it (`gc.bundle_fate_delete_iff`), and a deleted backup is let go only after
-  30 true days (`waiting.over_thirty_days`). Collecting what is named, waiting
+  30 true days (`waiting.over_thirty_days`) and 30 days past its own date
+  (`waiting.goes_spec`). Collecting what is named, waiting
   for the other devices, and checking that moved chunks have arrived are not
   proved. The models have one cleanup and one list, not two devices that mark
   and answer. `gc::deletable` is proved, unused.
@@ -367,7 +368,9 @@ only. The tests come with the fixes.
    The model says "pins on disk survive a crash", which is where it differed.
 2. *(i)* Mended. "Recently deleted" counted its 30 days from the clock of the
    device that deleted. A backup deleted on a device whose clock was 40 days
-   behind was freed at the next cleanup. The model has one clock.
+   behind was freed at the next cleanup. The model has one clock. Now both that
+   date and the days the cleaning device itself watched must be over, and every
+   box and device heard just before.
 3. *(j)* Mended. Restoring an empty file onto a name where a link stands emptied
    the file that the link points to, outside the target.
 4. *(g)* Mended. A restore on Windows wrote `A.txt` and `a.txt` to one file, and
@@ -376,7 +379,6 @@ only. The tests come with the fixes.
    its place, so a backed up file of that very name was lost; links never came
    back; nor did a Linux file with a backslash in its name, or a Windows name of
    more than 85 Japanese letters.
-
 6. *(i)* Mended. Re-encrypting after a revoke asked its own question of what is
    used, without the backups, and left their chunks behind. There is one such
    question now, and everything that marks or frees asks it.

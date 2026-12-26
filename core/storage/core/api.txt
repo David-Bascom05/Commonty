@@ -259,5 +259,6 @@ crate::waiting: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Watch ::
 crate::waiting: pub const KEPT: u64
 crate::waiting: pub const STEP: u64
 crate::waiting: pub fn first_look(now: u64) -> Watch
+crate::waiting: pub fn goes(w: &Watch, deleted: u64, now: u64) -> bool
 crate::waiting: pub fn look(w: &Watch, now: u64) -> Watch
 crate::waiting: pub fn over(w: &Watch) -> bool

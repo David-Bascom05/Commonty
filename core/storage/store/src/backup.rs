@@ -115,7 +115,10 @@ pub struct BackupEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Check {
     Ok,
+    // the boxes answered, and what they have is not the chunk
     Failed(String),
+    // a box that has part of it did not answer: neither good nor bad
+    Unknown(String),
 }
 
 // A read-back from the boxes: every chunk asked for, and every piece of the
@@ -124,6 +127,8 @@ pub enum Check {
 pub struct ReadBack {
     pub chunks: Vec<(ChunkRef, Check)>,
     pub bad_pieces: Vec<(Hash, u32)>,
+    // pieces of which a box that should have them did not say
+    pub unknown_pieces: Vec<(Hash, u32)>,
     pub bytes_read: u64,
 }
 
@@ -131,8 +136,13 @@ impl ReadBack {
     pub fn all_ok(&self) -> bool {
         self.chunks.iter().all(|(_, c)| *c == Check::Ok)
     }
+    /// Those known to be missing or altered
     pub fn failed(&self) -> Vec<Hash> {
-        self.chunks.iter().filter(|(_, c)| *c != Check::Ok).map(|(r, _)| r.id).collect()
+        self.chunks.iter().filter(|(_, c)| matches!(c, Check::Failed(_))).map(|(r, _)| r.id).collect()
+    }
+    /// Those nothing is known of until a box that was away answers
+    pub fn unknown(&self) -> Vec<Hash> {
+        self.chunks.iter().filter(|(_, c)| matches!(c, Check::Unknown(_))).map(|(r, _)| r.id).collect()
     }
 }
 
@@ -773,31 +783,34 @@ impl Client {
         self.look_at_deleted().map(drop)
     }
 
-    // which deletions have waited long enough
+    // which deletions have waited long enough, by this device's watch and by
+    // the date they carry
     fn look_at_deleted(&self) -> Result<BTreeSet<VersionId>, Error> {
-        let waiting: Vec<VersionId> = self.backup_heads().into_iter().filter(|(_, head, _)| head.deleted).map(|(_, head, _)| head.id).collect();
+        let waiting: BTreeMap<VersionId, u64> = self.backup_heads().into_iter().filter(|(_, head, _)| head.deleted).map(|(_, head, _)| (head.id, head.time)).collect();
         let before = if waiting.is_empty() && !self.dir.join(WATCHED).exists() { return Ok(BTreeSet::new()) } else { self.watched()? };
         let now = self.now();
-        let after: BTreeMap<VersionId, Watch> = waiting.iter().map(|id| (*id, before.get(id).map_or(waiting::first_look(now), |w| waiting::look(w, now)))).collect();
+        let after: BTreeMap<VersionId, Watch> = waiting.keys().map(|id| (*id, before.get(id).map_or(waiting::first_look(now), |w| waiting::look(w, now)))).collect();
         // written when it says something new: an hour more is little of 30
         // days, and a device that syncs all day writes no more than that
         let news = !after.keys().eq(before.keys()) || after.iter().any(|(id, w)| before.get(id).is_none_or(|b| w.last < b.last || w.last - b.last >= 3600));
         if news && !self.copy {
             crate::boxes::atomic_write(&self.dir, WATCHED, &encode_watched(&after), None)?;
         }
-        Ok(after.into_iter().filter(|(_, w)| waiting::over(w)).map(|(id, _)| id).collect())
+        Ok(after.into_iter().filter(|(id, w)| waiting::goes(w, waiting[id], now)).map(|(id, _)| id).collect())
     }
 
-    /// Forgets backups this device has watched wait in "Recently deleted" for
-    /// long enough, and synced lists of uploads that lapsed, so cleanup may
-    /// free their chunks. Cleanup calls it first; returns how many backups went.
-    pub fn backup_expire(&mut self) -> Result<usize, Error> {
+    // Forgets backups that waited in "Recently deleted" for long enough, and
+    // synced lists of uploads that lapsed, so cleanup may free their chunks;
+    // returns how many backups went. `heard`: the sync just before took in what
+    // every other device wrote. Without it another device may have put a backup
+    // back, or gone on with an upload, and none of theirs goes.
+    pub(super) fn backup_expire(&mut self, heard: bool) -> Result<usize, Error> {
         let now = self.now();
         let mut gone: Vec<VersionId> = Vec::new();
         let mut n = 0;
         let over = self.look_at_deleted()?;
         for (id, head, _) in self.backup_heads() {
-            if over.contains(&head.id) {
+            if heard && over.contains(&head.id) {
                 for path in [id.record_path(), id.list_path()] {
                     gone.extend(self.cat.index.versions.of_path(path.as_bytes()).iter().map(|v| v.id));
                 }
@@ -819,7 +832,7 @@ impl Client {
                 .is_some_and(|h| mine.contains(h));
             // this device's own sessions lapse by their files (backup_abort
             // and lapsing take them); another device's list by its last write
-            if !own && time.saturating_add(SESSION_LAPSE) <= now {
+            if heard && !own && time.saturating_add(SESSION_LAPSE) <= now {
                 gone.extend(ids);
             }
         }
@@ -870,7 +883,8 @@ impl Client {
     /// its signed fingerprint, the bundle decoded from the pieces that
     /// check out, and each chunk opened and held to its keyed name (for
     /// personal storage the commitment to its plaintext and key). Missing
-    /// or bad pieces are reported even when the chunk still decodes.
+    /// or bad pieces are reported even when the chunk still decodes. A box
+    /// that does not answer makes nothing bad: what hangs on it is Unknown.
     pub fn backup_verify(&self, chunks: &[ChunkRef]) -> ReadBack {
         let mut out = ReadBack::default();
         let mut by_bundle: BTreeMap<Hash, Vec<(ChunkRef, ChunkLoc)>> = BTreeMap::new();
@@ -897,14 +911,25 @@ impl Client {
             };
             let stripe = self.freshest_stripe(stripe);
             let (k, m) = (stripe.k as usize, stripe.m as usize);
-            let pieces: Vec<Option<Vec<u8>>> = (0..stripe.n()).into_par_iter().map(|i| self.fetch_piece(&stripe, i)).collect();
-            for (i, p) in pieces.iter().enumerate() {
+            let asked: Vec<_> = (0..stripe.n()).into_par_iter().map(|i| self.ask_piece(&stripe, i)).collect();
+            let mut unknown = 0;
+            for (i, p) in asked.iter().enumerate() {
                 match p {
-                    Some(p) => out.bytes_read += p.len() as u64,
-                    None => out.bad_pieces.push((bundle, i as u32)),
+                    Ok(p) => out.bytes_read += p.len() as u64,
+                    Err(NoPiece::Bad) => out.bad_pieces.push((bundle, i as u32)),
+                    Err(NoPiece::Unknown) => {
+                        unknown += 1;
+                        out.unknown_pieces.push((bundle, i as u32));
+                    }
                 }
             }
+            let pieces: Vec<Option<Vec<u8>>> = asked.into_iter().map(Result::ok).collect();
             let have = pieces.iter().flatten().count();
+            if have < k && have + unknown >= k {
+                let why = format!("only {have} of the {k} pieces needed could be read, {unknown} could not be asked for");
+                out.chunks.extend(list.iter().map(|(r, _)| (*r, Check::Unknown(why.clone()))));
+                continue;
+            }
             if have < k {
                 fail(&mut out, format!("only {have} of the {k} pieces needed could be read"));
                 continue;

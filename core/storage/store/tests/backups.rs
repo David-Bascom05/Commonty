@@ -708,7 +708,7 @@ fn an_upload_survives_a_crash_and_another_devices_cleanup() {
     let s = c.backup_begin().unwrap();
     tick(&mut c, SESSION_LAPSE + 1);
     assert!(c.backup_resume(s).is_err());
-    c.backup_expire().unwrap();
+    c.gc().unwrap();
     assert!(c.backup_sessions().unwrap().is_empty());
 }
 
@@ -784,7 +784,7 @@ fn an_unreadable_session_folder_is_an_error_not_no_sessions() {
     // something that is not a folder where it should be: the answer is an error
     std::fs::write(&dir, b"not a folder").unwrap();
     assert!(w.c.backup_sessions().is_err());
-    assert!(w.c.backup_expire().is_err(), "expiry must not go on without knowing the sessions");
+    assert!(w.c.gc().is_err(), "expiry must not go on without knowing the sessions");
     std::fs::remove_file(&dir).unwrap();
     std::fs::rename(&held, &dir).unwrap();
     assert_eq!(w.c.backup_sessions().unwrap()[0].id, s);
@@ -880,6 +880,71 @@ fn a_clock_that_is_wrong_lets_no_deleted_backup_go_early() {
         }
     }
     assert!(w.c.backup_deleted().is_empty() && w.c.backup_verify(&refs).failed().len() == refs.len());
+}
+
+// Nor before 30 days past the date the deletion carries, when that lies ahead
+#[test]
+fn a_deletion_dated_ahead_stays_until_its_date_has_passed() {
+    let mut w = world();
+    let (id, refs) = backup(&mut w.c, "laptop", &[noise(900_000, 8)]);
+    w.c.clock = Some(w.c.now() + 60 * DAY);
+    w.c.backup_delete(&id, &id.to_string()).unwrap();
+    w.c.clock = Some(w.c.now() - 60 * DAY);
+    for _ in 0..89 {
+        w.c.gc().unwrap();
+        tick(&mut w.c, DAY);
+    }
+    assert_eq!(w.c.backup_deleted().len(), 1);
+    assert!(w.c.backup_verify(&refs).all_ok());
+    for _ in 0..3 {
+        tick(&mut w.c, DAY);
+        w.c.gc().unwrap();
+    }
+    assert!(w.c.backup_deleted().is_empty());
+}
+
+// Nor while a box is away: it may be the one that holds the news that another
+// device put the backup back
+#[test]
+fn a_deleted_backup_stays_until_every_box_was_heard() {
+    let mut w = world();
+    let (id, _) = backup(&mut w.c, "laptop", &[noise(900_000, 9)]);
+    w.c.backup_delete(&id, &id.to_string()).unwrap();
+    let away = |w: &World, yes| w.boxes[0].offline.store(yes, std::sync::atomic::Ordering::SeqCst);
+    away(&w, true);
+    for _ in 0..40 {
+        let _ = w.c.gc();
+        tick(&mut w.c, DAY);
+    }
+    assert_eq!(w.c.backup_deleted().len(), 1);
+    away(&w, false);
+    w.c.gc().unwrap();
+    assert!(w.c.backup_deleted().is_empty());
+}
+
+// A box that does not answer makes no backup damaged
+#[test]
+fn a_box_that_is_away_is_not_a_missing_piece() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut w = world();
+    let (_, refs) = backup(&mut w.c, "laptop", &[noise(700_000, 10)]);
+    for b in &w.boxes {
+        b.offline.store(true, SeqCst);
+    }
+    let r = w.c.backup_verify(&refs);
+    assert!(!r.all_ok() && r.failed().is_empty() && r.bad_pieces.is_empty());
+    assert_eq!(r.unknown().len(), refs.len());
+    for b in &w.boxes {
+        b.offline.store(false, SeqCst);
+    }
+    assert!(w.c.backup_verify(&refs).all_ok());
+    // one that answers without it is
+    for b in &w.boxes {
+        b.wipe();
+    }
+    let r = w.c.backup_verify(&refs);
+    assert!(r.unknown().is_empty());
+    assert_eq!(r.failed().len(), refs.len());
 }
 
 // Whoever asks what is still used gets the backups too: re-encrypting moves

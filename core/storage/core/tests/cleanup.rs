@@ -1,7 +1,7 @@
 use commonty_storage_core::gc::{bundle_fate, deletable, live_set, BundleFate};
 use commonty_storage_core::history::{thin, Policy, DAY, DEFAULT_THIN, MONTH};
 use commonty_storage_core::order::{contains_hash, Hash};
-use commonty_storage_core::waiting::{first_look, look, over, KEPT, STEP};
+use commonty_storage_core::waiting::{first_look, goes, look, over, Watch, KEPT, STEP};
 use commonty_storage_core::spot::{checks_needed, pass_chance, pass_chance_distinct, ONE};
 use proptest::prelude::*;
 
@@ -56,6 +56,14 @@ proptest! {
             w = n;
             prop_assert!(!over(&w) || now - start >= KEPT, "after {} days", (now - start) / DAY);
         }
+    }
+
+    // the deletion's own date has its say too, one still to come included
+    #[test]
+    fn it_goes_only_when_both_clocks_say_so(waited in 0u64..(80 * DAY), deleted in any::<u64>(), now in any::<u64>()) {
+        let w = Watch { waited, last: now };
+        let passed = now as u128 >= deleted as u128 + KEPT as u128;
+        prop_assert_eq!(goes(&w, deleted, now), over(&w) && passed);
     }
 
     // and it does go: 33 days of looks no further apart than a step
