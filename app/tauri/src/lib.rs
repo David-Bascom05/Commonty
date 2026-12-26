@@ -16,6 +16,7 @@ mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+mod news;
 mod notes;
 mod livecheck;
 mod oslock;

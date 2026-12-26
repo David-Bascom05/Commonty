@@ -26,6 +26,8 @@ struct World {
     face: Face,
     // ann with the longest names there are, and a picture
     long: bool,
+    // the notification pressed and not opened yet
+    pressed: Value,
 }
 
 // 40 characters, as long as a name may be, and the longest username
@@ -50,6 +52,7 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         no_key: false,
         face: Face::default(),
         long: false,
+        pressed: Value::Null,
     }))
 }
 
@@ -72,9 +75,17 @@ pub fn set(value: &Value) {
             stand(w, "aa", "friend");
         });
     }
+    if value["notePressed"].is_object() {
+        with(|w| w.pressed = value["notePressed"].clone());
+    }
     if value["friendAsks"] == true {
         with(|w| stand(w, "ee", "wants"));
     }
+}
+
+/// The window's side of notifications: a pressed one, once
+pub fn notices(action: &Value) -> Value {
+    if action["do"] == "pressed" { with(|w| w.pressed.take()) } else { Value::Null }
 }
 
 fn servers(w: &World) -> Value {

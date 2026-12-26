@@ -481,7 +481,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" | "leave" | "notices" => Ok(Value::Null),
+        "activity" | "leave" => Ok(Value::Null),
+        "notices" => Ok(crate::walk_people::notices(&args["action"])),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -2746,6 +2747,9 @@ fn desktop() -> Vec<Step> {
         // and so is what waits for a friend's newest key
         s("FriendsKeyWaits", "__w.world({ friendsNoKey: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=document.querySelector('.friends c-notice')?.textContent.includes('Something waits to be sent. It goes by itself.')"),
         s("FriendsKeyThere", "__w.world({ friendsNoKey: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=document.querySelector('.friends [data-part=friends]') && !document.querySelector('.friends c-notice')"),
+        // its notifications, each kind on until turned off; a press of one opens what it is about
+        s("FriendsNotes", "document.querySelector('.friends [data-part=notes]').scrollIntoView(); document.querySelectorAll('.friends [data-part=notes] c-toggle button')[1].click()", "=(() => { const t = [...document.querySelectorAll('.friends [data-part=notes] c-toggle')]; return t.length === 4 && t.map((x) => x.querySelector('[role=switch]').ariaChecked).join() === 'true,false,true,true' && document.querySelector('.friends [data-part=notes]').getBoundingClientRect().bottom <= innerHeight; })()"),
+        s("FriendsNotePressed", "__w.world({ notePressed: { app: 'friends', place: { screen: 'gameServer', id: 'craft.sam' } } }).then(() => window.dispatchEvent(new CustomEvent('commonty-note')))", "=document.querySelector('.server-page h2')?.textContent === 'craft'"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),

@@ -209,7 +209,9 @@ async function openNote() {
   let n;
   // locked in between: it is asked again at the unlock
   try { n = await invoke("notices", { action: { do: "pressed" } }); } catch { return; }
-  if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
+  // one app may tell of what another shows: a friend's game server
+  const to = screens[n?.place?.screen] ? n.place.screen : n?.app;
+  if (n && status?.unlocked && screens[to]) go(to, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
 // a phone's list of them drawn over the app and one pressed there

@@ -297,3 +297,78 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
     }
     assert!(told > 0, "no write failed after the change was made");
 }
+
+// An album somebody else shares is new to a member once; one's own, and what
+// was there before this device had a list of them, never
+#[test]
+fn an_album_shared_with_somebody_is_new_to_them_once() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let signed_up = |name: &str| {
+        let dir = tmp.path().join(name);
+        let d = Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
+            transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: vec![],
+            mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
+            transport_relays: Vec::new(), domain: "commonty.org".into(),
+        }, None, None);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
+        d
+    };
+    let (ann, ravi) = (signed_up("ann"), signed_up("ravi"));
+    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for d in [&ann, &ravi] {
+        d.with_client_mut(|c| {
+            for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            d.net.connect(c);
+            Ok(())
+        }).unwrap();
+    }
+    let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    let share = |name: &str| ann.photos(&json!({ "do": "sharedNew", "org": family, "name": name })).unwrap()["album"].as_str().unwrap().to_string();
+    let old = share("Old");
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    // what a sync does with shared spaces, on both, until ravi reads `album`
+    let reads = |album: &str| {
+        for _ in 0..20 {
+            for d in [&ravi, &ann, &ravi] { let _ = d.shared_maintenance(); }
+            if ravi.photos(&json!({ "do": "sharedSync", "album": album })).is_ok() { return; }
+            let _ = ann.photos(&json!({ "do": "sharedSync", "album": album }));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("ravi never read the album");
+    };
+    reads(&old);
+    assert_eq!(ravi.shared_new().unwrap(), [], "there before the first list");
+    let lake = share("Lake");
+    reads(&lake);
+    let new = crate::photos_albums::NewAlbum { album: lake, name: "Lake".into(), by: ann.account_key().unwrap() };
+    assert_eq!(ravi.shared_new().unwrap(), [new]);
+    assert_eq!(ravi.shared_new().unwrap(), []);
+    assert_eq!(ann.shared_new().unwrap(), [], "one's own");
+}

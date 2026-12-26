@@ -187,6 +187,8 @@ crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::
 crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
 crate::monty: pub struct Inner
 crate::monty: pub struct Monty(Mutex<Inner>)
+crate::news: impl Service for News
+crate::news: pub fn register()
 crate::notes: pub fn begin(app: &tauri::AppHandle)
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock, _watched: OnWatched)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock, watched: OnWatched)
@@ -299,6 +301,7 @@ crate::walk_pdf: pub fn handle(action: &Value) -> Result<Value, String>
 crate::walk_pdf: pub fn open() -> Result<Value, String>
 crate::walk_pdf: pub fn scheme(path: &str) -> tauri::http::Response<Vec<u8>>
 crate::walk_people: pub fn blocked(name: &str) -> bool
+crate::walk_people: pub fn notices(action: &Value) -> Value
 crate::walk_people: pub fn people(action: &Value) -> Result<Value, String>
 crate::walk_people: pub fn set(value: &Value)
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>

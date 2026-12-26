@@ -11,7 +11,9 @@ commonty-app-device = { path = "../device" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-network = { path = "../../core/network" }
 commonty-people = { path = "../../core/people" }
+commonty-shared-notify = { path = "../shared/notify" }
 commonty-storage = { path = "../../core/storage/store" }
 commonty-storage-net = { path = "../../core/storage/net" }
 base64 = "0.22"
@@ -29,7 +31,6 @@ commonty-app-keystore = { path = "../keystore" }
 commonty-feed = { path = "../../core/feed" }
 # the controller's word that a server is on a box
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
-commonty-network = { path = "../../core/network" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 zeroize = "1"

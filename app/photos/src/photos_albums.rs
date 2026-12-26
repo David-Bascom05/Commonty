@@ -155,6 +155,15 @@ fn note_keys(space: &Space<'_, '_>, name_of: &dyn Fn(&Key) -> String) -> std::co
     out
 }
 
+/// An album somebody else shared with this account
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewAlbum {
+    /// as the window names it (photoShared)
+    pub album: String,
+    pub name: String,
+    pub by: Key,
+}
+
 /// What photos_albums.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosAlbumsExt {
     fn shared_cache_get(&self, name: &str) -> Option<Value>;
@@ -165,7 +174,10 @@ pub trait PhotosAlbumsExt {
     fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value;
     fn shared_refresh(&self) -> Result<Value, String>;
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
+    fn shared_listed_too(&self, v: &Value) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
+    fn shared_read(&self, ns: &Namespace) -> Result<(Value, Option<Key>), String>;
+    fn shared_new(&self) -> Result<Vec<NewAlbum>, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
     fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>;
@@ -328,12 +340,16 @@ impl PhotosAlbumsExt for Device {
     /// An album the live change feed says changed (feed.rs): read again,
     /// and its card in the kept list with it
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String> {
-        let v = self.shared_sync(ns)?;
+        self.shared_listed_too(&self.shared_sync(ns)?)
+    }
+
+    // an album just read, its card in the kept list
+    fn shared_listed_too(&self, v: &Value) -> Result<(), String> {
         let mut list = self.shared_cache_get("albums").and_then(|l| l.as_array().cloned()).unwrap_or_default();
         if let Some(card) = list.iter_mut().find(|a| a["album"] == v["album"]) {
-            *card = self.shared_card(&v);
+            *card = self.shared_card(v);
         } else {
-            list.insert(0, self.shared_card(&v));
+            list.insert(0, self.shared_card(v));
         }
         self.shared_cache_put("albums", &json!(list))
     }
@@ -341,6 +357,37 @@ impl PhotosAlbumsExt for Device {
     // An album read from the boxes: its name, entries and the tiles not yet
     // kept; kept, and its readers made for the pictures asked for next
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String> {
+        self.shared_read(ns).map(|r| r.0)
+    }
+
+    /// The albums others shared with this account since this device last had
+    /// the list: read and put into it, so each is new once. A device that has
+    /// no list yet makes one, of which nothing is new
+    fn shared_new(&self) -> Result<Vec<NewAlbum>, String> {
+        let Some(list) = self.shared_cache_get("albums") else {
+            self.shared_refresh()?;
+            return Ok(vec![]);
+        };
+        let me = self.account_key()?;
+        let known: std::collections::HashSet<&str> = list.as_array().into_iter().flatten().filter_map(|a| a["album"].as_str()).collect();
+        let mut new = vec![];
+        for ns in self.feed.readers().keys().filter_map(|p| commonty_app_device::feed::shared_namespace(p)) {
+            if ns.service != "photos" || known.contains(named(&ns).as_str()) { continue; }
+            // one not readable yet is looked at again
+            let (v, by) = match self.shared_read(&ns) {
+                Ok(r) => r,
+                Err(e) => { eprintln!("photos: a new shared album did not read yet: {e}"); continue; }
+            };
+            let Some(by) = by else { continue };
+            self.shared_listed_too(&v)?;
+            if by != me { new.push(NewAlbum { album: named(&ns), name: v["name"].as_str().unwrap_or_default().into(), by }); }
+        }
+        Ok(new)
+    }
+
+    // An album read from the boxes, and who named it: its maker, or a member
+    // who may manage it. None: nobody who may has yet
+    fn shared_read(&self, ns: &Namespace) -> Result<(Value, Option<Key>), String> {
         let s = self.this_sitting().ok_or("locked")?;
         let (access, account, whose) = self.shared_access(ns)?;
         let thing = Where::Thing(Service::Photos, key_of(&ns.thing)?);
@@ -354,7 +401,7 @@ impl PhotosAlbumsExt for Device {
         let have = |k: &str| self.shared_tile_local(&s, &album, k).is_some();
         let thing_key = key_of(&ns.thing)?;
         let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
-        let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
+        let (name, by, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
             let way = Speak(device.as_ref());
             let space = Space { c, users: &users, account, way: &way };
             let entries = album::entries(&space);
@@ -365,7 +412,9 @@ impl PhotosAlbumsExt for Device {
                 }
             }
             let authors = note_keys(&space, &name_of);
-            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
+            let name = album::name(&space, &thing_key, &may_manage);
+            let by = name.as_ref().and_then(|_| album::Space::author(&space, "name"));
+            Ok((name.unwrap_or_else(|| "Album".into()), by, entries, space.c.boxes().to_vec(), authors))
         })?;
         // what a locked phone names in this album's previews (notify.rs)
         #[cfg(target_os = "android")]
@@ -386,7 +435,7 @@ impl PhotosAlbumsExt for Device {
         self.shared_cache_put(&format!("a/{album}"), &v)?;
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
         s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
-        Ok(v)
+        Ok((v, by))
     }
 
     // add or take out photos of this account's library

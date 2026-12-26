@@ -9,6 +9,7 @@
 mod e2e;
 mod faces;
 pub mod kept;
+mod news;
 mod post;
 mod servers;
 
@@ -31,6 +32,8 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 pub const APP: &str = "people";
+/// Its screen, by which its notifications go (docs/design/notifications.md)
+pub const APP_LIST: &str = "friends";
 
 /// What the window asks
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -91,6 +94,7 @@ pub(crate) struct Held {
     pub(crate) faces: Arc<Mutex<()>>,
     pub(crate) post: post::Memory,
     pub(crate) bare: servers::Bare,
+    pub(crate) news: news::Seen,
 }
 impl OfSitting for Held {
     const APP: &'static str = APP;
@@ -109,6 +113,8 @@ pub trait PeopleExt {
     /// Said before `person` is taken off the invite list of this person's
     /// server `name`: they are not let in as a friend again
     fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>;
+    /// Who is a friend now, for what other apps tell of friends alone
+    fn people_friends(&self) -> Result<Vec<[u8; 32]>, String>;
 }
 
 fn person(s: &str) -> Result<Key, String> {
@@ -390,6 +396,11 @@ impl PeopleExt for Device {
         servers::kept_from(&self.this_sitting().ok_or("locked")?, name, person)?;
         self.people_post();
         Ok(())
+    }
+
+    fn people_friends(&self) -> Result<Vec<[u8; 32]>, String> {
+        let all = reading(&self.this_sitting().ok_or("locked")?)?.all;
+        Ok(all.people.iter().filter(|(_, r)| r.state_at(now()) == State::Friend).filter_map(|(who, _)| person(who).ok()).collect())
     }
 }
 

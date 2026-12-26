@@ -389,7 +389,6 @@ impl Feed {
 
     /// Each shared space followed, with its current reader key's seed (the
     /// notify store's preview keys come from them, notify.rs)
-    #[cfg(target_os = "android")]
     pub fn readers(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }

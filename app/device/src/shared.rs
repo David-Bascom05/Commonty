@@ -442,6 +442,7 @@ impl Device {
             Ok((listed, readers))
         })?;
         self.feed.set_shared(readers);
+        crate::hooks::shared_listed(self);
         // the preview keys of the spaces followed now (notify.rs)
         #[cfg(target_os = "android")]
         {

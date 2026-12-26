@@ -46,7 +46,7 @@ const part = text.slice(text.indexOf('let on = "";\nfunction nowOn'), text.index
 const page = (status, answer) => {
   const asked = [], went = [];
   const invoke = async (_, { action }) => { asked.push(action.app ?? action.do); return action.do === "pressed" ? answer() : null; };
-  const p = new Function("status", "invoke", "go", "screens", `${part}; return { nowOn, openNote };`)(status, invoke, (...a) => went.push(a), { projects: {} });
+  const p = new Function("status", "invoke", "go", "screens", `${part}; return { nowOn, openNote };`)(status, invoke, (...a) => went.push(a), { projects: {}, friends: {}, gameServer: {} });
   return { ...p, asked, went };
 };
 
@@ -68,4 +68,14 @@ test("a press opens its place, an app that is not there opens nothing", async ()
   n = { app: "gone", place: null }; await p.openNote();
   n = null; await p.openNote();
   assert.equal(p.went.length, 1);
+});
+
+test("what one app tells of another's opens there, and in the app that told it when that is not there", async () => {
+  let n = { app: "friends", place: { screen: "gameServer", id: "craft.ben" } };
+  const p = page({ unlocked: true }, () => n);
+  await p.openNote();
+  n = { app: "friends", place: { screen: "gone" } }; await p.openNote();
+  n = { app: "friends", place: {} }; await p.openNote();
+  assert.deepEqual(p.went.map((w) => w[0]), ["gameServer", "friends", "friends"]);
+  assert.equal(p.went[0][1].id, "craft.ben");
 });
