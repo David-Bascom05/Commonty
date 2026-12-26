@@ -396,9 +396,15 @@ impl Workspace {
                 }
             }
         }
-        let lead = team.projects().into_iter().find(|p| p.id == id).and_then(|p| p.lead);
+        let project = team.projects().into_iter().find(|p| p.id == id);
+        // the web pages it keeps, before what is linked here
+        let mut shown: Vec<Value> = project.iter().flat_map(|p| &p.resources).map(|r| json!({ "id": r.id, "kind": "web", "url": r.url, "title": r.title, "open": true })).collect();
+        if let Value::Array(l) = json!(self.links_json(&mine)) {
+            shown.extend(l);
+        }
+        let lead = project.and_then(|p| p.lead);
         Ok(json!({
-            "links": self.links_json(&mine), "pulls": pulls,
+            "links": shown, "pulls": pulls,
             "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.me.as_str())),
             "muted": self.personal.settings.muted.contains(&Scope::Project(id.into())),
             "rung": team.rung_of(&self.me, 0).0,

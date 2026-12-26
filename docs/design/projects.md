@@ -325,21 +325,49 @@ links         Git links, page links, attachments (Integrations)
   shown fields; a view is personal until shared with the team.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
-  column on the right, as Linear has them (David, 2026-12-20).
+  column on the right, as Linear has them (David, 2026-12-20). `J` and `K` or
+  two arrows go on to the next and previous issue of the list it was opened
+  from; those two are read ahead, so they are there at once.
+- A property is a symbol: an icon, an avatar or a coloured dot, with a word
+  only where the symbol does not say it all (a project's name, a day). It has
+  its name and value as tooltip and accessible name, and opens its own list
+  beside itself, typed into to narrow it or picked from by digit (0 for none).
+  One table (`symbols.js`) makes them for a row, a card, New issue and the
+  issue's page. In a row and on a card, what is not set is left out, but for
+  priority, status and assignee; what the group or the page says already is
+  not said again.
+- Picked issues have the panel an opened issue has: each property once, with
+  the value they agree on, or the different ones' marks and "Mixed"; a label
+  only some have is dashed. A change there goes to all of them, and one Undo
+  takes it back. Of issues of several teams, only what teams have in common is
+  there. Under 1000 px of width the panel is a sheet at the bottom.
+- New issue is a title, a text and one row of these symbols. What was typed
+  and not made is kept until it is made, discarded or the app is locked, one
+  for new issues and one under each parent.
 - Projects: the list of a team's projects with progress, lead and target;
-  a project page with its issues, milestones, updates and linked pages.
+  a project page read from the top like a document: its icon and name, a
+  summary of a line or two, its properties as symbols, its resources (web
+  pages by their titles, and what is linked in the other apps), its text,
+  milestones with progress, updates and issues. Each is changed where it
+  stands. A web page is a register of the project's (`resource:<id>`: an
+  http or https address, its title and when it was added), so two added at
+  once both stay; nothing is fetched from it.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
   who leaves the status at Triage). Accept (to a status, with assignee),
   Decline (cancelled, with a reason), Duplicate of, Snooze. Anyone with
   Write triages.
-- The command menu (Ctrl+K, Cmd+K on a Mac) runs every action on the
-  selection by name.
+- One list to find anything (Ctrl+K, Cmd+K on a Mac, and the header's
+  search): every action on the selection by name with its key, what was opened
+  last, projects, views, where to go, and issues. Words match in any order.
+  The rest is there at once; issues come in after it from this device's own
+  index and never move the row the keyboard is at. An issue's number typed
+  whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
   copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
-  `Enter` open, `Esc` back, `G` then `I` inbox, `G` then `M` my issues,
+  `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.
 - On Android the same views; a board scrolls sideways one column per swipe,
@@ -352,6 +380,8 @@ links         Git links, page links, attachments (Integrations)
   members and a description. Each member is a field of their own, so two
   people added at once both stay. Being a member gives no access: that is the
   team's.
+- A project deleted leaves its issues where they are, in no project; undone,
+  they are in it again with their milestones.
 - A project's milestones are made, renamed, dated and deleted on its page,
   and its issues grouped by them. An issue has a milestone of its own project
   only: moved to another project or the milestone deleted, it has none.
@@ -999,7 +1029,9 @@ team's changes, and `PersonalFile`, a person's own file.
 
 Not built: teams shared with other people, the app's Git records, Pages,
 Files and Photos as Projects' view of them, previews and wakes by tag, and
-Android's own views (a phone shows the same pages at its width).
+Android's own views (a phone shows the same pages at its width). Until the app
+gives them, linking and following Git and the rest are not offered, and guests,
+private teams and roles only in a team that has other people.
 
 ## Where integrations and notifications differ
 
@@ -1016,6 +1048,20 @@ sections above:
   commits only link.
 - Status follows Git forward only: an issue already further on (or done)
   is never moved back by a branch or a draft.
+- How a list is shown (group, lanes, order, what its rows have, the view it is
+  saved as) is behind one symbol in its bar, Display (Shift V), and what it is
+  filtered by behind another (F): the bar itself has no words but the page's
+  name and the layouts. A list that is filtered can be saved as a view from the
+  line of its filters.
+- The inbox stands beside the issue opened from it (a window under 1000px and
+  a phone show one at a time). J and K go on through its issues, each once; one
+  that is opened is read. U, H and Backspace mark unread, snooze and archive
+  all that is said of the open issue, and the next opens; archiving has Undo.
+- Descriptions, comments, updates and a new issue's text are written in the
+  editor every app shares (app.md, The editor): "/" commands, headings,
+  checklists, tables, and an address is a link by itself. What is stored stays
+  plain Markdown. A description is one text, written where it stands and saved
+  when it is left, or before the page is drawn anew, locked or closed.
 - Mentions are `@account` in plain text descriptions and comments until
   Pages' mention atoms replace them.
 - A project's updates reach its lead unless they unfollow, and whoever
