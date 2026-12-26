@@ -9983,6 +9983,10 @@ rec {
         libName = "commonty_movies_core";
         dependencies = [
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "regex";
             packageId = "regex";
           }
