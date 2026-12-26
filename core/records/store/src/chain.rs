@@ -95,6 +95,14 @@ impl Chain {
         Link { number: self.length, prev: self.head, change }
     }
 
+    /// Whether what `change` says holds already
+    pub fn says(&self, change: &Change) -> bool {
+        match change {
+            Change::Admit { log, .. } => self.signers.contains_key(log),
+            Change::Remove { log, .. } | Change::SetAside { log, .. } => self.access.cut(log).is_some(),
+        }
+    }
+
     /// Takes the next link; false if it does not follow this chain
     pub fn take(&mut self, plain: &[u8]) -> bool {
         let Some(link) = Link::decode(plain) else { return false };

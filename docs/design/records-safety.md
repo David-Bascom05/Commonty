@@ -78,7 +78,9 @@ Rests on *Disk*, *Random*. Code: `rejoin.rs` `switch`, `carry_over`, `close_left
 Today: code for where the old log ends (`rules::leave`: `what_stays_can_count`, each
 batch that stays is on a box or can still be sent; `made_again_never_left`, none that
 may have left is made again before the old log's known end, or the count is put to
-the person); tested by `power.rs` and `killed.rs` for the steps. **Was false**: 8, 9.
+the person); tested by `power.rs` and `killed.rs` for the steps, and by `deletes.rs`: an old journal
+goes only once each batch in it is on this disk in the new one or was made again, and
+a log the list does not name is not taken for one never sent. **Was false**: 8, 9, 34.
 
 **A6. A step that cannot be finished changes nothing.**
 Exactly: every operation that returns an error leaves held what was held.
@@ -213,6 +215,8 @@ with one member lying about the checkpoint and about its pages. Deleting what is
 held elsewhere goes unnoticed. **Was false**: 11, 15.
 Once a day a device reads back the batches it holds above the checkpoint, and puts
 again those that went bad. **Was false**: 24.
+A box lets go of what it was told to drop 90 days later, by its own clock, which the
+asking device's own has to agree with (`net/src/records.rs`). **Was false**: 35, 36.
 
 **D5. What is kept grows with what is live, not with how long it has been used.**
 Exactly: with every open writer syncing, or silent for less than 180 days, a store's
@@ -301,7 +305,9 @@ or show two devices two different ends of the list, if it is the first box.
 Rests on *Crypto*. Code: `ready`, `read_chain`. Today: tested in the simulator (lost
 batches, wiped boxes) and with a box that answers anything (`liars.rs`); a first box
 put back from an older copy (`hunt.rs`): its list stands, and each change of who may
-write that only a device has is made again after it. **Was false**: 25, 28.
+write that only a device or another box has is made again after it. Another box's list
+is written over only once it says nothing more (`deletes.rs`); one that only a removed
+device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
 **Known and open**: where a checkpoint had settled under the part of the list the box
 lost, a device that joined meanwhile cannot take it, and does not read what is under it.
 
@@ -426,6 +432,11 @@ Each was red before its mend.
 | 31 | D2, D5 | Two checkpoints settled after the same one: neither device cleaned up again |
 | 32 | B2, E1, H1 | A device that joined while the boxes had lost the store could not write any more |
 | 33 | D5, H2 | A new writer was to see first a batch that was then joined into another |
+| 34 | A5 | Its list of who may write lost, a device took its old log for one never sent, and deleted the journal |
+| 35 | D4 | The older checkpoint went before every page of the new one was read back |
+| 36 | D4 | Dropped twice under one name in one second, only the later copy was kept by the box |
+| 37 | E1, G2 | Where the first box was new, another box's list was written over, though only it said who had joined |
+| 38 | E1 | The other boxes heard of a change of who may write only at the device's next sync |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
