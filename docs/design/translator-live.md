@@ -507,6 +507,36 @@ needs more:
 - Leaving "um" and words said twice out before translating saves only 0.5%:
   the translator leaves them out already.
 
+**Faster by how much there is to say** (built, 2026-12-26). The real listener,
+translator, cutter and queue over nine minutes of read speech each way
+(LibriSpeech, with its word times; AISHELL-1, whose characters are spread
+evenly over the sound), on a clock with this phone's computing times and the
+voice's 0.43 s a word and 0.24 s a character. Calculated, not heard. From the
+end of a spoken word, median / slowest tenth:
+
+| | English into Mandarin | Mandarin into English |
+| --- | --- | --- |
+| Written | 0.68 / 0.97 s | 0.81 / 1.15 s |
+| Final | 1.94 / 3.10 s | 1.99 / 3.46 s |
+| Heard, faster only by how long it waited | 3.03 / 4.58 s | 3.32 / 4.88 s |
+| Heard, also by what there is to say: 1.0 up to 0.5 s of it, 1.3 from 1.5 s | 2.88 / 4.33 s | 3.13 / 4.65 s |
+| Always 1.3 | 2.70 / 4.16 s | 2.96 / 4.54 s |
+
+- 45 and 58% of the words are then said faster than 1.2, before 31 and 35%.
+- **A voice that took no time would be heard after 2.0 s**: below that only
+  words that are final sooner help.
+- **Making likely words final at once is worse** (measured, not built). A rule
+  learned from how sure the translator is of a word and where it stands, at two
+  settings. COMET-22, with the same translator's work on whole lines as the
+  yardstick, is given as the change from today's rule:
+
+  | | Final, median | Heard, median | COMET, 95% range |
+  | --- | --- | --- | --- |
+  | Into Mandarin, bold | 1.36 s | 2.67 s | -11.9 (-14.6 to -9.3) |
+  | Into Mandarin, careful | 1.68 s | 2.69 s | -5.5 (-7.4 to -3.6) |
+  | Into English, bold | 1.54 s | 2.77 s | -3.3 (-4.4 to -2.3) |
+  | Into English, careful | 1.80 s | 3.19 s | -1.4 (-2.2 to -0.6) |
+
 ### Fewer words for the voice
 
 The screen shows the full translation; the voice may be shorter, but may lose

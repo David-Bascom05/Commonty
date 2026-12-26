@@ -53,16 +53,30 @@ pub trait Voice: Send + Sync {
 pub const LATE: Duration = Duration::from_secs(8);
 
 /// As fast as it still sounds well, in hundredths of the voice's own speed;
-/// reached when a piece has waited for `CATCH_UP`
+/// reached when a piece has waited for `CATCH_UP`, or takes `MUCH` to say: a
+/// long one keeps its own last words waiting
 pub const FASTEST: u32 = 130;
 const CATCH_UP: Duration = Duration::from_secs(1);
+/// Up to `LITTLE` a piece is said at the voice's own speed
+const LITTLE: Duration = Duration::from_millis(500);
+const MUCH: Duration = Duration::from_millis(1500);
 
 /// Waiting pieces are joined up to about here, in bytes: Android takes 4,000
 /// characters at once, and what comes later may need another speed
 const MOST: usize = 600;
 
-fn speed(waited: Duration) -> u32 {
-    100 + (FASTEST - 100) * waited.min(CATCH_UP).as_millis() as u32 / CATCH_UP.as_millis() as u32
+fn speed(waited: Duration, takes: Duration) -> u32 {
+    let part = |of: Duration, whole: Duration| (FASTEST - 100) * of.min(whole).as_millis() as u32 / whole.as_millis() as u32;
+    100 + part(waited, CATCH_UP).max(part(takes.saturating_sub(LITTLE), MUCH - LITTLE))
+}
+
+/// About how long `text` takes to say at the voice's own speed
+/// (docs/design/translator-live.md, The voice behind the talk)
+fn takes(text: &str, lang: Lang) -> Duration {
+    match lang {
+        Lang::En => Duration::from_millis(430) * text.split_whitespace().count() as u32,
+        Lang::Zh => Duration::from_millis(240) * text.chars().filter(|c| c.is_alphanumeric()).count() as u32,
+    }
 }
 
 type Pieces = VecDeque<(String, Lang, Instant, u64)>;
@@ -100,8 +114,8 @@ impl Queue {
     }
 
     /// What to say now: for each output that is free, what waits in one
-    /// language, together, and the faster the longer it waited. Nothing that
-    /// means something is left out
+    /// language, together, and the faster the longer it waited or the more it
+    /// is. Nothing that means something is left out
     pub fn ready(&mut self, now: Instant) -> Vec<Utterance> {
         let mut ready = Vec::new();
         for out in OUTS {
@@ -113,7 +127,8 @@ impl Queue {
             self.next += 1;
             w.busy = Some(self.next);
             let waited = now.saturating_duration_since(since);
-            ready.push(Utterance { id: self.next, text, lang, out, speed: speed(waited), after_ms, waited_ms: waited.as_millis() as u64 });
+            let speed = speed(waited, takes(&text, lang));
+            ready.push(Utterance { id: self.next, text, lang, out, speed, after_ms, waited_ms: waited.as_millis() as u64 });
         }
         ready
     }
@@ -216,6 +231,22 @@ mod tests {
         let old = q.ready(later).remove(0);
         assert_eq!((old.text.as_str(), old.speed), (" old", FASTEST));
         assert!(!q.late(later));
+    }
+
+    #[test]
+    fn much_to_say_is_said_faster_though_it_did_not_wait() {
+        let now = Instant::now();
+        let speed = |text: &str, lang| {
+            let mut q = Queue::default();
+            q.add(Out::Speaker, text.into(), lang, now, 0);
+            q.ready(now).remove(0).speed
+        };
+        assert_eq!(speed(" Yes.", Lang::En), 100);
+        assert_eq!(speed("好的。", Lang::Zh), 100);
+        let some = speed(" to the station", Lang::En);
+        assert!(100 < some && some < FASTEST, "{some}");
+        assert_eq!(speed(" to the station near the river", Lang::En), FASTEST);
+        assert_eq!(speed("到河边的那个车站去", Lang::Zh), FASTEST);
     }
 
     #[test]
