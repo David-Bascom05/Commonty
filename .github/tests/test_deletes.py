@@ -125,9 +125,9 @@ MAY = {
     "core/cli/src/shared/rollout.rs": {SPENT: "save"},
     "core/compute/box/src/games.rs": {OWN: "forget"},
     "core/compute/box/src/host.rs": {
-        OWN: "backing create halt replace_file seed",
+        OWN: "backing create halt replace_file save_run seed",
         ASKED: "rebuild",
-        "in Trash and asked for by its owner, or 90 days of signed time after a close": "run",
+        "in Trash and asked for by its owner, or 90 days of signed time after a close": "work",
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},

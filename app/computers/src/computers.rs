@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
+use crate::kept;
 
 const GIB: u64 = 1 << 30;
 
@@ -493,6 +494,9 @@ pub trait ComputersExt {
     fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
+    fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String>;
+    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String>;
+    fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
 }
@@ -554,16 +558,7 @@ impl ComputersExt for Device {
                     v
                 }).unwrap_or(Value::Null))
             }
-            "create" => {
-                let mut id = [0u8; 8];
-                getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
-                let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
-                let ask = ask(&hex::encode(id), &username, &public, action)?;
-                let c = self.computer_call("computer-create", ask.to_string())?;
-                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                Ok(shown(&c, &username))
-            }
+            "create" => Ok(shown(&self.computer_made(sitting, &username, action, None)?, &username)),
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let now = self.computer_now(sitting, &username, id);
@@ -624,17 +619,41 @@ impl ComputersExt for Device {
             }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
-                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
-                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                let c = self.computer_changed(sitting, &username, id, what)?;
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
                 Ok(shown(&c, &username))
             }
+            "saves" | "savesKept" | "saveNow" | "goBack" | "createFrom" => kept::told(self, sitting, &username, action),
             other => Err(format!("{other:?}: not a computers action")),
         }
     }
+
+    // a new one, through the controller; `disks`: those of the save it is for
+    fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String> {
+        let mut id = [0u8; 8];
+        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
+        let mut ask = ask(&hex::encode(id), username, &public, action)?;
+        if let Some((root, home)) = disks {
+            ask["rootBytes"] = json!(root);
+            ask["homeBytes"] = json!(home);
+        }
+        let c = self.computer_call("computer-create", ask.to_string())?;
+        LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        Ok(c)
+    }
+
+    // an order for one of them, through the controller
+    fn computer_changed(&self, sitting: &Sitting, username: &str, id: &str, what: &str) -> Result<Value, String> {
+        let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
+        LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
+        Ok(c)
+    }
+
     // the controller's list as paced (paced_list), kept on the device when new
     fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String> {
         paced_list(&LIST, || sitting.stands(), username, commonty_app_device::device::now(), || {
@@ -709,27 +728,39 @@ impl ComputersExt for Device {
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
         // the list this device has names its box: a look never waits for the
         // controller, which the page asks beside it
+        let (name, v) = self.computer_box_ask(sitting, username, id, None, NOW_WAIT)?;
+        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
+        Ok(now_shown(&v, &mine))
+    }
+
+    // one ask of the box a computer is on: what it does now, or `save`, one
+    // of its saves' asks (saves.rs). The computer's name, and the answer
+    fn computer_box_ask(&self, sitting: &Sitting, username: &str, id: &str, save: Option<&Value>, wait: std::time::Duration) -> Result<(String, Value), String> {
         let have = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten().and_then(|l| one_computer(&l, id));
         let c = match have {
             Some(c) => c,
             None => self.computer_by_id(sitting, username, id)?,
         };
         let name = c["name"].as_str().unwrap_or_default().to_string();
-        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
-        let ask = json!({ "node": node }).to_string();
+        let most = if save.is_some() { 8 << 20 } else { 64 << 10 };
+        let mut ask = json!({ "node": node });
+        if let Some(s) = save {
+            ask["save"] = s.clone();
+        }
+        let ask = ask.to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            tokio::time::timeout(NOW_WAIT, async {
+            tokio::time::timeout(wait, async {
                 let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
                 let mut s = conn.open().await.map_err(|e| e.to_string())?;
                 s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
-                (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
+                (&mut s.recv).take(most).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
             }).await.map_err(|_| "its box did not answer".to_string())?
         }))?;
@@ -737,7 +768,7 @@ impl ComputersExt for Device {
         if let Some(e) = v.get("error") {
             return Err(e.as_str().unwrap_or("its box refused").to_string());
         }
-        Ok(now_shown(&v, &mine))
+        Ok((name, v))
     }
 
     // one of the member's computers by name: its `.internal` address and login

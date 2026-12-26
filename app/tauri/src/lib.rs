@@ -663,6 +663,12 @@ pub fn run() {
                         device.behind("games", move |_| g.worlds_pass(&src, None));
                     }
                 }
+                // computers' daily saves (kept.rs), by a computer: a phone
+                // would take gigabytes over its own connection
+                #[cfg(desktop)]
+                if !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on() {
+                    commonty_app_computers::kept::tick(&device);
+                }
                 if synced {
                     new_mail(&handle, &device);
                 }
