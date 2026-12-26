@@ -816,18 +816,28 @@ impl Workspace {
             cols = self.extras.mappings.get(&head.columns.join("\u{1f}")).cloned().or_else(|| Some(import::guess_columns(&head.columns)));
         }
         let found = import::read(format, bytes, cols.as_ref())?;
+        // a CSV keeps its bytes to read again with the columns as finally mapped
+        let keep = (format == Format::Csv).then(|| bytes.to_vec());
+        Ok(self.import_found(t, format, found, cols, keep))
+    }
+
+    /// What an API importer read (`import::read_pages`), to map as a file's
+    pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String> {
+        let t = self.at(team)?;
+        Ok(self.import_found(t, format, found, None, None))
+    }
+
+    fn import_found(&mut self, t: usize, format: Format, found: Found, cols: Option<BTreeMap<String, String>>, keep: Option<Vec<u8>>) -> Value {
         let mapping = self.suggest(t, &found, cols.unwrap_or_default());
         let token = self.new_id();
         let shown = json!({ "pending": token, "format": format, "issues": found.issues.len(), "people": found.people, "statuses": found.statuses,
             "labels": found.labels, "projects": found.projects, "cycles": found.cycles, "fields": found.fields, "columns": found.columns,
-            "skipped": found.skipped.iter().take(50).collect::<Vec<_>>(), "sample": found.issues.iter().take(8).map(|i| json!({ "key": i.key, "title": i.title, "status": i.status, "assignee": i.assignee })).collect::<Vec<_>>(),
+            "left": found.skipped.len(), "more": found.more, "skipped": found.skipped.iter().take(50).collect::<Vec<_>>(), "sample": found.issues.iter().take(8).map(|i| json!({ "key": i.key, "title": i.title, "status": i.status, "assignee": i.assignee })).collect::<Vec<_>>(),
             "mapping": mapping, "targets": import::CSV_TARGETS });
-        // one import waits at a time; a CSV keeps its bytes to read again
-        // with the columns as finally mapped
+        // one import waits at a time
         self.extras.pending.clear();
-        let keep = (format == Format::Csv).then(|| bytes.to_vec());
         self.extras.pending.insert(token, (found, keep));
-        Ok(shown)
+        shown
     }
 
     /// Their names matched to ours where the words agree
