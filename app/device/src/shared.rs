@@ -494,7 +494,12 @@ impl Device {
         // these wait for no turn of the pass, nor for what stops it
         self.backs_left();
         let result=self.shared_maintenance_pass();
-        if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
+        let renames=self.names_wait().unwrap_or(false);
+        match self.names_left(){
+            Err(e)=>eprintln!("shared: renamed here, sent later: {e}"),
+            // what a rename held up goes now, not with the next round
+            Ok(())=>if renames && self.shared_left().unwrap_or(false){self.shared_send();}
+        }
         if let Err(error)=&result {
             let status=commonty_app_core::commands::SharedProtection{pending:1,checked_at:now(),error:Some(error.clone()),..Default::default()};
             let bytes=serde_json::to_vec(&status).map_err(|e|e.to_string())?;
