@@ -207,7 +207,12 @@ at the size it is shown. It is met by making loading and drawing fast:
     the packs it never held for this, one at a time, and keeps them on its
     disk, the newest months first, while they fill less than half of what
     "Keep recently viewed" allows (`Photos::pack_ahead`): a month opened later
-    has its tiles here, and nothing looked at goes for them. A phone makes them only
+    has its tiles here, and nothing looked at goes for them. Packs
+    are read from storage three at a time, the one asked for last first
+    (`turns.rs`): a drag through the years asks for every month it passes.
+    20,040 photos over a line of 50 Mbit/s and 40 ms, from a fast drag's stop
+    to its pictures: 6.5 s before and 0.07 s with the tiles kept; 6.8 s and
+    1.4 s on a computer that has none yet. A phone makes them only
     of what it looked at, so no data is spent on them, and a month never seen
     there comes as before. Kept sealed on the device (the local record
     `glances`), never in storage. The same drags: 98 to 100 % of the places
