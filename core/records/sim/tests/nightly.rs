@@ -21,7 +21,8 @@ fn many_long_histories() {
                     break;
                 }
                 // sizes vary with the seed: few devices find other things than many
-                let cfg = Config { steps: 50 + (seed % 13) as usize * 100, records: 1 + seed % 9, devices: 2 + seed % 7, ..Config::default() };
+                // a hostile member's take ten times as long: short ones only
+                let cfg = Config { steps: 50 + (seed % 13) as usize * 100, records: 1 + seed % 9, devices: 2 + seed % 7, errors: seed % 2 == 1, restores: seed % 3 == 1, hostile: seed % 5 == 1 && seed % 13 < 4, known: true, ..Config::default() };
                 if run(&generate(seed, &cfg), &cfg).failure.is_some() && !stop.swap(true, Ordering::Relaxed) {
                     let short = shrink(&generate(seed, &cfg), &cfg);
                     println!("seed {seed} ({cfg:?}): {}\n{:#?}", run(&short, &cfg).failure.unwrap_or_default(), short.steps);

@@ -1,0 +1,446 @@
+//! Each rule of the core that a writer who does not keep to it could break,
+//! told directly: with the rule out of the code, its test fails.
+use commonty_records::codec::{Reader, Writer};
+use commonty_records::replica::set;
+use commonty_records::{hash, Access, Batch, Hash, Kind, LogId, Op, PageStore as _, Replica, Seal};
+use commonty_records_sim::io::{MemDisk, SimSeal};
+
+type Device = Replica<MemDisk, SimSeal>;
+
+const A: LogId = [1; 16];
+const B: LogId = [2; 16];
+const C: LogId = [3; 16];
+/// writes what it likes
+const H: LogId = [8; 16];
+const R: [u8; 16] = [7; 16];
+
+fn access(logs: &[LogId]) -> Access {
+    let mut a = Access::default();
+    for l in logs {
+        a.admit(*l, Vec::new());
+    }
+    a
+}
+fn device(log: LogId, a: &Access) -> Device {
+    Replica::open(log, MemDisk::default(), SimSeal, a.clone()).unwrap()
+}
+fn op(field: &str, value: &str) -> Op {
+    set("t", R, field, Kind::Latest, b"", Some(value.as_bytes()))
+}
+fn put(d: &mut Device, field: &str, value: &str) {
+    d.write(vec![op(field, value)], 0).unwrap();
+}
+fn give(from: &Device, to: &mut Device) {
+    if let Some(head) = from.settled_head() {
+        to.start_from_head(&head, |name| from.page(name));
+    }
+    let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
+    for (l, n, b) in batches {
+        to.receive(l, n, &b);
+    }
+}
+fn exchange(a: &mut Device, b: &mut Device) {
+    give(a, b);
+    give(b, a);
+}
+fn value(d: &Device, field: &str) -> Option<String> {
+    let cells = d.cells().record("t", &R);
+    let (key, values) = cells.iter().find(|(k, _)| &*k.field == field)?;
+    commonty_records::state::shown(key.kind, values).map(|v| String::from_utf8_lossy(&v.bytes).into_owned())
+}
+
+/// A member with the keys and no rules: each batch says what it is told to
+struct Liar {
+    log: LogId,
+    n: u64,
+    prev: Hash,
+}
+impl Liar {
+    fn new(log: LogId) -> Liar {
+        Liar { log, n: 0, prev: [0; 32] }
+    }
+    fn say(&mut self, num: u64, seen: &[(LogId, u64)], ack: Option<Hash>, ops: Vec<Op>, to: &mut [&mut Device]) {
+        let plain = Batch { log: self.log, n: self.n, num, prev: self.prev, seen: seen.to_vec(), ack, ops }.encode();
+        for d in to {
+            d.receive(self.log, self.n, &SimSeal.seal(&self.log, self.n, &plain));
+        }
+        self.n += 1;
+        self.prev = hash(&plain);
+    }
+}
+
+#[test]
+fn a_batch_numbered_no_higher_than_the_last_is_not_taken() {
+    let acc = access(&[A, H]);
+    let mut a = device(A, &acc);
+    let mut h = Liar::new(H);
+    h.say(5, &[], None, vec![op("f", "first")], &mut [&mut a]);
+    h.say(5, &[], None, vec![op("g", "as high")], &mut [&mut a]);
+    assert_eq!((value(&a, "f").as_deref(), value(&a, "g")), (Some("first"), None));
+}
+
+#[test]
+fn a_writer_never_unsees() {
+    let acc = access(&[A, H]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "v");
+    let mut h = Liar::new(H);
+    h.say(5, &[(A, 1)], None, vec![op("g", "having seen it")], &mut [&mut a]);
+    h.say(6, &[], None, vec![op("g", "having not")], &mut [&mut a]);
+    assert_eq!(value(&a, "g").as_deref(), Some("having seen it"));
+}
+
+#[test]
+fn a_new_writer_has_seen_its_start() {
+    let mut acc = access(&[A]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "v");
+    acc.admit(H, vec![(A, 1)]);
+    a.set_access(acc);
+    Liar::new(H).say(5, &[], None, vec![op("g", "blind")], &mut [&mut a]);
+    assert_eq!(value(&a, "g"), None);
+}
+
+/// What a removed log is said to have written past its cut lifts no bound
+#[test]
+fn a_removed_log_seen_to_the_end_of_time_lifts_nothing() {
+    let mut acc = access(&[A, B, H]);
+    let mut a = device(A, &acc);
+    let mut b = device(B, &acc);
+    put(&mut b, "f", "v");
+    give(&b, &mut a);
+    let head = a.applied()[&B];
+    acc.remove(B, head.count, head.last);
+    a.set_access(acc);
+    Liar::new(H).say(u64::MAX, &[(B, u64::MAX)], None, vec![op("g", "the last word")], &mut [&mut a]);
+    assert_eq!(value(&a, "g"), None);
+}
+
+/// A liar, the number it agrees under and what it says it has seen
+type Blind<'a> = (&'a mut Liar, u64, &'a [(LogId, u64)]);
+
+/// Settles what `a` holds with everyone, `h` agreeing to what it is shown
+fn settle(a: &mut Device, others: &mut [&mut Device], h: Option<Blind>) {
+    let cp = a.make_checkpoint().unwrap();
+    a.write(Vec::new(), 0).unwrap();
+    for d in others.iter_mut() {
+        give(a, d);
+        assert!(d.verify(&cp));
+        d.write(Vec::new(), 0).unwrap();
+        give(d, a);
+    }
+    if let Some((h, num, seen)) = h {
+        h.say(num, seen, Some(cp.id()), Vec::new(), &mut [a]);
+    }
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()));
+    for d in others.iter_mut() {
+        give(a, d);
+    }
+}
+
+/// A member that agrees without having looked cannot write under what was
+/// forgotten: a deleted record stays gone
+#[test]
+fn a_batch_under_the_floor_is_not_taken() {
+    let acc = access(&[A, H]);
+    let mut a = device(A, &acc);
+    let mut h = Liar::new(H);
+    put(&mut a, "f", "v");
+    put(&mut a, "deleted", "\u{1}");
+    settle(&mut a, &mut [], Some((&mut h, 10, &[])));
+    settle(&mut a, &mut [], Some((&mut h, 20, &[])));
+    assert!(!a.settled().unwrap().floor.is_empty(), "nothing was forgotten");
+    h.say(30, &[], None, vec![op("g", "back")], &mut [&mut a]);
+    assert_eq!(value(&a, "g"), None);
+}
+
+/// A settled checkpoint counts only with each writer's agreement to that one
+#[test]
+fn an_agreement_to_nothing_is_none() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "v");
+    put(&mut b, "g", "only a change");
+    exchange(&mut a, &mut b);
+    let others = b.batches().find(|x| x.0 == B).map(|x| x.2.to_vec()).unwrap();
+    settle(&mut a, &mut [&mut b], None);
+    let head = a.settled_head().unwrap();
+    // the same head with b's agreement swapped for a batch of its that agreed
+    // to nothing
+    let mut r = Reader(&head);
+    let mut w = Writer::default();
+    let count = r.varint().unwrap();
+    w.varint(count);
+    for _ in 0..count {
+        let log: LogId = r.array().unwrap();
+        let (n, sealed) = (r.varint().unwrap(), r.bytes().unwrap());
+        w.raw(&log);
+        w.varint(if log == B { 0 } else { n });
+        w.bytes(if log == B { &others } else { sealed });
+    }
+    w.raw(r.0);
+    let mut newcomer = device(C, &acc);
+    assert!(!newcomer.start_from_head(&w.0, |name| a.page(name)));
+    assert!(newcomer.start_from_head(&head, |name| a.page(name)));
+}
+
+/// Nothing settles, so nothing of its is let go, before the last has agreed
+#[test]
+fn nothing_settles_with_one_agreement_lacking() {
+    let acc = access(&[A, B, C]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "v");
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    assert!(b.verify(&cp));
+    a.write(Vec::new(), 0).unwrap();
+    b.write(Vec::new(), 0).unwrap();
+    exchange(&mut a, &mut b);
+    assert!(a.settled().is_none() && b.settled().is_none());
+}
+
+/// An agreement in the middle of what is joined is still given
+#[test]
+fn joining_keeps_an_agreement() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "v");
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    a.write(Vec::new(), 0).unwrap();
+    assert!(b.verify(&cp));
+    for i in 0..4 {
+        put(&mut b, "g", &i.to_string());
+    }
+    assert!(b.gather(0));
+    exchange(&mut a, &mut b);
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()));
+}
+
+/// Joined, a change made after another device's was read still says so: whoever
+/// has the later first shows neither twice
+#[test]
+fn joining_keeps_what_was_seen_apart() {
+    let acc = access(&[A, B, C]);
+    let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+    let both = |v: &str| vec![set("t", R, "f", Kind::Both, b"", Some(v.as_bytes()))];
+    a.write(both("a"), 0).unwrap();
+    b.write(vec![op("g", "before")], 0).unwrap();
+    give(&a, &mut b);
+    b.write(both("b, over a"), 0).unwrap();
+    b.write(vec![op("g", "after")], 0).unwrap();
+    b.gather(0);
+    // c gets b's first
+    let theirs: Vec<_> = b.batches().filter(|x| x.0 == B).map(|(l, n, s)| (l, n, s.to_vec())).collect();
+    for (l, n, s) in theirs {
+        c.receive(l, n, &s);
+    }
+    give(&a, &mut c);
+    assert_eq!(c.cells(), b.cells());
+    let f = c.cells().record("t", &R).iter().find(|(k, _)| &*k.field == "f").map(|(_, v)| v.len());
+    assert_eq!(f, Some(1));
+}
+
+/// "Where I was" shows what was written last by the clock, whatever its number
+#[test]
+fn newest_is_by_the_clock() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    let at = |v: &str| vec![set("t", R, "f", Kind::Newest, b"", Some(v.as_bytes()))];
+    a.write(at("later"), 200).unwrap();
+    for i in 0..5 {
+        b.write(at("earlier, with a higher number"), 100 + i).unwrap();
+    }
+    exchange(&mut a, &mut b);
+    assert_eq!(value(&a, "f").as_deref(), Some("later"));
+    assert_eq!(value(&b, "f").as_deref(), Some("later"));
+}
+
+/// A page that is not the one asked for is not taken, and does no harm
+#[test]
+fn a_wrong_page_is_not_taken() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    for i in 0..200u8 {
+        a.write(vec![set("t", [i; 16], "f", Kind::Latest, b"", Some(&[i; 90]))], 0).unwrap();
+    }
+    settle(&mut a, &mut [], None);
+    let head = a.settled_head().unwrap();
+    let mut b = device(B, &acc);
+    let wrong = |name: &Hash| a.page(name).map(|mut p| {
+        let at = p.len() / 2;
+        p[at] ^= 1;
+        p
+    });
+    let mut asked = 0;
+    let took = b.start_from_head(&head, |name| {
+        asked += 1;
+        wrong(name)
+    });
+    assert!(asked > 0 && !took);
+    assert_eq!(b.disk.pages.len(), 0, "kept a page that is not what its name says");
+    assert!(b.start_from_head(&head, |name| a.page(name)));
+    assert_eq!(a.cells(), b.cells());
+}
+
+/// A member agrees without having looked, so that agreement itself lies under
+/// what is forgotten next. An honest device that had read it, and wrote: its
+/// confirmed change stays, and it can go on writing
+#[test]
+fn a_member_who_agrees_blind_takes_no_ones_changes() {
+    let (shown, written) = after_an_agreement(&[(A, 3), (B, 1)]);
+    assert_eq!((shown, written), ([true; 2], Ok(())), "with every member honest");
+    let (shown, written) = after_an_agreement(&[]);
+    assert_eq!((shown, written), ([true; 2], Ok(())), "with one that agrees blind");
+}
+
+/// Whether a and b show what b wrote after h agreed having `seen`, and
+/// whether b can write again
+fn after_an_agreement(seen: &[(LogId, u64)]) -> ([bool; 2], Result<(), commonty_records::Refused>) {
+    let acc = access(&[A, B, H]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    let mut h = Liar::new(H);
+    put(&mut a, "f", "v");
+    put(&mut a, "deleted", "\u{1}");
+    settle(&mut a, &mut [&mut b], Some((&mut h, 10, seen)));
+    let cp = a.make_checkpoint().unwrap();
+    assert!(!cp.floor.is_empty(), "nothing is forgotten");
+    a.write(Vec::new(), 0).unwrap();
+    give(&a, &mut b);
+    let other = |v: &str| vec![set("t", [9; 16], "f", Kind::Latest, b"", Some(v.as_bytes()))];
+    h.say(20, seen, Some(cp.id()), vec![], &mut [&mut a, &mut b]);
+    b.write(other("b's own"), 0).unwrap();
+    assert!(b.verify(&cp));
+    b.write(Vec::new(), 0).unwrap();
+    exchange(&mut a, &mut b);
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()), "did not settle");
+    let shows = |d: &Device| d.cells().record("t", &[9; 16]).iter().any(|(_, v)| v.iter().any(|v| v.bytes == b"b's own"));
+    ([shows(&a), shows(&b)], b.write(other("again"), 0).map(|_| ()))
+}
+
+/// A member replaces a value without saying it had seen it. Whichever of the
+/// two reaches a device first, all show the same and agree to a checkpoint
+#[test]
+fn what_replaces_a_value_unseen_reads_the_same_in_any_order() {
+    let acc = access(&[A, B, C, H]);
+    let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+    let both = |v: &str| set("t", R, "f", Kind::Both, b"", Some(v.as_bytes()));
+    a.write(vec![both("a's own")], 0).unwrap();
+    let replacing = Op { replaces: vec![commonty_records::OpRef { log: A, n: 0, index: 0 }], ..both("h's") };
+    let mut h = Liar::new(H);
+    give(&a, &mut b);
+    h.say(5, &[], None, vec![replacing], &mut [&mut a, &mut b, &mut c]);
+    give(&a, &mut c);
+    assert_eq!(a.applied(), c.applied());
+    assert_eq!(b.cells(), c.cells(), "the same batches, in another order");
+    let cp = a.make_checkpoint().unwrap();
+    assert!(b.verify(&cp) && c.verify(&cp));
+}
+
+/// A member says it has seen more of a device's log than was ever sent. The
+/// device joins its unsent batches into fewer: what it confirmed still shows,
+/// and it goes on writing
+#[test]
+fn a_member_who_claims_what_was_never_sent_takes_no_ones_changes() {
+    let acc = access(&[B, H]);
+    let mut b = device(B, &acc);
+    put(&mut b, "f", "one");
+    put(&mut b, "f", "two");
+    Liar::new(H).say(5, &[(B, 2)], None, vec![op("g", "h's")], &mut [&mut b]);
+    put(&mut b, "f", "three");
+    assert_eq!(value(&b, "f").as_deref(), Some("three"));
+    b.gather(0);
+    assert_eq!(value(&b, "f").as_deref(), Some("three"), "joined, it shows less than it had confirmed");
+    put(&mut b, "f", "four");
+}
+
+/// Enough records that a checkpoint has pages of its own
+fn many(d: &mut Device, value: u8) {
+    for i in 0..60u8 {
+        d.write(vec![set("t", [i; 16], "f", Kind::Latest, b"", Some(&[value; 200]))], 0).unwrap();
+    }
+}
+
+/// What `from` wrote itself, without what it settled: with that go the pages
+fn give_batches(from: &Device, to: &mut Device) {
+    let own: Vec<_> = from.batches().filter(|x| x.0 == from.log).map(|(l, n, s)| (l, n, s.to_vec())).collect();
+    for (l, n, s) in own {
+        to.receive(l, n, &s);
+    }
+}
+
+/// The power goes, and none of what was not synced is left
+fn power_cut(d: Device, acc: &Access) -> Device {
+    let (log, mut disk) = (d.log, d.disk);
+    disk.crash(0);
+    Replica::open(log, disk, SimSeal, acc.clone()).unwrap()
+}
+
+/// What a journal stands on is on disk before the journal says so
+#[test]
+fn a_newcomers_pages_outlive_a_power_cut() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    many(&mut a, 1);
+    settle(&mut a, &mut [], None);
+    let mut b = device(B, &acc);
+    assert!(b.start_from_head(&a.settled_head().unwrap(), |name| a.page(name)));
+    let b = power_cut(b, &acc);
+    assert!(b.cells() == a.cells() && !b.broken());
+}
+
+/// A checkpoint is offered, the power goes, and the others agree to it
+#[test]
+fn an_offered_checkpoint_outlives_a_power_cut() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    many(&mut a, 1);
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    a.write(Vec::new(), 0).unwrap();
+    let mut a = power_cut(a, &acc);
+    assert!(b.verify(&cp));
+    b.write(Vec::new(), 0).unwrap();
+    // whether it still knows what it offered or not, it reads what it has
+    give_batches(&b, &mut a);
+    assert!(a.cells() == b.cells() && !a.broken());
+    let a = power_cut(a, &acc);
+    assert!(a.cells() == b.cells() && !a.broken());
+}
+
+/// Pages out of use are cleared while a checkpoint waits to be agreed to
+#[test]
+fn an_offered_checkpoint_outlives_a_clean_up() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    (a.flush_at, a.spare_pages) = (3, 0);
+    many(&mut a, 1);
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    many(&mut a, 2);
+    a.compact();
+    many(&mut a, 3);
+    a.compact();
+    assert!(b.verify(&cp));
+    b.write(Vec::new(), 0).unwrap();
+    give_batches(&b, &mut a);
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()));
+    assert!(!a.broken());
+    let a = power_cut(a, &acc);
+    give(&a, &mut b);
+    assert!(a.cells() == b.cells() && !a.broken());
+}
+
+/// A page fails to read: nothing is confirmed on top of what was not read
+#[test]
+fn nothing_is_written_over_a_page_that_fails() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    many(&mut a, 1);
+    settle(&mut a, &mut [], None);
+    let mut a = power_cut(a, &acc);
+    // the one read, and the disk is well again
+    a.disk.fails_after(0, false);
+    assert_eq!(a.write(vec![set("t", [5; 16], "g", Kind::Both, b"", Some(b"x"))], 0), Err(commonty_records::Refused::Disk));
+    assert!(a.broken());
+}
