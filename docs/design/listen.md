@@ -69,5 +69,7 @@ LibriSpeech sentences (fp32: 6.17 %), a word written 0.54 s after it was spoken 
   has); to keep the copyright and attribution notices (the authors' and institutions' names above; neither repository has a NOTICE file); and, for
   a file we changed, a prominent notice that we changed it. **We change none of the four:** they are the sherpa-onnx project's files as published,
   so the notice is the pack's `changed` line, which says whose conversion they are ("8 bits, as published for sherpa-onnx"). Quantising them
-  ourselves would make them our change to name. No NOTICE text is owed and no trademark is used. Not checked: the licences of the data X-ASR was
-  trained on, which Apache-2.0 on the weights does not decide; the model card says only "open-source and collected speech data".
+  ourselves would make them our change to name. No NOTICE text is owed and no trademark is used. **The data it was trained on** (looked up
+  2026-12-25): the model card and the repository say "approximately 1 million hours of open-source and collected speech data", and no more. They name
+  no recordings and state no licence for them; a technical report is announced and not out. So nobody outside can say whose recordings they were or
+  what those people allowed. Apache-2.0 is the authors' own word for the weights, and does not decide it.

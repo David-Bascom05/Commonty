@@ -70,7 +70,7 @@ jobs:
           python tools/ci_build/reduce_op_kernels.py --cmake_build_dir ../build ../operators.config
           cmake -S cmake -B ../build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DONNX_USE_MSVC_STATIC_RUNTIME=ON -Dprotobuf_MSVC_STATIC_RUNTIME=ON \
-            -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
+            -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
             -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_DISABLE_ML_OPS=ON -Donnxruntime_DISABLE_GENERATION_OPS=ON \
             -Donnxruntime_DISABLE_DEVICE_DISCOVERY=ON -Donnxruntime_DISABLE_EXTERNAL_INITIALIZERS=ON -Donnxruntime_DEV_MODE=OFF
           cmake --build ../build --config Release --parallel
@@ -83,8 +83,8 @@ jobs:
           $libs = (Get-ChildItem build -Recurse -Filter *.lib | Where-Object { $_.FullName -match 'Release' -and $_.Name -notmatch 'test|gmock|gtest' }).FullName
           if (-not $libs) { Write-Error "ONNX Runtime left no libraries"; exit 1 }
           # a response file: the list is longer than a command line may be
+          # (after /link the parts of Windows that ONNX Runtime and Abseil call, which cl does not add by itself)
           $words = @('/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/Fe:out\commonty_listen.dll', '/I', 'ort\include\onnxruntime', '/I', 'ort\include\onnxruntime\core\session', 'core\listen\native\listen.cpp') + ($libs | ForEach-Object { '"' + $_ + '"' }) + @('/link', '/OPT:REF', 'advapi32.lib', 'shell32.lib', 'user32.lib', 'ole32.lib', 'bcrypt.lib', 'dbghelp.lib', 'shlwapi.lib', 'pathcch.lib')
-          # and the parts of Windows that ONNX Runtime and Abseil call, which cl does not add by itself
           Set-Content -Path cl.rsp -Value $words
           cmd /c "call `"$vc`" && cl @cl.rsp"
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -144,7 +144,7 @@ jobs:
           ../venv/bin/python tools/ci_build/reduce_op_kernels.py --cmake_build_dir ../build ../core/listen/native/onnxruntime/operators.config
           cmake -S cmake -B ../build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
+            -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
             -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_DISABLE_ML_OPS=ON -Donnxruntime_DISABLE_GENERATION_OPS=ON \
             -Donnxruntime_DISABLE_DEVICE_DISCOVERY=ON -Donnxruntime_DISABLE_EXTERNAL_INITIALIZERS=ON -Donnxruntime_DEV_MODE=OFF
           cmake --build ../build --parallel
@@ -153,6 +153,7 @@ jobs:
           mkdir -p out
           printf '_commonty_listen_open\n_commonty_listen_hear\n_commonty_listen_close\n' > exports.txt
           libs=$(find build -name '*.a' | grep -v -i "test\|gmock\|gtest")
+          # shellcheck disable=SC2086 # one word per library: no path here holds a space
           clang++ -std=c++17 -O2 -arch ${{ matrix.arch }} -mmacosx-version-min=12.0 -dynamiclib -fvisibility=hidden \
             -I ort/include/onnxruntime -I ort/include/onnxruntime/core/session core/listen/native/listen.cpp \
             $libs -framework CoreFoundation -framework Foundation -Wl,-dead_strip_dylibs -Wl,-dead_strip -Wl,-exported_symbols_list,exports.txt -o out/libcommonty_listen.dylib
