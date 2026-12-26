@@ -25,6 +25,8 @@ crate::log: impl SavedLog :: pub fn new(saves: Saves, space: &str, at: Name) -> 
 crate::log: impl SavedLog :: pub fn take(&mut self, name: &Name, part: Part, on: Option<SaveStamp>)
 crate::log: impl std::fmt::Display for Name
 crate::log: pub struct SavedLog
+crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
+crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>
 crate::you: impl PersonalFile for You
 crate::you: impl You
 crate::you: impl You :: pub fn read(saves: Saves) -> You
