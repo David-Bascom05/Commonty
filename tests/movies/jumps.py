@@ -6,7 +6,8 @@ For each kind of film (jump-film.sh), 200 jumps, near and far, on and back
 times a second meanwhile: after every jump the picture is the one from before
 it, or a whole one of the place jumped to. Never a green, broken, black or
 foreign one, not for two readings in a row (one alone can be a picture the
-window was half way through drawing).
+window was half way through drawing). Each picture is also compared with the
+same one decoded in software by ffmpeg.
 
 Made-up films, a display of its own (Xvfb) and an empty home: nothing of the
 person's is read or shown, nothing is heard, and all of it is deleted after.
@@ -15,7 +16,7 @@ person's is read or shown, nothing is heard, and all of it is deleted after.
 
 kinds as in jump-film.sh; ways: mp4 (played as it is), mkv (rewrapped),
 converted (encoded again). With none named, all of CASES.
-  --jumps 200   how many for each film
+  --jumps 200   how many for each film (60 with --chip: three sizes)
   --jobs 2      windows at once
   --gpu         decoded and drawn by this computer's graphics chip where its
                 drivers do it, as in a person's window; else all in software
@@ -23,6 +24,14 @@ converted (encoded again). With none named, all of CASES.
                 skips about: arrows tapped and held, the bar dragged and
                 clicked, half of it while the film is paused
   --keep DIR    keeps the logs and a picture of each wrong moment there
+  --size WxH    the films in this size (640x360); may be said more than once
+  --chip        for a computer with a graphics chip: --gpu --hand, in 640x360,
+                1920x1080 and 1920x804 (a chip pads the last two), one window at
+                a time. Says of each film which decoder made its pictures, in
+                which format and size, and which driver; a film the chip did not
+                decode is NOT PROVEN, never ok. All of it is kept in ./jumps-chip
+                too: report.txt, the logs, the wrong pictures and beside each
+                the right one
 """
 import argparse
 import concurrent.futures
@@ -46,10 +55,18 @@ FPS = 24
 # ms the picture from before a jump may stand after the player landed
 LATE = 1000
 FILM = (640, 360)
+# the software decode each picture is compared with, this small
+SMALL = (80, 45)
+# how far a picture may be from it, of 255 in the middle of all spots: a whole
+# one is 1 to 9 (other colour sums, a picture later), another place's 60 and more
+UNLIKE = 24
 # the walk's steps before the player that these runs do without
 SKIP = ("Login,SecurityKey,Recovery,RecoveryShow,RecoveryCheck,RecoveryCheckWrong,Approve,ApproveOlder,ApproveCompare,TypeCode,TypedCode,Welcome,"
         "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesClose,MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread")
 
+
+# how far each picture read was from the software decode
+FAR = []
 
 # the windows open now, each its own process group
 running = set()
@@ -84,17 +101,26 @@ class Screen:
                         "-i", "-", "-frames:v", "1", str(path)], input=b"".join(rows), check=False)
 
 
-def picture_in(box):
-    """Where the film's picture is inside the video's box (contained in it)."""
+def picture_in(box, size):
+    """Where a film of `size` is inside the video's box (contained in it), and
+    how large one of the 640x360 it was drawn in is there."""
     x, y, w, h = box
-    s = min(w / FILM[0], h / FILM[1])
-    return x + (w - FILM[0] * s) / 2, y + (h - FILM[1] * s) / 2, s
+    s = min(w / size[0], h / size[1])
+    return x + (w - size[0] * s) / 2, y + (h - size[1] * s) / 2, size[0] * s / FILM[0], size[1] * s / FILM[1]
 
 
-def read(screen, box):
+def right_ones(film):
+    """Every picture of the film, decoded in software."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-hwaccel", "none", "-i", str(film), "-map", "0:v:0", "-fps_mode", "passthrough",
+                          "-vf", f"setpts=N/{FPS}/TB,scale={SMALL[0]}:{SMALL[1]}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout
+    n = SMALL[0] * SMALL[1] * 3
+    return [raw[i:i + n] for i in range(0, len(raw), n)]
+
+
+def read(screen, box, size, rights):
     """The number of the picture on the screen, and what is wrong with it."""
-    ox, oy, s = picture_in(box)
-    at = lambda x, y: screen.rgb(ox + x * s, oy + y * s)
+    ox, oy, sx, sy = picture_in(box, size)
+    at = lambda x, y: screen.rgb(ox + x * sx, oy + y * sy)
     n = half = green = dark = 0
     for k in range(12):
         lum = sum(sum(at(k * 52 + 30 + dx, y)) for dx in (-9, 0, 9) for y in (105, 115, 125)) / 27
@@ -103,11 +129,20 @@ def read(screen, box):
         elif lum > 70:
             half += 1
     # colours: beside the middle (the play button) and below the film's name
-    spots = [at(x, y) for y in (40, 55, 70, 158, 175, 195, 215, 230) for x in range(130 if y < 80 else 20, 630, 24) if not 240 < x < 400]
+    where = [(x, y) for y in (40, 55, 70, 158, 175, 195, 215, 230) for x in range(130 if y < 80 else 20, 630, 24) if not 240 < x < 400]
+    spots = [at(x, y) for x, y in where]
+    far = 0
+    if n < len(rights):
+        right = rights[n]
+        for (x, y), spot in zip(where, spots):
+            i = (y * SMALL[1] // FILM[1] * SMALL[0] + x * SMALL[0] // FILM[0]) * 3
+            far += sum(abs(c - d) for c, d in zip(spot, right[i:i + 3])) / 3
+        far /= len(spots)
+        FAR.append(far)
     for r, g, b in spots:
         green += g > r + 24 and g > b + 24
         dark += r + g + b < 36
-    wrong = [w for w, is_so in (("green", green > 3), ("black", dark > len(spots) * 0.8), ("bars half way", half > 0)) if is_so]
+    wrong = [w for w, is_so in (("green", green > 3), ("black", dark > len(spots) * 0.8), ("bars half way", half > 0), (f"unlike the software decode by {far:.0f}", far > UNLIKE)) if is_so]
     return n, wrong
 
 
@@ -163,20 +198,57 @@ def press(d, said, what):
     subprocess.run(["xdotool", *do], env=env, check=True)
 
 
+def made_by(log):
+    """Which decoder made the film's pictures, as GStreamer says it."""
+    found = []
+    for m in re.finditer(r"<([\w-]+?)\d*(?:-\d+)?> setting caps (video/x-raw[^\n]*)", log.read_text(errors="replace")):
+        name, caps = m[1], m[2]
+        get = lambda k: (re.search(rf"{k}=\([^)]*\)\"?([^,\";]+)", caps) or [None, "?"])[1].strip()
+        memory = re.search(r"video/x-raw\(([^)]*)\)", caps)
+        said = f"{name}, {get('drm-format') if 'drm-format' in caps else get('format')}, {get('width')}x{get('height')}, {memory[1] if memory else 'memory of the processor'}"
+        if said not in found:
+            found.append(said)
+    return found
+
+
+def chip_of(group):
+    """The graphics devices and drivers the window's web process has open."""
+    found = set()
+    for p in pathlib.Path("/proc").iterdir():
+        try:
+            if not p.name.isdigit() or os.getsid(int(p.name)) != group or "WebKitWebPro" not in (p / "comm").read_text():
+                continue
+            found |= {t for t in (os.readlink(f) for f in (p / "fd").iterdir()) if t.startswith("/dev/dri/")}
+            found |= {pathlib.Path(m).name for m in re.findall(r"\S*(?:_drv_video|_dri|libgallium|libvulkan_)\S*\.so\S*", (p / "maps").read_text())}
+        except OSError:
+            continue
+    return sorted(found)
+
+
+# decoders that do it in software, by their names' beginnings
+SOFT = ("avdec", "openh264", "dav1d", "libde265", "av1dec", "vp", "x26")
+
+
 def one(app, case, a, root, logs):
+    case, size = case
     kind, way = case.rsplit(".", 1)
+    if size != FILM:
+        case += f"@{size[0]}x{size[1]}"
     d = root / case
     for sub in ("data", "config", "cache", "state", "run", "tmp", "etc", "fb"):
         (d / sub).mkdir(parents=True)
     (d / "run").chmod(0o700)
     film = d / f"Jump.Film.2020.{'mp4' if way == 'mp4' else 'mkv'}"
-    subprocess.run(["bash", str(HERE / "jump-film.sh"), "ffmpeg", kind, str(film)], check=True)
+    subprocess.run(["bash", str(HERE / "jump-film.sh"), "ffmpeg", kind, str(film), f"{size[0]}:{size[1]}"], check=True)
+    rights = right_ones(film)
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS")}
     env.update(HOME=str(d), XDG_DATA_HOME=str(d / "data"), XDG_CONFIG_HOME=str(d / "config"),
                XDG_CACHE_HOME=str(d / "cache"), XDG_STATE_HOME=str(d / "state"), XDG_RUNTIME_DIR=str(d / "run"),
                XDG_CONFIG_DIRS=str(d / "etc"), TMPDIR=str(d / "tmp"), GDK_BACKEND="x11", PULSE_SERVER="unix:/nonexistent",
                GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
+    # says which decoder it is and what it gives
+    env.update(GST_DEBUG="videodecoder:5", GST_DEBUG_NO_COLOR="1")
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
     if a.hand:
@@ -184,7 +256,7 @@ def one(app, case, a, root, logs):
     if not a.gpu:
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
-    bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
+    bad, jumps, count, late, again, first, stands, p, chip = [], 0, 0, 0, 0, [], [], None, []
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -199,12 +271,15 @@ def one(app, case, a, root, logs):
                     time.sleep(0.05)
                 else:
                     now = time.time() * 1000
-                    readings.append((now, *read(screen, box)))
+                    readings.append((now, *read(screen, box, size, rights)))
                     count += 1
                     # a wrong moment kept as it was seen
                     if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
                         shots += 1
                         screen.save(logs / f"{case}-{shots}.png")
+                        if readings[-1][1] < len(rights):
+                            subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{readings[-1][1] / FPS:.3f}", "-i", str(film),
+                                            "-frames:v", "1", str(logs / f"{case}-{shots}-right.png")], check=False)
                     time.sleep(max(0.0, 0.016 - (time.time() - now / 1000)))
                 rest += said.read()
                 *lines, rest = rest.split(b"\n")
@@ -221,6 +296,7 @@ def one(app, case, a, root, logs):
                     # the first jump says where the picture is; judged from the next on
                     if box is None:
                         box, screen = j["box"], Screen(d / "fb" / "Xvfb_screen0")
+                        chip = chip_of(p.pid)
                         continue
                     jumps += 1
                     if j.get("again"):
@@ -250,11 +326,20 @@ def one(app, case, a, root, logs):
     first.sort()
     middle = f"{first[len(first) // 2]:.0f} ms" if first else "never"
     lines = [f"{'BAD' if bad else 'ok '} {case}: {jumps} jumps, {len(bad)} bad, {count} pictures read; the new picture after {middle} in the middle, the one before stood at most {max(stands, default=0):.0f} ms after landing{f'; encoded anew after its decoder stopped, {again} time' if again else ''}"]
+    by = made_by(log)
+    soft = not by or any(b.startswith(SOFT) for b in by)
+    lines.append(f"      decoded by {'; '.join(by) or 'nobody knows'}; drawn with {', '.join(chip) or 'no graphics device'}")
+    if a.chip and soft:
+        bad.append(({}, "NOT PROVEN: the graphics chip did not decode this film (all of it), so nothing is said about it"))
+        lines[0] = lines[0].replace("ok ", "NOT PROVEN", 1)
     if again > 1:
         bad.append(({}, f"its decoder stopped {again} times"))
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
     print("\n".join(lines), flush=True)
+    if a.keep:
+        with open(logs / "report.txt", "a") as f:
+            f.write("\n".join(lines) + "\n")
     return not bad
 
 
@@ -262,13 +347,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("app")
     ap.add_argument("cases", nargs="*")
-    ap.add_argument("--jumps", type=int, default=200)
+    ap.add_argument("--jumps", type=int)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--hand", action="store_true")
     ap.add_argument("--keep")
+    ap.add_argument("--size", action="append")
+    ap.add_argument("--chip", action="store_true")
     ap.add_argument("--limit", type=int, default=1200)
     a = ap.parse_args()
+    a.jumps = a.jumps or (60 if a.chip else 200)
+    if a.chip:
+        a.gpu = a.hand = True
+        a.jobs, a.keep, a.size = 1, a.keep or "jumps-chip", a.size or ["640x360", "1920x1080", "1920x804"]
+    sizes = [tuple(map(int, s.split("x"))) for s in a.size or ["640x360"]]
+    missing = [t for t in ("ffmpeg", "xvfb-run", "Xvfb", "dbus-run-session", *(["xdotool"] if a.hand else [])) if not shutil.which(t)]
+    if missing:
+        sys.exit(f"needs {', '.join(missing)}")
     root = pathlib.Path(tempfile.mkdtemp(prefix="commonty-jumps-"))
     logs = pathlib.Path(a.keep).resolve() if a.keep else root / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -284,7 +379,11 @@ def main():
     signal.signal(signal.SIGINT, ended)
     try:
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-            good = list(pool.map(lambda c: one(app, c, a, root, logs), a.cases or CASES))
+            good = list(pool.map(lambda c: one(app, c, a, root, logs), [(c, s) for s in sizes for c in a.cases or CASES]))
+        if FAR:
+            FAR.sort()
+            print(f"from the software decode: {FAR[len(FAR) // 2]:.0f} in the middle, {FAR[int(len(FAR) * 0.99)]:.0f} for 99 of 100 pictures")
+
     finally:
         shutil.rmtree(root, ignore_errors=True)
     sys.exit(0 if all(good) else 1)

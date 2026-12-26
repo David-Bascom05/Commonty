@@ -7,6 +7,11 @@
 (async () => {
   const st = window.__jumps = { done: false };
   let v = __mv.v();
+  // what the player lays over the picture (the title and the veil while it is
+  // paused, the skip marks) is left out: the picture is what is judged
+  const bare = document.createElement("style");
+  bare.textContent = ".mv-player.paused::before, .mv-now, .mv-mark, .mv-spin { display: none !important; } .mv-controls, .mv-p-top { background: none !important; }";
+  document.head.append(bare);
   const note = (m) => window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: m });
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const drag = (t) => { const bar = document.querySelector(".mv-player .mv-seek"); bar.value = String(Math.round(t)); bar.dispatchEvent(new Event("input", { bubbles: true })); };

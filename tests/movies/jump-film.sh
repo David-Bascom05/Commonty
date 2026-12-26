@@ -3,12 +3,12 @@
 # each with its own number drawn across it as twelve bars (white is 1),
 # and no green anywhere, so a picture decoded without the ones it is made
 # from cannot pass for a whole one. Made at test time, no media file here.
-#   jump-film.sh <ffmpeg> <kind> <out.mkv or out.mp4>
+#   jump-film.sh <ffmpeg> <kind> <out.mkv or out.mp4> [width:height]
 # kinds: h264, h264-open, hevc, hevc10-open, av1-10. "open": the pictures
 # shown just before a key picture are made from ones before it too, as on
 # discs: they cannot be decoded after a jump to that key picture.
 set -euo pipefail
-ff=$1 kind=$2 out=$3
+ff=$1 kind=$2 out=$3 size=${4:-640:360}
 bars=""
 for k in $(seq 0 11); do
   bars+=",drawbox=x=$((k * 52 + 8)):y=90:w=44:h=50:t=fill:color=white:enable='mod(floor(n/$((1 << k))),2)'"
@@ -25,4 +25,4 @@ esac
 SVT_LOG=1 "$ff" -hide_banner -loglevel error -y \
   -f lavfi -i "gradients=s=640x360:r=24:d=120:c0=red:c1=blue:c2=orange:c3=purple:n=4:speed=0.02:seed=7" \
   -f lavfi -i "sine=r=48000:f=220:d=120" \
-  -vf "drawbox=x=0:y=80:w=640:h=70:t=fill:color=black$bars" "${v[@]}" -c:a aac "$out"
+  -vf "drawbox=x=0:y=80:w=640:h=70:t=fill:color=black$bars,scale=$size:flags=neighbor" "${v[@]}" -c:a aac "$out"

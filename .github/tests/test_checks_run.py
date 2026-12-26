@@ -114,6 +114,7 @@ FILES = {
     "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/pieces.test.mjs": (".github/tests/test_web.py", "tests/movies/pieces.test.mjs"),
+    "tests/movies/reader.test.mjs": (".github/tests/test_web.py", "tests/movies/reader.test.mjs"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
     "tests/web/photos_editor.test.mjs": (".github/tests/test_web.py", "tests/web/photos_editor.test.mjs"),
