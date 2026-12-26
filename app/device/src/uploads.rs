@@ -100,6 +100,9 @@ struct Queue {
     sent: u64,
     pace: VecDeque<(Instant, u64)>,
     dropped: Vec<PathBuf>,
+    /// a test holds the look through a folder between two of its files
+    #[cfg(test)]
+    held: tests::Held,
 }
 
 impl OfSitting for Queue {
@@ -261,6 +264,8 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
             }
         };
         if meta.is_file() {
+            #[cfg(test)]
+            tests::hold(s);
             put(&at, &name, meta.len(), State::Waiting);
         } else if meta.is_dir() {
             let inside = match std::fs::read_dir(&at).and_then(|d| d.collect::<Result<Vec<_>, _>>()) {
@@ -812,33 +817,84 @@ mod tests {
         assert!(text(&d, "b.txt").is_none());
     }
 
-    // stopped while a folder is still being looked through: nothing more of it
-    // comes, and the same folder given again comes whole
-    #[test]
-    fn a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again() {
-        let tmp = tempfile::tempdir().unwrap();
-        let d = opened(tmp.path());
-        let from = tmp.path().join("many");
+    /// Where the look through a folder is held: with a file found and one
+    /// more seen, which is not in the queue yet
+    #[derive(Default, PartialEq)]
+    pub(super) enum Held {
+        #[default]
+        No,
+        Asked,
+        Here,
+    }
+
+    pub(super) fn hold(s: &Sitting) {
+        let here = |q: &mut Queue| {
+            if q.held == Held::Asked && !q.items.is_empty() { q.held = Held::Here; }
+            q.held == Held::Here
+        };
+        while s.memory(here) == Some(true) { std::thread::sleep(Duration::from_millis(1)); }
+    }
+
+    // a folder of 150 with 60 files in each
+    fn many(at: &Path) -> PathBuf {
+        let from = at.join("many");
         for i in 0..150 {
             std::fs::create_dir_all(from.join(format!("{i:03}"))).unwrap();
             for n in 0..60 { std::fs::write(from.join(format!("{i:03}/{n}")), "").unwrap(); }
         }
-        let found = || queue(&d, |q| q.count).unwrap();
-        d.upload(vec![from.clone()], "").unwrap();
-        until("some of it is found", || found() > 0);
-        d.upload_stop(None).unwrap();
+        from
+    }
+
+    fn of_many(d: &Device) -> u64 {
+        crate::device::persons_files(&d.read_copy().unwrap()).iter().filter(|l| l.name.starts_with("many/")).count() as u64
+    }
+
+    // stopped while a folder is still being looked through: nothing more of it
+    // comes, and the same folder given again comes whole. Each time Stop falls
+    // between a file being seen and its being put in the queue
+    #[test]
+    fn a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let from = many(tmp.path());
+        let held = |to: Held| queue(&d, |q| q.held = to).unwrap();
+        let stopped_in_the_look = || {
+            held(Held::Asked);
+            d.upload(vec![from.clone()], "").unwrap();
+            until("it is held in the look", || queue(&d, |q| q.held == Held::Here).unwrap());
+            let u = d.upload_stop(None).unwrap();
+            assert_eq!((&u["active"], &u["count"], &u["items"]), (&json!(false), &json!(0), &json!([])), "{u}");
+        };
+        stopped_in_the_look();
+        held(Held::No);
         until("ended", || queue(&d, |q| !q.running).unwrap());
         let u = d.uploads().unwrap();
-        assert_eq!((&u["count"], &u["items"]), (&json!(0), &json!([])), "more of it came after Stop");
+        assert_eq!((&u["count"], &u["done"], &u["items"]), (&json!(0), &json!(0), &json!([])), "more of it came after Stop: {u}");
+        assert_eq!(of_many(&d), 0);
         // stopped and given again at once, before the first look has noticed
+        stopped_in_the_look();
         d.upload(vec![from.clone()], "").unwrap();
-        until("some of it is found", || found() > 0);
-        d.upload_stop(None).unwrap();
-        d.upload(vec![from], "").unwrap();
         d.upload_pause(true).unwrap();
+        held(Held::No);
         until("all of it is found", || queue(&d, |q| q.roots.is_empty()).unwrap());
-        assert_eq!(found(), 150 * 60);
+        assert_eq!(queue(&d, |q| q.count).unwrap(), 150 * 60);
         d.upload_stop(None).unwrap();
+    }
+
+    // stopped once some of a folder is in: those stay and are what is counted,
+    // and none comes after but the one that was being stored
+    #[test]
+    fn a_folder_stopped_once_some_of_it_is_in_counts_those() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        d.upload(vec![many(tmp.path())], "").unwrap();
+        until("some are in", || queue(&d, |q| q.done >= 3).unwrap());
+        let at_stop = d.upload_stop(None).unwrap();
+        until("ended", || queue(&d, |q| !q.running).unwrap());
+        let u = d.uploads().unwrap();
+        assert_eq!((&u["count"], &u["done"], &u["items"]), (&at_stop["done"], &at_stop["done"], &json!([])), "more of it came after Stop: {u}");
+        let (there, said) = (of_many(&d), u["done"].as_u64().unwrap());
+        assert!(said >= 3 && (said..=said + 1).contains(&there), "{there} are there: {u}");
     }
 
     #[test]
