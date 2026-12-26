@@ -6,6 +6,7 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
+import { around, seen } from "./around.js";
 import { carry } from "../../kit/carry.js";
 import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
@@ -26,7 +27,7 @@ import { hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, w
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
-import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { crowd, named } from "./people.js";
 import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
@@ -34,6 +35,7 @@ import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines, sheet, tooMuch } from "../../shared/editor/table.js";
+import { daysFor, say } from "../../shared/editor/dates.js";
 import { depths } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
@@ -1000,7 +1002,8 @@ function sideTree(section, title, page) {
   const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
   return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: ".pghead",
     pick: (e) => go("pages", { page: e.path }),
-    acts: (e) => el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14)),
+    acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: () => moving.menuFor(e.path) }, icon("more", 14)),
+      el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14))],
     move: (id, into, head) => {
       if (into) movePage(id, into, page);
       else if (head.dataset.section === section) movePage(id, null, page);
@@ -1046,11 +1049,11 @@ async function template(b, mirror) {
 async function movePage(id, parent, page) {
   try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
-async function choosePlace(page, space) {
-  const { popover } = await import("../../kit/popover.js"), at = document.querySelector(".pages-screen .pmenu-open");
-  const p = popover(at, { label: "Move to", align: "end", className: "pages-pop", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
-    icon: (n) => pageIcon(n), pick: (to) => { p.close(); movePage(page, to, page); } }) });
-  at.addEventListener("pointerdown", () => p?.close(), { once: true }); // the menu opens in its place
+async function choosePlace(page, space, row = null) {
+  const { popover } = await import("../../kit/popover.js"), at = row ?? document.querySelector(".pages-screen .pmenu-open");
+  const p = popover(at, { label: "Move to", align: row ? "start" : "end", className: "pages-pop", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
+    icon: (n) => pageIcon(n), pick: (to) => { p.close(); movePage(page, to, row ? shown : page); } }) });
+  if (!row) at.addEventListener("pointerdown", () => p?.close(), { once: true }); // the menu opens in its place
 }
 
 async function newPage(parent, section) {
@@ -1235,10 +1238,10 @@ function menuOf(page, spaces, aside = false) {
 
 // a page and what is under it: no question, for it can be put back
 async function deletePage(page) {
-  const n = tree.find((x) => x.id === page);
+  const n = tree.find((x) => x.id === page), on = page === shown || beneath(tree, page).some((x) => x.id === shown);
   try { await flush(); await ask({ do: "delete_page", page }); } catch (e) { fail(e); return; }
   if (beside?.mirror.id === page) { shutBeside(); inDeleted(n?.title, page); return; }
-  go("pages", { page: n?.parent ?? undefined });
+  go("pages", { page: (on ? n?.parent : shown) ?? undefined });
   inDeleted(n?.title, page);
 }
 const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`, "", async () => {
@@ -1327,19 +1330,42 @@ const markOf = (n) => (n.own ? () => signOf.image(n) : n.icon);
 // ---- pages inside a page ----
 
 // where the person came from, each with the place it is left at
-const came = [];
+const came = [], ahead = [];
 function stepInto(page, from, block, focus = false) {
   came.push({ page: from, block, top: document.getElementById("view").scrollTop });
   if (came.length > 50) came.shift();
+  ahead.length = 0;
   go("pages", { page, focus });
 }
 function stepBack() {
   let to = came.pop();
   while (to && !tree.some((n) => n.id === to.page)) to = came.pop();
   if (!to) return false;
+  if (shown) ahead.push({ page: shown, from: to });
   go("pages", { page: to.page, at: to });
   return true;
 }
+// the way that was gone back, once more
+function stepOn() {
+  const to = ahead.pop();
+  if (!to || !tree.some((n) => n.id === to.page)) return;
+  came.push(to.from);
+  go("pages", { page: to.page });
+}
+const moving = around({
+  active: () => here() === "pages" && Boolean(document.querySelector(".pages-screen")), tree: () => tree.filter((n) => !currentSpace()?.id || n.section === currentSpace().id), page: () => shown, sign: (n) => pageIcon(n), ask, fail, menu: openMenu,
+  go: (page) => { if (page === shown) return; if (shown) stepInto(page, shown); else go("pages", { page }); },
+  back: stepBack, on: stepOn, copy: copyAddress, duplicate: copyPage, remove: deletePage,
+  add: () => { const n = tree.find((x) => x.id === shown); return newPage(null, n && n.section !== "shared" ? n.section : PRIVATE_SECTION); },
+  place: (page, row) => choosePlace(page, spaceList().find((s) => s.id === tree.find((n) => n.id === page)?.section)?.title, row).catch(fail),
+  rename(page, title) {
+    const n = tree.find((x) => x.id === page), v = sheets().find((x) => x.mirror.id === page);
+    sendOf(page)({ do: "set_title", page, title }, n?.title ?? "");
+    if (n) n.title = title;
+    if (v) { v.mirror.title = title; v.title.textContent = title; }
+    inSide(page, { name: title || "Untitled" });
+  },
+});
 window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
 
 // "/page" and "/database": made first, so that a refusal leaves the line as it
@@ -1567,6 +1593,19 @@ async function linkTo(b, mirror, page, start, end) {
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
 }
 
+// a page of that name inside this one, made for a link to it
+async function madePage(k, b, mirror) {
+  const { id } = await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section });
+  await ask({ do: "edit", page: id, edits: [{ do: "set_title", page: id, title: k.make }] });
+  await pages.changed(["pages"]);
+  if (onScreen(mirror)) await linkTo(b, mirror, id, k.from, k.to);
+}
+// "@today", or "@remind": the day and when to be told of it are asked for
+function dayPut(k, b, v) {
+  if (k.day) { v.ed.putLink(b, k.from, k.to, k.label, k.day, "date"); return; }
+  import("../../shared/editor/askdate.js").then((m) => m.askDate(v.ed.rowOf(b.id), { done: (to) => v.ed.putLink(b, k.from, k.to, say(to), to, "date") })).catch(fail);
+}
+
 // ---- a web link as a card (preview.js) ----
 
 // the site is asked now, because the person said so; the card stands where the link did
@@ -1752,11 +1791,15 @@ const hostOf = (v, aside) => ({
     // (the menu again once they are read)
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
     const them = named(who ?? [], q.query, only === "people" ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    const hits = only === "people" ? them : [...them, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !them.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
+    const days = sign === "@" && !only ? daysFor(q.query).map((d, i) => ({ group: i ? null : "Dates", icon: "clock", day: d.value, label: d.label, hint: d.hint, from: q.from, to: at })) : [];
+    const words = q.query.trim();
+    const make = only !== "people" && words && !days.length ? [{ group: "New", icon: "plus", make: words, label: `New page "${words}"`, hint: "inside this one", from: q.from, to: at }] : [];
+    const hits = only === "people" ? them : [...days, ...them, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !them.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
     // (nothing is called so: the words may go on, and a command stand in them)
+    if (hits.length || sign === "[") hits.push(...make);
     return hits.length ? { query: q.query, hits } : null;
   },
-  choose: (k, b, mirror) => { v.asks = null; return k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to); },
+  choose: (k, b, mirror) => { v.asks = null; if (k.make) { madePage(k, b, mirror).catch(fail); return; } if (k.day !== undefined) { dayPut(k, b, v); return; } return k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to); },
   async useOwn(id, mirror) {
     // this page has it already
     const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
@@ -1894,8 +1937,8 @@ export const pages = {
   sub: deeper,
   render(p) {
     inPage = deeper(p) || !narrow.matches;
-    const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}` }, el("nav", { className: "side pages-side" }),
-      el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+    const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
+      el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = beside = redrawTable = null;
     composing = late = false;
     // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
@@ -1908,6 +1951,13 @@ export const pages = {
     wrap.addEventListener("click", (e) => {
       const v = e.target.closest(".pbeside") ? beside : view, end = v?.ed.tail.getBoundingClientRect();
       if (end?.height && e.clientY > end.bottom && e.target.matches(".pcol, .pmain, .pbody, .pbeside") && getSelection().isCollapsed) v.ed.atEnd();
+    });
+    // a right click on a page in the list
+    wrap.addEventListener("contextmenu", (e) => {
+      const row = e.target.closest(".pages-side .leaf");
+      if (!row) return;
+      e.preventDefault();
+      moving.menuFor(row.dataset.path, e.button === 2 ? { at: { x: e.clientX, y: e.clientY } } : {});
     });
     // drawn beside the lines: those it goes over are chosen
     wrap.addEventListener("pointerdown", (e) => {
@@ -1953,6 +2003,7 @@ export const pages = {
         return;
       }
       shown = page;
+      seen.add(page);
       if (tree.find((n) => n.id === page)?.kind === "database") {
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
         const from = el("div", { className: "pfrom" });
