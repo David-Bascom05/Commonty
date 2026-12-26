@@ -266,6 +266,9 @@ def web(logo):
         f"{kit}/logo.svg": logo.svg(fill=logo.tile_on_light),
         # git.commonty.org's tab
         f"{kit}/favicon.svg": logo.svg(small=True),
+        # the browser extension: its button and the browser's list
+        "app/extension/icons/32.png": at(logo, 32),
+        "app/extension/icons/128.png": at(logo, 128),
     }
 
 
