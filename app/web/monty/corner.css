@@ -1,0 +1,142 @@
+/* Monty's corner. He stays where he is, 52 px and 20 from both edges; while he
+   is out the page keeps this much of its lower right corner free, and tucked
+   away it has it back. All that gives way to him is in this file */
+:root { --corner: 80px; --corner-top: 84px; --corner-w: 0px; --corner-h: 0px; }
+:root.monty-hat { --corner-top: 104px; }
+:root.monty-out { --corner-w: var(--corner); --corner-h: calc(var(--corner-top) + env(safe-area-inset-bottom, 0px)); }
+
+/* the ends of pages and lists: room to scroll the last row clear of him. A
+   page that scrolls with the window gets it under its own padding, a box that
+   scrolls by itself after its last row */
+:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .licences),
+:is(c-settings, .settings) > .page, .pages-screen .psearch,
+.ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
+:is(.items, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel, .doc-list, .doc-main)::after,
+.viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h); }
+
+/* Import, and Backup and Trash fill the window: too low for their cards, they
+   scroll above him */
+.ph-full .ph-main { overflow-y: auto; }
+/* on a phone the menu is the page's beginning, or all of it. Photos' page
+   keeps its whole height: shorter than its menu, the room was inside it */
+@media (max-width: 720px) {
+  :is(c-settings, .settings) > .side, .ph-page:is(.ph-timeline, .ph-hidden-ask) { border-bottom: var(--corner-h) solid transparent; }
+  .ph-page:is(.ph-timeline, .ph-hidden-ask) { flex: none; }
+  .ph-full .ph-main { overflow-y: visible; }
+}
+
+/* What stands in his corner gives way, by kind: a button on its own (Mail's
+   New email) goes up over him, a bar ends beside him. --corner-x and
+   --corner-y: from its place beside him back to where it stands without him */
+@media (max-width: 720px) {
+  .fab { --corner-kind: up; --corner-x: -2px; --corner-y: calc(var(--corner-top) - 24px); }
+  /* in the middle over him, as far from him as his panel */
+  :root.monty-out .fab { right: 16px; bottom: var(--corner-h); }
+  :root.monty-out .items::after { height: calc(var(--corner-h) + 72px); }
+}
+:is(.mu-bar, .ph-left .ph-controls, .ph-map-credit) { --corner-kind: bar; --corner-x: var(--corner); --corner-y: 0px; }
+.mu-bar { padding-right: calc(16px + var(--corner-w)); }
+/* its controls stand in the middle, so go half the way */
+.mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
+.ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
+/* (the window's own bar is the video's lower edge) */
+.ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
+.ph-map-credit { right: calc(8px + var(--corner-w)); }
+@media (max-width: 720px) {
+  .mu-bar { padding-right: max(16px, var(--corner-w)); }
+  .mu-bar .mu-ctls { --corner-x: var(--corner); }
+  /* the tabs below the bar share what is left beside him */
+  .mu-tabs { padding-right: var(--corner-w); }
+  /* the position only gets shorter: its time goes, not the whole row */
+  .mu-bar .mu-prog { animation: none !important; }
+  .mu-main { padding-bottom: max(24px, var(--corner-w) / 2); }
+}
+
+/* The way there, once each time he comes out; the whole scene (corner-scene)
+   the first time in an app. It is in its place at once: the ::after of each
+   button stays there and takes the press, under what is still on its way */
+:root.corner-shove:not([data-shoved~="up"]) .fab { --corner-held: corner-shove-up-held; animation: corner-shove-up .5s ease-in-out both; }
+:root.corner-shove:not([data-shoved~="bar"]) :is(.mu-bar :is(.mu-ctls, .mu-prog, .mu-right), .ph-left .ph-time, .ph-map-credit) { --corner-held: corner-shove-held; animation: corner-shove .3s cubic-bezier(.3, 1.35, .5, 1) both; }
+:root.corner-scene:not([data-shoved~="up"]) .fab { --corner-held: corner-scene-up-held; animation: corner-scene-up 1.25s linear both; }
+:root.corner-scene:not([data-shoved~="up"]) .fab::before { content: ""; position: absolute; left: 9px; right: 9px; top: 100%; height: 9px; border-radius: 50%; background: radial-gradient(closest-side, rgba(15, 25, 40, .8), transparent); opacity: 0; pointer-events: none; animation: corner-scene-shade 1.25s linear both; } /* his button's own shadow */
+:root.corner-scene:not([data-shoved~="bar"]) :is(.mu-bar :is(.mu-ctls, .mu-prog, .mu-right), .ph-left .ph-time, .ph-map-credit) { --corner-held: corner-scene-bar-held; animation: corner-scene-bar .8s ease-in-out both; }
+:root:is(.corner-shove, .corner-scene) .fab { z-index: 2; }
+:root:is(.corner-shove, .corner-scene) .mu-bar :is(.mu-ctls, .mu-right) button { position: relative; }
+:root:is(.corner-shove, .corner-scene) :is(.fab, .mu-bar :is(.mu-ctls, .mu-right) button, .ph-map-credit)::after { content: ""; position: absolute; inset: 0; z-index: -1; animation: inherit; animation-name: var(--corner-held, none); }
+:root.corner-back :is(.mu-bar :is(.mu-ctls, .mu-prog, .mu-right), .ph-left .ph-time, .ph-map-credit) { animation: corner-back .22s ease both; }
+:root.corner-back .fab { animation: corner-back .4s ease-in-out both; }
+@keyframes corner-shove { from { translate: var(--corner-x) var(--corner-y); } }
+@keyframes corner-shove-held { from { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); } }
+@keyframes corner-back { from { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); } }
+/* it lifts by itself, slowly at first, sways, hovers and settles. Its shadow
+   comes with the glow and stays on the page, wider and fainter the higher it is, and inside the
+   window: past the edge the page would scroll */
+@keyframes corner-scene-up {
+  0% { translate: var(--corner-x) var(--corner-y); rotate: 0deg; }
+  44% { translate: var(--corner-x) var(--corner-y); rotate: 0deg; }
+  50% { translate: calc(var(--corner-x) * 0.95) calc(var(--corner-y) * 0.95); rotate: -2deg; }
+  57% { translate: calc(var(--corner-x) * 0.78) calc(var(--corner-y) * 0.78); rotate: -5deg; }
+  65% { translate: calc(var(--corner-x) * 0.38) calc(var(--corner-y) * 0.38); rotate: 4deg; }
+  73% { translate: calc(var(--corner-x) * -0.02) calc(var(--corner-y) * -0.02); rotate: -4deg; }
+  79% { translate: calc(var(--corner-x) * -0.13) calc(var(--corner-y) * -0.13); rotate: -1deg; }
+  86% { translate: calc(var(--corner-x) * -0.05) calc(var(--corner-y) * -0.05); rotate: 2deg; }
+  93% { translate: 0px 0px; rotate: 0deg; }
+  100% { translate: 0px 0px; rotate: 0deg; }
+}
+@keyframes corner-scene-up-held {
+  0% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  44% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  50% { translate: calc(var(--corner-x) * -0.95) calc(var(--corner-y) * -0.95); }
+  57% { translate: calc(var(--corner-x) * -0.78) calc(var(--corner-y) * -0.78); }
+  65% { translate: calc(var(--corner-x) * -0.38) calc(var(--corner-y) * -0.38); }
+  73% { translate: calc(var(--corner-x) * 0.02) calc(var(--corner-y) * 0.02); }
+  79% { translate: calc(var(--corner-x) * 0.13) calc(var(--corner-y) * 0.13); }
+  86% { translate: calc(var(--corner-x) * 0.05) calc(var(--corner-y) * 0.05); }
+  93% { translate: 0px 0px; }
+  100% { translate: 0px 0px; }
+}
+@keyframes corner-scene-shade {
+  0%, 40% { translate: 0px 0px; opacity: 0; }
+  50% { translate: calc(var(--corner-x) * 0.05) calc(var(--corner-y) * 0.05); scale: 1 1; opacity: 0.3; }
+  57% { translate: calc(var(--corner-x) * 0.22) calc(var(--corner-y) * 0.22); scale: 1.1 1; opacity: 0.42; }
+  65% { translate: calc(var(--corner-x) * 0.62) calc(var(--corner-y) * 0.62); scale: 1.4 1; opacity: 0.34; }
+  73% { translate: calc(var(--corner-x) * 1.02) calc(var(--corner-y) * 1.02); scale: 1.6 1; opacity: 0.24; }
+  79% { translate: calc(var(--corner-x) * 1.13) calc(var(--corner-y) * 1.13); scale: 1.6 1; opacity: 0.16; }
+  86% { translate: calc(var(--corner-x) * 1.05) calc(var(--corner-y) * 1.05); scale: 1.6 1; opacity: 0; }
+  93% { translate: calc(var(--corner-x) * 1) calc(var(--corner-y) * 1); scale: 1.6 1; opacity: 0; }
+  100% { translate: calc(var(--corner-x) * 1) calc(var(--corner-y) * 1); scale: 1.6 1; opacity: 0; }
+}
+@keyframes corner-shove-up {
+  0% { translate: var(--corner-x) var(--corner-y); }
+  28% { translate: var(--corner-x) var(--corner-y); }
+  70% { translate: calc(var(--corner-x) * -0.07) calc(var(--corner-y) * -0.07); }
+  100% { translate: 0px 0px; }
+}
+@keyframes corner-shove-up-held {
+  0% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  28% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  70% { translate: calc(var(--corner-x) * 0.07) calc(var(--corner-y) * 0.07); }
+  100% { translate: 0px 0px; }
+}
+/* it gives a little as he comes up against it, and then slides */
+@keyframes corner-scene-bar {
+  0% { translate: var(--corner-x) var(--corner-y); }
+  14% { translate: var(--corner-x) var(--corner-y); }
+  20% { translate: calc(var(--corner-x) * 0.86) calc(var(--corner-y) * 0.86); }
+  44% { translate: calc(var(--corner-x) * 0.86) calc(var(--corner-y) * 0.86); }
+  50% { translate: calc(var(--corner-x) * 0.89) calc(var(--corner-y) * 0.89); }
+  68% { translate: calc(var(--corner-x) * -0.06) calc(var(--corner-y) * -0.06); }
+  80% { translate: 0px 0px; }
+  100% { translate: 0px 0px; }
+}
+@keyframes corner-scene-bar-held {
+  0% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  14% { translate: calc(var(--corner-x) * -1) calc(var(--corner-y) * -1); }
+  20% { translate: calc(var(--corner-x) * -0.86) calc(var(--corner-y) * -0.86); }
+  44% { translate: calc(var(--corner-x) * -0.86) calc(var(--corner-y) * -0.86); }
+  50% { translate: calc(var(--corner-x) * -0.89) calc(var(--corner-y) * -0.89); }
+  68% { translate: calc(var(--corner-x) * 0.06) calc(var(--corner-y) * 0.06); }
+  80% { translate: 0px 0px; }
+  100% { translate: 0px 0px; }
+}
+@media (prefers-reduced-motion: reduce) { :root :is(.fab, .mu-bar *, .ph-time, .ph-map-credit), :root :is(.fab, .mu-bar *, .ph-map-credit)::after, :root .fab::before { animation: none !important; } }

@@ -42,8 +42,11 @@ const APP = `(() => {
     projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
     passwords: () => ({ on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
-    git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" } })[a.do] ?? {},
+    git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do] ?? {},
+    git_keys: () => ({ address: "https://git.internal", keys: [{ id: "k", name: "laptop", repos: ["blog"], actions: ["push"], lastUsed: now, ends: now }] }),
     photos: (a) => ({ session: { token: "t" }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
+    computers: (a) => ({ list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
+      access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do] ?? null,
     games: (a) => ({ servers: { mine: [], invited: [] }, server: { id: "g", name: "midgard", game: "valheim", address: "midgard.ann.internal", port: 2456, state: { state: "stopped", label: "stopped", tone: "grey" }, can: { settings: true, startStop: true, delete: true }, settings: {}, autoStopMins: 30, backupMins: 60, needs: { memory_mib: 4096 }, chips: {} } })[a.do] ?? {},
   };
   window.__errors = [];
@@ -60,7 +63,9 @@ const PAGES = [
   { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
   ...["files", "mail", "movies", "music", "pages"].map((app) => ({ name: `${app}' own settings`, screen: `${app}Settings`, params: {}, room: "c-settings > .page", ready: `c-settings[data-app=${app}] c-row` })),
   { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-cards" },
-  { name: "Git, a repository", screen: "git", params: { to: "/ann/blog/settings" }, room: ".settings-main", ready: ".settings-main .danger-zone" },
+  ...["new", "access", "allowance"].map((tab) => ({ name: `Computers, ${tab}`, screen: "computersSettings", params: { tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
+  ...["general", "access"].map((tab) => ({ name: `A computer, ${tab}`, screen: "computerSettings", params: { id: "c1", tab }, room: ".cp-set > .page", ready: ".cp-sects .card" })),
+  ...["general", "access", "rules", "actions", "keys", "danger"].map((s) => ({ name: `Git, a repository, ${s}`, screen: "git", params: { to: `/ann/blog/settings${s === "general" ? "" : `/${s}`}` }, room: ".settings-page", ready: ".settings-page > :nth-child(2)" })),
   { name: "Git, a new issue", screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
   { name: "Games, a server", screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
 ];

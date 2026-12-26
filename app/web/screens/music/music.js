@@ -7,6 +7,7 @@
 // app's (Rust), this page only asks it and shows what it says.
 "use strict";
 
+import { carry } from "../../monty/corner.js";
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast } from "../../app.js";
@@ -1417,6 +1418,7 @@ function drawBar() {
         castTo ? el("span", { className: "mu-castto", text: castTo }) : loud(),
         sym(full ? "Leave full screen" : "Full screen", "full", "mu-full", !on, fullScreen, full)),
       ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
+    carry(bar);
     if (held) {
       const alike = [...bar.querySelectorAll("button, input")].filter((b) => kind(b) === held[0]);
       (alike.find((b) => named(b) === held[1]) ?? (alike.length === 1 ? alike[0] : alike.find((b) => named(b).split(" ")[0] === held[1].split(" ")[0])))?.focus(); // Repeat, by its new name

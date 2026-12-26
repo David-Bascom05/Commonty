@@ -50,6 +50,7 @@ import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
+import { opens } from "./monty/corner.js";
 import { cornerState } from "./kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
@@ -217,6 +218,7 @@ export function go(name, params = {}) {
   renderBanner();
   renderOffline();
   const view = $("view");
+  opens(screen.service ?? name);
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");

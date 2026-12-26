@@ -1088,9 +1088,7 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        cp ${../app/web/monty/place.js} place.js
-        cp ${../app/web/monty/place.test.mjs} place.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs
         touch $out
       '';
   # popups and what floats beside a button fit what is in them, at five sizes
