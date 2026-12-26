@@ -10,7 +10,7 @@ Your original is never changed, so you can always go back to it. An edit is kept
 ## Steps
 
 1. Open the photo and click **Edit**.
-2. To draw, do that first, while the picture is upright. Under **Markup**, click a tool, such as **Pen** or **Arrow**, and a colour. Then drag on the picture.
+2. To draw, do that first, while the picture is upright. Under **Markup**, click a tool, such as the pen or the arrow, and a colour. Then drag on the picture.
 3. For words, type them in **Text to place**, click **Text** and click where they go.
 4. Under **Adjust**, move **Brightness**, **Contrast**, **Warmth** and **Saturation**.
 5. Under **Rotate**, click **Turn left**, **Turn right** or **Flip**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
