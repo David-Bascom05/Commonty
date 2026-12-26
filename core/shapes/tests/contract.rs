@@ -73,7 +73,7 @@ fn one_that_goes_on_is_ended() {
 fn a_locked_app_starts_none() {
     let (d, p) = stand_in(r#"touch "${0%/*}/ran""#);
     let asked = AtomicBool::new(false);
-    assert_eq!(by(&p, LONG, &Of::Step(b"x".to_vec()), || asked.swap(true, Ordering::SeqCst) && false).unwrap_err(), "locked");
+    assert_eq!(by(&p, LONG, &Of::Step(b"x".to_vec()), || { asked.store(true, Ordering::SeqCst); false }).unwrap_err(), "locked");
     assert!(!d.path().join("ran").exists());
 }
 
