@@ -209,8 +209,11 @@ six words for them (logins with their codes, passkeys, new passwords, cards,
 addresses, the question to save); and the names of the sites where a person pressed
 "Not on this site", as `shop.example`, never a page's address. There no menu,
 code or question to save comes by itself, and the app is not asked; the popup
-and a right-click work as before. The same goes for a kind that is turned off,
-on every site and in every state: locked, or just unlocked. A site is taken back in the popup's settings;
+and a right-click work as before: a right-click is the person asking, and
+"Fill a login" has the passkeys there too. A kind that is turned off is not
+offered on any site, in any state (locked, or just unlocked), nor by a
+right-click, which says that it is turned off; the app is not asked for it.
+"Save this login" still saves, what is turned off being only the question. A site is taken back in the popup's settings;
 the browser clears the name from its file some time later. No login or search
 is kept. A test reads all that is stored after every other test, by the
 browser's word and in its files.
@@ -289,6 +292,12 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   above. From the press to the menu drawn took 77 ms (middle of nine; most
   81), and 94 ms (most 95) when the browser had put the extension to sleep.
   With a stand-in app: the real one adds its own time.
+- A login's whole life (saved, offered, filled, sent, its password changed) on
+  thirty pages of our own shaped like real ones (`real.mjs`), and nothing
+  offered or filled there on another site or without encryption. A field in a
+  closed shadow root is found as well; the menu goes into a window the page
+  has opened over itself, as nothing outside it can be pressed. A field that
+  the page cuts off to nothing is a trap, and left alone.
 - The agent's ordinary rule looks past a shell script to the browser that ran
   it. Hence "with no shell between" above.
 
