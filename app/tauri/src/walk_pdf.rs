@@ -84,9 +84,19 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
+    if action["do"] == "addable" {
+        return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
+    }
+    if action["do"] == "add" {
+        if action["name"] == "torn.pdf" {
+            return Err("“torn.pdf” cannot be added: this PDF is damaged.".into());
+        }
+        let id = sessions().open(file(2), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "session": id, "pages": sessions().get(id).map(|v| v.info().sizes()) }));
+    }
     if action["do"] == "extract" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
-        let (_, what) = viewer.extracted(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let (_, what) = viewer.extracted(action, &sessions().guests(action).map_err(|e| e.to_string())?, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
     }
     if action["do"] != "save" {
@@ -94,7 +104,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     }
     let id = action["session"].as_u64().ok_or("no session")?;
     let viewer = sessions().get(id).ok_or("this PDF is not open")?;
-    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let new = viewer.changed(action, &sessions().guests(action).map_err(|e| e.to_string())?, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
     let pages = new.info().sizes();
     Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }))
 }

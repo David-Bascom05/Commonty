@@ -15,6 +15,7 @@ mod append;
 mod arrange;
 mod cut;
 mod forms;
+mod join;
 pub mod lines;
 mod marks;
 mod redact;
@@ -23,6 +24,7 @@ mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
 pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
+pub use join::join;
 pub use marks::{laid, mark, marks, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
 pub use redact::{redact, Redacted};
 pub use rewrite::may_delete;

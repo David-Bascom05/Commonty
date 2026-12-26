@@ -43,7 +43,8 @@ const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` })
 const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
 
 export function mountPdf(host, { session, call, tileUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
-  const ask = (a) => call({ ...a, session });
+  // another PDF's session, where the action names it (its pages are being added)
+  const ask = (a) => call({ session, ...a });
   const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
   const name = el("b", { className: "pdfv-name", text: title, title });
   const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
@@ -508,7 +509,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
         ask, sizes,
-        picture: (page, width) => tileUrl(session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / sizes[page].w)),
+        picture: (page, width, { w, of }) => tileUrl(of ?? session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / w)),
         onSaved: (id, now) => {
           session = id;
           sizes = now;

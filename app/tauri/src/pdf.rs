@@ -4,7 +4,7 @@
 //! is drawn on a thread of the sitting, off the window's thread.
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use commonty_shared_pdf::{Failure, Sessions, Viewer};
+use commonty_shared_pdf::{Failure, Guests, Sessions, Viewer};
 use commonty_storage::{Client, VersionId};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -47,6 +47,12 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     }
     if action["do"] == "redacted" {
         return redacted(device, action);
+    }
+    if action["do"] == "addable" {
+        return addable(device, action);
+    }
+    if action["do"] == "add" {
+        return add(device, action);
     }
     if action["do"] == "extract" {
         return extract(device, action);
@@ -126,8 +132,39 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
 /// and both are kept
 fn save(device: &Device, action: &Value) -> Result<Value, String> {
     let (id, viewer, kept) = own(device, action)?;
-    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let guests = guests(device, action)?;
+    let new = viewer.changed(action, &guests, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
     put(device, id, kept, new)
+}
+
+// the other PDFs whose pages are to be put into this one
+fn guests(device: &Device, action: &Value) -> Result<Guests, String> {
+    sessions(device, |s| s.guests(action))?.map_err(|e| e.to_string())
+}
+
+/// The person's own PDFs, whose pages can be put into one of them
+fn addable(device: &Device, action: &Value) -> Result<Value, String> {
+    own(device, action)?;
+    let mut names: Vec<String> = device.things()?.into_iter().filter(|t| t.namespace.is_none() && !t.name.starts_with(".commonty/")).map(|t| t.name).collect();
+    names.retain(|n| n.char_indices().rev().nth(3).is_some_and(|(i, _)| n[i..].eq_ignore_ascii_case(".pdf")));
+    Ok(json!(names))
+}
+
+/// One of them opened for its pages: an id of its own, only to be read, until the window closes it
+fn add(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, to, _) = own(device, action)?;
+    let name = action["name"].as_str().ok_or("no such file")?;
+    if !addable(device, action)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+        return Err("no such file".into());
+    }
+    let cannot = |e: String| format!("“{}” cannot be added: {e}", last(name));
+    let id = open(device, device.get_file(name)?).map_err(cannot)?;
+    let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
+    if let Err(e) = viewer.may_arrange(&commonty_pdf::Cancel::new()) {
+        sessions(device, |s| s.close(id))?;
+        return Err(cannot(e.to_string()));
+    }
+    Ok(json!({ "session": id, "pages": viewer.info().sizes(), "signed": to.signed(&commonty_pdf::Cancel::new()) }))
 }
 
 // an open PDF that is a file of the person's own
@@ -185,7 +222,7 @@ fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
 fn extract(device: &Device, action: &Value) -> Result<Value, String> {
     let (_, viewer, kept) = own(device, action)?;
     let cancel = commonty_pdf::Cancel::new();
-    let (new, what) = viewer.extracted(action, &cancel).map_err(|e| e.to_string())?;
+    let (new, what) = viewer.extracted(action, &guests(device, action)?, &cancel).map_err(|e| e.to_string())?;
     let name = device.by("pdf").with_client_mut(|c| {
         let name = beside(c, &kept.name, &what);
         c.put_on(&name, new.document().data(), None).map_err(|e| device.write_failed(e))?;
@@ -375,6 +412,62 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn pages_of_another_pdf_are_put_in_and_it_stays_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let two = "receipt.PDF";
+        let other = String::from_utf8(crate::walk_pdf::file(2)).unwrap().replace("(Page ", "(Leaf ").into_bytes();
+        d.save_file(two, &other).unwrap();
+        d.save_file("torn.pdf", &file[..file.len() / 2]).unwrap();
+        d.save_file("notes.txt", b"no PDF").unwrap();
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |mut a: Value| {
+            a["session"] = if a["session"].is_null() { id.clone() } else { a["session"].clone() };
+            handle(&d, &a)
+        };
+        let names = ask(json!({ "do": "addable" })).unwrap();
+        let mut names: Vec<&str> = names.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        names.sort();
+        assert_eq!(names, [N, two, "torn.pdf"]);
+        let why = ask(json!({ "do": "add", "name": "torn.pdf" })).unwrap_err();
+        assert!(why.starts_with("“torn.pdf” cannot be added: "), "{why}");
+        // only what is on the list
+        for name in ["notes.txt", "gone.pdf", "../receipt.PDF"] {
+            assert!(ask(json!({ "do": "add", "name": name })).is_err(), "{name}");
+        }
+        let got = ask(json!({ "do": "add", "name": two })).unwrap();
+        let from = got["session"].clone();
+        assert_eq!((got["pages"].as_array().unwrap().len(), &got["signed"]), (2, &json!(false)));
+        // it is there for its pages: not to be saved
+        assert!(handle(&d, &json!({ "do": "save", "session": from, "pages": [{ "page": 0, "turn": 1 }] })).is_err());
+        let mixed = json!([{ "page": 1, "turn": 1, "from": from }, { "page": 2, "turn": 0 }, { "page": 0, "turn": 0, "from": from }, { "page": 0, "turn": 0 }]);
+        let says = |f: &[u8]| {
+            let v = Viewer::open(f.to_vec(), &commonty_pdf::Cancel::new()).unwrap();
+            (0..v.info().pages.len()).map(|i| v.document().page_text(&v.document().pages(&commonty_pdf::Cancel::new()).unwrap()[i], &commonty_pdf::Cancel::new()).unwrap().lines()[0].text.clone()).collect::<Vec<_>>()
+        };
+        // some of them as a PDF of their own
+        let part = ask(json!({ "do": "extract", "pages": [mixed[0], mixed[1]] })).unwrap();
+        assert_eq!(part["name"], json!("lease (2 pages).pdf"));
+        assert_eq!(says(&d.get_file("Taxes/lease (2 pages).pdf").unwrap()), ["Leaf 2", "Page 3"]);
+        let out = ask(json!({ "do": "save", "pages": mixed })).unwrap();
+        assert_eq!(out["pages"].as_array().unwrap().len(), 4);
+        let new = d.get_file(N).unwrap();
+        assert_eq!(says(&new), ["Leaf 2", "Page 3", "Leaf 1", "Page 1"]);
+        assert!(!new.windows(8).any(|w| w == b"(Page 2)"));
+        assert_eq!(d.get_file(two).unwrap(), other);
+        // one no longer open is never taken for a page of the file's own
+        let now = out["session"].clone();
+        ask(json!({ "do": "close", "session": from })).unwrap();
+        for bad in [json!([{ "page": 0, "turn": 1, "from": from }]), json!([{ "page": 0, "turn": 1, "from": "x" }]), json!([{ "page": 7, "turn": 0 }])] {
+            for how in ["save", "extract"] {
+                assert!(handle(&d, &json!({ "do": how, "session": now, "pages": bad })).is_err());
+            }
+        }
+        d.lock(Why::Asked);
+        assert!(ask(json!({ "do": "addable", "session": now })).is_err() && ask(json!({ "do": "add", "session": now, "name": two })).is_err());
     }
 
     #[test]

@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, redact, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -259,9 +259,54 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
+    /// Its pages and those of other open PDFs, as the window placed them: a page
+    /// with `"from"` is the PDF's open under that id
+    fn mixed(&self, pages: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let asked = pages.as_array().ok_or(Refused::OtherFile)?;
+        let mut to = placed(pages).ok_or(Refused::OtherFile)?;
+        // each guest's pages stand together after the own ones, in the order they are first named
+        let mut order: Vec<(u64, Vec<usize>)> = vec![];
+        for (p, v) in to.iter().zip(asked) {
+            let Some(from) = v["from"].as_u64() else { continue };
+            match order.iter_mut().find(|(id, _)| *id == from) {
+                Some((_, which)) => which.push(p.page),
+                None => order.push((from, vec![p.page])),
+            }
+        }
+        let others: Vec<(&Document, Vec<usize>)> = order.iter().map(|(id, which)| Some((&guests.get(id)?.doc, which.clone()))).collect::<Option<_>>().ok_or(Refused::OtherFile)?;
+        for (p, v) in to.iter_mut().zip(asked) {
+            let Some(from) = v["from"].as_u64() else {
+                if p.page >= self.pages.len() { return Err(Refused::OtherFile.into()); }
+                continue;
+            };
+            let mut at = self.pages.len();
+            for (id, which) in &order {
+                if *id == from { at += which.iter().position(|n| *n == p.page).unwrap_or(0); break; }
+                at += which.len();
+            }
+            p.page = at;
+        }
+        let count = self.pages.len() + others.iter().map(|(_, w)| w.len()).sum::<usize>();
+        let to = Arrangement::placed(count, to).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| {
+            let all = join(&self.doc, &others, cancel)?;
+            match save(&all, &to, cancel) {
+                // they stay where they came
+                Err(Refused::Unchanged) => Ok(all),
+                done => done,
+            }
+        });
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
     /// Some of this PDF's pages (`"pages"`, see `placed`) as a PDF of their own,
     /// and which they are, for its name: "page 3", "pages 2 to 4", "3 pages"
-    pub fn extracted(&self, action: &Value, cancel: &Cancel) -> Result<(Viewer, String), Failure> {
+    pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure> {
+        if !guests.is_empty() {
+            let new = self.mixed(&action["pages"], guests, cancel)?;
+            let what = match new.pages.len() { 1 => "1 page".into(), n => format!("{n} pages") };
+            return Ok((new, what));
+        }
         let pages = placed(&action["pages"]).filter(|p| p.len() < self.pages.len()).ok_or(Refused::OtherFile)?;
         let what = match &pages[..] {
             [one] => format!("page {}", one.page + 1),
@@ -279,13 +324,16 @@ impl Viewer {
     /// This PDF as the window asks to save it: its pages (`"pages"`, see
     /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`)
-    pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+    pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
             let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| fill(&self.doc, &values, cancel));
             return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
         }
         if action["marks"].is_null() {
+            if !guests.is_empty() {
+                return self.mixed(&action["pages"], guests, cancel);
+            }
             return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
         }
         let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
@@ -392,6 +440,9 @@ impl Viewer {
     }
 }
 
+/// Other open PDFs whose pages are to be put into one, by their ids
+pub type Guests = HashMap<u64, Arc<Viewer>>;
+
 /// The PDFs open in a window, by the id the app handed its window code
 #[derive(Default)]
 pub struct Sessions {
@@ -436,6 +487,12 @@ impl Sessions {
 
     pub fn get(&self, id: u64) -> Option<Arc<Viewer>> {
         self.lock().1.get(&id).cloned()
+    }
+
+    /// The open PDFs the pages in `action` are `"from"`. An error: one is no longer open
+    pub fn guests(&self, action: &Value) -> Result<Guests, Failure> {
+        let ids = action["pages"].as_array().into_iter().flatten().filter(|p| !p["from"].is_null()).map(|p| p["from"].as_u64());
+        ids.map(|id| id.and_then(|id| Some((id, self.get(id)?))).ok_or(Refused::OtherFile.into())).collect()
     }
 
     /// A page of an open PDF as a PNG (what the shell's `pdf:` scheme answers with)
@@ -537,7 +594,8 @@ fn shown(f: &Field) -> Value {
     out
 }
 
-/// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`
+/// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`; a
+/// page of another open PDF also has that one's `"from"` (`Sessions::guests`)
 pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
     let one = |p: &Value| Some(Placed { page: usize::try_from(p["page"].as_u64()?).ok()?, quarters: u8::try_from(p["turn"].as_u64()?).ok()? });
     pages.as_array()?.iter().map(one).collect()

@@ -33,6 +33,7 @@ crate: impl Sessions
 crate: impl Sessions :: pub fn close(&self, id: u64)
 crate: impl Sessions :: pub fn close_all(&self)
 crate: impl Sessions :: pub fn get(&self, id: u64) -> Option<Arc<Viewer>>
+crate: impl Sessions :: pub fn guests(&self, action: &Value) -> Result<Guests, Failure>
 crate: impl Sessions :: pub fn handle(&self, action: &Value) -> Result<Value, String>
 crate: impl Sessions :: pub fn new() -> Sessions
 crate: impl Sessions :: pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<u64, Failure>
@@ -41,9 +42,9 @@ crate: impl Sessions :: pub fn tile(&self, id: u64, page: usize, scale: f64, sto
 crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
-crate: impl Viewer :: pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
-crate: impl Viewer :: pub fn extracted(&self, action: &Value, cancel: &Cancel) -> Result<(Viewer, String), Failure>
+crate: impl Viewer :: pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure>
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
@@ -66,3 +67,4 @@ crate: pub const MAX_QUERY: usize
 crate: pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>>
 crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer
+crate: pub type Guests = HashMap<u64, Arc<Viewer>>

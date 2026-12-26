@@ -184,7 +184,7 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     assert_eq!(words.as_array().unwrap().iter().map(|w| w[4].clone()).collect::<Vec<_>>(), [json!(0), json!(0), json!(1), json!(1)]);
     let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "text": "", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
     let v = s.get(id).unwrap();
-    let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Cancel::new());
+    let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Default::default(), &Cancel::new());
     let bare = v.tile(0, 1.0, &Cancel::new()).unwrap();
     let whole = |v: &Viewer| v.document().render_page(&v.document().pages(&Cancel::new()).unwrap()[0], 1.0, &Cancel::new()).unwrap().to_png().unwrap();
     let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
@@ -222,12 +222,12 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     let mut nowhere = note.clone();
     nowhere["spot"] = json!([10]);
     assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
-    assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Default::default(), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
     // the window draws it: the picture is without it, though the library would draw it
     assert!(new.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&new) != bare);
     let mut other = mark.clone();
     (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
-    assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Default::default(), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
     for (k, bad) in [("was", json!("0")), ("was", json!(0)), ("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("text", json!(null)), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
         let mut m = mark.clone();
         m[k] = bad;

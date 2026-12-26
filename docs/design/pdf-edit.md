@@ -38,6 +38,18 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
+## Pages of another PDF (`join.rs`)
+
+Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
+closes again. Its pages are placed like the others, and `save` and `extract` say of each which session it is `from`.
+
+- The other PDF is first written anew with the pages asked for alone, so nothing of the rest can come along. Its
+  objects then follow the file's own under new numbers, as an update: the file's own bytes stay, unless a page goes.
+- Its form fields hang under one of their own ("pdf2"), or a name both have would be one field. A font for typing
+  that both have by one name gets another name.
+- A layer that was hidden stays hidden. Its bookmarks come after the file's own. A place by a name becomes the place.
+- Its tags, attached files and scripts of the whole file do not come, nor does a signature: it was for another file.
+
 ## Marks
 
 A highlight (`marks.rs`) is the PDF's own kind of annotation with its look beside it, so other programs show

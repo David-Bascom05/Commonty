@@ -1,6 +1,6 @@
 ---
 title: Mark and change a PDF
-description: Highlight, write notes and text, draw, split a PDF, and move, turn or delete pages.
+description: Highlight, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
@@ -28,6 +28,15 @@ While reading, click a note, or a highlight with a comment, to see what it says 
 2. Drag a page to its new place. With a finger, hold it first.
 3. To turn or delete pages, click them, then **Turn** or **Delete**. **Shift** and a click picks all pages in between, **Ctrl+A** picks every page. Drag one of the picked pages, and the others move with it.
 4. Choose **Save**, then **Done**.
+
+## Put PDFs together
+
+1. Open the first PDF and choose **Pages**.
+2. Choose **Add PDF**, then **Add** beside the PDF you want. Its pages come after the page you picked last, or at the end.
+3. Move, turn or delete pages as you like, and add more PDFs.
+4. Choose **Save**.
+
+The PDF you added stays as it is. Its form fields, notes and contents come along, its attached files do not. A signature in either PDF is no longer good in the new one.
 
 ## Split a PDF
 

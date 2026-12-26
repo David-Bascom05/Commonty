@@ -17,6 +17,7 @@ crate: impl std::error::Error for Refused
 crate: pub mod lines
 crate: pub use arrange::
 crate: pub use forms::
+crate: pub use join::join
 crate: pub use marks::
 crate: pub use redact::
 crate: pub use rewrite::may_delete
@@ -107,6 +108,8 @@ crate::forms: pub fn fields(doc: &Document, page: &Page) -> Vec<Field>
 crate::forms: pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Document, Refused>
 crate::forms: pub fn has_form(doc: &Document) -> bool
 crate::forms: pub fn has_sums(doc: &Document) -> bool
+crate::join: impl<'a> Guest<'a>
+crate::join: pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused>
 crate::lines: pub const PAD: f64
 crate::lines: pub const PITCH: f64
 crate::lines: pub const RISE: f64
@@ -157,7 +160,15 @@ crate::redact: pub struct Redacted
 crate::redact: pub struct Redacted :: pub doc: Document
 crate::redact: pub struct Redacted :: pub left: Vec<(String, Vec<usize>)>
 crate::rewrite: impl Numbers
-crate::rewrite: impl Rewrite<'_>
+crate::rewrite: impl<'a> Rewrite<'a>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn catalog(&self) -> (u32, Dict)
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>)
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn get(&self, num: u32) -> Arc<Object>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Rewrite<'a>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn part(&self, k: &str) -> Option<Dict>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn put_part(&mut self, k: &str, d: Dict)
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn value(&self, d: &Dict, k: &str) -> Option<Arc<Object>>
 crate::rewrite: pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused>
 crate::rewrite: pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
@@ -166,5 +177,7 @@ crate::rewrite: pub struct Plan
 crate::rewrite: pub struct Plan :: pub objects: Vec<(u32, Object)>
 crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
 crate::rewrite: pub struct Plan :: pub trailer: Dict
+crate::rewrite: pub struct Rewrite<'a>
+crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)

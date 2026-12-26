@@ -34,11 +34,11 @@ pub struct Plan {
     pub pages: Vec<u32>,
 }
 
-struct Rewrite<'a> {
+pub struct Rewrite<'a> {
     doc: &'a Document,
     cancel: &'a Cancel,
     // objects that are to be other than the file has them
-    over: HashMap<u32, Object>,
+    pub over: HashMap<u32, Object>,
     // the pages taken out, and what goes with them
     pages: HashSet<u32>,
     dead: HashSet<u32>,
@@ -97,7 +97,7 @@ fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: Ha
     let kept: HashSet<usize> = to.iter().map(|p| p.page).collect();
     let gone: HashSet<u32> = pages.iter().enumerate().filter(|(i, _)| !kept.contains(i)).map(|(_, p)| p.id.num).collect();
     dead.extend(&gone);
-    let mut r = Rewrite { doc, cancel, over: HashMap::new(), dead, pages: gone, names: HashMap::new(), seen: HashSet::new() };
+    let mut r = Rewrite { dead, pages: gone, ..Rewrite::new(doc, cancel) };
     // each page has with it what its node gave it, and hangs in the root
     for p in to {
         let page = &pages[p.page];
@@ -128,8 +128,13 @@ fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: Ha
     r.collect(to.iter().map(|p| pages[p.page].id.num).collect())
 }
 
-impl Rewrite<'_> {
-    fn get(&self, num: u32) -> Arc<Object> {
+impl<'a> Rewrite<'a> {
+    /// Nothing taken out, nothing changed yet
+    pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Rewrite<'a> {
+        Rewrite { doc, cancel, over: HashMap::new(), dead: HashSet::new(), pages: HashSet::new(), names: HashMap::new(), seen: HashSet::new() }
+    }
+
+    pub fn get(&self, num: u32) -> Arc<Object> {
         match self.over.get(&num) {
             Some(o) => Arc::new(o.clone()),
             None => self.doc.get(id(num)).unwrap_or_else(|_| Arc::new(Object::Null)),
@@ -137,7 +142,7 @@ impl Rewrite<'_> {
     }
 
     // an object, or what a reference leads to, with the number of the object it is
-    fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>) {
+    pub fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>) {
         let (mut num, mut cur) = (None, Arc::new(o.clone()));
         for _ in 0..32 {
             let Object::Ref(r) = &*cur else { return (num, cur) };
@@ -147,20 +152,20 @@ impl Rewrite<'_> {
         (None, Arc::new(Object::Null))
     }
 
-    fn value(&self, d: &Dict, k: &str) -> Option<Arc<Object>> {
+    pub fn value(&self, d: &Dict, k: &str) -> Option<Arc<Object>> {
         d.get(&key(k)).map(|o| self.follow(o).1).filter(|o| **o != Object::Null)
     }
 
-    fn catalog(&self) -> (u32, Dict) {
+    pub fn catalog(&self) -> (u32, Dict) {
         let num = self.doc.root().map_or(0, |r| r.num);
         (num, self.get(num).as_dict().cloned().unwrap_or_default())
     }
 
     // a dictionary the catalog has under `k`, and one put in its place
-    fn part(&self, k: &str) -> Option<Dict> {
+    pub fn part(&self, k: &str) -> Option<Dict> {
         match &*self.value(&self.catalog().1, k)? { Object::Dict(d) => Some(d.clone()), _ => None }
     }
-    fn put_part(&mut self, k: &str, d: Dict) {
+    pub fn put_part(&mut self, k: &str, d: Dict) {
         let (num, mut cat) = self.catalog();
         match cat.get(&key(k)).map(|o| self.follow(o).0) {
             Some(Some(own)) => self.over.insert(own, Object::Dict(d)),
@@ -340,7 +345,7 @@ impl Rewrite<'_> {
         }
     }
 
-    fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)> {
+    pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)> {
         let (mut out, mut seen) = (vec![], HashSet::new());
         let mut todo: Vec<Object> = names.get(&key("Dests")).cloned().into_iter().collect();
         while let Some(o) = todo.pop() {
