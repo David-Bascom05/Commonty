@@ -1,5 +1,5 @@
 //! Games' covers (games.md, The Games screen): each game's Steam library
-//! cover, fetched here when the page first shows it, never by the page, and
+//! cover, fetched here when Home or the page first asks, never by the page, and
 //! kept on this device within the recently viewed budget (Settings, cacheMb)
 //! with Photos', Movies', the map's and Git's, least recently used first.
 //! Served to the page through `photo:` as `games/gc/<store id>`.
@@ -88,6 +88,17 @@ fn fetch(id: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // no game of the library is left a bare colour: Steam's cover, or our own
+    #[test]
+    fn every_game_has_a_cover() {
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/screens/games");
+        let library: serde_json::Value = serde_json::from_slice(&std::fs::read(web.join("library.json")).unwrap()).unwrap();
+        for g in library.as_array().unwrap() {
+            let id = g["id"].as_str().unwrap();
+            assert!(g["cover"].is_u64() || web.join("art").join(format!("{id}.svg")).is_file(), "{id}");
+        }
+    }
 
     #[test]
     fn only_a_store_id_names_a_cover() {

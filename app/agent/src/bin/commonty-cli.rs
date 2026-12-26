@@ -10,6 +10,8 @@ use std::process::ExitCode;
 const USAGE: &str = "commonty git list
 commonty git public <repo>
 commonty git private <repo> [--lose-missing]
+commonty git rerun <repo> <commit> [--all]
+commonty git wait [--since <at>] [--seconds <1-600>]
 commonty git describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]
 commonty git delete <repo>
 commonty git runs <repo>
@@ -113,7 +115,7 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows", "since", "seconds"])?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -183,6 +185,21 @@ fn git(args: &[String]) -> Result<(), String> {
         },
         "delete" => Request::GitDelete { repo: repo_arg(&plain)? },
         "runs" => return runs(&repo_arg(&plain)?),
+        "wait" => {
+            let number = |key: &str| named.get(key).map(|v| v.parse::<u64>().map_err(|_| format!("--{key} is a number"))).transpose();
+            let seconds = number("seconds")?.map_or(Ok(60), u32::try_from).map_err(|_| "--seconds is too large")?;
+            let req = Request::GitWait { since: number("since")?, seconds };
+            req.check()?;
+            println!("{}", Client::connect(Service::Git)?.call(&req)?);
+            return Ok(());
+        }
+        "rerun" => {
+            let [repo, commit] = plain.as_slice() else { return Err("git rerun <repo> <commit> [--all]".into()) };
+            let req = Request::GitRerun { repo: repo_arg(std::slice::from_ref(repo))?, commit: commit.clone(), all: named.contains_key("all") };
+            req.check()?;
+            println!("{}", Client::connect(Service::Git)?.call(&req)?);
+            return Ok(());
+        }
         "checks" => {
             let [repo, commit] = plain.as_slice() else { return Err("commonty git checks REPO COMMIT".into()) };
             return checks(repo, commit);

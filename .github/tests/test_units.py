@@ -72,6 +72,26 @@ class Units(unittest.TestCase):
         self.assertEqual(p["sections"], ["shell", "git"])
         self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "org"])
 
+    def test_the_pages_start_app_cores_audits_not_its_walk(self):
+        names, deps = dict(NAMES, **{"app/core": "commonty-app-core"}), dict(DEPS, **{"app/core": set()})
+        p = units.plan(["app/web/kit/tip.js"], names, deps)
+        self.assertIn("commonty-app-core", p["units"])
+        p = units.plan(["app/web/screens/git/git.js"], names, deps)
+        self.assertEqual(p["units"], ["commonty-app-core"])
+        self.assertEqual(p["sections"], ["shell", "git"])
+
+    def test_a_unit_started_for_its_audits_counts_what_starts_it(self):
+        names, deps = units.graph()
+        for path, dirs in units.TESTS_READ.items():
+            for d in dirs:
+                self.assertIn(path, units.reads(d, deps), (path, d))
+
+    def test_audit_units_are_kept_apart(self):
+        names, deps = dict(NAMES, **{"app/core": "commonty-app-core"}), dict(DEPS, **{"app/core": set()})
+        p = units.plan(["core/photos/core/src/lib.rs", "app/web/kit/tip.js"], names, deps)
+        self.assertEqual(p["audits"], ["commonty-app-core"])
+        self.assertEqual(units.plan(["app/core/src/lib.rs", "app/web/kit/tip.js"], names, deps)["audits"], [])
+
     def test_shared_pages_walk_everything(self):
         p = plan("app/web/app.js")
         self.assertEqual(p["sections"], units.SECTIONS)

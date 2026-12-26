@@ -22,7 +22,9 @@ pub fn status(device: State<'_, Device>) -> Status {
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();
     crate::doortest::seen_status();
-    device.status()
+    let mut s = device.status();
+    if s.unlocked { s.files_folder = commonty_app_files::status(); }
+    s
 }
 
 #[tauri::command(async)]
@@ -197,6 +199,7 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
+    if name == "drive" { commonty_app_files::switched(&device); }
     // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
     if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
     Ok(settings)
@@ -235,16 +238,16 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     device.activity();
     match &action {
         #[cfg(not(target_os = "android"))]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.attach(&paths)
+            device.attach(files, &paths)
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             device.account_key()?;
-            device.attach_files(commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_files(files, commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
@@ -942,6 +945,17 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
     device.apps(&action)
 })}
 
+// a website a person pressed, in the system's browser: web addresses only
+fn open_site(app: &tauri::AppHandle, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = action["url"].as_str().ok_or("which site")?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+        return Err("not a web address".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Settings, Passwords (docs/design/passwords.md): the loopback server
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
@@ -949,13 +963,7 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
-        use tauri_plugin_opener::OpenerExt;
-        let url = action["url"].as_str().ok_or("which site")?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Err("not a web address".into());
-        }
-        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
-        return Ok(serde_json::json!({ "ok": true }));
+        return open_site(&app, &action);
     }
     device.passwords(&action)
 })}
@@ -1018,6 +1026,11 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        // a link in an issue's text
+        Some("openSite") => {
+            device.unlocked_here()?;
+            open_site(&app, &action)
+        }
         _ => commonty_app_projects::handle(&device, &action),
     }
 })}
@@ -1096,3 +1109,34 @@ mod sitting_tests {
         }
     }
 }
+
+// a phone's picker gives a file's bytes, all in memory
+#[cfg(target_os = "android")]
+const PHONE_MOST: usize = 500 << 20;
+
+/// Files' screen (docs/design/files.md): its lists, and a change to the
+/// person's own files. A change that waited for a sync past a lock is refused
+/// by the lock itself
+#[tauri::command(async)]
+pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action.by_the_person() { device.activity(); }
+    // the person picks in the system's dialog, here: the page names no file to read
+    if let commonty_app_device::files::Action::Pick { to, folders } = &action {
+        device.unlocked_here()?;
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to); }
+            let d = app.dialog().file().set_title("Upload");
+            let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
+            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (&app, folders);
+            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+        }
+    }
+    let _ = &app;
+    device.files(&action)
+})}

@@ -568,14 +568,30 @@ impl<'a> Content<'a> {
         let (piece_len, pieces) = erasure::split(&sealed, 2, 1).map_err(err)?;
         let mut hashes = Vec::new();
         let mut disks = Vec::new();
-        let mut saved = 0;
+        // the boxes side by side, each one's pieces one after another: a piece
+        // sets its room aside from what the box holds then
+        type Line<'b> = Vec<(&'b BoxStore, String, &'b Vec<u8>)>;
+        let mut lines: Vec<(Key, Line<'_>)> = Vec::new();
         for (p, b) in pieces.iter().zip(stores) {
             let hash = hex::encode(digest(p));
             let name=format!("{}pieces/{hash}",prefix(&self.namespace));
-            if commonty_storage::recovery::reserve_write(b.store.as_ref(),&name,p).is_ok() && b.store.put(&name,p).is_ok() {saved+=1;}
+            match lines.iter_mut().find(|(disk, _)| *disk == b.disk) {
+                Some((_, line)) => line.push((b, name, p)),
+                None => lines.push((b.disk, vec![(b, name, p)])),
+            }
             hashes.push(hash);
             disks.push(b.disk);
         }
+        let send = |line: &Line<'_>| line.iter().filter(|(b, name, p)| {
+            commonty_storage::recovery::reserve_write(b.store.as_ref(),name,p).is_ok() && b.store.put(name,p).is_ok()
+        }).count();
+        let way = commonty_storage::boxes::carried();
+        let saved: usize = std::thread::scope(|sc| {
+            let (way, send) = (&way, &send);
+            let others: Vec<_> = lines.iter().skip(1).map(|(_, line)| sc.spawn(move || commonty_storage::boxes::carry_on(way, || send(line)))).collect();
+            let first = lines.first().map_or(0, |(_, line)| send(line));
+            first + others.into_iter().map(|t| t.join().unwrap_or(0)).sum::<usize>()
+        });
         if saved < 2 { return Err("not enough independent boxes accepted the shared data".into()); }
         Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&key)), key: Some(*key), epoch: None })
     }

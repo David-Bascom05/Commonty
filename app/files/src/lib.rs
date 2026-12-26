@@ -1,0 +1,72 @@
+//! Files in the system's file manager (docs/design/files-drive.md): on Linux
+//! the person's own files as a folder, ~/Commonty, to open, play and copy
+//! from. It is mounted read-only, so the system itself refuses every change.
+//! Off until it is turned on in Files' own settings
+#[cfg(target_os = "linux")]
+mod fs;
+#[cfg(target_os = "linux")]
+mod mount;
+#[cfg(all(test, target_os = "linux"))]
+mod folder_test;
+#[cfg(target_os = "linux")]
+mod tree;
+
+use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
+use serde_json::Value;
+
+pub(crate) const APP: &str = "files";
+
+struct Files;
+
+impl Service for Files {
+    // names and plans are in the device's memory, which the lock empties; what
+    // the system still has of the files' bytes is taken back here
+    fn forget(&self, _: &Device, _: u64) {
+        #[cfg(target_os = "linux")]
+        mount::forget();
+    }
+}
+
+/// Files, told what the device does (commonty_app_device::hooks)
+pub fn register() {
+    hooks::register(APP, &Files);
+}
+
+/// The app started: the folder is there when its switch is on
+pub fn start(device: &Device) {
+    #[cfg(target_os = "linux")]
+    mount::start(device);
+    #[cfg(not(target_os = "linux"))]
+    let _ = device;
+}
+
+/// The same in the app's own tests: the switch, and no folder
+pub fn start_nowhere(device: &Device) {
+    #[cfg(target_os = "linux")]
+    mount::start_at(device, None);
+    #[cfg(not(target_os = "linux"))]
+    let _ = device;
+}
+
+/// The app ends: no folder is left that nobody answers for
+pub fn stop() {
+    #[cfg(target_os = "linux")]
+    mount::stop();
+}
+
+/// The switch moved
+pub fn switched(device: &Device) {
+    #[cfg(target_os = "linux")]
+    mount::switched(device);
+    #[cfg(not(target_os = "linux"))]
+    let _ = device;
+}
+
+/// Whether the folder is there, where, and why not
+pub fn status() -> Value {
+    #[cfg(target_os = "linux")]
+    return mount::status();
+    #[cfg(not(target_os = "linux"))]
+    Value::Null
+}

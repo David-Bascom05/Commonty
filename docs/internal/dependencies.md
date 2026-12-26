@@ -55,6 +55,7 @@ dependency, (t) target-specific.
 | fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
+| fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
 | getrandom 0.2 / 0.3 / 0.4 | 16 crates; 0.4 in passwords | OS randomness; 0.4's `SysRng` is what rsa 0.10's key generation takes | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |

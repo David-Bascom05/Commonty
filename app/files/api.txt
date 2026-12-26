@@ -1,0 +1,27 @@
+# commonty-app-files: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Files
+crate: pub fn register()
+crate: pub fn start(device: &Device)
+crate: pub fn start_nowhere(device: &Device)
+crate: pub fn status() -> Value
+crate: pub fn stop()
+crate: pub fn switched(device: &Device)
+crate::fs: impl Chunk
+crate::fs: impl Drop for Fetching
+crate::fs: impl Filesystem for Fuse
+crate::fs: impl Fs
+crate::fs: impl Fs :: pub fn getattr(&self, ino: u64) -> Res<FileAttr>
+crate::fs: impl Fs :: pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr>
+crate::fs: impl Fs :: pub fn new(device: &Device) -> Fs
+crate::fs: impl Fs :: pub fn open(&self, ino: u64) -> Res<()>
+crate::fs: impl Fs :: pub fn opendir(&self, ino: u64) -> Res<()>
+crate::fs: impl Fs :: pub fn read(&self, ino: u64, offset: u64, size: u32) -> Res<Vec<u8>>
+crate::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>>
+crate::fs: impl Fs :: pub fn release(&self, ino: u64)
+crate::fs: impl Held
+crate::fs: impl OfSitting for Held
+crate::mount: impl Here
+crate::tree: impl Tree
+crate::tree: impl Tree :: pub fn get(&self, at: u64) -> Option<&Node>
+crate::tree: impl Tree :: pub fn made(files: Vec<(String, [u64; 2], u64, u64)>) -> Tree
+crate::tree: impl Tree :: pub fn of(c: &Client) -> Tree

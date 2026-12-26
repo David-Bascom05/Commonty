@@ -183,6 +183,69 @@ fn a_candidate_that_is_not_the_merge_of_its_parents_never_lands() {
     assert_eq!(main_tip(&w), before);
 }
 
+// every queued job done, so that no run is left going
+fn finish(tmp: &std::path::Path) {
+    let queue = commonty_git::dispatch::Queue::at(&tmp.join("git"));
+    while let Some(spec) = queue.list().into_iter().next() {
+        queue.take(&spec.job).unwrap();
+        queue.runs().report(&spec, commonty_ci_workflow::graph::Conclusion::Failure, Default::default(), &queue, 2).unwrap();
+    }
+}
+
+const BOTH: &str = "on: [push, pull_request]\njobs:\n  test:\n    runs-on: nixos\n    steps: [{run: make}]\n  build:\n    runs-on: nixos\n    steps: [{run: make}]\n";
+
+// the jobs of `commit` waiting in the queue, by name
+fn waiting(tmp: &std::path::Path, commit: &str) -> Vec<String> {
+    let queue = commonty_git::dispatch::Queue::at(&tmp.join("git"));
+    let mut names: Vec<String> = queue.list().into_iter().filter(|s| s.commit == commit).map(|s| s.job_name).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_commit_runs_again_what_did_not_pass_or_all_of_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", WORKFLOW, BOTH).unwrap();
+    let tip = main_tip(&w);
+    let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    local.names_key = Some(w.names_key());
+    let again = |commit: &str, all: bool| commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", commit, all);
+    check(&w, &tip, 1, Conclusion::Success);
+    assert_eq!(again(&tip, false).unwrap()["queued"], 1);
+    assert_eq!(waiting(tmp.path(), &tip), ["build"]);
+    let why = again(&tip, false).unwrap_err();
+    assert!(why.contains("still going"), "{why}");
+    finish(tmp.path());
+    assert_eq!(again(&tip, true).unwrap()["queued"], 2);
+    assert_eq!(waiting(tmp.path(), &tip), ["build", "test"]);
+    finish(tmp.path());
+
+    // an open pull request's head: at the next pass over the pull requests
+    w.push_branch("garden", "beans").unwrap();
+    let n = ask(&w, json!({ "do": "newPull", "repo": "garden", "title": "beans", "base": "main", "head": "beans" }))["number"].as_u64().unwrap();
+    // a pull request's revision is recorded as it is looked at
+    ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }));
+    let head = ask(&w, json!({ "do": "commits", "repo": "garden", "ref": "beans" }))["commits"][0]["id"].as_str().unwrap().to_string();
+    let pass = || commonty_git::pulls::queue(&mut Client::open(&w.storage()).unwrap(), &local, "garden", &|_| None, true, commonty_git::repo::now()).unwrap();
+    pass();
+    assert_eq!(waiting(tmp.path(), &head), ["build", "test"]);
+    assert!(pass().is_empty());
+    finish(tmp.path());
+    check(&w, &head, 2, Conclusion::Success);
+    assert_eq!(again(&head, false).unwrap()["pulls"], json!([n]));
+    finish(tmp.path());
+    pass();
+    let left: Vec<String> = waiting(tmp.path(), &head);
+    assert_eq!(left, ["build"], "what passed on the head is not run again");
+    finish(tmp.path());
+    assert!(pass().is_empty());
+
+    let why = again(&"0".repeat(40), false).unwrap_err();
+    assert!(why.contains("no branch"), "{why}");
+}
+
 // the pass over pull requests finds them and queues their workflows
 #[test]
 fn an_open_pull_requests_workflows_are_queued() {

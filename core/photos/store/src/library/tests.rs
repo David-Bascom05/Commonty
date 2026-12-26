@@ -759,3 +759,96 @@ fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
     assert_eq!(two.unread(), 0);
     two.gc(&b, T + GRACE).unwrap();
 }
+
+// A store that takes `left` more writes and then no more, as a full disk
+struct Fills<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicUsize }
+impl<'a> Fills<'a> {
+    fn after(mem: &'a Mem, n: usize) -> Fills<'a> { Fills { mem, left: n.into() } }
+    #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
+    fn room(&self) -> Result<(), String> {
+        self.left.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).map(drop).map_err(|_| "no storage space".into())
+    }
+}
+impl Blobs for Fills<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.room()?; self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.room()?; self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+fn in_packs(b: &Mem, id: &[u8; 32]) -> usize {
+    b.list("photos/p/").unwrap().iter().filter(|(n, _)| pack::table(&b.get(n).unwrap()).unwrap().iter().any(|(i, _)| i == id)).count()
+}
+fn has(b: &Mem, name: &str) -> bool { b.list(name).unwrap().iter().any(|(n, _)| n == name) }
+
+// Whichever write finds no room, each file of a batch is told for itself: one
+// said to be stored is there with its thumbnails, one said to have failed has
+// no entry
+#[test]
+fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
+    for n in 0.. {
+        let b = Mem::default();
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        let full = Fills::after(&b, n);
+        let added = p.add(&full, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T), up("c.jpg", jpeg(3), T)], T).unwrap_or_else(|e| panic!("the whole batch failed at write {n}: {e}"));
+        let stored: Vec<[u8; 32]> = added.iter().filter_map(|a| match a { Added::Entry { id, .. } => Some(*id), Added::Failed(_) => None }).collect();
+        let entries = b.list("photos/e/").unwrap();
+        assert_eq!(entries.len(), stored.len(), "write {n}: {added:?}");
+        for id in &stored {
+            assert!(has(&b, &entry_name(id)), "write {n}");
+            assert_eq!(in_packs(&b, id), 2, "stored without its thumbnails, write {n}");
+        }
+        if stored.len() == 3 { break; }
+    }
+}
+
+// Reading the library again takes steps by the photos, not by their square
+// (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
+#[test]
+#[allow(clippy::mutable_key_type)] // the counter in a name has no part in its order
+fn reading_again_grows_with_the_photos_not_their_square() {
+    use std::cell::Cell;
+    struct Name<'a>(u32, &'a Cell<u64>);
+    impl Ord for Name<'_> {
+        fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.1.set(self.1.get() + 1); self.0.cmp(&o.0) }
+    }
+    impl PartialOrd for Name<'_> { fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } }
+    impl PartialEq for Name<'_> { fn eq(&self, o: &Self) -> bool { self.cmp(o).is_eq() } }
+    impl Eq for Name<'_> {}
+    let steps = [1_000u32, 16_000].map(|n| {
+        let compared = Cell::new(0);
+        let listed: Vec<_> = (0..n).filter(|i| i % 10 != 3).map(|i| (Name(i, &compared), ())).collect();
+        let mut noted: BTreeMap<_, _> = (0..n).map(|i| (Name(i, &compared), ())).collect();
+        compared.set(0);
+        only_listed(&mut noted, &listed);
+        let steps = compared.get();
+        assert!(noted.keys().map(|k| k.0).eq((0..n).filter(|i| i % 10 != 3)));
+        steps
+    });
+    // 16 times the photos: 16 times the steps, and a little for the deeper tree
+    assert!(steps[1] < steps[0] * 32, "{steps:?}");
+
+    // and storage is asked as often for many photos as for few
+    #[derive(Default)]
+    struct Asked(Mem, Mutex<Vec<String>>);
+    impl Blobs for Asked {
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.1.lock().unwrap().push(format!("get {name}")); self.0.get(name) }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.put(name, bytes) }
+        fn delete(&self, name: &str) -> Result<(), String> { self.0.delete(name) }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.1.lock().unwrap().push(format!("list {prefix}")); self.0.list(prefix) }
+        fn age(&self) -> Option<i64> { self.0.age() }
+    }
+    let asked = [2, 12].map(|n| {
+        let b = Asked::default();
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        ids(&p.add(&b, (0..n).map(|i| up(&format!("{i}.txt"), vec![i as u8; 9], T + i64::from(i))).collect(), T).unwrap());
+        p.refresh(&b).unwrap();
+        b.1.lock().unwrap().clear();
+        p.refresh(&b).unwrap();
+        b.1.into_inner().unwrap()
+    });
+    assert_eq!(asked[0], asked[1]);
+}

@@ -91,6 +91,7 @@ crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub closing_start: Option<u64>
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub events: Vec<crate::now::Event>
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub generation: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub held: bool
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub running: bool
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub saves: u64
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub settings: Computer
@@ -102,6 +103,7 @@ crate::host: impl Host
 crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, String>
 crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
 crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
+crate::host: impl Host :: pub fn hold(&mut self, id: &str, held: bool) -> Result<(), String>
 crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
 crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
 crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool

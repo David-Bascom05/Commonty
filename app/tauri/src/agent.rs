@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use crate::agent_kept;
-use commonty_app_device::device::Device;
+use commonty_app_device::device::{persons_file, persons_files, Device};
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -468,48 +468,34 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what a program may name in Files: never the inbox's, the repositories',
-// Projects' or Music's own files
-fn listable(name: &str) -> bool {
-    !(name.starts_with("git/") || commonty_app_core::apps::hidden_from_files(name))
-}
-
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
-    // the protocol took the name only in its clean form (proto.rs, `file_name`)
-    if let Request::FilesGet { name } | Request::FilesPut { name, .. } | Request::FilesDelete { name } = &req {
-        if !listable(name) {
-            return Err(format!("{name:?}: {}", commonty_agent::proto::IN_THE_APP));
-        }
-    }
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
-                Ok(c.list()
+                Ok(persons_files(c)
                     .into_iter()
-                    .filter(|l| listable(&l.path) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
+                    .filter(|l| prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
                     .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time }))
                     .collect::<Vec<_>>())
             })?;
             Ok(Reply::Json(Value::Array(list)))
         }
         Request::FilesGet { name } => {
-            let bytes = device.with_client(|c| c.get(&name).map_err(|e| e.to_string()))?;
+            let bytes = device.with_client(|c| c.get(&persons_file(c, &name)?).map_err(|e| e.to_string()))?;
             let size = bytes.len();
             Ok(Reply::Then(json!({ "size": size }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
         }
         Request::FilesPut { name, .. } => {
             let file = input.ok_or("no bytes came")?;
-            device.with_client_mut(|c| {
-                let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-                c.put_reader(&name, f).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            })?;
+            let at = device.with_client(|c| device.place(c, &name))?;
+            let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+            device.take_file(&at, &mut f)?;
             Ok(Reply::Json(Value::Null))
         }
         Request::FilesDelete { name } => {
             device.with_client_mut(|c| {
-                c.resolve(&name).map_err(|_| format!("{name}: no such file"))?;
-                c.delete(&name).map_err(|e| e.to_string())?;
+                let at = device.to_change(c, &name)?;
+                c.delete(&at).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
@@ -535,7 +521,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             let names: Vec<Value> = v["attachments"].as_array().into_iter().flatten().map(|a| json!({ "name": a["name"] })).collect();
             Ok(Reply::Json(json!({ "entry": v["entry"], "text": v["text"], "attachments": names })))
         }
-        // never the files the window has attached to its own draft
+        // never the window's drafts or their files
         Request::MailSend { to, subject, body, confirm } => device.send_plain(&to, &subject, &body, confirm.as_deref()).map(Reply::Json),
         _ => Err("not a mail request".into()),
     }
@@ -828,9 +814,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn programs_reach_a_persons_own_folder_and_no_apps_files() {
+        for arranges in [true, false] { reach_no_apps_files(arranges); }
+    }
+
+    #[cfg(unix)]
+    fn reach_no_apps_files(arranges: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        commonty_app_device::testing::arranging(&d, arranges);
         let bytes = tmp.path().join("bytes");
         std::fs::write(&bytes, b"a plan").unwrap();
         let get = |n: &str| Request::FilesGet { name: n.into() };
@@ -840,11 +832,25 @@ mod tests {
         for n in ["projects/you", team, "projects/you (conflict from desk)", "mail/index.json", "git/a/b", ".commonty/apps"] {
             // there, as the app left it
             d.with_client_mut(|c| c.put(n, b"the app's").map_err(|e| e.to_string())).unwrap();
-            for r in [get(n), put(n), delete(n)] {
+            let kept = || d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap();
+            for r in [get(n), delete(n)] {
                 let e = files(&d, r, Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was given to a program"));
-                assert!(e.ends_with(commonty_agent::proto::IN_THE_APP), "{e}");
+                assert!(e.ends_with("no such file"), "{e}");
             }
-            assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), b"the app's");
+            if !arranges {
+                // no name is reserved yet: a save under that one is refused
+                let e = files(&d, put(n), Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was written"));
+                assert!(e.ends_with("files of its own under that name"), "{e}");
+                assert_eq!(kept(), b"the app's");
+                continue;
+            }
+            // a save under that name is the person's own file, beside the app's
+            files(&d, put(n), Some(&bytes)).unwrap();
+            assert_eq!(kept(), b"the app's");
+            let Ok(Reply::Then(said, _)) = files(&d, get(n), None) else { panic!("{n} was not kept") };
+            assert_eq!(said["size"], 6, "{n}: the person's six bytes, not the app's nine");
+            files(&d, delete(n), None).unwrap();
+            assert_eq!(kept(), b"the app's");
         }
         let plan = "projects/house/plan.pdf";
         files(&d, put(plan), Some(&bytes)).unwrap();
@@ -857,12 +863,13 @@ mod tests {
     // a program reaches a person's own music/ and projects/ folders, and never an app's files there
     #[test]
     fn programs_reach_a_persons_own_folders_and_no_apps_files() {
+        use commonty_app_core::apps::hidden_from_files;
         let id = "0123456789abcdef0123456789abcdef";
         for n in ["music/song.mp3", "music/t/notes.txt", "projects/house/plan.pdf", "photos/1"] {
-            assert!(listable(n), "{n}");
+            assert!(!hidden_from_files(n), "{n}");
         }
         for n in [format!("music/o/{id}"), format!("projects/teams/{id}/0123456789abcdef/0"), "projects/you".into(), "mail/index.json".into(), "git/a/b".into(), ".commonty/apps".into()] {
-            assert!(!listable(&n), "{n}");
+            assert!(hidden_from_files(&n), "{n}");
         }
     }
 
@@ -936,5 +943,52 @@ mod tests {
         s.get(Some(1), git);
         assert!(s.set(Some(1), Vec::new(), |_| Err("no".into())).is_err());
         assert_eq!(s.get(Some(1), || vec!["mail".to_string()]), vec!["mail".to_string()], "read again from what is kept");
+    }
+
+    // A put or a delete from the command line told as failed is not made, then
+    // or later, whichever write of it found no room.
+    // Otherwise: a file removed or replaced after being told it was not
+    #[cfg(unix)]
+    #[test]
+    fn a_file_change_that_failed_never_happens() {
+        use commonty_app_device::testing::{again, alone, PIN};
+        for at in 0..4 {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = alone(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            let input = tmp.path().join("input");
+            let put = |d: &Device, name: &str, bytes: &[u8]| {
+                std::fs::write(&input, bytes).unwrap();
+                files(d, Request::FilesPut { name: name.into(), size: bytes.len() as u64 }, Some(&input)).map(|_| ())
+            };
+            let delete = |d: &Device, name: &str| files(d, Request::FilesDelete { name: name.into() }, None).map(|_| ());
+            let held = |d: &Device| d.with_client(|c| {
+                Ok(["kept", "doomed", "new", "later"].iter().filter_map(|n| c.get(n).ok().map(|b| format!("{n}={}", String::from_utf8_lossy(&b)))).collect::<Vec<_>>())
+            }).unwrap();
+            put(&d, "kept", b"old").unwrap();
+            put(&d, "doomed", b"here").unwrap();
+            let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
+            d.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+            full.full_after(at);
+            let new = put(&d, "new", b"new");
+            full.full_after(at);
+            let over = put(&d, "kept", b"newer");
+            full.full_after(at);
+            let gone = delete(&d, "doomed");
+            full.disarm();
+            d.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+            assert!(at > 0 || (new.is_err() && over.is_err() && gone.is_err()), "no room, and nothing was said");
+            let mut want = vec![if over.is_ok() { "kept=newer" } else { "kept=old" }.to_string()];
+            if gone.is_err() { want.push("doomed=here".into()); }
+            if new.is_ok() { want.push("new=new".into()); }
+            assert_eq!(held(&d), want, "at once ({at})");
+            put(&d, "later", b"later").unwrap();
+            want.push("later=later".into());
+            assert_eq!(held(&d), want, "after the next save ({at})");
+            drop(d);
+            let d = again(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            assert_eq!(held(&d), want, "after a restart ({at})");
+        }
     }
 }

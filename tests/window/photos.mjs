@@ -31,7 +31,8 @@ const APP = `(() => {
 const SEEN = `(() => {
   const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => [t, t.getBoundingClientRect()])
     .filter(([t, r]) => { const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && t.contains(at); });
-  return { n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
+  const menu = [...document.querySelectorAll(".ph-nav button")], one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
+  return { top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
 })()`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -43,7 +44,7 @@ const go = (p, name, params) => p.run(`window.__went = import("./app.js").then((
 // what lies on the glass once it is what it should be, or after some seconds
 const seenOnce = async (p, ok) => { let seen; for (let i = 0; i < 20; i++) { await p.rest(); seen = await p.run(SEEN); if (ok(seen)) break; } return seen; };
 const site = await serve(web), b = await browser(chromium);
-for (const [width, height] of [[390, 844], [411, 914], [700, 800], [1000, 700]]) {
+for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [1000, 700]]) {
   const p = await page(b, { width, height, coarse: width < 500, script: APP });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
@@ -51,9 +52,12 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [1000, 700]])
     const where = `${view} at ${width}x${height}`;
     await go(p, "photos", { view });
     await p.until("document.querySelector('.ph-count')?.textContent.replace(/[^0-9]/g, '') === '3600'", `${where}: the count`);
-    const seen = await seenOnce(p, (s) => s.n > 2);
+    const seen = await seenOnce(p, (s) => s.n > 2 && s.end > height * 0.8);
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
+    hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
+    hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
+    if (width <= 720) hold(seen.menu > 5 && seen.rows === 1, `${where}: the menu takes ${seen.rows} rows`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${view}-${width}.png`), await p.shot()); }
     if (!seen.n) continue;
     await p.run("document.querySelector('.ph-scroll').scrollTop = 6000");

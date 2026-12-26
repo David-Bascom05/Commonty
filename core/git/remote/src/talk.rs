@@ -263,6 +263,12 @@ pub enum Place {
 }
 
 pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String> {
+    let id = store_in(c, repo, place, bytes)?;
+    crate::changes::tell();
+    Ok(id)
+}
+
+fn store_in(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String> {
     match place {
         Place::Own { public: false } => put(&mut crate::area::Private::new(c, repo), bytes),
         Place::Own { public: true } => {

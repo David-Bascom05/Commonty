@@ -95,6 +95,11 @@ pub struct Record {
     /// VM is off, the owner's word still running, and a join wakes it
     #[serde(default)]
     pub asleep: bool,
+    /// a game server whose game was stopped by a person (commonty-games-box):
+    /// it stays stopped when the VM or the box boots again, until a game
+    /// start or the owner's next start or stop
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     /// its owner closed their account: when this box first heard, by signed
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,8 +296,24 @@ impl Host {
         let order = order::verify(pins, envelope, last, now())?;
         self.state.epoch = pins.controller_epoch;
         self.state.sequence = envelope.sequence;
+        // the owner's start or stop of the server lets its game's stop go; the
+        // box's own starts (its boot, a wake) come through begin alone
+        if let Order::Start { id } | Order::Stop { id } = &order {
+            if let Some(r) = self.state.computers.get_mut(id) {
+                r.held = false;
+            }
+        }
         self.save()?;
         self.begin(order)
+    }
+
+    /// A game server's game held stopped, or let go
+    pub fn hold(&mut self, id: &str, held: bool) -> Result<(), String> {
+        match self.state.computers.get_mut(id) {
+            Some(r) if r.held != held => r.held = held,
+            _ => return Ok(()),
+        }
+        self.save()
     }
 
     /// An order the controller signed for this box that was taken here
@@ -738,6 +759,7 @@ impl Job {
             trashed: None,
             events: vec![],
             asleep: false,
+            held: false,
             closing_start: None,
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
@@ -1006,6 +1028,43 @@ mod tests {
         let mut h = Host::open(cfg).unwrap();
         assert_eq!(h.came_back("boot3", "/nix/store/b-system"), "box-updated", "kept on disk");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    // a game's stop outlasts the box's own starts, and ends with the owner's
+    #[test]
+    fn a_held_game_is_let_go_by_the_owners_orders_alone() {
+        use crate::order::tests::{pins, signed};
+        let d = scratch("held");
+        let mut cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 64000, "memory": 1u64 << 40,
+        })).unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        cfg.pins = pins(&key);
+        let id = "0123456789abcdef";
+        let mut r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 100,
+            "generation": 1, "backing": "/x/games-1.qcow2", "running": true, "saves": 0, "trashed": null
+        })).unwrap();
+        r.settings.id = id.into();
+        assert!(!r.held, "a record kept before holds were has none");
+        let mut h = Host::open(cfg.clone()).unwrap();
+        h.state.computers.insert(id.into(), r);
+        let held = |h: &Host| h.state.computers[id].held;
+        h.hold(id, true).unwrap();
+        assert!(held(&Host::open(cfg.clone()).unwrap()), "kept on disk");
+        // the box's own start, at its boot or for a wake
+        h.begin(Order::Start { id: id.into() }).unwrap();
+        h.busy.clear();
+        assert!(held(&h));
+        for (n, order) in [Order::Start { id: id.into() }, Order::Stop { id: id.into() }].into_iter().enumerate() {
+            h.hold(id, true).unwrap();
+            h.take(&signed(&key, &cfg.pins, n as u64 + 1, &order, now())).unwrap();
+            h.busy.clear();
+            assert!(!held(&h), "{order:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
     // a closed account's computer (accounts.md, Closing an account): the

@@ -2079,3 +2079,114 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");
 }
+
+// A box as a writer finds it: every call noted, and no two of one box at once.
+// `meet` holds each piece until every box has one in hand, `after` until the
+// others have stored theirs
+#[derive(Default)]
+struct Seen { calls: [usize; 3], busy: [usize; 3], most: usize, stored: [usize; 3] }
+#[derive(Default)]
+struct Boxed { seen: std::sync::Mutex<Seen>, turn: std::sync::Condvar }
+struct Side { at: usize, store: Arc<commonty_storage::boxes::MemStore>, all: Arc<Boxed>, meet: bool, after: bool, full: bool }
+impl Side {
+    fn call<T>(&self, f: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        {
+            let mut s = self.all.seen.lock().unwrap();
+            s.calls[self.at] += 1;
+            s.busy[self.at] += 1;
+            assert_eq!(s.busy[self.at], 1, "two requests to box {} at once", self.at);
+        }
+        let done = f();
+        self.all.seen.lock().unwrap().busy[self.at] -= 1;
+        done
+    }
+    #[track_caller]
+    fn wait(&self, until: impl Fn(&Seen) -> bool) {
+        let seen = self.all.seen.lock().unwrap();
+        let (_seen, out) = self.all.turn.wait_timeout_while(seen, std::time::Duration::from_secs(20), |s| !until(s)).unwrap();
+        assert!(!out.timed_out(), "the boxes were not served side by side");
+    }
+}
+impl commonty_storage::boxes::PieceStore for Side {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        let piece = n.contains("/pieces/");
+        self.call(|| {
+            if piece && self.meet {
+                let mut s = self.all.seen.lock().unwrap();
+                s.most = s.most.max(s.busy.iter().sum());
+                self.all.turn.notify_all();
+                drop(s);
+                self.wait(|s| s.most == 3);
+            }
+            if piece && self.after {
+                let n = self.all.seen.lock().unwrap().stored[self.at];
+                self.wait(|s| (0..3).filter(|i| *i != self.at).all(|i| s.stored[i] > n));
+            }
+            if piece && self.full { return Err(std::io::ErrorKind::StorageFull.into()); }
+            self.store.put(n, b)?;
+            if piece {
+                self.all.seen.lock().unwrap().stored[self.at] += 1;
+                self.all.turn.notify_all();
+            }
+            Ok(())
+        })
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.call(|| self.store.get(n)) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.call(|| self.store.get_range(n, o, l)) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.call(|| self.store.exists(n)) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.call(|| self.store.delete(n)) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.call(|| self.store.list(p)) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.call(|| self.store.list_page(p, a, l)) }
+    fn free(&self) -> std::io::Result<u64> { self.store.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.store.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.store.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+#[test]
+fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let way = key(2);
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9; 32]) };
+    let disks: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(32 << 20))).collect();
+    // `room`: what each box has, `meet` and `after` as above
+    let boxes = |all: &Arc<Boxed>, meet: bool, after: Option<usize>, full: &[usize]| -> Vec<BoxStore> {
+        (0..3).map(|i| {
+            BoxStore { home: Some(i as u64 + 1), region: Some(1), disk: [i as u8 + 1; 32], store: Arc::new(Side { at: i, store: disks[i].clone(), all: all.clone(), meet, after: after == Some(i), full: full.contains(&i) }) }
+        }).collect()
+    };
+    let mut put = |boxes: &[BoxStore], name: &str, commit: bool| -> Result<(), String> {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), boxes)?;
+        c.put(name, name.as_bytes(), 1)?;
+        if commit { c.commit()?; }
+        Ok(())
+    };
+    let count = |all: &Boxed| all.seen.lock().unwrap().stored;
+
+    let all = Arc::new(Boxed::default());
+    put(&boxes(&all, true, None, &[]), "together", true).unwrap();
+    assert_eq!(count(&all), [1, 1, 1]);
+    // a slow box's piece does not keep the others waiting for theirs
+    for slow in 0..3 {
+        let all = Arc::new(Boxed::default());
+        put(&boxes(&all, false, Some(slow), &[]), &format!("slow {slow}"), true).unwrap();
+        assert_eq!(count(&all), [1, 1, 1]);
+    }
+    // one full box is no refusal, two are
+    let all = Arc::new(Boxed::default());
+    put(&boxes(&all, false, None, &[2]), "one full", true).unwrap();
+    let why = put(&boxes(&all, false, None, &[1, 2]), "two full", true).unwrap_err();
+    assert_eq!(why, "not enough independent boxes accepted the shared data");
+    // stored and never committed, as after a kill: nothing of it is there
+    put(&boxes(&all, false, None, &[]), "cut off", false).unwrap();
+    let healthy = boxes(&all, false, None, &[]);
+    let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
+    assert_eq!(c.get("one full").unwrap(), b"one full");
+    assert!(c.get("two full").is_err() && c.get("cut off").is_err());
+}

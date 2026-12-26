@@ -23,6 +23,11 @@ const AGAIN: u64 = 3600;
 const NOTE: Duration = Duration::from_secs(2);
 // a box that did not answer for this many stripes is away for the pass
 const UNHEARD: usize = 3;
+// the boxes that answered no read at the last pass that asked them: a line a
+// box, its place, how often in a row, and when it is tried again
+const QUIET: &str = "keeps-quiet";
+// the first pause (seconds), doubled each time up to AGAIN
+const PAUSE: u64 = 60;
 // from this many stripes on, each box is asked for its receipts' names once
 const LISTED: usize = 8;
 
@@ -129,6 +134,63 @@ fn write_marks(dir: &Dir, marks: &Marks) {
     }
 }
 
+// place: how often in a row it did not answer, and until when it is left out
+type Quiet = BTreeMap<u64, (u32, u64)>;
+
+// None: the file is there but could not be read, so it is neither used nor
+// written over; only a missing one is no box left out
+fn read_quiet(dir: &Dir) -> Option<Quiet> {
+    let bytes = match crate::kept::read(&dir.join(QUIET)) {
+        Ok(bytes) => bytes.unwrap_or_default(),
+        Err(_) => return None,
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ');
+            Some((w.next()?.parse().ok()?, (w.next()?.parse().ok()?, w.next()?.parse().ok()?)))
+        })
+        .collect())
+}
+
+fn write_quiet(dir: &Dir, quiet: &Quiet) {
+    let text: String = quiet.iter().map(|(p, (n, until))| format!("{p} {n} {until}\n")).collect();
+    if let Ok(_turn) = dir.writing() {
+        let _ = std::fs::write(dir.join(QUIET), text);
+    }
+}
+
+fn pause(times: u32) -> u64 {
+    PAUSE.saturating_mul(1 << (times - 1).min(10)).min(AGAIN)
+}
+
+// A box quiet at the last look is no answering one, however it answers for its
+// room: left out until its pause is over, then asked for one record, and only
+// an answer to that brings it back
+fn leave_quiet(dir: &Dir, stores: &mut Stores, stripes: &[Stripe], at: u64) {
+    let Some(mut quiet) = read_quiet(dir) else { return };
+    let before = quiet.clone();
+    quiet.retain(|place, (times, until)| {
+        let Some(store) = stores.get(place) else { return true };
+        // a clock set back leaves no box out for longer than a pause
+        if at < *until && *until - at <= AGAIN {
+            stores.remove(place);
+            return true;
+        }
+        let Some(st) = stripes.iter().find(|st| st.holders.iter().any(|h| h.place == *place)) else { return false };
+        if store.get(&keep_name(&st.bundle, st.k, st.m)).map_or_else(|e| told(&e), |_| true) {
+            return false;
+        }
+        *times = times.saturating_add(1);
+        *until = at.saturating_add(pause(*times));
+        stores.remove(place);
+        true
+    });
+    if quiet != before {
+        write_quiet(dir, &quiet);
+    }
+}
+
 // How far above the account's own records one that no key of it signed may
 // stand and still be passed: a branch taken back is a few above. A number past
 // it is a box's invention, and going above it would leave no revision for a
@@ -193,7 +255,11 @@ impl Client {
     pub(crate) fn keeps(&self, all: bool) -> Keeps {
         let stripes: Vec<Stripe> = self.cat.bundles.values().filter_map(|b| b.stripe.clone()).collect();
         let (at, head) = (self.now(), hex(&self.account().head()));
-        let stores = answering(&self.stores);
+        let mut stores = answering(&self.stores);
+        // a pass asked for by hand asks them all
+        if !all {
+            leave_quiet(&self.dir, &mut stores, &stripes, at);
+        }
         let mut marks = read_marks(&self.dir);
         let names: HashSet<String> = stripes.iter().map(|st| keep_name(&st.bundle, st.k, st.m)).collect();
         marks.retain(|n, _| names.contains(n));
@@ -305,7 +371,15 @@ impl Keeps {
                 }
                 drop(m);
                 if let Some(p) = asks.unheard.get() {
-                    *self.unheard.lock().unwrap_or_else(|e| e.into_inner()).entry(p).or_default() += 1;
+                    let mut unheard = self.unheard.lock().unwrap_or_else(|e| e.into_inner());
+                    let times = unheard.entry(p).or_default();
+                    *times += 1;
+                    if *times == UNHEARD && !self.over() {
+                        if let Some(mut quiet) = read_quiet(&self.dir) {
+                            quiet.entry(p).or_insert((1, self.at.saturating_add(pause(1))));
+                            write_quiet(&self.dir, &quiet);
+                        }
+                    }
                 }
             }
         }

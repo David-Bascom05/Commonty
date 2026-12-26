@@ -307,7 +307,7 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   build(out, rel);
   const files = walk(out);
   for (const p of ["/index.html", "/download/index.html", "/box/index.html", "/privacy/index.html",
-    "/privacy/policy/index.html", "/docs/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
+    "/privacy/policy/index.html", "/docs/start-here/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
     assert.ok(files.includes(p), p);
   }
   assert.match(readFileSync(join(out, "_headers"), "utf8"), /Content-Security-Policy: default-src 'none'/);
@@ -350,10 +350,23 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.deepEqual(links[0].relation, ["delegate_permission/common.handle_all_urls"]);
   const box = readFileSync(join(out, "box", "index.html"), "utf8");
   assert.doesNotMatch(box, /The app can write it|no setup screens/i);
-  const install = readFileSync(join(out, "docs", "install", "index.html"), "utf8");
+  const install = readFileSync(join(out, "docs", "start-here", "install", "index.html"), "utf8");
   assert.ok(install.includes("chmod +x Commonty_0.12.0_amd64.AppImage"));
   assert.deepEqual(JSON.parse(readFileSync(join(out, "version.json"), "utf8")), { version: "0.12" });
   const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
   assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
-  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/install\/ 302$/m);
+  // the sidebar's folders: those of the shown page are open, and only those
+  const albums = readFileSync(join(out, "docs", "apps", "photos", "albums", "index.html"), "utf8");
+  assert.deepEqual([...albums.matchAll(/<details data-folder="([^"]*)" open>/g)].map((m) => m[1]), ["Apps", "Apps/Photos"]);
+  assert.equal(albums.match(/ aria-current="page"/g).length, 1);
+  // the search's words, and where on its page each heading is
+  const index = JSON.parse(readFileSync(join(out, "docs", "search.json"), "utf8"));
+  assert.ok(files.includes(/data-search="([^"]+)"/.exec(albums)[1]), "the search's script");
+  for (const p of index) {
+    const html = readFileSync(join(out, p.url, "index.html"), "utf8");
+    assert.ok(p.passages.length && p.place, p.url);
+    for (const [head, id] of Object.entries(p.ids)) assert.ok(html.includes(` id="${id}"`), `${p.url}: ${head}`);
+    for (const { head } of p.passages) assert.ok(!head || p.ids[head], `${p.url}: ${head}`);
+  }
+  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/start-here\/what-commonty-is\/ 302$/m);
 });

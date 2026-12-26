@@ -1,0 +1,126 @@
+# File previews
+
+A file is shown as what it is: a part turns in 3D, a board has its layers.
+David, 2026-12-25: in Git first, in Files through the same entry, and every
+type that has a viewer has a visual change too.
+
+## Where it is
+
+- `app/web/shared/preview/preview.js` is the only entry. An app gives a
+  file's name, size, a way to its bytes and what it would show without a
+  viewer; it gets an element, or null for a type without a viewer.
+  `preview` shows a file, `changed` a file before and after.
+- `open.js` is the frame: the ways to look (3D and Text; Side by side,
+  Overlay and Text), the size, the view's tools, and the way back to the text.
+- `worker.js` reads the file in a worker of its own; `read/` holds the readers
+  and what makes a mesh ready to draw. `view3d.js` draws with WebGL2 and
+  knows no file type: it takes parts with names, colours, triangles and edges
+  (`read/mesh.js`), whoever made them.
+- The app's window asks for a file's bytes with Git's `bytes` action
+  (core/git/remote/src/app.rs): the device's own copy, the object itself for
+  one kept with Git LFS, at most 64 MiB, in pieces of 3 MiB so that no answer
+  holds the page. Only the member's own repositories: the public site's
+  files are not read by the window (`public_ok`), and show as text.
+
+Everything is our own JavaScript, with no library, WebAssembly, `eval` or
+inline script, so the public pages' content policy can take it as it is.
+
+## Smooth on any machine
+
+Turning a model must be smooth without a graphics card too, and the page is
+never held for more than about 50 ms.
+
+- The worker makes a light model of about 30 000 triangles of any larger one
+  (`read/light.js`), and puts small parts together where they stand
+  (`read/draw.js`): a call to the card costs about 1 ms when it is drawn in
+  software, however little it draws.
+- While the eye moves, the light one is drawn, and with fewer pixels when a
+  picture takes more than 26 ms. At rest the whole is drawn 20 000 triangles
+  at a time and shown when it is finished; a move drops it.
+- Nothing is asked of the card until it has done what it was asked before (a
+  fence), so its queue never makes the page wait.
+- In a long commit at most six viewers are open: those near the window.
+- Edges that would cover the faces are drawn faintly, and not while moving.
+
+Measured on 2026-12-25 on a Ryzen 7 8745HX, headless Chrome drawing in
+software at 1100 x 800, other builds running:
+
+| file | first picture | read | turning | page held, turning |
+|---|---|---|---|---|
+| STL 26 KB | 51 ms | 106 ms | 60 a second | 14 ms |
+| STL 62.6 MB, 1.25 million triangles | 603 ms | 1.0 s | 60 a second | under 12 ms |
+| STL 50 MB, 1 million triangles with ribs | 523 ms | 0.9 s | 60 a second | 14 ms |
+| 3MF, one part placed 6 500 times, 3.4 million triangles | 57 ms | 0.5 s | 60 a second | under 12 ms |
+| 3MF, 9 990 parts | 405 ms | 0.6 s | 60 a second | 35 ms |
+
+Pictures and tables on the same machine, the page held as they open:
+
+| file | first picture | page held |
+|---|---|---|
+| CSV 58 MB, 1.4 million rows | 0.44 s | 6 ms |
+| CSV 12.3 MB before and after, 300 000 rows | 0.43 s | 10 ms |
+| PNG 23.8 MB, 4 000 x 3 000 | 0.28 s | 7 ms |
+| SVG 2.1 MB, 40 000 shapes | 0.7 s | 39 ms |
+
+All of them scroll, move and grow at 60 pictures a second.
+
+A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
+
+## Types
+
+| type | shown | change |
+|---|---|---|
+| STL, binary and text | parts by solid; no units in the file, taken as mm | before and after with one camera; one picture with what came and what went |
+| 3MF | parts, names, colours, places, units | the same |
+| PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
+| AVIF | not shown (see Threats), and offered to be saved, as every file here that has no text and can't be drawn | none |
+| SVG | the same, sharp at every scale | the same |
+| .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
+| KiCad: .kicad_sch, .kicad_pcb, .kicad_sym, .kicad_mod | in KiCad's colours: a sheet with its frame and the sheets under it as links; a board's layers, each to show or hide, zones, pads with their nets, vias, holes; a library's symbols by name; a footprint. Letters are our own strokes, set as KiCad sets its own | before and after side by side; one over the other, what stayed grey, by whole item (a part, a track, a symbol) |
+| CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
+
+An overlay compares surfaces, not triangles: the same shape cut into other
+triangles is no change.
+
+## One way to read a file
+
+A file must not be read in one way by our check and in another by what draws
+it. So nothing that was only checked is drawn: a reader builds its own picture
+of the file and that is drawn, and where the browser decodes something itself
+(a PNG, an SVG) it is given bytes written or walked by the reader. A file that
+could be read in two ways is refused, and its text is shown. This holds for
+every type here.
+
+An SVG is still drawn by the browser on the page's own thread, as no worker
+can draw one: a stop comes between two slices, of at most 25 000 elements, not
+inside one.
+
+## Threats
+
+A file is from anybody. Tests are in `tests/web/preview.test.mjs` (readers)
+and `tests/window/previews.mjs` (a real browser).
+
+| threat | what holds | test |
+|---|---|---|
+| a file made to crash or hang the page | read in a worker, ended after 20 s; any failure shows a line and the text | spoiled files of every kind; a damaged file shows its text |
+| a file that asks for more memory than there is | 64 MiB a file, 256 MiB unpacked and counted as it comes out, 4 million triangles, 10 000 parts, 20 000 places; a size stated is never believed | damaged and hostile packages |
+| limits got round by spreading or repeating | one budget for the whole file: over all files of a package, and a part counts each time it is placed; checked again where every reader's parts meet (`gathered`) | a part placed again and again; objects spread over many files |
+| parts made of parts without end | depth 32, places counted | an object made of itself; ten to the thirtieth parts |
+| XML that grows or fetches | no document type, no entities of a file's own, nothing is fetched | entities of a file's own mean nothing |
+| a picture that unpacks to more than there is, or says two sizes | the whole of its structure is walked before it is decoded and what doesn't fit is refused; only what was walked is handed on; 64 million pixels for a file or a change; the size it came out as is checked again. AVIF hides a second size in its own stream and is not shown | parts between parts, two sizes, sizes later on, frames larger than the whole, icons in icons, for each format |
+| an SVG that runs, fetches or writes to the page | never put into the page, nor given to the browser: a new drawing is written from what was read, of known elements and attributes, and drawn as an image on a canvas | nothing of a script, handler, address or foreign name in what is written; none runs or fetches (window) |
+| an SVG of a few elements that stand for billions, or that the browser reads otherwise than we do | the new drawing has names of our own, no rules and no text encoding to guess, so there is one way to read it; what isn't plain is refused. What it draws is counted, repeats and all: 150 000 elements, 200 deep, 10 MiB. It is drawn in slices, and stopped after 4 s of drawing | thirty ways to repeat, name, encode and nest; real drawings look the same made anew, to the pixel (window); one that takes for ever is stopped (window) |
+| a table made to fill the page | 8 million cells, 2 000 columns, the first 500 000 rows; only the cells in view are on the page | limits; at most 1 300 cells on the page (window) |
+| a drawing that stands for far more than it holds: a symbol placed again and again, a line of a billion dashes, a text without end | one budget for the file, 30 million points and 4 million shapes, a symbol counted each time it is placed and each time it is measured; nested 64 deep; a dash too fine is a line | limits are for the whole file, repeats and measuring too |
+| a KiCad file read otherwise than KiCad would | brackets and quotes must close, one drawing and no more in a file, a number is a number; an item of a kind we don't know is left out and counted beside the size | a file that is not whole, or not what its name says; spoiled files |
+| a drawing that takes for ever to draw | drawn by its reader in slices of 24 ms, the page only moves the pictures; ended after 20 s without one | limits; a layer hidden while it draws (window) |
+| a link out of the repository | only a path inside it, with a known ending, is a link | addresses, roots and too many steps up are none |
+| a file that takes its reader over | the reader is given bytes and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
+| an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
+| a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
+| a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together | why a file can't be shown is never in the file's own words |
+| a change made not to be seen: another value with the same short number | such a number only finds what may be the same; the same is said after comparing the whole of both. Past a budget of tries what stayed may be shown as changed, never the other way about | cells of one number, in a row, in a name, in every row (tests/web/pictures.test.mjs, tests/window/previews.mjs); items of a drawing all given one number, a letter of another script changed (tests/web/kicad.test.mjs) |
+| a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
+| numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
+| a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces in the device's memory, for its sitting only, and not past its last piece or 10 s with nobody asking on; after a move, rename or delete of any repository it is read again; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |
+| the graphics card lost, or none | 4 s for it to come back, then the text; none at all, the text | lost and back; without WebGL |

@@ -71,6 +71,11 @@ class Web(unittest.TestCase):
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
+    def test_file_previews_of_any_bytes(self):
+        self.run_node("tests/web/preview.test.mjs")
+        self.run_node("tests/web/pictures.test.mjs")
+        self.run_node("tests/web/kicad.test.mjs")
+
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
 
@@ -111,6 +116,9 @@ class Web(unittest.TestCase):
 
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")
+
+    def test_projects_descriptions_and_comments(self):
+        self.run_node("tests/web/projects_written.test.mjs")
 
 
 if __name__ == "__main__":

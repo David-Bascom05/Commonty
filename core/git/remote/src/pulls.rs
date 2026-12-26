@@ -116,6 +116,9 @@ pub struct Dispatched {
     pub rev: u64,
     pub content: String,
     pub ran: bool,
+    /// asked for once more (queue.rs, again): true for every job
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -146,12 +149,32 @@ impl Seen {
             .iter()
             .filter(|p| match self.pulls.get(&p.number) {
                 None => true,
-                Some(d) if d.rev < p.rev || d.content != p.content => true,
+                Some(d) if d.rev < p.rev || d.content != p.content || d.again.is_some() => true,
                 Some(d) => d.rev == p.rev && !d.ran && p.approved,
             })
             .map(|p| (p.clone(), action(p)))
             .collect()
     }
+}
+
+/// The pull requests whose dispatched revision has `commit` as its head are
+/// due once more; their numbers. A closed one is never due, so its mark does
+/// nothing
+pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Vec<u64>, String> {
+    let Some(h) = crate::collabapp::held(c, local, &local.username, repo, false)? else { return Ok(vec![]) };
+    let mut seen = Seen::load(local, repo);
+    let mut due = Vec::new();
+    for t in h.fold.threads.iter().filter(|t| t.kind == Kind::Pull && t.state == 0 && t.merged.is_none() && t.hidden == 0) {
+        let head = t.revisions.iter().max_by_key(|r| r.n).map(|r| crate::record::hex(&r.head));
+        if head.as_deref() == Some(commit) {
+            if let Some(d) = seen.pulls.get_mut(&t.number) {
+                d.again = Some(all);
+                due.push(t.number);
+            }
+        }
+    }
+    seen.save(local, repo)?;
+    Ok(due)
 }
 
 /// The repository's pull requests dispatched as they are due. `names`: a
@@ -242,8 +265,13 @@ pub fn queue(
             eprintln!("git: {repo}: {path}: {why}");
         }
         let ran = specs.iter().all(|s| s.runs != "wait");
+        // asked for once more: what passed on the head is not run again
+        if seen.pulls.get(&p.number).is_some_and(|d| d.again == Some(false)) {
+            let held = crate::checks::Held::from_area(crate::repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
+            crate::queue::prove(&held.runs(&p.head_sha, None), &specs, &queue)?;
+        }
         queued.extend(specs);
-        seen.pulls.insert(p.number, Dispatched { rev: p.rev, content: p.content.clone(), ran });
+        seen.pulls.insert(p.number, Dispatched { rev: p.rev, content: p.content.clone(), ran, again: None });
     }
     seen.save(local, repo)?;
     Ok(queued)
@@ -389,7 +417,7 @@ mod tests {
         assert!(!open_pulls(&acc, &commonty_git_core::collab::fold(&acc, &early), &early, &none)[0].approved);
         // what this device dispatched: the approved content, waiting
         let mut seen = Seen::default();
-        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false });
+        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None });
         assert_eq!(seen.due(&pulls).len(), 1);
         // the stranger posts other code as revision 1 after the approval
         recs.push(rec(9, 4, 25, revision(1, 6)));
@@ -399,7 +427,7 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert!(!due[0].0.approved);
         // dispatched as waiting, it stays unapproved: two contents were posted
-        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false });
+        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None });
         let pulls = open_pulls(&acc, &commonty_git_core::collab::fold(&acc, &recs), &recs, &seen);
         assert!(!pulls[0].approved && seen.due(&pulls).is_empty());
     }
@@ -438,10 +466,10 @@ mod tests {
         let mut seen = Seen::default();
         let due = seen.due(&[pull(4, 1, false)]);
         assert_eq!(due.iter().map(|(p, a)| (p.number, *a)).collect::<Vec<_>>(), [(4, "opened")]);
-        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: false });
+        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: false, again: None });
         assert!(seen.due(&[pull(4, 1, false)]).is_empty());
         assert_eq!(seen.due(&[pull(4, 1, true)]).len(), 1);
-        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: true });
+        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: true, again: None });
         assert!(seen.due(&[pull(4, 1, true)]).is_empty());
         let due = seen.due(&[pull(4, 2, false)]);
         assert_eq!(due[0].1, "synchronize");

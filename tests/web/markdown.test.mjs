@@ -86,3 +86,19 @@ test("headings, links and breaks read as before", () => {
   reads("<!-- one --><!-- two", "P(<!-- two)");
   reads("**a** and *b*", "P(STRONG(a), and ,EM(b))");
 });
+
+test("typed words keep their lines and tags, and a web address is a link", () => {
+  const draw = (n) => (n.tagName === "#text" ? n.data : `${n.tagName}${n.href ? `<${n.href}>` : ""}(${n.textContent ?? n.childNodes.map(draw).join(",")})`);
+  const reads = (text, as) => assert.equal(draw(markdown(text, { typed: true })), `#fragment(${as})`, JSON.stringify(text));
+  reads("a\nb", "P(a,BR(),b)");
+  reads("a Vec<String> <!-- b -->", "P(a Vec<String> <!-- b -->)");
+  reads("See https://x.example/a?b=1.", "P(See ,A<https://x.example/a?b=1>(https://x.example/a?b=1),.)");
+  reads("(https://x.example), **https://y.example**", "P((,A<https://x.example>(https://x.example),), ,STRONG(A<https://y.example>(https://y.example)))");
+  reads("https://x.example/a_(b)", "P(A<https://x.example/a_(b)>(https://x.example/a_(b)))");
+  reads("[here](https://x.example) `https://x.example` xhttps://x.example", "P(A<https://x.example>(here), ,CODE(https://x.example), xhttps://x.example)");
+  for (const text of [...Object.values(SHAPES), "https://" + ".".repeat(200000), "https://a ".repeat(20000)]) {
+    const began = performance.now();
+    markdown(text, { typed: true });
+    assert.ok(performance.now() - began < 5000, text.slice(0, 20));
+  }
+});

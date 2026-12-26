@@ -1,0 +1,29 @@
+---
+title: Organise pages
+description: Put pages inside pages, move them, give them icons, search and delete.
+---
+
+## Arrange
+
+- The **+** beside a page adds a page inside it.
+- Drag a page onto another to put it inside, or onto a section's title to move it to the top.
+- The icon beside a title is picked from a list: search it or browse the groups.
+
+## Find
+
+Type in **Search pages** at the top and press Enter. Click a result to open it.
+
+## Copy or delete
+
+1. Open the page.
+2. Open its menu (the button in the corner).
+3. Choose **Duplicate**, or **Delete** and confirm. Pages inside it are deleted too.
+
+## Get a deleted page back
+
+1. Under the section's pages, click **Deleted**.
+2. Click **Put back** beside the page. It returns with the pages inside it.
+
+## If something goes wrong
+
+- A note says changes from another device could not be taken: open it to read which.

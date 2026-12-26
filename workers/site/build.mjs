@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headersFile } from "./headers.mjs";
 import { KINDS, REPO, longDate, megabytes } from "./release.mjs";
+import { around, folders, frontMatter, resolve, sections } from "../../app/web/screens/docs/guide.js";
+import { passages } from "../../app/web/screens/docs/find.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
@@ -28,6 +30,7 @@ function inline(text) {
     return escape(p)
       .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${u.replace(/^https:\/\/commonty\.org\//, "/")}">${t}</a>`);
   }).join("");
 }
@@ -36,16 +39,7 @@ export const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-
 
 const NOTE_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B4510" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
 
-export function frontMatter(src) {
-  const m = /^---\n([\s\S]*?)\n---\n/.exec(src);
-  if (!m) return { meta: {}, body: src };
-  const meta = {};
-  for (const line of m[1].split("\n")) {
-    const i = line.indexOf(":");
-    if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  }
-  return { meta, body: src.slice(m[0].length) };
-}
+export { frontMatter };
 
 // html, the h2s for "On this page", the first paragraph's text, and plain text
 export function markdown(src) {
@@ -185,6 +179,8 @@ export function build(out, rel, { root = ROOT } = {}) {
   };
   const css = asset("site.css", readFileSync(join(HERE, "static", "site.css")));
   const js = asset("site.js", readFileSync(join(HERE, "static", "site.js")));
+  // the docs' search, the app's own
+  const find = `/assets/${asset("find.js", readFileSync(join(root, "app", "web", "screens", "docs", "find.js")))}`;
   // made by app/logo/generate.py
   const icon = asset("icon.svg", readFileSync(join(HERE, "static", "icon.svg")));
   const touch = asset("apple-touch-icon.png", readFileSync(join(HERE, "static", "apple-touch-icon.png")));
@@ -220,41 +216,63 @@ export function build(out, rel, { root = ROOT } = {}) {
   const polMd = markdown(pol.body);
   page("/privacy/policy/", "policy", { title: `${pol.meta.title} · Commonty`, description: pol.meta.description, theme: "#16304F", heading: pol.meta.title, body: polMd.html, width: "w1120" });
 
-  // the docs, in their sections' and their own order
+  // the docs, in the order of docs/guide/order.json (the app's too)
   const guideDir = join(root, "docs", "guide");
-  const docs = readdirSync(guideDir).filter((f) => f.endsWith(".md")).map((f) => {
-    const { meta, body } = frontMatter(readFileSync(join(guideDir, f), "utf8"));
-    for (const k of ["title", "section", "order", "description"]) if (!meta[k]) throw new Error(`${f} has no ${k}`);
+  const order = JSON.parse(readFileSync(join(guideDir, "order.json"), "utf8"));
+  const listed = sections(order);
+  const written = readdirSync(guideDir, { recursive: true }).map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith(".md"));
+  const address = (id) => `/docs/${id.replace(/\/index$/, "")}/`;
+  const ordered = listed.flatMap((s) => s.pages.map((id) => {
+    const file = `${id}.md`;
+    if (!written.includes(file)) throw new Error(`order.json names ${id}, which is not written`);
+    const { meta, body } = frontMatter(readFileSync(join(guideDir, file), "utf8"));
+    for (const k of ["title", "description"]) if (!meta[k]) throw new Error(`${file} has no ${k}`);
     const filled = body.replace(/\{\{(\w+)\}\}/g, (_, k) => {
-      if (!(k in r)) throw new Error(`${f}: no value ${k}`);
+      if (!(k in r)) throw new Error(`${file}: no value ${k}`);
       return r[k];
     });
     const md = markdown(filled);
-    return { file: f, slug: f.slice(0, -3), ...meta, order: Number(meta.order), md };
-  });
-  const sections = [];
-  for (const d of docs) if (!sections.includes(d.section)) sections.push(d.section);
-  const sectionOrder = (s) => Math.min(...docs.filter((d) => d.section === s).map((d) => d.order));
-  sections.sort((a, b) => sectionOrder(a) - sectionOrder(b));
-  const ordered = sections.flatMap((s) => docs.filter((d) => d.section === s).sort((a, b) => a.order - b.order));
+    // a link to another guide's file is one to its page
+    md.html = md.html.replace(/href="([^"]*\.md(?:#[^"]*)?)"/g, (all, link) => {
+      const to = resolve(id, link);
+      if (!to) return all;
+      if (!written.includes(`${to.id}.md`)) throw new Error(`${file} links ${link}, which is not written`);
+      return `href="${address(to.id)}${to.hash ? `#${to.hash}` : ""}"`;
+    });
+    // pictures lie beside the guides and are served from the same folders
+    md.html = md.html.replace(/<img src="(?!https?:|\/)/g, `<img src="/docs/${id.slice(0, id.lastIndexOf("/") + 1)}`);
+    return { id, file, ...meta, section: s.titles.join(" > "), md, passages: passages(filled) };
+  }));
+  const unlisted = written.filter((f) => !ordered.some((d) => d.file === f));
+  if (unlisted.length) throw new Error(`not in order.json: ${unlisted.join(", ")}`);
+  for (const f of readdirSync(guideDir, { recursive: true }).map(String).filter((x) => x.endsWith(".png"))) {
+    mkdirSync(join(out, "docs", dirname(f)), { recursive: true });
+    copyFileSync(join(guideDir, f), join(out, "docs", f));
+  }
+  // the sidebar: folders that open and close, those of the shown page open
+  const tree = folders(order, new Map(ordered.map((d) => [d.id, d])));
+  const list = (entries, d, shown) => `<ul>${entries.map((e) => `<li>${e.kids
+    ? `<details data-folder="${escape(e.path)}"${shown.includes(e.path) ? " open" : ""}><summary>${escape(e.name)}</summary>${list(e.kids, d, shown)}</details>`
+    : `<a href="${address(e.path)}"${e.path === d.id ? ' aria-current="page"' : ""}>${escape(e.name)}</a>`}</li>`).join("")}</ul>`;
   const index = [];
   ordered.forEach((d, n) => {
-    const href = `/docs/${d.slug}/`;
-    const nav = sections.map((s) => `    <h2>${escape(s)}</h2>\n    <ul>${ordered.filter((x) => x.section === s).map((x) =>
-      `<li><a href="/docs/${x.slug}/"${x === d ? ' aria-current="page"' : ""}>${escape(x.title)}</a></li>`).join("")}</ul>`).join("\n");
+    const href = address(d.id);
+    const shown = around(tree, d.id);
+    const nav = `    ${list(tree, d, shown)}`;
     const toc = d.md.headings.length
       ? `    <ul>${d.md.headings.map((h) => `<li><a href="#${h.id}">${h.html}</a></li>`).join("")}</ul>`
       : "";
     const prev = ordered[n - 1], next = ordered[n + 1];
     page(href, "doc", {
       title: `${d.title} · Commonty Docs`, description: d.description, theme: "#16304F",
-      heading: d.title, section: d.section, body: d.md.html, nav, toc,
-      prev: prev ? `<a href="/docs/${prev.slug}/">← ${escape(prev.title)}</a>` : "",
-      next: next ? `<a href="/docs/${next.slug}/">Next: ${escape(next.title)} →</a>` : "",
+      heading: d.title, section: d.section, body: d.md.html, nav, toc, find,
+      prev: prev ? `<a href="${address(prev.id)}">← ${escape(prev.title)}</a>` : "",
+      next: next ? `<a href="${address(next.id)}">Next: ${escape(next.title)} →</a>` : "",
       edit: `${EDIT}docs/guide/${d.file}`,
     });
-    index.push({ title: d.title, section: d.section, url: href, summary: d.description,
-      headings: d.md.headings.map((h) => ({ id: h.id, text: h.html.replace(/<[^>]+>/g, "") })), text: d.md.text });
+    // each heading's place on the page, by its words
+    const ids = Object.fromEntries(d.passages.filter((p) => p.text === p.head).map((p) => [p.head, slug(escape(p.head))]));
+    index.push({ title: d.title, place: d.section, url: href, description: d.description, ids, passages: d.passages });
   });
   if (!ordered.length) throw new Error("no docs");
 
@@ -270,11 +288,14 @@ export function build(out, rel, { root = ROOT } = {}) {
   mkdirSync(join(out, ".well-known"), { recursive: true });
   writeFileSync(join(out, ".well-known", "assetlinks.json"), JSON.stringify(links));
     writeFileSync(join(out, "_headers"), headersFile());
-  writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
+  writeFileSync(join(out, "_redirects"), [["/docs/", ordered[0].id], ["/docs", ordered[0].id],
+    // where the guides were before they had folders
+    ["/docs/install/", "start-here/install"], ["/docs/join/", "start-here/join"], ["/docs/ci/", "developers/ci/failures"]]
+    .map(([was, id]) => `${was} ${address(id)} 302\n`).join(""));
   // what the next deploy reads as its floor: never an older release
   writeFileSync(join(out, "version.json"), JSON.stringify({ version: rel.version }));
   writeFileSync(join(out, "robots.txt"), "User-agent: *\nAllow: /\n");
-  return { files: Object.keys(files), docs: ordered.map((d) => d.slug) };
+  return { files: Object.keys(files), docs: ordered.map((d) => d.id) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

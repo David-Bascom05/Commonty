@@ -72,21 +72,27 @@ class Workflows(unittest.TestCase):
 
     def test_the_tests_that_need_nix_have_it_in_ci(self):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
-        self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
+        self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: \$\{\{ steps\.steps\.outputs\.flake == 'true' && '1' \|\| '' \}\}\n +run: \|(\n.*)*?\.github/\$d")
 
-    def test_no_run_takes_store_paths_from_another_run(self):
-        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+    def test_no_run_takes_what_another_run_built(self):
+        """but main's caches, for the tests alone (test_only_main_s_cache_builds_save_a_cache)"""
+        crates = GITHUB / "actions/nix-crates/action.yml"
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
             text = path.read_text()
-            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
-                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
-        vm = jobs((WORKFLOWS / "vm.yml").read_text())
-        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
-        # a token that reads, for the step that fetches; the step that runs the test has none
-        fetch, run = vm["vm"].split("vm-plan.py fetch")
-        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
-        self.assertEqual(vm["vm"].count("github.token"), 1)
-        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
+            if path == crates:
+                # one folder, out of the cache kept.yml saves on main, and no other
+                line = 'echo "extra-substituters = file://$RUNNER_TEMP/crates?trusted=true"'
+                self.assertEqual(text.count(line), 1)
+                text = text.replace(line, "")
+                self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-crates-"] * 2)
+            self.assertNotRegex(text, r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
+        users = {(p.name, n) for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
+        self.assertEqual(users, {("os.yml", "checks")})
+        # nor does the step that runs a test have the job's token
+        vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
+        self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
+        self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
+        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -127,7 +133,8 @@ class Workflows(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
-                self.assertIn("needs.changes.outputs.mode == 'cache'", match.group(2) or "", path.name)
+                on_main = "github.ref == 'refs/heads/main'" if path.name in ("kept.yml", "passed.yml") else "needs.changes.outputs.mode == 'cache'"
+                self.assertIn(on_main, match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
                 self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}"), path.name)
             self.assertEqual(text.count("          save: true\n"), text.count("          keep: "), path.name)
@@ -135,7 +142,7 @@ class Workflows(unittest.TestCase):
 
     def test_what_ships_reads_no_cache_and_a_tag_starts_nothing(self):
         for name in ("release.yml", "package.yml"):
-            for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "cargo-unify"):
+            for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "cargo-unify", "nix-crates"):
                 self.assertNotIn(marker, (WORKFLOWS / name).read_text(), name)
         for path in WORKFLOWS.glob("*.yml"):
             self.assertNotRegex(triggers(path.read_text()), r"\n    tags:", path.name)

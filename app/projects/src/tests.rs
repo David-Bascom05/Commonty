@@ -1,6 +1,6 @@
 use super::*;
 use commonty_app_core::lock::Why;
-use commonty_app_device::testing::{alone, PIN};
+use commonty_app_device::testing::{alone, typed_elsewhere, PIN};
 use commonty_projects::notify::{Personal, PersonalFile};
 use commonty_projects::store::Log;
 use commonty_projects::testing;
@@ -280,6 +280,30 @@ fn two_devices_own_files_become_one() {
     assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
 }
 
+// another device's text came while this one's still waits to be sent: the next
+// change is saved over both, not refused
+#[test]
+fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let (mut a, mut b) = (Personal::default(), Personal::default());
+    a.set_sub("one", true, 10);
+    b.set_sub("two", true, 20);
+    You::read(d.saves(APP)).save(a.to_bytes()).unwrap();
+    // the other's is the newer, by the seconds storage tells them apart by
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    typed_elsewhere(&d, YOU, &b.to_bytes());
+    let was = d.saves(APP).read(YOU).unwrap().unwrap();
+    assert!(!was.stamp.waits() && was.others.len() == 1 && was.others[0].stamp.waits(), "the other's first, this device's beside it");
+    let mut you = You::read(d.saves(APP));
+    let mut both = Personal::from_bytes(&you.load().unwrap().unwrap()).unwrap();
+    assert!(both.subscribed("one") && both.subscribed("two"));
+    both.set_sub("three", true, 30);
+    you.save(both.to_bytes()).unwrap();
+    let left = d.saves(APP).read(YOU).unwrap().unwrap();
+    assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
+}
+
 #[test]
 fn a_locked_app_answers_nothing_and_asks_no_service() {
     let tmp = tempfile::tempdir().unwrap();
@@ -298,6 +322,79 @@ fn says_as_much(now: &Value, then: &Value, at: &str) {
         }
         _ => assert_eq!(now, then, "{at}"),
     }
+}
+
+// older.json: one team's files as two older versions of this app left them (by
+// commit: the first one, and the one before members, icons, milestones on
+// views, templates, favourites and initiatives), each after it opened and saved
+// an issue and a project that carry those. `after`: made on a newer device;
+// `between`: made on the older, added to on the newer, saved on the older
+// again; `at_once`: each wrote, not knowing of the other (what the newer
+// wrote, what the older wrote); `taken_in`: the older then took in the newer's and saved.
+// Release 0.14 has no Projects and writes none of these files
+#[test]
+fn an_older_app_between_loses_nothing_of_the_newer() {
+    let older: Value = serde_json::from_str(include_str!("older.json")).unwrap();
+    for (version, cases) in older.as_object().unwrap() {
+        for (case, was) in cases.as_object().unwrap() {
+            let sides = was["files"].as_array().unwrap();
+            // both at once: whichever is taken in last, it comes out the same
+            let turns: Vec<Vec<&Value>> = if sides.len() == 2 { vec![vec![&sides[0], &sides[1]], vec![&sides[1], &sides[0]]] } else { vec![vec![&sides[0]]] };
+            let mut gate = BTreeSet::new();
+            for (turn, sides) in turns.iter().enumerate() {
+                let tmp = tempfile::tempdir().unwrap();
+                let d = unlocked(tmp.path());
+                for (i, side) in sides.iter().enumerate() {
+                    for (name, text) in side.as_object().unwrap() {
+                        let text = serde_json::to_vec(text).unwrap();
+                        if i > 0 && name == YOU {
+                            typed_elsewhere(&d, name, &text);
+                        } else {
+                            put(&d, name, &text);
+                        }
+                    }
+                }
+                let met = case == "at_once" || case == "taken_in";
+                for _ in 0..2 {
+                    again(&d);
+                    all_there(&d, &was["ids"], met, &format!("{version}, {case}, {turn}"));
+                }
+                gate.insert(ask(&d, json!({ "do": "issue", "id": was["ids"]["gate"] })).unwrap()["issue"]["title"].to_string());
+            }
+            // one title typed on both: one of the two, the same one either way
+            assert_eq!(gate.len(), 1, "{version}, {case}: {gate:?}");
+        }
+    }
+}
+
+// what the newer wrote and what the older wrote on the same issue and project;
+// `met`: the newer changed its own once more while the older wrote
+fn all_there(d: &Device, ids: &Value, met: bool, at: &str) {
+    let tell = |a: Value| ask(d, a.clone()).unwrap_or_else(|e| panic!("{at}: {a}: {e}"));
+    let i = |n: &str| ids[n].as_str().unwrap_or_else(|| panic!("{at}: {n}"));
+    let (page, said) = (tell(json!({ "do": "project", "id": i("project") })), tell(json!({ "do": "issue", "id": i("door") })));
+    let (p, q) = (&page["project"], &said["issue"]);
+    let team = tell(json!({ "do": "team", "team": i("team") }));
+    let (text, goal, title) = if met { ("All in boxes", "Our new home", "Broken again") } else { ("Everything in boxes", "A new home", "Broken") };
+    // the newer's
+    assert_eq!((&p["members"], &p["lead"], &p["icon"], &p["description"], &p["initiative"]), (&json!(["ann"]), &json!("ann"), &json!("home"), &json!(text), &ids["goal"]), "{at}");
+    let goals = tell(json!({ "do": "roadmap" }))["initiatives"].clone();
+    says_as_much(&goals, &json!([{ "id": i("goal"), "name": goal, "description": "By spring", "target": "2027-03-01" }]), at);
+    assert_eq!((&q["project"], &q["milestone"]), (&ids["project"], &ids["stage"]), "{at}");
+    says_as_much(&page["milestones"], &json!([{ "id": i("stage"), "name": "Keys", "issues": 1 }]), at);
+    says_as_much(&team["issueTemplates"], &json!([{ "id": i("fault"), "name": "Fault", "title": title, "description": "Where?", "priority": 2, "project": i("project"),
+        "milestone": i("stage"), "estimate": 3, "labels": [i("label")] }]), at);
+    let views: BTreeSet<(&str, &str)> = team["views"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), v["group"].as_str().unwrap())).collect();
+    assert_eq!(views, [("By milestone", "milestone"), ("Mine by milestone", "milestone")].into(), "{at}");
+    let stars: BTreeSet<String> = tell(json!({ "do": "home" }))["favourites"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
+    assert_eq!(stars, ["issue", "project", "view"].map(String::from).into(), "{at}");
+    // the older's
+    assert_eq!(said["description"], "Two coats", "{at}");
+    says_as_much(q, &json!({ "title": "Paint the front door", "priority": 1, "estimate": 5, "due": "2027-01-20", "assignee": "ann" }), at);
+    says_as_much(p, &json!({ "name": "Move house", "state": "started", "start": "2027-01-04", "target": "2027-03-10" }), at);
+    assert!(said["comments"].to_string().contains("Green, please") && page["updates"].to_string().contains("Boxes came"), "{at}");
+    let kinds = tell(json!({ "do": "notifySettings" }))["kinds"].clone();
+    assert!(kinds.as_array().unwrap().contains(&json!({ "kind": "assigned", "reach": "off" })), "{at}: {kinds}");
 }
 
 // first.json: the files the version David tried first (70805d665) wrote, with
