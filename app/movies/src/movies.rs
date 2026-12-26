@@ -146,6 +146,7 @@ impl Blobs for Store<'_> {
     fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
         self.0.by("movies").change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now))
     }
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { self.0.by("movies").put_stamped(name, bytes).map(Some) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // its own names only: any other file there is the person's, never read,
         // joined or freed as the app's

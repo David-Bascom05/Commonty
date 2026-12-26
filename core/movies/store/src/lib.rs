@@ -426,6 +426,15 @@ impl Movies {
         b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
+    // a new record, and the version it is: what a person changes of it next is
+    // made on that one, also before a refresh has listed it
+    fn put_new<T: Serialize>(&mut self, b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> {
+        if let Some(stamp) = b.put_stamped(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?)? {
+            self.local.stamps.insert(name.to_string(), stamp);
+        }
+        Ok(())
+    }
+
     /// A title for a file being added: the library's of the same kind and
     /// name, else a new one.
     pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String> {
@@ -434,7 +443,7 @@ impl Movies {
         if let Some(t) = self.local.lib.find_title(kind, &p) { return Ok(t.id.clone()); }
         let id = random_id()?;
         let t = Title { id: id.clone(), kind, name: name.to_string(), year, tmdb: None, unmatched: false, added: now, main: None, still: None, trashed: None };
-        Self::put_json(b, &title_name(&id), &t)?;
+        self.put_new(b, &title_name(&id), &t)?;
         self.local.lib.titles.insert(id.clone(), t);
         self.save()?;
         Ok(id)
@@ -486,7 +495,7 @@ impl Movies {
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
             tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None };
-        Self::put_json(b, &video_name(&id), &v)?;
+        self.put_new(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
         self.save()?;
