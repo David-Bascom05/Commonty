@@ -959,7 +959,7 @@ mod tests {
         std::fs::write(&at, vec![1u8; 6 << 20]).unwrap();
         // opened, and held before it is read
         queue(&d, |q| q.paused = true).unwrap();
-        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), 6 << 20)).unwrap();
+        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), None, 6 << 20)).unwrap();
         d.uploads_go().unwrap();
         until("opened", || d.uploads().unwrap()["items"][0]["state"] == "sending");
         std::thread::sleep(Duration::from_millis(300));
@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn a_pause_is_no_part_of_the_time_left_and_each_upload_counts_its_own() {
         let mut q = Queue::default();
-        q.put(Source::Path("a".into()), "a".into(), 1_000_000);
+        q.put(Source::Path("a".into()), "a".into(), None, 1_000_000);
         q.items[0].state = State::Sending;
         // paused for eight seconds after 1000 bytes
         q.pause(true);

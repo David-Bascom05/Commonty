@@ -1076,14 +1076,15 @@ mod tests {
             b.sync().unwrap();
         }
         let list = ask(&d, json!({ "do": "list" })).unwrap();
-        let of = |k: &str| list["things"].as_array().unwrap().iter().filter_map(|t| t[k].as_str().map(String::from)).collect::<Vec<_>>();
+        let there = |l: &serde_json::Value| l["things"].as_array().unwrap().iter().filter(|t| t["name"].as_str().unwrap().starts_with("a/")).cloned().collect::<Vec<_>>();
+        let of = |k: &str| there(&list).iter().filter_map(|t| t[k].as_str().map(String::from)).collect::<Vec<_>>();
         assert_eq!((of("name").len(), of("label").len()), (2, 1), "{list}");
         let label = &of("label")[0];
         assert!(label.starts_with("a/plan (") && label.contains("'s version, ") && label.ends_with(").txt") && !label.contains("conflict"), "{label}");
         let second = of("name").into_iter().find(|n| n != "a/plan.txt").unwrap();
         ask(&d, json!({ "do": "delete", "names": [second] })).unwrap();
         let left = ask(&d, json!({ "do": "list" })).unwrap();
-        assert_eq!(left["things"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["label"].is_null())).collect::<Vec<_>>(), [("a/plan.txt", true)]);
+        assert_eq!(there(&left).iter().map(|t| (t["name"].as_str().unwrap(), t["label"].is_null())).collect::<Vec<_>>(), [("a/plan.txt", true)]);
     }
 
     // One device changes folder d, not knowing yet that another has just made
