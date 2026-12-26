@@ -216,7 +216,7 @@ impl Workspace {
                 self.teams[t].team.set_git(git.clone());
             }
             let (rung, _) = self.teams[t].team.rung_of(&self.teams[t].me, NOW);
-            if rung < Rung::Write || self.access_kind() == Kind::Guest {
+            if rung < Rung::Write || self.teams[t].team.access().kind(&self.teams[t].me) == Kind::Guest {
                 continue;
             }
             // links first; the statuses of what they link on the second pass
@@ -228,10 +228,6 @@ impl Workspace {
                 self.write(t, now, w);
             }
         }
-    }
-
-    fn access_kind(&self) -> Kind {
-        self.teams.first().map_or(Kind::Person, |e| e.team.access().kind(&e.me))
     }
 
     fn issue_ref(&self, issue: &str) -> Option<(usize, Issue)> {
