@@ -18,14 +18,19 @@
 .pdfv .pdfv-hit { background: var(--paper); mix-blend-mode: multiply; outline: 2px solid var(--navy); outline-offset: -1px; opacity: 0.45; }
 .pdfv .pdfv-here { opacity: 0.8; }
 /* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
-.pdfv .pdfv-marks { position: absolute; inset: 0; mix-blend-mode: multiply; pointer-events: none; }
-.pdfv .pdfv-marks i { position: absolute; display: block; }
-.pdfv .pdfv-text { z-index: 1; }
-.pdfv .pdfv-draws .pdfv-marks { z-index: 2; pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-page { isolation: isolate; }
+.pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
+.pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
+.pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
+.pdfv .pdfv-sign .icon { width: 70%; height: 70%; }
+.pdfv .pdfv-says i { z-index: 1; pointer-events: auto; cursor: pointer; }
+.pdfv .pdfv-draws .pdfv-text { pointer-events: none; }
+.pdfv .pdfv-draws .pdfv-marks { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
 .pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
+.pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
-.pdfv .pdfv-marking c-tabs { gap: 20px; margin-right: 12px; border: 0; }
+.pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
 /* the Pages view (arrange.js), in the place of the page being read */
 .pdfv [hidden] { display: none; }
 .pdfv .pdfv-arrange { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -45,6 +50,9 @@
 .pdfv .pdfv-small[data-turn="2"] .pdfv-paper { transform: rotate(180deg); }
 .pdfv .pdfv-small[data-turn="3"] .pdfv-paper { transform: rotate(270deg); }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+.pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; }
+}
 @media (prefers-reduced-motion: reduce) {
 .pdfv .pdfv-paper { transition: none; }
 }

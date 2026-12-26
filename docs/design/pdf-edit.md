@@ -2,7 +2,7 @@
 
 `core/pdf/edit` (crate `commonty-pdf-edit`) is the editor's half of our PDF library ([pdf.md](pdf.md)). It
 reads with `commonty-pdf` and has no parser of its own. Built: pages turned, taken out and put in another
-order, in the viewer's Pages view; text highlighted, in the page being read.
+order, in the viewer's Pages view; text highlighted and notes put on, in the page being read.
 
 ## A save
 
@@ -11,6 +11,8 @@ order, in the viewer's Pages view; text highlighted, in the page being read.
 - `save` makes the new file in memory, in the kind of cross-reference the file has. It is read back and compared
   before the caller gets it.
 - Pages turned or moved, and marks (`append.rs`): every byte of the original, then one update with the changed objects.
+  Where words were taken off or changed, that file is then written anew as below, or the update before would
+  still have them. Not when it is signed, nor when it cannot be written anew safely: the update stands then.
 - A page taken out (`rewrite.rs`): the file written anew, as an update would leave the page in it. What the
   trailer still leads to is copied, streams byte for byte, and numbered from 1. Earlier revisions go.
   - With the page go its notes, the form fields that were on it alone, its tags, its bookmarks (those below one
@@ -45,12 +47,16 @@ with who made it, its comment and the answers to it.
 
 - The window draws the marks over the page's picture, which is made without them (`unmarked`), so that one can
   be changed and undone without the page drawn again
-  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, for reading too. Other kinds are
-  in the picture as they look, and cannot be changed yet.
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights and notes, for reading too. Other kinds
+  are in the picture as they look, and cannot be changed yet.
 - `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
   keys go from word to word, with Shift over several, and Enter highlights.
+- A note is the PDF's own `Text` annotation: a sign on the page, and its words in a popup, plain text only. Our
+  sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
+  click on either shows them, with who wrote them and what others answered. Answers go with what they answer.
+  Who made a note is not written into the file.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 
@@ -65,8 +71,10 @@ with who made it, its comment and the answers to it.
 | New parts of an encrypted file are left in the clear | refused until they can be encrypted |
 | A wrong file is handed on | read back: each object is what was asked, or where it was; the pages are right |
 | Words of a deleted page stay in the file | written anew from what is still used; a test looks for them in every place they can be |
+| Words of a deleted or changed note stay in the file | written anew as well; a test looks for them. A signed file keeps them, and the guide says so |
+| A note's words act as part of the window | set as text, never as markup; 20,000 letters at most, control characters dropped |
 | A remaining page loses something with the deleted one | refused when what it draws with is among what goes; files damaged at random are saved right or refused |
-| A mark takes something else off a page | only a highlight that was read can be taken off, by its place; a list of annotations not read whole is refused |
+| A mark takes something else off a page | only a mark that was read can be taken off, by its place; a list of annotations not read whole is refused |
 | The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |

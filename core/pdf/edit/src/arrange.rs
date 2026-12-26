@@ -80,7 +80,7 @@ pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Documen
     }
     // an update would leave what was on a page in the file
     if to.pages.len() < pages.len() {
-        return rewrite(doc, root, &pages, &to.pages, cancel);
+        return rewrite(doc, root, &pages, &to.pages, HashSet::new(), cancel);
     }
     let changed = changes(doc, root, &pages, to, cancel)?;
     if changed.is_empty() {

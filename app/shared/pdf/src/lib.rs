@@ -50,7 +50,7 @@ impl From<Refused> for Failure {
             Refused::Encrypted => Failure::Fixed("This PDF is encrypted. It cannot be changed yet."),
             Refused::Unchanged => Failure::Fixed("Nothing was changed."),
             Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
-            Refused::TooMuch => Failure::Fixed("Too many marks at once."),
+            Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
             Refused::OffPage => Failure::Fixed("A mark is not on its page."),
             Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
             Refused::Pdf(Error::Cancelled) => Failure::Stopped,
@@ -261,10 +261,15 @@ impl Viewer {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
         let read = std::panic::AssertUnwindSafe(|| marks(&self.doc, page));
         let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
-        Ok(there.iter().map(|(at, m)| {
-            let [r, g, b] = m.color;
-            let Shape::Highlight(boxes) = &m.shape;
-            json!({ "at": at, "kind": "highlight", "color": format!("#{r:02x}{g:02x}{b:02x}"), "boxes": boxes })
+        Ok(there.iter().map(|f| {
+            let [r, g, b] = f.mark.color;
+            let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
+            let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
+            match &f.mark.shape {
+                Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
+            }
+            out
         }).collect())
     }
 
@@ -402,17 +407,18 @@ pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
     pages.as_array()?.iter().map(one).collect()
 }
 
-/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "boxes" }] }`.
-/// One in `new` with `was` is the mark at that place, changed
+/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
+/// a highlight with its `boxes`, a note with its `spot`. One in `new` with `was` is the mark at that place, changed
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
         let shape = match m["kind"].as_str()? {
             "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
             _ => return None,
         };
-        let mark = Mark { color: color(&m["color"])?, shape };
+        let mark = Mark { color: color(&m["color"])?, shape, text: m["text"].as_str()?.to_string() };
         Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
     });
     gone.chain(new).collect()
