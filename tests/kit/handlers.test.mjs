@@ -78,7 +78,12 @@ function lost(text) {
   }
   // set as a property, only the page's own and those a part calls are heard
   const called = new Set([...parts.values()].flatMap((p) => [...p.names]));
-  for (const [, n] of text.matchAll(/[\w)\]]\.(on[a-z]\w*) = /g)) if (!PAGE.has(n) && !called.has(n)) out.push(`.${n} =`);
+  // (and a worker's messages, by the browser); "one" is a word of its own
+  const worker = /\bnew Worker\(/.test(text);
+  for (const [, of, n] of text.matchAll(/([\w)\]]+)\.(on[a-z]\w*) = /g)) {
+    if (n === "one" || (n === "onmessage" && (worker || of === "self"))) continue;
+    if (!PAGE.has(n) && !called.has(n)) out.push(`.${n} =`);
+  }
   return out;
 }
 
@@ -94,6 +99,9 @@ test("a lost handler is found, wherever it is given", () => {
   assert.deepEqual(lost('el("c-row", { title: `${a ? "}" : f({ b })}`, onaction: () => el("c-button", { onclick }), onpress })'), ["c-row onpress"]);
   assert.deepEqual(lost('el("c-button", { label: "a, onaction: b", onaction: go })'), ["c-button onaction"]);
   assert.deepEqual(lost('el("c-table", { rows, onpick: go }); t.onpick = go; r.onaction = go; b.onclick = go;'), [".onpick ="]);
+  assert.deepEqual(lost("n.one = true; t.onone = go; t.onmessage = go;"), [".onone =", ".onmessage ="]);
+  assert.deepEqual(lost('const w = new Worker("read.js"); w.onmessage = go; w.onpick = go;'), [".onpick ="]);
+  assert.deepEqual(lost("self.onmessage = go;"), []);
 });
 
 test("every handler a screen gives a part is one it calls or fires", () => {
