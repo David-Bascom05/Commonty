@@ -33,6 +33,28 @@ pub trait Blobs: Sync {
             _ => Ok(now),
         }
     }
+    /// `mine`, a record as a person here changed it, made from `before`, which
+    /// this device read when its stamp was `seen`: saved without waiting for
+    /// what is only elsewhere (`commonty_storage::merged::change_on`, which a
+    /// person's own storage answers with). Its stamp, and the record as it
+    /// now is; no stamp where that is not known
+    fn change(&self, name: &str, join: commonty_storage::merged::Join, _seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        let gone = "another device removed it";
+        let now = self.update(name, join, &mut |now| {
+            join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
+        })?;
+        Ok((None, now.ok_or(gone)?))
+    }
+    /// `update`, without waiting for what is only elsewhere: then `change` is
+    /// told of nothing, and what it makes is joined with that later
+    fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.update(name, join, change)
+    }
+    /// A new file; its stamp where that is known
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        self.put(name, bytes)?;
+        Ok(None)
+    }
     /// Names under a prefix, each with a stamp that changes when it does.
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
     /// Seconds since this device last took storage's state, if it has.

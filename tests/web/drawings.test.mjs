@@ -11,6 +11,7 @@ import { AREA, HOLE, LINE } from "../../app/web/shared/preview/read/plan.js";
 import { told } from "../../app/web/shared/preview/read/told.js";
 import * as dwgs from "./preview/dwgs.mjs";
 import * as made from "./preview/boards.mjs";
+import { taken, worked } from "./preview/soon.mjs";
 
 const { at, gbr, pairs, drawing } = made;
 const refused = (f, why) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; });
@@ -195,7 +196,10 @@ test("small files that ask for too much end soon", () => {
     "a grid of uses": () => dxf(drawing({ blocks: pairs(0, "BLOCK", 2, "A", 0, "ENDBLK"), items: pairs(0, "INSERT", 2, "A", 70, 32767, 71, 32767) })),
     "a hatch as fine as dust": () => dxf(drawing({ items: triangle + pairs(78, 1, 53, 0, 43, 0, 44, 0, 45, 0, 46, 0.00001, 79, 0) })),
   };
-  for (const [name, f] of Object.entries(all)) { const began = performance.now(); refused(f); assert.ok(performance.now() - began < 8000, name); }
+  for (const [name, f] of Object.entries(all)) { const ms = worked(); refused(f); assert.ok(ms() < 8000, name); }
+  // blocks and repeats are counted before any of it is drawn, in each other too
+  const inside = gbr("%ADD10C,1*%\n%ABD20*%\n%SRX3000Y3000I5J4*%\nD10*\nX0Y0D03*\n%SR*%\n%AB*%\nD20*\nX0Y0D03*");
+  for (const f of [all["blocks in blocks"], all["empty blocks in blocks"], all["a repeat"], () => gerber(inside)]) assert.ok(taken(() => refused(f, /more in it/)) < 10_000);
   // a block that uses itself is left out where it would go on
   assert.ok(dxf(drawing({ blocks: pairs(0, "BLOCK", 2, "A", 0, "INSERT", 2, "A", 0, "LINE", 11, 5, 0, "ENDBLK"), items: pairs(0, "INSERT", 2, "A") })).plan.left > 0);
 });
