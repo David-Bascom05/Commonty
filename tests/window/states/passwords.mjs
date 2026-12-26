@@ -266,11 +266,12 @@ await step("an empty section, and the settings", async (p) => {
   await p.run(`window.__press("Cancel")`);
   await section("All");
   await p.until(`document.querySelector(".pw-it h1")`, "an entry again");
-  // the settings are found where the sections are, and look like one
-  const [row, last, first] = await p.run(`(() => { const c = (e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return { color: s.color, font: s.font, x: r.x, top: r.top, bottom: r.bottom }; }; const tabs = [...document.querySelectorAll(".pw-side [role=tab]")]; return [c(document.querySelector(".pw-settings")), c(tabs.at(-1)), c(tabs.find((t) => t.ariaSelected === "false"))]; })()`);
-  assert.deepEqual([row.color, row.font, row.x], [first.color, first.font, first.x]);
-  assert.ok(row.top - last.bottom < 20, "just under the sections");
-  await p.run(`document.querySelector(".pw-settings").click()`);
+  // the settings are in the person menu, as every app's; none at the bottom of the sections
+  assert.equal(await p.run(`document.querySelector(".pw-side").textContent.includes("ettings")`), false);
+  await p.run(`document.querySelector("c-header .me").click()`);
+  const item = `[...document.querySelectorAll("c-header [role=menuitem]")].find((x) => x.textContent.trim() === "Passwords settings")`;
+  await p.until(item, "Passwords settings in the menu");
+  await p.run(`${item}.click()`);
   await p.until(`document.querySelector(".pw-set-head h1")?.textContent === "Passwords settings"`, "the settings");
 });
 
