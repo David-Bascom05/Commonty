@@ -5,6 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
+import "../../kit/sections.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
 import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
@@ -28,13 +29,13 @@ function shell({ screen, params, title, up, upLabel, tabs }) {
     onpick: (e) => go(screen, { ...params, tab: e.detail }),
     onback: (e) => (e.detail === "list" ? go(screen, rest) : up()) });
 }
-const sections = (...kids) => el("div", { className: "tab cp-sects" }, ...kids);
+const sections = (...kids) => el("c-sections", { className: "tab cp-sects" }, ...kids);
 
 // what a slow ask gives, drawn when it comes; why it did not, said with a way to ask again
 function later(ask_, draw) {
-  const box = el("div", { className: "tab cp-sects" }, el("div", { className: "empty", text: "Loading…" }));
+  const box = sections(el("div", { className: "empty", text: "Loading…" }));
   const run = () => ask_().then((v) => box.replaceChildren(...draw(v).filter(Boolean))).catch((e) => {
-    box.replaceChildren(el("div", { className: "cp-wide" }, says(el("div", { className: "empty" }), String(e)), button("Try again", run)));
+    box.replaceChildren(el("div", { className: "empty cp-later" }, says(el("div"), String(e)), button("Try again", run)));
   });
   run();
   return box;
@@ -71,7 +72,7 @@ function newTab() {
   draw();
   if (!known) load().then(draw).catch((e) => says(fits, `What your boxes have room for did not come: ${e}`));
   return sections(
-    el("section", { className: "sect cp-wide" }, el("h2", { text: "A new computer starts with" }),
+    el("section", { className: "sect wide" }, el("h2", { text: "A new computer starts with" }),
       el("div", { className: "card cp-starts" }, el("div", {}, line, fits),
         el("c-button", { label: "New computer", icon: "plus", onclick: () => newComputer() }))),
     section("Size", el("div", { className: "card cp-pad" }, cores, memory, disk)),
@@ -97,7 +98,7 @@ function accessTab() {
     const mine = known.filter((c) => !gone(c));
     return [terminal,
       section("Access key", rows(keyRow(v))),
-      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "A computer lets in the key of the device it was made on." }),
+      mine.length ? el("section", { className: "sect wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "A computer lets in the key of the device it was made on." }),
         rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: opened(v.opened[c.id]), action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id, tab: "access" }) })))) : null];
   });
@@ -118,8 +119,8 @@ function allowanceTab() {
     };
     const mine = known.filter((c) => c.ours && !gone(c));
     return [
-      v.error ? el("div", { className: "cp-wide" }, el("c-notice", { tone: "warn", failure: `This may be out of date: ${v.error}` })) : null,
-      el("section", { className: "sect cp-wide" }, el("h2", { text: "On other people's boxes" }),
+      v.error ? el("div", {}, el("c-notice", { tone: "warn", failure: `This may be out of date: ${v.error}` })) : null,
+      el("section", { className: "sect wide" }, el("h2", { text: "On other people's boxes" }),
         el("div", { className: "card" },
           el("div", { className: "cp-meters" }, meter("Cores", "cores", (n) => plural(n, "core")), meter("Memory", "memory", (n) => `${fmt(n)} GB`)),
           v.takes.length ? el("div", { className: "rows cp-takes" }, ...v.takes.map((t) => {
@@ -128,7 +129,7 @@ function allowanceTab() {
             row.badgeTone = "grey";
             return row;
           })) : null)),
-      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "On your own hardware" }), el("p", { className: "cp-quiet", text: "These take nothing of the allowance." }),
+      mine.length ? el("section", { className: "sect wide" }, el("h2", { text: "On your own hardware" }), el("p", { className: "cp-quiet", text: "These take nothing of the allowance." }),
         rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: `On ${c.box}`, badge: size(c), badgeTone: "grey", action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id }) })))) : null];
   });
@@ -152,10 +153,12 @@ export const computersSettings = {
 function sizeOf(c) {
   const now = nows.get(c.id), live = now?.running ? now : null;
   const gb = (n) => `${fmt(n / 2 ** 30)} GB`;
-  const part = (label, whole, share, right) => el("div", { className: "cp-part" }, el("b", { className: "mono", text: whole }), bar(label, share, "cp-meter", right));
+  // what is not running uses nothing: its size alone, with no empty bar
+  const part = (label, whole, share, right) => el("div", { className: "cp-part" }, el("b", { className: "mono", text: whole }),
+    c.state === "running" ? bar(label, share, "cp-meter", right) : el("span", { className: "cp-of", text: label }));
   const of = (label, whole, p) => part(label, `${fmt(whole)} GB`, partOf(c, p), p?.used != null ? `${gb(p.used)} used` : null);
   return el("div", { className: "cp-parts" },
-    part("CPU", plural(c.cores, "core"), c.state === "running" ? live?.cpu ?? null : undefined),
+    part("CPU", plural(c.cores, "core"), live?.cpu ?? null),
     of("Memory", c.memory, live?.memory), of("System disk", c.system, live?.system), of("Home disk", c.home, live?.home));
 }
 
@@ -175,19 +178,25 @@ function endings(c) {
       end: el("c-button", { label: "Delete", variant: "danger", size: "small", onclick: () => askDelete(c) }) })));
 }
 
+// what it is and where it runs, side by side over the page's width
+function facts(c) {
+  const fact = (label, what, note = "") => el("div", { className: "cp-fact" }, el("dt", { text: label }), el("dd", {}, typeof what === "string" ? el("span", { text: what }) : what,
+    note ? el("small", { text: note }) : null));
+  return el("dl", { className: "card cp-facts" },
+    fact("State", pill(c, nows.get(c.id))), fact("System", osName(c)),
+    fact("Box", c.box || "Not known yet", c.ours ? "Your own hardware" : LESS_SECURE),
+    fact("Allowance", c.ours || gone(c) ? "Takes none" : size(c)));
+}
+
 function generalTab(c) {
+  const about = el("section", { className: "sect wide" }, el("h2", { text: "About" }), facts(c));
+  const sized = el("section", { className: "sect wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
+    gone(c) ? null : el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name and size are set when it is made." }),
+      button("New computer this size", () => newComputer(c)))));
   const end = endings(c);
-  end.classList.add("cp-wide");
-  return sections(
-    section("Computer", rows(value("terminal", "Name", c.name), value("box", "System", osName(c)),
-      el("c-row", { icon: "power", title: "State", end: pill(c, nows.get(c.id)) }))),
-    section("Where it runs", rows(value("box", "Box", c.box || "Not known yet"),
-      value("lock", "Hardware", c.ours ? "Yours" : "Another member's", c.ours ? "" : LESS_SECURE),
-      value("person", "Allowance", c.ours || gone(c) ? "Takes none" : size(c)))),
-    el("section", { className: "sect cp-wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
-      el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name and size are set when it is made." }),
-        button("New computer this size", () => newComputer(c))))),
-    end);
+  end.classList.add("wide");
+  // what can be done with one in Trash comes first
+  return gone(c) ? sections(end, about, sized) : sections(about, sized, end);
 }
 
 function oneAccessTab(c) {
@@ -213,7 +222,8 @@ export const computerSettings = {
       if (!c) { go("computers"); return; }
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
-        { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
+        // nothing opens one in Trash
+        ...(gone(c) ? [] : [{ key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }])] }));
     };
     // its state and numbers as its box says them, while the page shows
     const now = () => {
