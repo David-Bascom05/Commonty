@@ -1108,7 +1108,8 @@ function stepBack() {
 window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
 
 // "/page" and "/database": made first, so that a refusal leaves the line as it
-// was. A page is stepped into, a table stands where it was asked for
+// was. A page is stepped into, and a database asked for on a page of its own;
+// any other stands where it was asked for
 async function pageInside(b, mirror, kind, form = "table") {
   let id;
   try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
@@ -1120,8 +1121,9 @@ async function pageInside(b, mirror, kind, form = "table") {
   // the line the command was typed in goes on under it when there is none
   if (next) mirror.v.send({ do: "delete_block", block: b.id });
   else { mirror.v.ed.sendText(b, ""); mirror.v.send({ do: "set_type", block: b.id, type: "text" }); mirror.v.send({ do: "move_block", block: b.id, after: `page:${id}` }); }
+  const own = form === "page";
   if (kind === "database") {
-    mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+    if (own) form = "table"; else mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
     // three rows to write in at once: a board's in its first lane, and none where a row without a date is not seen
     const col = needed(form, []), rows = NEEDS[form]?.[0] === "date" ? [] : [newId(), newId(), newId()];
     await dbEdit(id, [...col, ...(form === "table" ? [] : [{ do: "set_view", view: "first", set: { type: form } }]),
@@ -1129,7 +1131,7 @@ async function pageInside(b, mirror, kind, form = "table") {
   }
   await flush();
   open.add(mirror.id);
-  if (kind === "database") {
+  if (kind === "database" && !own) {
     await pages.changed(["pages"]);
     await takeIn();
     if (onScreen(mirror)) mirror.v.ed.focusAt(`page:${id}`, 0);
