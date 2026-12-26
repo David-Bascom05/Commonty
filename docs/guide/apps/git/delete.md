@@ -23,4 +23,4 @@ A public one is removed from the boxes with all its history. Clones that other p
 
 ## Related
 
-- [Make it public or private](settings.md)
+- [Make it public](settings.md)
