@@ -1,5 +1,5 @@
 //! The app's Movies (docs/design/movies.md): the library opened on this
-//! device, the player's conversions, casting to a TV and AirPlay
+//! device, the player's conversions, casting to a TV
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
@@ -9,10 +9,8 @@ mod no_wait;
 #[cfg(all(test, unix))]
 mod trash;
 pub mod movies;
-pub mod movies_airplay;
 pub mod movies_cast;
 pub mod movies_cast_film;
-pub mod movies_cast_auth;
 pub mod movies_convert;
 
 use commonty_app_device::device::Device;

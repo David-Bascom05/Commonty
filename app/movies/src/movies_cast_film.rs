@@ -10,6 +10,7 @@ use crate::movies_convert::{let_go, piece_within, Running, Shared, Stop, ENDED, 
 use commonty_movies_convert::hls::{self, Cutter, Cuts};
 use commonty_movies_convert::plan;
 use commonty_movies_convert::serve::{self, Body, Names, Ranges};
+use commonty_shared_cast::{Media, Plays, Subs, Why};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -279,45 +280,6 @@ impl commonty_movies_core::probe::At for Reading<'_> {
     }
 }
 
-/// The subtitles chosen: a text one shown by the TV, or a picture one
-/// burned in; neither: none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Subs {
-    pub text: Option<usize>,
-    pub burn: Option<u32>,
-}
-
-/// What a TV is told to load.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Media {
-    pub url: String,
-    pub mime: String,
-    /// in pieces (HLS), not one file
-    pub pieces: bool,
-    /// the text subtitles beside it: address and language, by number
-    pub subs: Vec<(String, String)>,
-    pub shown: Option<usize>,
-}
-
-/// Why a film is to be loaded anew.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
-    /// the TV would not play it
-    Refused,
-    /// what served it ended by itself (a long pause), or its pieces changed
-    Stale,
-}
-
-/// What a cast asks of what it plays.
-pub trait Plays: Send + Sync {
-    /// What to load now; None: there is nothing more to try.
-    fn again(&self, why: Why) -> Result<Option<Media>, String>;
-    /// Other subtitles; None: the TV has them, and is only told to show them.
-    fn subtitles(&self, s: Subs) -> Result<Option<Media>, String>;
-    /// Whether what was loaded is served no more, and whether the TV must load it anew at once.
-    fn stale(&self) -> (bool, bool);
-}
-
 /// A film on its way to one TV.
 pub struct Showing {
     film: Arc<Film>,
@@ -432,17 +394,17 @@ impl Showing {
         g.session = Some(session);
         Ok(media)
     }
+}
 
-    /// The cast ended: nothing more is served, converted or begun.
-    pub fn end(&self) {
+impl Plays for Showing {
+    // the cast ended: nothing more is served, converted or begun.
+    fn end(&self) {
         let mut g = held(&self.now);
         g.over = true;
         g.session = None;
         if let Some((r, _)) = g.relay.take() { r.stop(); }
     }
-}
 
-impl Plays for Showing {
     fn again(&self, why: Why) -> Result<Option<Media>, String> {
         let mut g = held(&self.now);
         if why == Why::Refused {

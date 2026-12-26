@@ -1,0 +1,123 @@
+# commonty-shared-cast: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Subs
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Subs :: pub burn: Option<u32>
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Subs :: pub text: Option<usize>
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AirPlay
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Cast
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Refused
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Stale
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub mime: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub pieces: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub shown: Option<usize>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub subs: Vec<(String, String)>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub url: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub addr: SocketAddr
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub kind: Kind
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Receiver :: pub tv: String
+crate: #[derive(Debug, Clone)] pub enum Rdata
+crate: #[derive(Debug, Clone)] pub enum Rdata :: A(Ipv4Addr)
+crate: #[derive(Debug, Clone)] pub enum Rdata :: Other
+crate: #[derive(Debug, Clone)] pub enum Rdata :: Ptr(String)
+crate: #[derive(Debug, Clone)] pub enum Rdata :: Srv(String, u16)
+crate: #[derive(Debug, Clone)] pub enum Rdata :: Txt(Vec<String>)
+crate: #[derive(Debug, Clone, Default)] pub struct State
+crate: #[derive(Debug, Clone, Default)] pub struct State :: pub at: f64
+crate: #[derive(Debug, Clone, Default)] pub struct State :: pub ended: bool
+crate: #[derive(Debug, Clone, Default)] pub struct State :: pub error: Option<String>
+crate: #[derive(Debug, Clone, Default)] pub struct State :: pub playing: bool
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Pause
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Play
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Seek(f64)
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Stop
+crate: #[derive(Debug, Clone, PartialEq)] pub enum Order :: Subtitles(Subs)
+crate: #[derive(Debug, Default, PartialEq)] pub struct Msg
+crate: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub bin: Vec<u8>
+crate: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub ns: String
+crate: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub src: String
+crate: #[derive(Debug, Default, PartialEq)] pub struct Msg :: pub text: String
+crate: #[derive(Default)] pub struct Pairings
+crate: impl Pairings
+crate: impl Pairings :: pub fn abort(m: &Mutex<Pairings>, r: &Receiver)
+crate: impl Pairings :: pub fn approve(m: &Mutex<Pairings>, r: &Receiver) -> Result<airplay::Paired, String>
+crate: impl Pairings :: pub fn clear(&mut self)
+crate: impl Pairings :: pub fn pin(m: &Mutex<Pairings>, r: &Receiver, pin: &str) -> Result<String, String>
+crate: impl Pairings :: pub fn start(m: &Mutex<Pairings>, r: &Receiver) -> Result<(), String>
+crate: impl Playing
+crate: impl Playing :: pub fn order(&self, o: Order) -> Result<(), String>
+crate: impl Playing :: pub fn state(&self) -> State
+crate: impl Receiver
+crate: impl Receiver :: pub fn id(&self) -> String
+crate: impl Tv
+crate: impl Tv :: pub fn chromecast(addr: SocketAddr) -> Result<Tv, String>
+crate: impl Tv :: pub fn play(mut self, media: Media, plays: Arc<dyn Plays>, from: f64, total_secs: f64) -> Result<Playing, String>
+crate: impl rustls::client::danger::ServerCertVerifier for AnyCert
+crate: pub enum Tv
+crate: pub enum Tv :: AirPlay(airplay::Proven)
+crate: pub enum Tv :: Cast(Box<Proven<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>>)
+crate: pub fn discover(wait: Duration) -> Vec<Receiver>
+crate: pub fn fingerprint(key: &[u8]) -> String
+crate: pub fn frame(source: &str, dest: &str, ns: &str, payload: &str) -> Vec<u8>
+crate: pub fn frame_with(source: &str, dest: &str, ns: &str, payload: &[u8], binary: bool) -> Vec<u8>
+crate: pub fn lan_address(to: SocketAddr) -> Result<IpAddr, String>
+crate: pub fn query(names: &[&str]) -> Vec<u8>
+crate: pub fn receivers(answers: &[(String, Rdata)]) -> Vec<Receiver>
+crate: pub fn records(b: &[u8]) -> Vec<(String, Rdata)>
+crate: pub fn unframe(m: &[u8]) -> Option<Msg>
+crate: pub mod airplay
+crate: pub mod auth
+crate: pub struct Playing
+crate: pub struct Proven<S>(S)
+crate: pub trait Plays: Send + Sync
+crate: pub trait Plays: Send + Sync :: fn again(&self, why: Why) -> Result<Option<Media>, String>
+crate: pub trait Plays: Send + Sync :: fn end(&self)
+crate: pub trait Plays: Send + Sync :: fn stale(&self) -> (bool, bool)
+crate: pub trait Plays: Send + Sync :: fn subtitles(&self, s: Subs) -> Result<Option<Media>, String>
+crate::airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired
+crate::airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub me: Vec<u8>
+crate::airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub seed: [u8; 32]
+crate::airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub tv: Vec<u8>
+crate::airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub tv_key: [u8; 32]
+crate::airplay: impl Http
+crate::airplay: impl Http :: pub fn connect(addr: SocketAddr) -> Result<Self, String>
+crate::airplay: impl Http :: pub fn connect_within(addr: SocketAddr, limit: Duration) -> Result<Self, String>
+crate::airplay: impl Http :: pub fn post(&mut self, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u16, Vec<u8>), String>
+crate::airplay: pub const KEY_CHANGED: &str
+crate::airplay: pub const N3072: &str
+crate::airplay: pub fn big(hex: &str) -> BigUint
+crate::airplay: pub fn hkdf32(ikm: &[u8], salt: &str, info: &str) -> [u8; 32]
+crate::airplay: pub fn open(key: &[u8; 32], n: &[u8; 8], sealed: &[u8]) -> Option<Vec<u8>>
+crate::airplay: pub fn pair_setup(h: &mut Http, pin: &str) -> Result<Paired, String>
+crate::airplay: pub fn pair_verify(mut h: Http, p: &Paired) -> Result<Proven, String>
+crate::airplay: pub fn pin_start(addr: SocketAddr) -> Result<Http, String>
+crate::airplay: pub fn proofs(h: Hash, (n, g): (&BigUint, &BigUint), user: &[u8], salt: &[u8], b_pub: &[u8], srp: &Srp) -> (Vec<u8>, Vec<u8>, Vec<u8>)
+crate::airplay: pub fn seal(key: &[u8; 32], n: &[u8; 8], plain: &[u8]) -> Vec<u8>
+crate::airplay: pub fn sha512(parts: &[&[u8]]) -> Vec<u8>
+crate::airplay: pub fn srp(h: Hash, (n, g): (&BigUint, &BigUint), user: &[u8], pass: &[u8], salt: &[u8], b_pub: &[u8], a: &BigUint) -> Option<Srp>
+crate::airplay: pub fn tlv(items: &[(u8, &[u8])]) -> Vec<u8>
+crate::airplay: pub fn untlv(b: &[u8]) -> Option<Vec<(u8, Vec<u8>)>>
+crate::airplay: pub struct Http
+crate::airplay: pub struct Proven(pub(crate) Http)
+crate::airplay: pub struct Srp
+crate::airplay: pub struct Srp :: pub a_pub: BigUint
+crate::airplay: pub struct Srp :: pub k: BigUint
+crate::airplay: pub struct Srp :: pub s: BigUint
+crate::airplay: pub struct Srp :: pub u: BigUint
+crate::airplay: pub struct Srp :: pub x: BigUint
+crate::airplay: pub type Hash = fn(&[&[u8]]) -> Vec<u8>
+crate::auth: impl SignatureVerificationAlgorithm for RsaSha1
+crate::auth: pub const CAST_ROOTS: &[&[u8]]
+crate::auth: pub const NS_DEVICEAUTH: &str
+crate::auth: pub enum Pb<'a>
+crate::auth: pub enum Pb<'a> :: Bytes(&'a[u8])
+crate::auth: pub enum Pb<'a> :: Int(u64)
+crate::auth: pub fn challenge(nonce: &[u8; 16]) -> Vec<u8>
+crate::auth: pub fn check(reply: &[u8], nonce: &[u8; 16], tls_cert: &[u8], roots: &[&[u8]], now: i64) -> Result<(), &'static str>
+crate::auth: pub fn field_bytes(out: &mut Vec<u8>, n: u8, b: &[u8])
+crate::auth: pub fn fields(m: &[u8]) -> Option<Vec<(u64, Pb<'_>)>>
+crate::auth: pub fn varint(out: &mut Vec<u8>, mut v: u64)

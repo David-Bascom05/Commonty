@@ -38,6 +38,8 @@ WALKED = {
     "commonty-app-projects": ["projects"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # casting: the player's TV button
+    "commonty-shared-cast": ["movies"],
     "commonty-app-updater": ["shell"],
 }
 

@@ -1,0 +1,21 @@
+[package]
+name = "commonty-shared-cast"
+description = "Casting, for every app that plays: Google Cast and AirPlay receivers found on the home network, the proof of what one is, and something played on it (docs/design/casting.md). It knows no app: an app says what is played and serves it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+hex = "0.4"
+num-bigint = "0.5"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# a fake Chromecast's certificates, made in the test
+rcgen = "0.14"
+rsa = "0.10"
