@@ -204,7 +204,7 @@ mod tests {
             git(&work, &["commit", "-qm", &format!("Change {n}")]);
         }
         let tip = git(&work, &["rev-parse", "main"]);
-        let (pack, objects) = Git::at(&work.join(".git")).pack(&[tip.clone()], &[]).unwrap();
+        let (pack, objects) = Git::at(&work.join(".git")).pack(std::slice::from_ref(&tip), &[]).unwrap();
         let mut s = Start::new(Box::new(&pack[..])).unwrap();
         assert_eq!(s.total, objects);
         assert!(s.cut().is_none());
