@@ -989,6 +989,16 @@ mod tests {
         assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
         assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
         assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
+        // the device set up again keeps them; found removed, it does not
+        use commonty_app_device::hooks::Service;
+        d.passwords_unlock(Some(PIN)).unwrap();
+        ask(json!({ "do": "draftKeep", "name": "new-2", "item": { "type": 2, "name": "typed" } }));
+        super::locked(&d.dir);
+        crate::Passwords.revoked();
+        assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(1), "set up again");
+        crate::Passwords.removed(d);
+        assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0), "found removed");
+        super::unlocked(&d.dir);
         d.passwords_unlock(Some(PIN)).unwrap();
         for id in kept.keys() {
             ask(json!({ "do": "purge", "id": id }));

@@ -261,6 +261,11 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // refused at the users service and at the boxes
     let st = service.lock().unwrap().state().clone();
     assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &st.account_named("ann").unwrap(), &k));
+    // still unlocked, its next sync finds it out; not before
+    let removals = || tablet.removals.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(removals(), 0);
+    assert_eq!(tablet.sync_whole(), Err("locked".into()));
+    assert_eq!(removals(), 1, "found removed at a sync");
     tablet.lock(Why::Asked);
     let err = tablet.unlock(Some(PIN)).unwrap_err();
     assert!(err.contains("removed"), "{err}");

@@ -60,6 +60,9 @@ pub trait Service: Sync + Send {
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self) {}
+    /// This device was found removed from the account, and not set up again:
+    /// what the person had not finished goes too. `revoked` follows
+    fn removed(&self, _device: &Device) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
     fn users_ready(&self, _device: &Device) {}
@@ -621,6 +624,11 @@ pub fn take_staged(device: &Device) {
 pub fn revoked(device: &Device) {
     let instead = [HOLDS_KEYS, &["revoked"]].concat();
     tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
+}
+
+pub fn removed(device: &Device) {
+    let d = device.clone();
+    tell(SITTING, &device.dir, "removed", &["removed"], WAIT, move |s| s.removed(&d));
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
