@@ -346,8 +346,33 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// batch of them is under a checkpoint now.
     pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
         let mut out = std::collections::BTreeSet::new();
-        for (log, head) in &self.fold.applied {
-            for n in count(before, log)..head.count {
+        let logs: BTreeSet<&LogId> = self.fold.applied.keys().chain(before.keys()).collect();
+        for log in logs {
+            let head = self.fold.applied.get(log).copied().unwrap_or_default();
+            let base = self.base.checkpoint.frontier.get(log).copied().unwrap_or_default();
+            let was = before.get(log).copied().unwrap_or_default();
+            // whether what was applied then still stands: batches may have been
+            // joined or written again under the same numbers since, or a fork
+            // found among them
+            let stands = match was.count {
+                0 => true,
+                n if n > head.count => false,
+                n if n == base.count => was.last == base.last,
+                n => self.held.get(&(*log, n - 1)).is_none_or(|v| v.iter().any(|h| h.hash == was.last)),
+            };
+            if !stands {
+                if was.count <= base.count {
+                    return None;
+                }
+                // all it holds: what stood there is among it
+                for ((_, n), variants) in self.held.range((*log, 0)..=(*log, u64::MAX)) {
+                    for h in variants {
+                        out.extend(self.ops(log, *n, h).iter().map(|o| (o.table.clone(), o.record)));
+                    }
+                }
+                continue;
+            }
+            for n in was.count..head.count {
                 // a fork holds several under one number: all they touch
                 for h in self.held.get(&(*log, n))? {
                     out.extend(self.ops(log, n, h).iter().map(|o| (o.table.clone(), o.record)));
