@@ -180,8 +180,11 @@ run_case() {
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1 || status=$?
   kill "$watch" "$webwatch" "$load" 2>/dev/null || true
   # a web process that died: how, in the log (its signal in the core's name)
-  local core
-  sleep 10
+  local core gone
+  # one still ending may be writing its core
+  for ((gone = 0; gone < 100; gone++)); do pgrep -x WebKitWebProces > /dev/null || break; sleep 0.1; done
+  # a core found by the watch above is read 8 s after: its reader's turn first
+  [[ -z $(find "$core_dir" -name 'core.*' -print -quit) ]] || sleep 10
   for core in "$ui_logs/$mode"-core-*.log; do
     [[ -s $core ]] || continue
     echo "--$mode: the web process died; its core, read ($(basename "$core"); the signal is in the core's own name: core.<thread>.<pid>.<signal>, in the kernel's line below):" >&2
