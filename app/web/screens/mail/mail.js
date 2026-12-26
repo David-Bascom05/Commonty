@@ -75,7 +75,7 @@ export const mail = {
   service: "Mail",
   placeholder: "Search mail",
   render(p) {
-    screen = { open: null, message: null, entries: [], drafts: [], query: p.query ?? "" };
+    screen = { open: null, message: null, picked: new Set(), entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
 
@@ -112,6 +112,7 @@ export const mail = {
       el("div", { className: "list-head" }, screen.title, screen.unfind, show),
       el("div", { className: "phone-tabs" }, screen.tabs,
         withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
+      screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
       screen.protection, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
@@ -181,6 +182,8 @@ function pick(change) {
 // the list of a search, or without one the folder's own
 function find(text) {
   screen.query = text;
+  screen.picked.clear();
+  drawPicked();
   $("header").update({ query: text });
   screen.tabs.active = tab();
   closeMessage();
@@ -248,11 +251,14 @@ async function read() {
   // (of the messages, so not over the drafts)
   screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
   screen.protection.text = l.protectionWarning || "";
+  // (what left the list is picked no more)
+  screen.picked = new Set(pickedOnes().map((e) => e.id));
   screen.unread = l.unread;
   screen.addresses = l.addresses;
   if (l.labels) view.labels = new Set(l.labels);
   drawFolders();
   drawList();
+  drawPicked();
   fill();
 }
 
@@ -375,10 +381,19 @@ function drawList(from = 0) {
   };
   const make = (e) => {
     if (typeof e === "string") return el("span", { className: "day", text: e });
-    const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
+    const picked = screen.picked.has(e.id);
+    const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}${picked ? " picked" : ""}`, ariaPressed: screen.picked.size ? String(picked) : null,
+      onclick: (ev) => {
+        if (took()) return;
+        // on a phone, while some are picked, a tap picks
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.target.closest(".pick") || (phone.matches && screen.picked.size)) pickRow(e.id, ev.shiftKey);
+        else open(e.id);
+      } },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
-      el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }));
+      el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
+        e.sent ? null : el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))));
+    const took = held(row, e.id);
     row.dataset.id = e.id;
     return row;
   };
@@ -600,20 +615,92 @@ async function mark(change) {
 }
 
 const archived = (e) => e.labels.includes("archived");
-const putAway = (e) => (archived(e) ? move(e, { archived: false }, "Moved to the inbox") : move(e, { archived: true }, "Archived"));
-const asSpam = (e) => (e.spam ? move(e, { spam: false }, "Back in the inbox") : move(e, { spam: true }, "Marked as spam"));
+const several = (list, one, more) => (list.length === 1 ? one : `${list.length} ${more}`);
+// one message or several: those that are not there yet, or all of them back
+function putAway(...list) {
+  const inbox = list.filter((e) => !archived(e));
+  return inbox.length ? move(inbox, { archived: true }, several(inbox, "Archived", "archived")) : move(list, { archived: false }, several(list, "Moved to the inbox", "moved to the inbox"));
+}
+function asSpam(...list) {
+  const good = list.filter((e) => !e.spam);
+  return good.length ? move(good, { spam: true }, several(good, "Marked as spam", "marked as spam")) : move(list, { spam: false }, several(list, "Back in the inbox", "back in the inbox"));
+}
+async function markPicked() {
+  const mine = screen, list = pickedOnes(), read = list.some((e) => !e.read);
+  for (const e of list) {
+    e.read = read;
+    if (still(mine, e)) { mine.message.entry.read = read; drawReader(); }
+  }
+  drawList();
+  drawPicked();
+  try { await mailDo({ do: "markAll", ids: list.map((e) => e.id), read }); } catch (err) { fail(err); }
+  if (screen === mine) await load();
+}
 
-// a message to another folder, and Undo, wherever the person is by then. Out
+// ---- several messages picked: a click on a row's box, Ctrl or Shift with a
+// click, X, or a long press ----
+
+const pickedOnes = () => screen.entries.filter((e) => screen.picked.has(e.id));
+function pickRow(id, range = false) {
+  const list = screen.entries, at = list.findIndex((e) => e.id === id);
+  if (at < 0 || list[at].sent) return;
+  const from = range ? list.findIndex((e) => e.id === screen.pickedLast) : -1;
+  if (from >= 0) for (const e of list.slice(Math.min(from, at), Math.max(from, at) + 1)) { if (!e.sent) screen.picked.add(e.id); }
+  else if (!screen.picked.delete(id)) screen.picked.add(id);
+  screen.pickedLast = id;
+  drawPicked();
+}
+function pickAll() {
+  screen.picked = new Set(screen.entries.filter((e) => !e.sent).map((e) => e.id));
+  drawPicked();
+}
+function unpick() {
+  screen.picked.clear();
+  drawPicked();
+}
+// what is picked, on the rows there are and over the list
+function drawPicked() {
+  const list = pickedOnes(), bar = screen.pickBar;
+  screen.root.classList.toggle("picking", list.length > 0);
+  for (const r of screen.items.querySelectorAll(".msg")) {
+    r.classList.toggle("picked", screen.picked.has(r.dataset.id));
+    r.ariaPressed = list.length ? String(screen.picked.has(r.dataset.id)) : null;
+  }
+  bar.hidden = !list.length;
+  if (!list.length) return;
+  const act = (name, label, onclick) => el("c-iconbutton", { icon: name, label, size: "small", onclick });
+  bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
+    ...(list.some((e) => e.spam) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
+    act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes())),
+    act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
+}
+// a finger held on a row picks it; the click that follows is not another
+function held(row, id) {
+  let timer = null, took = false;
+  const stop = () => clearTimeout(timer);
+  row.addEventListener("pointerdown", (ev) => {
+    took = false;
+    if (ev.pointerType === "touch") timer = setTimeout(() => { took = true; pickRow(id); }, 450);
+  });
+  for (const over of ["pointerup", "pointercancel", "pointerleave"]) row.addEventListener(over, stop);
+  row.addEventListener("contextmenu", (ev) => { if (took) ev.preventDefault(); });
+  return () => took;
+}
+
+// messages to another folder, and Undo, wherever the person is by then. Out
 // of the list at once, saved behind it
-async function move(e, change, said) {
-  const mine = screen, send = (c) => mailDo({ do: "markAll", ids: [e.id], ...c });
+async function move(list, change, said) {
+  const ids = list.map((e) => e.id);
+  const mine = screen, send = (c) => mailDo({ do: "markAll", ids, ...c });
   const [what, on] = Object.entries(change)[0];
   // (a search and a label's list hold it still: they are read again)
   mine.turn = (mine.turn ?? 0) + 1;
-  mine.beside = Math.max(0, mine.entries.findIndex((x) => x.id === e.id));
-  mine.entries = mine.entries.filter((x) => x.id !== e.id);
-  if (still(mine, e)) closeMessage();
+  mine.beside = Math.max(0, mine.entries.findIndex((x) => ids.includes(x.id)));
+  mine.entries = mine.entries.filter((x) => !ids.includes(x.id));
+  mine.picked.clear();
+  if (ids.includes(mine.open)) closeMessage();
   if (view.folder !== "drafts") drawList();
+  drawPicked();
   try { await send(change); } catch (err) {
     fail(err);
     if (screen) load();
@@ -641,7 +728,7 @@ function step(by) {
 }
 
 const KEYS = [
-  ["J / K", "Next / previous message"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"],
+  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"],
   ["C", "New email"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
@@ -650,10 +737,12 @@ function onKey(ev) {
   if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
   const press = (b) => () => { if (!b.disabled) b.click(); };
+  const on = (many, b) => () => (screen.picked.size ? many() : press(b)());
   const act = {
-    j: () => step(1), k: () => step(-1), e: press(screen.archive), "!": press(screen.spam), u: press(screen.read), l: press(screen.label), r: press(screen.reply),
+    j: () => step(1), k: () => step(-1), x: () => pickRow(screen.open), a: pickAll,
+    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: press(screen.label), r: press(screen.reply),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
-    Escape: () => { if (screen.open) closeMessage(); else if (screen.query) find(""); },
+    Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
   }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
   if (!act) return;
@@ -715,7 +804,7 @@ function keepReply() {
   screen.answer = null;
   if (writing !== r.w) return;
   leaveWriting(false);
-  if (!r.w.blank()) toast("Reply kept under Drafts");
+  if (!r.w.untouched()) toast("Reply kept under Drafts");
 }
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -962,7 +1051,7 @@ function writer(p, over, under = false) {
       go("compose", has ? { draft: id, at } : p);
     };
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, blank: () => blank(text()) };
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {

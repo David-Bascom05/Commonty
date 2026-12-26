@@ -20,6 +20,7 @@ const APP = `(() => {
   window.__mail = [];
   answers.mail = ((was) => (a) => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== "archived"), ...(a.archived ? ["archived"] : [])];
+    if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { const e = all.find((x) => x.id === a.id); e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
   })(answers.mail);
@@ -111,6 +112,29 @@ await look({
         await cmd("Move to inbox");
         await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
       } else await undo();
+      // several at once: picked by their boxes (a held finger on a phone), one
+      // act for all of them, one Undo
+      await mail();
+      await see(there("1"), "the first message is not listed");
+      const said = `document.querySelector(".pick-bar")?.checkVisibility() && document.querySelector(".pick-bar b")?.textContent`;
+      const act = (name) => p.run(`document.querySelector('.pick-bar [aria-label="${name}"]')?.click()`);
+      if (width >= 720) await p.run(`document.querySelector('.msg[data-id="1"] .pick').dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+      else {
+        await p.run(`document.querySelector('.msg[data-id="1"]').dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }))`);
+        await see(`${said} === "1 selected"`, "a held finger does not pick a message");
+        await p.run(`(() => { const r = document.querySelector('.msg[data-id="1"]'); r.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true })); r.click(); })()`);
+      }
+      await see(`${said} === "1 selected"`, "a message is not picked");
+      await p.run(`document.querySelector('.msg[data-id="2"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "2 selected" && !document.querySelector(".reader h2")`, "a second message is not picked");
+      if (await p.run(`Boolean(document.querySelector('.msg[data-id="3"] .pick'))`)) found.push("a sent message can be picked");
+      if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
+      await act("Archive");
+      await see(`!${there("1")} && !${there("2")} && !document.querySelector(".pick-bar").checkVisibility()`, "the picked messages are not archived");
+      await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.join() === "1,2")`, "several are not archived as one");
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("2 archived"))`, "it does not say how many it archived");
+      await undo();
+      await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
       // by the keyboard: along the list, archived and back, a reply, and no key
       // of a reply's own text taken for one
       if (width >= 720) {
@@ -165,6 +189,15 @@ await look({
       await open1();
       await answer();
       await see(`document.activeElement === document.querySelector(".reader .reply textarea") && ${shows("About the boiler", "1")}`, "a reply is not written under its message");
+      // one nothing was written in leaves no word behind
+      if (width >= 720) {
+        const kept = `[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("Reply kept"))`;
+        await row("2");
+        await see(shows("A subject that", "2"), "the second message does not open");
+        if (await p.run(kept)) found.push("an empty reply is said to be kept");
+        await open1();
+        await answer();
+      }
       await writes("half an answer");
       await see(saved("half an answer"), "a reply is not saved as it is typed");
       if (width >= 720) {
