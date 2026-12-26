@@ -513,7 +513,8 @@ tests["photos are shown by their names, opened, and changed nowhere here"] = asy
     await fresh([`${dir}/lake.jpg`, "b.txt"]);
     go("files", { view: "search", query: "lake" }); await until("the search", () => names().length === 1);
     status.settings.filesApps = true;
-    go("files", { view: "apps" }); await until("the apps' folders", () => shown().join() === "git,Photos");
+    go("files", { view: "apps" }); await until("the apps' folders", () => shown().join() === "Git,Photos" && !document.querySelector(".fs-body .of"));
+    go("files", { view: "apps", folder: "git" }); await until("an app's folder, by the app's name", () => document.querySelector(".fs nav.path").textContent === "Apps' folders/Git");
     go("files", { view: "apps", folder: dir }); await until("the photos", () => shown().join() === "lake (2).jpg,lake.jpg");
     // asked for as Photos has it, not by a name of Files
     const pictures = () => performance.getEntriesByType("resource").map((e) => e.name).filter((n) => n.includes("/t/g/"));
