@@ -928,7 +928,7 @@ impl Ci<'_> {
         let at = now();
         // a site's push whose build could not start: a folder of this device
         // says which, mostly none
-        for repo in commonty_git::siteapp::unbuilts(&local) {
+        for repo in commonty_git::siteapp::unbuilts(&local).unwrap_or_else(|e| { eprintln!("{e}"); vec![] }) {
             if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::build_unbuilt(c, &local, &repo, at)) {
                 eprintln!("the build of {repo}'s site: {e}");
             }

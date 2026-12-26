@@ -97,6 +97,7 @@ pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String> {
 /// The site's public address for the member's browser, or a pull request's
 /// preview's.
 pub fn address(device: &Device, repo: &str, pull: Option<u32>) -> Result<String, String> {
+    device.unlocked_here()?;
     let me = device.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
     let local = crate::local::local(device, &device.dir.join("git"), &me);
     commonty_git::siteapp::address(&mut device.read_copy()?.read_copy(), &local, repo, pull)

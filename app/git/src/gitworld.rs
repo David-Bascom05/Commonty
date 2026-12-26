@@ -289,7 +289,8 @@ impl World {
     }
 
     fn site_build(&self) -> Result<Option<commonty_git::dispatch::JobSpec>, String> {
-        let Ok(b) = std::fs::read(self.root.join("site-build.json")) else { return Ok(None) };
+        let kept = commonty_storage::kept::read(&self.root.join("site-build.json")).map_err(|e| e.to_string())?;
+        let Some(b) = kept else { return Ok(None) };
         serde_json::from_slice(&b).map(Some).map_err(|e| e.to_string())
     }
 

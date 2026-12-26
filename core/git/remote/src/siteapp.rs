@@ -566,9 +566,12 @@ pub(crate) fn note_unbuilt(local: &Local, repo: &str, commit: &str, why: Option<
 }
 
 /// The repositories with a push that waits for its site's build to start.
-pub fn unbuilts(local: &Local) -> Vec<String> {
-    let there = std::fs::read_dir(local.dir.join("site-unbuilt")).into_iter().flatten().flatten();
-    there.filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(NOTE)?.to_string())).filter(|n| commonty_git_core::name::repo_ok(n.as_bytes())).collect()
+pub fn unbuilts(local: &Local) -> Result<Vec<String>, String> {
+    let there = match std::fs::read_dir(local.dir.join("site-unbuilt")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        there => there.and_then(Iterator::collect::<Result<Vec<_>, _>>).map_err(|e| format!("the sites' builds that did not start: {e}"))?,
+    };
+    Ok(there.iter().filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(NOTE)?.to_string())).filter(|n| commonty_git_core::name::repo_ok(n.as_bytes())).collect())
 }
 
 /// Starts the build of a push that could not start when it was pushed: soon
@@ -726,7 +729,7 @@ mod tests {
         assert!(due("blog") && !due("blog") && due("other"));
         let now = crate::repo::now();
         for at in [now - DOUBT_EVERY, now + 3600] {
-            kept::write(&local.dir.join("site-doubts/blog"), at.to_string().as_bytes()).unwrap();
+            kept::write(&note_of(&local, "site-doubts", "blog"), at.to_string().as_bytes()).unwrap();
             assert!(due("blog") && !due("blog"), "{at}");
         }
     }

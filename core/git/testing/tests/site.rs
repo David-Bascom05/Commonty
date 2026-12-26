@@ -374,7 +374,7 @@ fn started_once_it_can_be(w: &World) {
     assert_eq!(commonty_git::queue::pushed_again(&mut fresh(), &local, "My_Blog", siteapp::FILE).unwrap(), 0);
     let v = said();
     assert!(v["summary"] == "a build" && v["why"].as_str().unwrap().contains("nobody/nothing"), "{v}");
-    assert_eq!(siteapp::unbuilts(&local), ["My_Blog"]);
+    assert_eq!(siteapp::unbuilts(&local).unwrap(), ["My_Blog"]);
     let due = |commit: &str| -> Value { serde_json::from_slice::<Value>(&std::fs::read(w.p("unbuilt/site-unbuilt/My_Blog.note")).unwrap()).unwrap()[commit].clone() };
     assert_eq!((start(now() + 30), due("tries")), (0, json!(0)), "not at once");
     assert_eq!((start(now() + 70), due("tries")), (0, json!(1)), "a minute later");
@@ -382,14 +382,14 @@ fn started_once_it_can_be(w: &World) {
 
     // a newer push, made and built elsewhere
     push(&build("run: make"));
-    assert_eq!((said(), start(now() + 130), siteapp::unbuilts(&local)), (Value::Null, 0, vec![]));
+    assert_eq!((said(), start(now() + 130), siteapp::unbuilts(&local).unwrap()), (Value::Null, 0, vec![]));
     // what stood in its way is gone
     w.git("a", &["fetch", "-q", "origin", "main"]);
     let tip = std::fs::read_to_string(w.p("a/.git/refs/heads/main")).unwrap();
     std::fs::write(w.p("unbuilt/site-unbuilt/My_Blog.note"), json!({ "commit": tip.trim(), "why": "no answer", "at": now() - 90, "tries": 0 }).to_string()).unwrap();
     assert_eq!(said()["why"], "no answer");
     assert_eq!(start(now()), 1, "started by itself");
-    assert_eq!((said(), siteapp::unbuilts(&local)), (Value::Null, vec![]));
+    assert_eq!((said(), siteapp::unbuilts(&local).unwrap()), (Value::Null, vec![]));
     let queue = Queue::at(&local.dir);
     assert!(queue.list().iter().all(|s| s.workflow == siteapp::FILE && s.event == "push" && s.branch == "main"));
     push(&own);

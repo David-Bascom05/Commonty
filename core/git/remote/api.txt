@@ -930,7 +930,7 @@ crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn take_out(c: &mut dyn Storage, local: &Local, repo: &str, boxes: &[[u8; 32]]) -> Result<(), String>
-crate::siteapp: pub fn unbuilts(local: &Local) -> Vec<String>
+crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub by: Vec<String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub path: String
