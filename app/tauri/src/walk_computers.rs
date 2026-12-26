@@ -33,6 +33,11 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
     w
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static OPEN: Mutex<Option<commonty_app_computers::terminal::Terminals>> = Mutex::new(None);
+/// Settings, Open terminal in: Commonty
+pub(crate) static TERMINAL_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// the next change is refused, as a controller with its box's orders full
 pub(crate) static REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -127,6 +132,26 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
             Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
         "terminal" => Ok(json!({ "opened": true })),
+        // the app's own terminal, a shell of this computer in the made-up
+        // one's place: what is typed, printed and drawn is real
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        "terminalHere" => {
+            let mut c = std::process::Command::new("sh");
+            c.env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("PS1", "david@dev:~$ ").env("TERM", "xterm-256color").env("LANG", "C.UTF-8").current_dir("/");
+            let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(80);
+            let (one, typing) = commonty_app_computers::terminal::run(c, size("cols"), size("rows"))?;
+            let n = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().add(&one)?;
+            std::thread::spawn(move || typing.run());
+            std::thread::spawn(move || one.read(|| {
+                if let Some(app) = crate::walk::APP.get() {
+                    crate::tell::changed(app, &["computers-terminal"]);
+                }
+            }));
+            Ok(json!({ "terminal": n }))
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
+            commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
         "create" => {
             let a = commonty_app_computers::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
             if w.iter().any(|m| m.c["name"] == a["name"]) {
