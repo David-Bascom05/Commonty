@@ -4,6 +4,7 @@
 
 import { Bad } from "./read/bytes.js";
 import { serve } from "./read/given.js";
+import { obj } from "./read/obj.js";
 import { assembly, shapes } from "./read/shapes.js";
 import { stl } from "./read/stl.js";
 import { threemf } from "./read/threemf.js";
@@ -15,7 +16,7 @@ import { memory } from "./read/draw.js";
 import { handedOver, light, lightly, shared } from "./read/light.js";
 
 // a STEP file comes as commonty-shapes drew it (core/shapes)
-const READ = { stl, "3mf": threemf, step: shapes, urdf };
+const READ = { stl, "3mf": threemf, step: shapes, urdf, obj };
 async function read(kind, b, name, need) {
   const found = await READ[kind](b, name, need);
   return { ...found, ...gathered(found) };
@@ -44,8 +45,8 @@ serve(Object.keys(READ), async ({ kind, name, from, old: was_, now: is_ }, need)
     send({ is: "done", tree, left: g.left ?? 0, model: handedOver(made, l, () => lightOf(g, true)) });
     return;
   }
-  // the shapes of a STEP file are not the file; a robot's meshes may differ where it doesn't
-  const same = was_.length === is_.length && was_.every((v, i) => v === is_[i]) ? (kind === "step" ? "drawn" : kind === "urdf" ? null : "file") : null;
+  // the shapes of a STEP file are not the file; a robot's meshes or a model's colours may differ where it doesn't
+  const same = was_.length === is_.length && was_.every((v, i) => v === is_[i]) ? (kind === "step" ? "drawn" : kind === "urdf" || kind === "obj" ? null : "file") : null;
   const [old, now] = [await read(kind, was_, from, need("old")), await read(kind, is_, name, need("now"))];
   const middle = middleOf({ min: old.min.map((v, k) => Math.min(v, now.min[k])), max: old.max.map((v, k) => Math.max(v, now.max[k])) });
   const was = ready(old, middle), is = ready(now, middle), edges = edgesOf(is);
