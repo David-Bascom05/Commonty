@@ -796,6 +796,7 @@ crate::service: #[derive(Clone, Debug)] pub struct State :: pub signin: SignIn
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub count: u64
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub end: String
+crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub knows: u8
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub record: String
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub start: String
 crate::service: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prev

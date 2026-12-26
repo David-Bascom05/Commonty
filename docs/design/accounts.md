@@ -620,7 +620,13 @@ other kind has a number (`kind-4` to `kind-15`), and every version folds it the
 same way: its grants, key sets and epochs count, so all keys come out alike on
 every device, box and Worker. A version with no place for a kind does not show
 its things, and that is all: a new kind needs no step of its own before it is
-used. A change nobody here can read at all is another matter, as it may be the
+used. Versions from before this rule refuse a record that holds such a kind, so
+nobody makes the first one while any of them is in use: an app says how many
+kinds it knows when it reads a record, the users service keeps that for each
+device (written when it changes and once a week, gone with the device) and
+answers with the least among the apps of the record's people, and a box says it
+in what it tells of itself. A screen offers a new kind once all of them know it
+(`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
 one that takes somebody out: a device leaves that record alone and goes on with
 the others, and a box gives nobody anything by it, rather than by the record as
 it was before.

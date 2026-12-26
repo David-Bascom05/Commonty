@@ -923,6 +923,11 @@ impl Book {
     // A page of a record, to someone who belongs to it now, signed for by
     // one of their ways. Natively answered here; on Cloudflare the object
     // reads the page from storage (`Reply::page`).
+    // a record as it stands, once read into memory
+    pub(crate) fn held(&self, record: &Key) -> Option<&Held> {
+        self.chains.get(record)
+    }
+
     pub fn read(&self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure> {
         #[derive(Deserialize)]
         struct Req {
@@ -966,6 +971,7 @@ impl Book {
             start: stored_key(&record, from),
             end: stored_key(&record, to),
             count: held.len,
+            knows: commonty_accounts_core::access::NAMED as u8,
         }));
         if cfg!(not(target_arch = "wasm32")) {
             let changes: Vec<Value> = self

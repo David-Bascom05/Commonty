@@ -55,6 +55,20 @@ impl Device {
 }
 
 impl Device {
+    /// Whether a new thing of this kind can be made in the record now: the users
+    /// service, every app its people use and all of this account's boxes take it.
+    /// A screen offers it once this says so, by itself (accounts.md, The access record)
+    pub fn takes_kind(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> Result<bool, String> {
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let stores: Vec<_> = self.with_client(|c| {
+            users.access_read(record, &account, &Way(c.device_key()))?;
+            Ok(c.cat.boxes.iter().map(|b| c.store(b.place)).collect())
+        })?;
+        Ok(users.everybody_knows(record, kind)
+            && !stores.is_empty()
+            && stores.iter().all(|s| s.as_ref().is_some_and(|s| s.takes_later_kinds().unwrap_or(false))))
+    }
     /// How many shared changes were made whose copy this device could not
     /// keep: more after a change than before it says so of that one
     pub fn shared_unkept(&self) -> u64 {
