@@ -60,6 +60,8 @@ struct FaceReq {
     month: u8,
     dom: u8,
     day: u32,
+    /// what the window kept of the counters from an earlier run
+    kept: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +79,8 @@ enum Req {
     MemoryDeleteAll,
     MemorySwitch { on: bool },
     Face(FaceReq),
+    /// a look the face gave was really shown
+    Shown,
     Tuck,
     Untuck,
 }
@@ -143,13 +147,18 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
     if let Req::Face(f) = &req {
         let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
         let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };
+        inner.face.restore(&f.kept, t);
         let ev = inner.face.tick(&c, &x);
-        return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": inner.face.tucked_at.is_some() }));
+        return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": inner.face.tucked_at.is_some(), "kept": inner.face.kept() }));
     }
     match &req {
         Req::Tuck => {
             inner.face.tuck(&Clock { s: t, day: 0, month: 0, dom: 0, minute_of_day: 0 });
             return Ok(serde_json::json!({ "tucked": true }));
+        }
+        Req::Shown => {
+            inner.face.shown();
+            return Ok(serde_json::json!({ "kept": inner.face.kept() }));
         }
         Req::Untuck => {
             inner.face.untuck();
@@ -314,5 +323,10 @@ mod t {
         let r = super::command(&m, &st, &json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
         assert_eq!(r["hat"], "santa");
         assert_eq!(super::command(&m, &st, &json!({"do":"tuck"})).unwrap()["tucked"], true);
+        assert_eq!(super::command(&m, &st, &json!({"do":"shown"})).unwrap()["kept"]["looks"], 1);
+        // the next run of the app goes on from what the window kept
+        let r = super::command(&m, &st, &json!({"do":"face","visible":true,"day":7})).unwrap();
+        let r = super::command(&super::Monty::default(), &st, &json!({"do":"face","visible":true,"day":7,"kept":r["kept"]})).unwrap();
+        assert_eq!((&r["tucked"], &r["kept"]["day"]), (&json!(true), &json!(7)));
     }
 }

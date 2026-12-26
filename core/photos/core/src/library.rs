@@ -77,6 +77,9 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
+    // what a later version keeps here
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,9 @@ pub struct Album {
     pub items: Vec<[u8; 32]>,
     #[serde(default)]
     pub created: i64,
+    // what a later version keeps here
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -257,7 +263,7 @@ impl Library {
     pub fn album_new(&mut self, id: &str, name: &str, now: i64) -> Result<(), String> {
         if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
         if self.albums.contains_key(id) { return Err("that album is there already".into()); }
-        self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now });
+        self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now, other: Default::default() });
         Ok(())
     }
     pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
@@ -321,7 +327,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, other: Default::default() }
 }
 
 #[cfg(test)]

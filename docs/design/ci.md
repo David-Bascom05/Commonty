@@ -1065,7 +1065,9 @@ built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
 machines: vm.yml's build job evaluates a test here, at the commit the change
 is measured against and where it last passed, and starts no job for one whose
-machines are the same.
+machines are the same. A moved pin of a plain source (`flake = false`)
+starts only the VM tests whose Nix files name it (`repinned`); any other
+change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 ### The flake's checks
 
@@ -1121,7 +1123,7 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 ```
 job                    tests
 app  linux             every crate's tests and clippy but storage's
-     walk              the window driven, by section, on up to four machines
+     walk              the window driven, by section, on up to five machines
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
@@ -1338,7 +1340,7 @@ Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to four machines of about equal time (`shards`); each
+splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
 ## Required proofs
