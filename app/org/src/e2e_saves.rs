@@ -572,7 +572,7 @@ fn a_file_two_people_changed_is_kept_twice_under_names_a_person_reads() {
         let label = old.label.as_deref().unwrap();
         assert!(label.starts_with("lake (ann's version, ") && label.ends_with(").txt"), "{label}");
         // and by the list this device keeps for when there is no connection
-        within("the kept list says it too", || ann.space_things(id).unwrap().iter().any(|t| t.name == long && t.label.as_ref() == Some(&label)));
+        within("the kept list says it too", || ann.space_things(id).unwrap().iter().any(|t| t.name == long && t.label.as_deref() == Some(label)));
         assert!(things.iter().all(|t| t.name == long || t.label.is_none() && !t.name.contains(".conflict-")), "{things:?}");
         assert_eq!(read(&long), b"older");
     });
