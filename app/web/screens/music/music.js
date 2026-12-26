@@ -216,7 +216,7 @@ export const music = {
     page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
       el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
-      el("footer", { className: "mu-bar" }),
+      el("footer", { className: "mu-bar", onpointerdown: holdBar }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
     // a right click or a long press on a song: its menu, as the button at the end of its row has it
     page.addEventListener("contextmenu", (e) => {
@@ -727,11 +727,14 @@ function warmRecord(r, song) {
   warmed.add(key);
   ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
 }
-// the song after the one that plays, for a press on Next
+// the songs after the one that plays, for a press on Next: once it sounds, whose start comes
+// first, and again when others follow
 let nextAsked = "";
 function warmNext(s) {
-  if (!s?.playing || !s.podcast?.record || nextAsked === `${s.track}\n${s.at}`) return;
-  nextAsked = `${s.track}\n${s.at}`;
+  if (!s?.playing || !s.ms || !s.podcast?.record) return;
+  const follow = s.order.slice(s.at + 1, s.at + 4).map((i) => s.queue[i]).join("\n");
+  if (!follow || nextAsked === follow) return;
+  nextAsked = follow;
   ask({ do: "catalogueWarm", next: true }).catch(() => {}); // the press asks for it then
 }
 // from its first song, or from `song` of it
@@ -1400,6 +1403,15 @@ function fullScreen() {
   return document.documentElement.requestFullscreen().catch(fail);
 }
 document.addEventListener("fullscreenchange", () => { if (page?.isConnected) drawBar(); });
+// a button of the bar held down stays where it is until it is let go of: a new one in its place
+// (another song began, a radio found more) would lose the press
+let pressing = false;
+function holdBar() {
+  pressing = true;
+  const over = () => { removeEventListener("pointerup", over, true); removeEventListener("pointercancel", over, true); setTimeout(() => { pressing = false; if (page?.isConnected) drawBar(); }); }; // after the click
+  addEventListener("pointerup", over, true);
+  addEventListener("pointercancel", over, true);
+}
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
@@ -1416,8 +1428,8 @@ function drawBar() {
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const full = Boolean(document.fullscreenElement);
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title and the cover lead
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
-  if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  if ((shape !== barShape && !pressing) || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
     const t1 = el("span", { text: "" });

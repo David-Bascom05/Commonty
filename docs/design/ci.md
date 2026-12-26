@@ -436,7 +436,9 @@ gollum, discussion, discussion_comment, page_build
   GitHub's (`opened`, `synchronize`, `reopened` for pull requests). Cron
   lines in UTC, five minutes apart at least. `workflow_dispatch` inputs are
   typed and checked (string, boolean, number, choice, environment).
-- An invalid workflow is listed with why; it stops nothing else.
+- An invalid workflow is listed with why, first in the run list of the
+  device that took the push, until its branch is pushed again; it stops
+  nothing else.
 
 ### Who may trigger
 
@@ -1094,8 +1096,9 @@ offer it (os.yml, `boxes`).
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
-- Windows and the Macs for a change to files with no code for one system
-  (`platform_change`);
+- Windows and the Macs for a change with no code for one system: of a Rust file
+  the top-level items it alters count, and the app's configuration, its start
+  test and its locked test always do (`platform_change`);
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`). For a path not in it
@@ -1310,10 +1313,19 @@ a unit's src, not its api.txt             that unit's tests and walk sections
 a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
   Cargo.toml or build.rs
 app/web/screens/<service>/                the walk's <service> section
-other app/web, app/isolation, walk.rs     the whole walk
-Cargo.toml, Cargo.lock, app.yml           everything of the app
+app/web/shared/<part>/                    the sections of the screens that load it
+other app/web, app/isolation              the whole walk
+walk.rs: steps of a section               that section
+app.yml: a job                            that job, whole
+Cargo.toml, Cargo.lock                    the crates whose outside crates changed,
+                                          and every unit above them
+anything else in those four files         everything they are read for
+rust-toolchain.toml                       everything of the app
 *.md                                      nothing
 ```
+
+A page starts no lint for Android and no build of the app in the linux job: its
+audits (`app/core/tests/config.rs`) read the files alone.
 
 An internal change that breaks a dependent is a promise never written down:
 the complete run catches it, and the fix is a contract test.

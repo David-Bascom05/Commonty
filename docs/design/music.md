@@ -782,9 +782,12 @@ forgets what was answered to it and to its first letters.
 are in the listing. The first sound waits for one request of 64 KB, sent to
 the server the Archive names for the item; a picture in the file's tag is
 passed over. The start of a song is asked for ahead when the pointer rests on
-it for 120 ms or a finger touches it, when its record is opened, and when the
-song before it plays: a press then waits for nothing. The last 40 such starts
-are kept in memory. A jump reads near its place by the file's own table
+it for 120 ms or a finger touches it, when its record is opened, and when one
+of the three songs before it plays: a press then waits for nothing. The last
+40 such starts are kept in memory. The next song, whatever its source, is also
+opened as soon as the one before it plays with half its buffer behind it, and
+Next plays what was opened. A record's songs are asked for once, however many
+wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 

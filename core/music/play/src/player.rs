@@ -408,15 +408,28 @@ impl Inner {
         self.start_ms + self.played * 1000 / u64::from(self.out.rate.max(1))
     }
 
+    /// The stream opened ahead, when it is of place `at`. One that failed
+    /// before any sound of it came is not taken: it is opened again, for what
+    /// was away then may be back.
+    fn opened(&mut self, at: usize) -> Option<Stream> {
+        let next = self.next.take();
+        if next.as_ref().is_some_and(|s| s.index == at && !(s.finishing.load(Ordering::Acquire) && s.queued_frames() == 0)) {
+            return next;
+        }
+        self.dead.extend(next);
+        None
+    }
+
     /// Start the track at `at` from `ms`, dropping what was playing.
     fn go(&mut self, at: usize, ms: u64) {
         self.drop_current();
+        let ahead = if ms == 0 { self.opened(at) } else { None };
         self.drop_next();
         self.over = false;
         self.at = at;
         self.start_ms = ms;
         self.played = 0;
-        self.current = self.spawn(at, ms);
+        self.current = ahead.or_else(|| self.spawn(at, ms));
     }
 
     /// Where play goes when a track ends by itself.
@@ -458,13 +471,7 @@ impl Inner {
         match self.after(self.at) {
             Some(n) => {
                 self.at = n;
-                self.current = match self.next.take() {
-                    Some(s) if s.index == n => Some(s),
-                    other => {
-                        self.dead.extend(other);
-                        self.spawn(n, 0)
-                    }
-                };
+                self.current = self.opened(n).or_else(|| self.spawn(n, 0));
             }
             None => {
                 self.drop_next();
@@ -478,15 +485,17 @@ impl Inner {
         }
     }
 
-    /// Open the next track once the current one is decoded to its end, or
-    /// is near it by the entry's length (a slow read must not leave a gap).
+    /// Open the next track once the current one plays with enough decoded
+    /// behind it, so that Next sounds at once; paused, only once the current
+    /// one is decoded to its end or is near it by the entry's length.
     fn prefetch(&mut self) {
         let Some(c) = &self.current else { return };
         if self.next.is_some() {
             return;
         }
         let left = self.item(self.at).and_then(|i| i.track.length_ms).map(|l| l.saturating_sub(self.position_ms()));
-        if !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
+        let ample = self.playing && c.queued_frames() * 1000 >= AHEAD_MS / 2 * u64::from(self.out.rate);
+        if !ample && !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
             return;
         }
         if let Some(n) = self.after(self.at) {
