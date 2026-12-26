@@ -71,6 +71,15 @@ class Web(unittest.TestCase):
     def test_the_photos_editor(self):
         self.run_node("tests/web/photos_editor.test.mjs")
 
+    def test_the_photos_filters(self):
+        self.run_node("tests/web/photos_filters.test.mjs")
+
+    def test_marking_up_a_photo(self):
+        self.run_node("tests/web/photos_markup.test.mjs")
+
+    def test_the_photos_map_kept_between_visits(self):
+        self.run_node("tests/web/photos_map.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
@@ -78,6 +87,10 @@ class Web(unittest.TestCase):
         self.run_node("tests/web/preview.test.mjs")
         self.run_node("tests/web/pictures.test.mjs")
         self.run_node("tests/web/kicad.test.mjs")
+        self.run_node("tests/web/drawings.test.mjs")
+        self.run_node("tests/web/robots.test.mjs")
+        self.run_node("tests/web/objs.test.mjs")
+        self.run_node("tests/web/shapes.test.mjs")
 
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
@@ -133,6 +146,10 @@ class Web(unittest.TestCase):
 
     def test_projects_descriptions_and_comments(self):
         self.run_node("tests/web/projects_written.test.mjs")
+        self.run_node("tests/web/projects_finder.test.mjs")
+
+    def test_projects_moved_rows(self):
+        self.run_node("tests/web/projects_order.test.mjs")
 
 
 if __name__ == "__main__":
