@@ -2059,6 +2059,37 @@ fn org_world() -> (World, Key) {
     (w, acme)
 }
 
+// What someone wrote is judged by the rung they held then
+#[test]
+fn a_rung_is_known_as_it_was() {
+    use commonty_accounts_core::access::{Rung, Service, Where};
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    let ann = json!({ "person": hex::encode(public(1)) });
+    let start = w.now;
+    let mut times = Vec::new();
+    for (i, op) in [
+        json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}),
+        json!({"do": "grant", "who": ann, "rung": "write", "at": {"service": "git"}}),
+        json!({"do": "grant", "who": ann, "rung": "read", "at": {"service": "git"}}),
+        json!({"do": "ungrant", "who": ann, "at": {"service": "git"}}),
+        json!({"do": "addTeam", "name": "Ops"}),
+    ].into_iter().enumerate() {
+        w.now = start + 60 * i as u64;
+        times.push(w.now);
+        w.post("/v1/access", change(&w, &rec, i as u64, OWNER, 50, op)).unwrap();
+    }
+    let v = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    let changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    let ch = commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &changes, w.now).unwrap();
+    let then = |at: u64| ch.rung_then(&public(1), &Where::Service(Service::Git), at);
+    assert_eq!(then(times[1]), Some(Rung::Write));
+    assert_eq!(then(times[2] - 1), Some(Rung::Write));
+    assert_eq!(then(times[2]), Some(Rung::Read));
+    assert_eq!((then(times[3]), then(u64::MAX)), (None, None));
+    assert_eq!(ch.before.len(), 2, "a new team lowers nobody");
+}
+
 #[test]
 fn an_organisations_access_record_is_kept_checked_and_restored() {
     let (mut w, acme) = org_world();
