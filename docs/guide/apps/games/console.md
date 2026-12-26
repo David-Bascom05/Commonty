@@ -15,7 +15,7 @@ Open the server and click **Console**. New lines come by themselves. Scroll up t
 
 ## Send a command
 
-1. Click **A command for the game**.
+1. Click anywhere in the black screen. What you type stands on its last line.
 2. Type a command the game knows and press Enter.
 
 The commands are the game's own. Up and down arrows bring back what you sent before.
@@ -26,7 +26,7 @@ Be careful: the game does what you type at once.
 
 - **The server is off. Its console starts with it.**: click **Start**.
 - **Nothing printed yet. Lines show here as the game prints them.**: wait a little.
-- It says it is waiting for the server's box: the box has not answered. It tries again by itself.
+- It says the box did not answer: what was printed stays, and it tries again by itself.
 
 ## Related
 
