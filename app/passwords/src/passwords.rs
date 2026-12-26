@@ -320,8 +320,9 @@ pub(crate) fn let_files_go(device: &Device) {
         // out of the memory while it is worked on: the storage takes its time
         let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
         let known = &mut noted;
-        // nothing to write, most of the time: looked at on a copy
-        if d.with_client(|c| Ok(look_for_unnamed(c, known, heard))) == Ok(true) {
+        // nothing to write, most of the time: looked at on a copy. What is only
+        // on a box is read here too, where nobody waits for it
+        if d.with_client(|c| Ok(look_for_unnamed(c, known, heard, true) && entries_read(c))) == Ok(true) {
             if let Err(e) = d.by("passwords").with_client_lent(|c| drop_unnamed(c, known, heard)) {
                 eprintln!("attachments nothing names stay for now: {e}");
             }
@@ -330,11 +331,17 @@ pub(crate) fn let_files_go(device: &Device) {
     });
 }
 
-// Notes what is not named now; whether any of it may go
-fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>) -> bool {
+// Whether every version of every entry could be read, and so is on this device
+fn entries_read(c: &Client) -> bool {
+    c.list_under(&format!("{FOLDER}items/")).iter().flat_map(|l| c.heads_of(&l.path)).all(|v| c.read_version(&v).is_ok())
+}
+
+// Notes what is not named now; whether any of it may go. Boxes are asked only
+// with `ask`; what is not read counts as naming a file
+fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>, ask: bool) -> bool {
     let now = Instant::now();
     let files: BTreeSet<String> = c.list_under(&format!("{FOLDER}files/")).into_iter().map(|l| l.path).collect();
-    let unnamed: BTreeSet<String> = files.into_iter().filter(|p| was_named(c, p)).collect();
+    let unnamed: BTreeSet<String> = files.into_iter().filter(|p| was_named(c, p, ask)).collect();
     known.retain(|p, _| unnamed.contains(p));
     for p in unnamed {
         known.entry(p).or_insert(now);
@@ -344,11 +351,11 @@ fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Op
 
 // Whether the entry this file belongs to named it once and does not now. A
 // file that none ever named is on its way in: its entry lists it once it is there
-fn was_named(c: &Client, file: &str) -> bool {
+fn was_named(c: &Client, file: &str, ask: bool) -> bool {
     let Some((item, att)) = file.strip_prefix(FOLDER).and_then(attachment_of) else { return false };
     let entry = format!("{FOLDER}items/{item}.json");
     let now = c.heads_of(&entry);
-    let names = |v: &_| c.read_version(v).ok().and_then(|b| names(&b, att));
+    let names = |v: &_| (ask || c.version_here(v)).then(|| c.read_version(v).ok()).flatten().and_then(|b| names(&b, att));
     if now.iter().any(|v| names(v) != Some(false)) {
         return false;
     }
@@ -357,7 +364,7 @@ fn was_named(c: &Client, file: &str) -> bool {
 }
 
 fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>) -> Result<(), String> {
-    if !look_for_unnamed(c, known, heard) {
+    if !look_for_unnamed(c, known, heard, false) {
         return Ok(());
     }
     // every version of every entry, Trash and conflict copies too: one that
@@ -365,6 +372,10 @@ fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Op
     let mut entries = Vec::new();
     for l in c.list_under(&format!("{FOLDER}items/")) {
         let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("an entry changed while it was read")?;
+        // a save would wait for the box
+        if !c.version_here(&v) {
+            return Err("an entry is not on this device".into());
+        }
         entries.push(c.read_version(&v).map_err(|e| e.to_string())?);
     }
     for file in known.iter().filter(|(_, since)| heard.is_some_and(|h| **since < h)).map(|(p, _)| p.clone()).collect::<Vec<_>>() {
@@ -1243,7 +1254,11 @@ mod tests {
             self.look().unwrap();
         }
         fn look(&mut self) -> Result<(), String> {
-            drop_unnamed(&mut self.0.c(), &mut self.1, self.2)
+            let ready = {
+                let c = self.0.c();
+                look_for_unnamed(&c, &mut self.1, self.2, true) && entries_read(&c)
+            };
+            if ready { drop_unnamed(&mut self.0.c(), &mut self.1, self.2) } else { Ok(()) }
         }
     }
 
@@ -1384,6 +1399,59 @@ mod tests {
             assert!(t.elapsed() < std::time::Duration::from_secs(10), "it never went");
             super::let_files_go(&d);
             std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    // Entries that are only on a box which says nothing: a save waits for none
+    // of them, the file stays, and goes once they can be read
+    #[cfg(unix)]
+    #[test]
+    fn a_save_waits_for_no_entry_read_to_let_a_file_go() {
+        use commonty_app_device::testing::{let_go, until_whole, with_slow_box};
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(One(d.clone())));
+        let mut v = Vault::load(&s).unwrap();
+        v.create(&s, login("stays")).unwrap();
+        let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        let file = format!("{}files/{id}/{att}", super::FOLDER);
+        let there = || d.with_client(|c| Ok(c.list_under(&file).len())).unwrap() == 1;
+        v.purge(&s, &id).unwrap();
+        until_whole(&d);
+        super::let_files_go(&d);
+        let noted = || d.this_sitting().unwrap().memory(|u: &mut super::Unnamed| !u.0.is_empty()) == Some(true);
+        let t = Instant::now();
+        while !noted() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the file is not noted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        until_whole(&d);
+        assert!(let_go(&d.dir) > 0 && there());
+        slow.hold();
+        super::let_files_go(&d);
+        let t = Instant::now();
+        while slow.waiting() == 0 {
+            assert!(t.elapsed() < Duration::from_secs(20), "no entry was asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let saver = d.clone();
+        std::thread::spawn(move || tell.send(saver.by("passwords").save_file(&format!("{}items/00000002-0000-4000-8000-000000000000.json", super::FOLDER), b"{}")));
+        // less than the 2 s after which a call to the box is given up
+        let saved = told.recv_timeout(Duration::from_millis(1500));
+        let stayed = there();
+        slow.release();
+        saved.expect("a save waits for the box").unwrap();
+        assert!(stayed);
+        let t = Instant::now();
+        while there() {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never went");
+            until_whole(&d);
+            super::let_files_go(&d);
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
