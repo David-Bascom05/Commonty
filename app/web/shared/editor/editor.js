@@ -446,10 +446,15 @@ export function editor(host) {
   }
   const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth, g.column); };
   const columnOf = (b, mirror) => columnAt(mirror.blocks, mirror.blocks.indexOf(b))?.n ?? null;
-  // a column alone is none
+  // a column alone is none, and those that lost their first count from 1 again (behind
+  // other columns they would be taken for more of them)
   function settle(mirror) {
     const d = depths(mirror.blocks);
-    mirror.blocks.forEach((x, i) => { if (x.column && !d[i] && !columnAt(mirror.blocks, i, d)) setColumn(x, null); });
+    mirror.blocks.map((x, i) => {
+      if (!x.column || d[i]) return null;
+      const at = columnAt(mirror.blocks, i, d);
+      return [x, !at ? null : at.of.cols[0].n === 1 ? at.n : at.of.cols.findIndex((c) => c.n === at.n) + 1];
+    }).forEach((to) => to && setColumn(...to));
   }
   // the line that `b` can go right of, as the place of its top: not one that goes along, and four are the most
   function sideOf(b, mirror, by) {
