@@ -195,6 +195,7 @@ function draw(page, l) {
 }
 
 export const movies = {
+  settings: "moviesSettings",
   frame: "app",
   service: "Movies",
   render(p) {

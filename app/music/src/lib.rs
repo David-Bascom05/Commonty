@@ -11,6 +11,7 @@ mod music_podcast;
 mod music_servers;
 mod music_remote;
 mod music_server;
+mod music_times;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};

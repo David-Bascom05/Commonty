@@ -326,3 +326,33 @@ fn no_screens_css_reaches_outside_its_screen() {
     let gone: Vec<&(String, String)> = allowed.iter().filter(|a| !reaching.contains(a)).collect();
     assert!(gone.is_empty(), "no longer reaching, take them off the list: {gone:?}");
 }
+
+// An app's settings live inside the app (David, on 0.14): Commonty's Settings has no tab per
+// app, and no screen outside settings/ sends the person to one. An old address with such a tab
+// leads to the app's own page (settings.js does that). Projects' own page is being built in
+// another branch: until it lands its tab is the one left, and this list is where it comes off.
+#[test]
+fn no_app_has_a_tab_in_commonty_settings() {
+    const APPS: [&str; 10] = ["music", "movies", "pages", "passwords", "photos", "mail", "files", "games", "git", "projects"];
+    const UNTIL_ITS_OWN_PAGE: [&str; 0] = [];
+    let mut found: Vec<String> = vec![];
+    for (name, text) in scripts() {
+        if name.ends_with(".test.mjs") { continue; }
+        for app in APPS.iter().filter(|a| !UNTIL_ITS_OWN_PAGE.contains(a)) {
+            // a file of settings/ named for an app
+            if name == format!("screens/settings/{app}.js") { found.push(format!("{name}: a file of Settings for {app}")); }
+            for line in text.lines() {
+                let tab = line.contains(&format!("tab: \"{app}\"")) || line.contains(&format!("tab: '{app}'"));
+                // a screen outside settings/ that opens Settings on an app's tab
+                if !name.starts_with("screens/settings/") && tab && (line.contains("go(\"settings\"") || line.contains("go('settings'")) {
+                    found.push(format!("{name}: sends to the {app} tab of Settings: {}", line.trim()));
+                }
+                // a tab added to Settings for an app
+                if name == "screens/settings/settings.js" && line.contains("tabs.push(") && line.contains(&format!("key: \"{app}\"")) {
+                    found.push(format!("{name}: a tab for {app}"));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "an app's settings are the app's own page (screens/appsettings.js), not a tab of Commonty's Settings: {found:#?}");
+}

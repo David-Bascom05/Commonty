@@ -15,6 +15,7 @@ import * as importer from "./import.js";
 import { act, field, note } from "./parts.js";
 
 export const ask = (action) => invoke("projects", { action });
+export const { startTimer } = time;
 const pages = { gantt, time, reports, import: importer };
 export const EXTRA_KINDS = Object.keys(pages);
 const answers = new Map(); // place key -> the app's last answer

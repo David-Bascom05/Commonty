@@ -326,22 +326,15 @@ pub fn import_api(device: &Device, a: &Value) -> Result<Value, String> {
         .timeout_global(Some(std::time::Duration::from_secs(60)))
         .build()
         .into();
-    let mut all: Vec<Value> = vec![];
-    for page in 1..=50u32 {
+    let found = import::read_pages(format, |page| {
         let r = import::api_request(format, &repo, &token, page)?;
         let mut resp = agent.get(&r.url).header(&r.header.0, &r.header.1).call().map_err(|e| format!("{}: {e}", r.host))?;
         let body = resp.body_mut().with_config().limit(import::MAX_BYTES as u64).read_to_vec().map_err(|e| e.to_string())?;
-        let list: Vec<Value> = serde_json::from_slice(&body).map_err(|_| format!("{} did not answer with issues", r.host))?;
-        let done = list.len() < 100;
-        all.extend(list);
-        if done || all.len() >= import::MAX_ISSUES {
-            break;
-        }
-    }
+        serde_json::from_slice(&body).map_err(|_| format!("{} did not answer with issues", r.host))
+    })?;
     drop(token);
-    let bytes = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
     let team = a["team"].as_str().unwrap_or("").to_string();
-    with(device, &who(device)?, |w| w.import_bytes(&team, format, &bytes, None))?
+    with(device, &who(device)?, |w| w.import_pages(&team, format, found))?
 }
 
 // Projects' part in the device's own work (commonty_app_device::hooks)

@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ISSUES: usize = 50_000;
+// the issues in a page of an API importer's
+const PAGE: usize = 100;
 pub const MAX_COMMENTS: usize = 200;
 pub const MAX_TITLE: usize = 500;
 pub const MAX_TEXT: usize = 100_000;
@@ -77,6 +79,8 @@ pub struct Found {
     pub issues: Vec<Incoming>,
     /// what was left out, and why
     pub skipped: Vec<String>,
+    /// the service has more than an import holds
+    pub more: bool,
 }
 
 /// Which of our fields a CSV column fills
@@ -350,6 +354,11 @@ fn read_linear(v: &Value) -> Result<Found, String> {
 
 fn read_github(v: &Value) -> Result<Found, String> {
     let mut found = Found::default();
+    add_github(&mut found, v)?;
+    found.collect(Format::Github)
+}
+
+fn add_github(found: &mut Found, v: &Value) -> Result<(), String> {
     for x in list(v) {
         let mut desc = txt(&x["body"]);
         if x.get("pull_request").is_some_and(|p| !p.is_null()) {
@@ -371,11 +380,16 @@ fn read_github(v: &Value) -> Result<Found, String> {
         };
         found.push(i)?;
     }
-    found.collect(Format::Github)
+    Ok(())
 }
 
 fn read_gitlab(v: &Value) -> Result<Found, String> {
     let mut found = Found::default();
+    add_gitlab(&mut found, v)?;
+    found.collect(Format::Gitlab)
+}
+
+fn add_gitlab(found: &mut Found, v: &Value) -> Result<(), String> {
     for x in list(v) {
         let i = Incoming {
             key: format!("#{}", txt(&x["iid"])),
@@ -393,7 +407,7 @@ fn read_gitlab(v: &Value) -> Result<Found, String> {
         };
         found.push(i)?;
     }
-    found.collect(Format::Gitlab)
+    Ok(())
 }
 
 /// Jira's CSV: repeated `Labels`, `Sprint` and `Comment` columns, issue
@@ -551,7 +565,7 @@ pub fn api_request(format: Format, repo: &str, token: &str, page: u32) -> Result
     if token.is_empty() || token.len() > 500 || !token.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("paste the token the service gave".into());
     }
-    let page = page.clamp(1, 500);
+    let page = page.max(1);
     match format {
         Format::Github => Ok(Request {
             host: "api.github.com".into(),
@@ -565,6 +579,33 @@ pub fn api_request(format: Format, repo: &str, token: &str, page: u32) -> Result
         }),
         _ => Err("this importer reads its export file".into()),
     }
+}
+
+/// Every page an API importer has, as one import: each read as it comes, so
+/// that only one page at a time is held to a file's size. What is past the
+/// most an import holds is told (`more`)
+pub fn read_pages(format: Format, mut page: impl FnMut(u32) -> Result<Vec<Value>, String>) -> Result<Found, String> {
+    let mut found = Found::default();
+    let mut had = BTreeSet::new();
+    for n in 1.. {
+        let mut list = page(n)?;
+        let last = list.len() < PAGE;
+        // an issue made meanwhile moves the others on: one may come twice
+        list.retain(|x| had.insert(txt(&x[if format == Format::Gitlab { "iid" } else { "number" }])));
+        let room = MAX_ISSUES - found.issues.len();
+        found.more = list.len() > room;
+        list.truncate(room);
+        let list = Value::Array(list);
+        match format {
+            Format::Github => add_github(&mut found, &list)?,
+            Format::Gitlab => add_gitlab(&mut found, &list)?,
+            _ => return Err("this importer reads its export file".into()),
+        }
+        if last || found.more {
+            break;
+        }
+    }
+    found.collect(format)
 }
 
 /// Where an import's issues go: their names mapped to ours
@@ -590,6 +631,47 @@ pub struct Mapping {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    // `n` issues of a repository, a page of them at a time, as GitHub's API
+    // gives them: with much an import does not read
+    fn pages(n: usize, more: Value) -> impl FnMut(u32) -> Result<Vec<Value>, String> {
+        move |page| {
+            let from = (page as usize - 1) * 100;
+            Ok((from..n.min(from + 100)).map(|i| { let mut x = json!({ "number": n - i, "title": format!("Issue {}", n - i), "state": "open", "body": "It drips", "labels": [{ "name": "Bug", "url": "u" }], "comments": 2 }); for (k, v) in more.as_object().unwrap() { x[k] = v.clone(); } x }).collect())
+        }
+    }
+
+    #[test]
+    fn pages_are_read_one_after_the_other() {
+        let f = read_pages(Format::Github, pages(7_250, json!({}))).unwrap();
+        assert_eq!(f.issues.len(), 7_250);
+        assert_eq!((f.issues[7_249].title.as_str(), f.issues[7_249].labels[0].as_str()), ("Issue 1", "Bug"));
+        assert!(!f.more);
+        assert_eq!(read_pages(Format::Github, pages(200, json!({}))).unwrap().issues.len(), 200, "a last page that is full");
+    }
+
+    #[test]
+    fn each_page_is_read_as_it_comes() {
+        let f = read_pages(Format::Github, pages(900, json!({ "reactions": "r".repeat(50_000) }))).unwrap();
+        assert_eq!(f.issues.len(), 900);
+    }
+
+    #[test]
+    fn an_import_says_when_there_is_more() {
+        let f = read_pages(Format::Github, pages(MAX_ISSUES, json!({}))).unwrap();
+        assert_eq!((f.issues.len(), f.more), (MAX_ISSUES, false));
+        let f = read_pages(Format::Github, pages(MAX_ISSUES + 1, json!({}))).unwrap();
+        assert_eq!((f.issues.len(), f.more), (MAX_ISSUES, true));
+    }
+
+    #[test]
+    fn an_issue_that_comes_on_two_pages_is_one() {
+        let mut had = pages(250, json!({}));
+        let f = read_pages(Format::Github, |n| { let mut l = had(n)?; if n == 2 { l[0] = json!({ "number": 151, "title": "Issue 151", "state": "open" }); } Ok(l) }).unwrap();
+        assert_eq!(f.issues.iter().filter(|i| i.key == "#151").count(), 1);
+        assert_eq!(f.issues.len(), 249);
+    }
 
     #[test]
     fn each_format_reads_its_file() {
