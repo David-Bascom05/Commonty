@@ -60,7 +60,7 @@ fn bytes(n:usize,mut seed:u64)->Vec<u8>{(0..n).map(|_|{seed^=seed<<13;seed^=seed
 pub fn run(files:usize,file_bytes:usize,history:usize)->Vec<u64>{
     let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"audit").unwrap();
     let count=Arc::new(Counts::default());
-    for i in 0..3{client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(Meter{inner:MemStore::retaining(1<<30),count:count.clone(),deny_ranges:Default::default()}));}
+    for i in 0..3{client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(Meter{inner:MemStore::modelled(1<<30),count:count.clone(),deny_ranges:Default::default()}));}
     for i in 0..files{client.put(&format!("f{i}"),&bytes(file_bytes,i as u64+11)).unwrap();}
     client.flush().unwrap();assert!(client.protection_status().current_protected);
     for i in 0..history{client.put("counter",&bytes(1024,i as u64+100)).unwrap();client.flush().unwrap();assert!(client.protection_status().current_protected);}
@@ -75,7 +75,7 @@ pub fn run(files:usize,file_bytes:usize,history:usize)->Vec<u64>{
 pub fn changed_commit_reads_only_new_payload()->u64 {
     let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"audit").unwrap();
     let count=Arc::new(Counts::default());
-    for i in 0..3 {client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(Meter{inner:MemStore::retaining(1<<30),count:count.clone(),deny_ranges:Default::default()}));}
+    for i in 0..3 {client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(Meter{inner:MemStore::modelled(1<<30),count:count.clone(),deny_ranges:Default::default()}));}
     client.put("old",&bytes(1<<20,42)).unwrap();client.flush().unwrap();
     count.reset();
     client.put("new",&bytes(1024,99)).unwrap();client.flush().unwrap();
@@ -86,7 +86,7 @@ pub fn concurrent_degraded_reads()->u64 {
     let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"parallel").unwrap();
     let count=Arc::new(Counts::default());let mut stores=Vec::new();
     for i in 0..3 {
-        let store=Arc::new(Meter{inner:MemStore::retaining(1<<30),count:count.clone(),deny_ranges:Default::default()});
+        let store=Arc::new(Meter{inner:MemStore::modelled(1<<30),count:count.clone(),deny_ranges:Default::default()});
         client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),store.clone());stores.push(store);
     }
     let plain=bytes(256<<10,71);client.put("file",&plain).unwrap();client.flush().unwrap();

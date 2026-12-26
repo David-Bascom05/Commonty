@@ -25,7 +25,7 @@ struct Peaks {commit:usize,offline:usize,ciphertext:usize,plaintext:usize,envelo
 fn measure(history:usize)->Peaks {measure_with(history,0)}
 fn measure_with(history:usize,files:usize)->Peaks {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"memory").unwrap();
-    let stores:Vec<_>=(0..3).map(|i|{let s=Arc::new(MemStore::retaining(1<<30));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),s.clone());s}).collect();
+    let stores:Vec<_>=(0..3).map(|i|{let s=Arc::new(MemStore::modelled(1<<30));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),s.clone());s}).collect();
     client.put("photo",&bytes(1<<20,7)).unwrap();client.flush().unwrap();
     for i in 0..files {client.put(&format!("extra{i}"),&bytes(4096,500+i as u64)).unwrap();client.flush().unwrap();client.delete(&format!("extra{i}")).ok();}
     for i in 0..history {client.put("notes",&bytes(4096,100+i as u64)).unwrap();client.flush().unwrap();}

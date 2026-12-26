@@ -1027,7 +1027,7 @@ impl Net {
         match heard {
             Ok((records, relays)) => {
                 *last = Some(Instant::now());
-                let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty() || !b.records.is_empty());
+                let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty());
                 if heard || records.is_empty() {
                     self.unheard.store(0, SeqCst);
                 } else {

@@ -512,8 +512,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                         let round = news || t >= book;
                         if round {
                             book = t + every.as_secs();
-                            // what this box saw of the others, signed, before
-                            // the book from two others (statements and records)
+                        }
+                        // what this box saw of the others, signed: hourly, and
+                        // as soon as it has seen something new, so a new fleet's
+                        // homes are known in minutes and not in hours
+                        if observer.news() || round {
                             let signing = signing.clone();
                             listed.take_statements(observer.statements(t, &|m| ed25519_dalek::Signer::sign(&signing, m).to_bytes()), vec![]);
                         }
@@ -557,7 +560,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                             }
                         }
                         let again = first.as_ref().and_then(|f| f.book_next()).map_or(next, |b| b.min(next));
-                        listed.wait(Duration::from_secs(again.saturating_sub(commonty_storage_net::wire::now()).max(1)));
+                        // looked at again soon for something newly seen (no request)
+                        listed.wait(Duration::from_secs(again.saturating_sub(commonty_storage_net::wire::now()).clamp(1, 10)));
                     }
                 });
             }
