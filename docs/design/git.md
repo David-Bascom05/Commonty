@@ -1286,23 +1286,28 @@ Built (`core/git/`):
 Not yet, beside GitHub and Forgejo, in the order they are built, each its own
 small change:
 
-1. **Import from GitHub.** Branches, tags, issues and pull requests with
-   their numbers, comments, labels and releases, and the same import run again
-   to bring the repository up to date.
-2. **Several people in one private repository**, through organisations and
-   shared spaces like everything else. The app reads and changes a repository
-   in a shared space (`app/git/src/shared.rs`), and the box judges a public
-   push by the space's access record (`core/git/box/src/access.rs`). Missing:
-   New has no choice of organisation, and Settings, Access does not say who
-   may read, write or manage.
+1. **Working together in one private repository**, as in every other app:
+   through organisations and shared spaces, with nothing of Git's own. The
+   app reads and changes a repository in a shared space
+   (`app/git/src/shared.rs`), Settings, Organisations gives one out, and the
+   box judges a public push by the space's access record
+   (`core/git/box/src/access.rs`). Missing: choosing the owner at New (the
+   member or an organisation), these repositories in Git's list, moving one
+   into an organisation, and issues and pull requests on it.
+2. **Notifications** through the account's shared ones, on phone and desktop,
+   where a press opens the conversation. Per repository: all activity,
+   participating and mentions, nothing, or each kind by its own switch
+   (issues, pull requests, releases, pushes, failed runs); one issue or pull
+   request followed or muted; per kind, only on the page or shown as it comes.
 3. **Changing files in the app**: edit, new file, upload and delete, as a
    commit on the branch or as a pull request.
 4. **Everything without git installed.** The app reads with gitoxide, but
    mirrors, opens and merges pull requests with the git command, so Windows
    needs git beside the app and a phone only reads.
-5. **Notices** on phone and desktop for what the notifications page shows;
-   one press opens the conversation.
-6. **A copy kept on GitHub**: branches and tags sent there, forward only.
+5. **A copy kept on GitHub**: branches and tags sent there, forward only.
+6. **From elsewhere**: an empty repository's page names the git commands that
+   bring code and history. Issues, pull requests, comments and releases come
+   from GitHub with a typed command.
 7. The merge queue's screen: it is set and watched with `commonty`
    (Programs).
 8. Git LFS file locking (`git lfs lock`): not served.
