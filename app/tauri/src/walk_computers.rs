@@ -146,14 +146,12 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         // way there too (walk_ssh.rs) when WALK_SSHD names an ssh server
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalHere" => {
-            #[cfg(target_os = "linux")]
-            let over = if action["id"] == "0123456789abcdef" { crate::walk_ssh::command("dev")? } else { None };
-            #[cfg(not(target_os = "linux"))]
-            let over: Option<std::process::Command> = None;
             let mut local = std::process::Command::new("sh");
             local.env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("PS1", "david@dev:~$ ").env("TERM", "xterm-256color").env("LANG", "C.UTF-8").current_dir("/");
+            #[cfg(target_os = "linux")]
+            let local = if action["id"] == "0123456789abcdef" { crate::walk_ssh::command("dev")?.unwrap_or(local) } else { local };
             let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(80);
-            let (one, typing) = commonty_app_computers::terminal::run(over.unwrap_or(local), size("cols"), size("rows"))?;
+            let (one, typing) = commonty_app_computers::terminal::run(local, size("cols"), size("rows"))?;
             let n = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().add(&one)?;
             std::thread::spawn(move || typing.run());
             std::thread::spawn(move || one.read(|| {
