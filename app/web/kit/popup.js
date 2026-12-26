@@ -31,7 +31,7 @@ export function popup({ title, body, foot = null, className = "", onclose = null
     // the topmost popup alone answers
     if ([...document.querySelectorAll(".c-veil")].pop() !== veil) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
-    if (e.key === "Tab" && (veil.contains(document.activeElement) || document.activeElement === document.body)) wrapTab(e, box);
+    if (e.key === "Tab" && !document.activeElement?.closest(".c-layer") && (veil.contains(document.activeElement) || document.activeElement === document.body)) wrapTab(e, box);
   };
   const box = el("section", { className: `c-popup ${className}`.trim(), role: "dialog", ariaModal: "true", ariaLabel: title },
     el("header", { className: "c-popup-head" },

@@ -807,6 +807,19 @@ the document model in JavaScript).
 - A row, a column or a page is deleted without a question, for each has a way
   back: Undo in the words that say so, and Deleted.
 
+## Panels, not popups
+
+- What asks for more than a menu can stands beside what it is for, in a small
+  panel with the page still in sight and nothing dimmed (`kit/popover.js`): Move
+  to at the page's menu, or at the line; a template, a file, a photo and a
+  button at their line; Deleted at its button; the person's own emoji where the
+  picker was, with a way back to it. Esc or a press on the page closes one.
+- What is written in one is not lost: a button is kept as its panel closes, and a
+  panel that asks for words or a file stays when the window is left (`keep`).
+- A popup over the page is only for Export, whose choice goes on into the
+  system's dialog and may take a while, and for a question before something is
+  lost.
+
 ## Page history
 
 - The corner menu's History, or `/history`, opens a bar beside the page
@@ -1008,6 +1021,14 @@ the document model in JavaScript).
     line, with its words for a reader that searches or copies. A text from
     right to left has its words drawn right and stands in the order it was
     typed in. An export without a window has "?" there, or the emoji's name.
+  - The pictures a page shows (a file put into it, one from Photos, a web
+    link's) are in the PDF and in the HTML file themselves. The window reads
+    and draws each, at most 1600 pixels on its longer side, and gives it along
+    as a JPEG (`export.js`, `pages_pictures.rs`): so every kind it shows goes
+    in, with no decoder more in the app. In the PDF one is as large as on a
+    screen, or as wide as the words, or a sheet high. The HTML file may load
+    nothing: its pictures are in its text. Markdown has their names. One that
+    did not open stands there by its name, and "Saved" says how many.
   - The window learns the file's name and never its place, and asks for it
     with the number the place was given (`app/tauri/src/page_export.rs`). A
     lock drops that. Before 2026-12-25 the window made a download of it,

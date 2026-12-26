@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 pub const MAX_LINES: usize = 50_000;
 pub const MAX_LINE: usize = 20_000;
 
+/// A photo where its picture does not go along
+pub(crate) const PHOTO: &str = "Photo";
+
 fn s<'a>(b: &'a Value, k: &str) -> &'a str {
     b[k].as_str().unwrap_or_default()
 }
@@ -39,6 +42,7 @@ fn md_run(r: &Value) -> String {
     format!("{}{t}{}", &text[..lead], &text[lead + words.len()..])
 }
 fn html_run(r: &Value) -> String {
+    if let Some(src) = r["src"].as_str() { return format!("<img src=\"{}\" alt=\"{}\" style=\"height:1.2em;vertical-align:-0.2em\">", escape(src), escape(s(r, "text"))); }
     let mut t = escape(s(r, "text"));
     for (mark, tag) in [("code", "code"), ("strike", "s"), ("underline", "u"), ("italic", "i"), ("bold", "b")] {
         if marked(r, mark) { t = format!("<{tag}>{t}</{tag}>"); }
@@ -101,6 +105,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "divider" => "---".to_string(),
             "table" => md_table(b, text),
             "file" => format!("File: {}", s(b, "name")),
+            "photo" => PHOTO.to_string(),
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
@@ -185,6 +190,7 @@ pub fn escape(t: &str) -> String {
 
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
+    let picture = |b: &Value| format!("<p><img src=\"{}\" alt=\"{}\" style=\"max-width:{}\"></p>\n", escape(s(b, "src")), escape(s(b, "name")), if b["type"] == "preview" { "240px" } else { "100%" });
     let mut body = String::new();
     let mut open = ("", 0);
     for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
@@ -216,6 +222,9 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
             "table" => html_table(b, &text),
+            "file" | "photo" if b["src"].is_string() => picture(b),
+            "preview" if b["src"].is_string() => format!("{}<p>{text}</p>\n", picture(b)),
+            "photo" => format!("<p>{PHOTO}</p>\n"),
             "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
             "toggle" => format!("<p>&#9662; {text}</p>\n"),
             _ => format!("<p>{text}</p>\n"),
@@ -223,7 +232,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
         body.push_str(&if depth > 0 && list.is_empty() { format!("<div{deep}>{line}</div>\n") } else { line });
     }
     if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
-    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title))
+    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'{pictures}\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title), pictures = if body.contains("<img src=\"data:") { "; img-src data:" } else { "" })
 }
 
 /// Markdown read into a title and blocks `{type, text, checked?}`. The first

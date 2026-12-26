@@ -9,7 +9,6 @@
 import { carry } from "../../kit/carry.js";
 import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
-import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import "../../shared/kit/tones.js";
@@ -723,7 +722,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
       ...(state.mode === "table" && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: addRow })] : []),
       ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, hasTable(beside, page) ? beside.mirror.id : shown) })] : []),
-      ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
+      ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedInTable(page, draw, e.currentTarget) }, icon("trash", 14), "Deleted")] : []));
   };
   // another choice of rows, shown once the typing pauses
   const chosen = () => { state.made = []; clearTimeout(state.t); state.t = setTimeout(draw, 200); };
@@ -1015,7 +1014,7 @@ const inSide = (page, now) => { for (const t of document.querySelectorAll(".page
 // a line, with what goes along, to the end of another page
 async function moveOut(b, mirror) {
   const v = mirror.v, lines = v.ed.whole(b, mirror), page = mirror.id;
-  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { icon: (n) => pageIcon(n), lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
+  const p = await atLine(b, mirror, "Move to", await picker(tree, page, { icon: (n) => pageIcon(n), lines: lines.filter((x) => x.page).map((x) => x.page), pick: async (to) => {
     p.close();
     const i = mirror.blocks.indexOf(lines[0]), next = mirror.blocks[i + lines.length] ?? mirror.blocks[i - 1];
     try {
@@ -1028,12 +1027,12 @@ async function moveOut(b, mirror) {
       };
       toast(`Moved to ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", [["Undo", back], ["Open", () => stepInto(to, page)]]);
     } catch (e) { fail(e); }
-  } }) });
+  } }));
 }
 // a template's lines at the cursor's: ready-made, or copied from a page
 async function template(b, mirror) {
   const { READY } = await import("./templates.js");
-  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: (n) => pageIcon(n), lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
+  const p = await atLine(b, mirror, "Template", await picker(tree, mirror.id, { label: "Template or page to copy", icon: (n) => pageIcon(n), lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
     p.close();
     try {
       await flush();
@@ -1042,14 +1041,16 @@ async function template(b, mirror) {
       if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
       toast(to.lines ? `${to.name} is in the page` : `Copied from ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", () => turnBack("undo"));
     } catch (e) { fail(e); }
-  } }) });
+  } }));
 }
 async function movePage(id, parent, page) {
   try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
 async function choosePlace(page, space) {
-  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
+  const { popover } = await import("../../kit/popover.js"), at = document.querySelector(".pages-screen .pmenu-open");
+  const p = popover(at, { label: "Move to", align: "end", className: "pages-pop", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
     icon: (n) => pageIcon(n), pick: (to) => { p.close(); movePage(page, to, page); } }) });
+  at.addEventListener("pointerdown", () => p?.close(), { once: true }); // the menu opens in its place
 }
 
 async function newPage(parent, section) {
@@ -1087,7 +1088,7 @@ function sidebar(page, spaces) {
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" }),
-          deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));
+          deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -1102,7 +1103,13 @@ function sidebar(page, spaces) {
 // a page saved as a file (export.js)
 function exportPopup(page) {
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file) });
+  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file),
+    async sourceOf(p) {
+      if (p.photo) { await photosReady(); return screenUrl(p.photo); }
+      if (p.small) return pictureOf(ask, p.file);
+      const r = await ask({ do: "file_show", name: p.file });
+      return `data:${r.mime};base64,${r.base64}`;
+    } });
 }
 
 async function copyPage(page) {
@@ -1238,9 +1245,10 @@ const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`,
   try { cameBack(await ask({ do: "put_back", page })); if (tree.find((n) => n.id === page)?.row) await pages.changed(["pages"]); else go("pages", { page }); } catch (e) { fail(e); }
 });
 
-// what was deleted, each with its way back: { icon, title, more, back }
-function goneList(title, list) {
-  const p = popup({ title, className: "pages-pop small", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
+// what was deleted, each with its way back, beside the button for it: { icon, title, more, back }
+async function goneList(at, title, list) {
+  const { popover } = await import("../../kit/popover.js");
+  const p = popover(at, { label: title, className: "pages-pop", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
     el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
     el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
       const b = e.currentTarget;
@@ -1249,20 +1257,20 @@ function goneList(title, list) {
       p.close();
     } })))) });
 }
-async function deletedPages(section) {
+async function deletedPages(section, at) {
   try {
     const { pages: list } = await ask({ do: "deleted", section });
-    goneList("Deleted pages", list.map((g) => ({ title: g.title,
+    await goneList(at, "Deleted pages", list.map((g) => ({ title: g.title,
       icon: pageIcon(g),
       more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
       back: async () => { cameBack(await ask({ do: "put_back", page: g.id })); go("pages", { page: g.id }); } })));
   } catch (e) { fail(e); }
 }
-async function deletedInTable(page, redraw) {
+async function deletedInTable(page, redraw, at) {
   try {
     const d = await ask({ do: "db_deleted", page });
     const back = (edit) => async () => { cameBack(await ask({ do: "db_edit", page, edits: [edit] })); redraw(); };
-    goneList("Deleted in this table", [
+    await goneList(at, "Deleted in this table", [
       ...d.columns.map((c) => ({ title: c.name, more: "Column", icon: icon("all", 16), back: back({ do: "put_back_column", column: c.id }) })),
       ...d.rows.map((r) => ({ title: r.name, more: "Row", icon: icon("file", 16), back: back({ do: "put_back_row", row: r.id }) }))]);
   } catch (e) { fail(e); }
@@ -1482,10 +1490,11 @@ function setInline(b, mirror, on) {
 
 // the account's files, to choose one to embed
 // a choice beside the line it is for
-async function atLine(b, mirror, label, body) {
+async function atLine(b, mirror, label, body, more = {}) {
   const { popover } = await import("../../kit/popover.js");
-  const row = mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
-  return popover(row?.querySelector("button") ?? row, { label, body, className: "pages-pop" });
+  // (the line drawn anew is found again)
+  const find = () => { const row = mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`); return row?.querySelector("button") ?? row; };
+  return popover(find(), { label, body, find, className: "pages-pop", ...more });
 }
 async function pickFile(b, mirror) {
   let things;
@@ -1591,7 +1600,7 @@ function previewCard(b, mirror, beside) {
 // what it says and adds, asked; a line is one once that is set
 async function setButton(b, mirror) {
   const { askButton } = await import("./button.js");
-  askButton({ text: b.text, ...(b.type === "button" ? { button: b.button } : {}), open: (url) => ask({ do: "open_link", url }).catch(fail), fail, done({ text, button }) {
+  await askButton({ at: (label, body, onclose) => atLine(b, mirror, label, body, { keep: true, onclose }), text: b.text, ...(b.type === "button" ? { button: b.button } : {}), open: (url) => ask({ do: "open_link", url }).catch(fail), fail, done({ text, button }) {
     const l = mirror.blocks.find((x) => x.id === b.id);
     if (!l) return;
     const was = l.text ?? "";
@@ -1654,9 +1663,9 @@ function rowEl(b, mirror, index) {
     const holder = el("span", { className: "pphotoslot" });
     if (b.photo) photosReady().then(() => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src: screenUrl(b.photo) })); })
       .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
-    return el("div", { className: "blk photocard", dataset: { id: b.id } },
+    return el("div", { className: `blk photocard${b.photo ? " seen" : ""}`, dataset: { id: b.id } },
       b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
-      el("button", { type: "button", className: "plain-btn", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
+      el("button", { type: "button", className: "plain-btn fsave", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
   }
   if (b.type === "file" && isOwn(b.name)) return mirror.v.own.card(b, mirror);
