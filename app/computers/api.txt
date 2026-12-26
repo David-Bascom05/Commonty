@@ -31,6 +31,7 @@ crate::computers: pub fn computers_only(list: &Value, username: &str) -> Vec<Val
 crate::computers: pub fn forget(ended: u64)
 crate::computers: pub fn images() -> Value
 crate::computers: pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client)
+crate::computers: pub fn key_change(action: &Value, mine: impl FnOnce() -> Result<(String, String), String>) -> Result<Value, String>
 crate::computers: pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value
 crate::computers: pub fn list_shown(all: &Value, username: &str) -> Value
 crate::computers: pub fn login(username: &str) -> String
@@ -43,6 +44,7 @@ crate::computers: pub fn room(list: &Value) -> Value
 crate::computers: pub fn shown(c: &Value, username: &str) -> Value
 crate::computers: pub fn system_disk(disk: u64) -> u64
 crate::computers: pub trait ComputersExt
+crate::computers: pub trait ComputersExt :: fn ask_its_box(&self, username: &str, c: &Value, key: Option<&Value>) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_address(&self, name: &str) -> Result<(String, Value), String>
 crate::computers: pub trait ComputersExt :: fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>
 crate::computers: pub trait ComputersExt :: fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>

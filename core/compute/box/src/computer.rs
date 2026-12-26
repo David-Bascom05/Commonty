@@ -137,6 +137,16 @@ impl Computer {
         Ok(())
     }
 
+    /// The settings under another name, on the same networks
+    pub fn renamed(&self, name: &str, networks: &[Nic]) -> Result<Computer, String> {
+        let to = Computer { name: name.into(), networks: networks.to_vec(), ..self.clone() };
+        to.check()?;
+        if !to.networks.iter().map(|n| &n.network).eq(self.networks.iter().map(|n| &n.network)) {
+            return Err("a new name keeps the computer's networks".into());
+        }
+        Ok(to)
+    }
+
     /// what the box must have free for it: the VM's cores, and its memory
     /// with QEMU's own
     pub fn needs(&self) -> commonty_compute_core::placement::Res {

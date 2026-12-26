@@ -4,7 +4,9 @@
 // happened to it lately. Asked on `now.sock` by the box's network service,
 // which lets only the owner's own devices ask (commonty-storage-net,
 // compute_now.rs); this side answers by the computer's node on its owner's
-// network and changes nothing.
+// network. The one thing an ask may change is which SSH keys the computer
+// lets in (keys.rs): the owner's device says so to the box itself, so the
+// controller has no way to let a key in.
 
 use crate::host::{self, Host, Record};
 use crate::qmp;
@@ -30,7 +32,8 @@ const SAMPLE: Duration = Duration::from_millis(300);
 pub struct Event {
     pub at: u64,
     /// created, started, stopped, rebuilt, resized, trashed, restored,
-    /// box-restarted, box-updated, asleep, woke, or failed (with why)
+    /// box-restarted, box-updated, asleep, woke, renamed, key-added or
+    /// key-removed (with the key's name), or failed (with why)
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -55,6 +58,7 @@ pub fn event_of(verb: &str) -> Option<&'static str> {
         "stop" => "stopped",
         "rebuild" => "rebuilt",
         "resize" => "resized",
+        "rename" => "renamed",
         "delete" => "trashed",
         "restore" => "restored",
         _ => return None,
@@ -150,6 +154,7 @@ impl Now {
             "since": null,
             "events": record.events,
         });
+        crate::keys::shown(&record, &mut v);
         if running {
             let unit = format!("commonty-computer-{id}.service");
             let show = Command::new(&config.systemctl)
@@ -198,18 +203,35 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`
+/// One ask on `now.sock`: `{"node":"name.owner"}`, with `key` to change a key
 pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ask {
         node: String,
+        #[serde(default)]
+        key: Option<crate::keys::Change>,
     }
     let r = serde_json::from_str::<Ask>(line).map_err(|e| format!("not an ask: {e}")).and_then(|a| {
         if a.node.len() > 253 || a.node.is_empty() {
             return Err("a node is name.owner".to_string());
         }
-        now.answer(host, &a.node)
+        match a.key {
+            None => now.answer(host, &a.node),
+            Some(change) => {
+                let id = host::lock(host).change_key(&a.node, change)?;
+                // told at once if it is up; else the record's own round does
+                if let Err(e) = crate::keys::settle(host, &id) {
+                    eprintln!("computer {id}: its keys later: {e}");
+                }
+                now.answers.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+                let mut v = json!({});
+                if let Some(r) = host::lock(host).state.computers.get(&id) {
+                    crate::keys::shown(r, &mut v);
+                }
+                Ok(v)
+            }
+        }
     });
     match r {
         Ok(v) => json!({ "ok": v }),
@@ -261,7 +283,7 @@ mod tests {
         let c: crate::computer::Computer = serde_json::from_value(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos",
             "cpuMillis": 1000, "memory": 1u64 << 30, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any" })).unwrap();
         let mut r = Record { settings: c, user: "dana".into(), ssh_keys: vec![], uid: 1, generation: 1, backing: "/x".into(), running: true,
-            saves: 0, trashed: None, events: vec![], asleep: false, closing_start: None };
+            saves: 0, trashed: None, events: vec![], asleep: false, closing_start: None, key_names: BTreeMap::new(), keys_due: vec![] };
         for i in 0..EVENTS + 5 {
             push(&mut r, "started", Some(format!("{i}\nnext")));
         }

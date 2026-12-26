@@ -1146,6 +1146,58 @@ fn a_box_is_told_where_its_things_run_on_the_networks() {
 // hosts computers, has the image and room, places it on the member's
 // network, and the box asks for its orders, signed afresh for it alone.
 #[test]
+fn a_computers_new_name_is_on_the_network_beside_the_old_one() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    let hosts = vec!["compute".to_string(), "compute-cpu:2000".into(), "compute-memory:3072".into()];
+    for (id, caps, images) in [(1u64, vec![], vec!["nixos".to_string()]), (2, hosts.clone(), vec![]), (3, hosts.clone(), vec!["nixos".to_string()])] {
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: caps, capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: images, ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(hexkey(id as u8 + 60));
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri";
+    let create = json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any", "user": "dana", "sshKeys": [ssh] }).to_string();
+    ask(&mut engine, &signer, &key(2), "computer-create", create, Some((&st, count)), &w.fleet).unwrap();
+    let david = hex::encode(w.david);
+    let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).unwrap()).unwrap();
+    // a new name: only once its box's release takes one; on his network by
+    // both until the box says it has it, then by the new one alone
+    let call = |e: &mut Engine, who: u8, v: serde_json::Value| ask(e, &signer, &key(who), "computer-change", v.to_string(), Some((&st, count)), &w.fleet);
+    let named = |n: &str| json!({ "id": "0123456789abcdef", "do": "rename", "name": n });
+    assert!(call(&mut engine, 2, named("work")).unwrap_err().contains("next update"));
+    engine.state.nodes.get_mut(&3).unwrap().capabilities.push("compute-rename".into());
+    assert!(call(&mut engine, 4, named("work")).is_err(), "ravi");
+    assert!(call(&mut engine, 2, json!({ "id": "0123456789abcdef", "do": "stop", "name": "work" })).is_err());
+    assert!(call(&mut engine, 2, json!({ "id": "0123456789abcdef", "do": "rename" })).is_err());
+    let (made, started) = (got["orders"][0]["sequence"].clone(), got["orders"][1]["sequence"].clone());
+    let mut after = started.as_u64().unwrap();
+    ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after, "done": [{ "seq": made }, { "seq": started }] }).to_string(), None, &w.fleet).unwrap();
+    for (to, from, error) in [("work", "dev", json!(null)), ("dev", "work", json!("no place for it")), ("dev", "work", json!(null))] {
+        let got: serde_json::Value = serde_json::from_str(&call(&mut engine, 2, named(to)).unwrap()).unwrap();
+        assert_eq!((&got["name"], &got["renaming"], &got["canRename"], &got["pending"]), (&json!(to), &json!(from), &json!(true), &json!("rename")));
+        let held = |e: &Engine, n: &str| e.net.things.get(&format!("{david}/{n}")).is_some_and(|p| p.gone_until == 0 && p.box_key == hexkey(63));
+        assert!(held(&engine, to) && held(&engine, from));
+        let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after }).to_string(), None, &w.fleet).unwrap()).unwrap();
+        after = got["orders"][0]["sequence"].as_u64().unwrap();
+        ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after, "done": [{ "seq": after, "error": error }] }).to_string(), None, &w.fleet).unwrap();
+        let has = if error.is_null() { (to, from) } else { (from, to) };
+        assert!(held(&engine, has.0) && !held(&engine, has.1), "{to}");
+        assert_eq!(engine.compute.kept["0123456789abcdef"].name, has.0);
+    }
+}
+
+#[test]
 fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     use commonty_control_worker::protocol::{Observed, ResourceRequest};
     use commonty_control_worker::scheduler::{Lifecycle as Life, Node};

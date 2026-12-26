@@ -386,7 +386,7 @@ impl Computers {
             return Err("a server with that id is kept already".into());
         }
         // one name on the member's network, computer or game server
-        if self.of(&owner_hex).any(|(_, k)| k.name == ask.name) {
+        if self.named(&owner_hex, &ask.name) {
             return Err("you have a computer or server by that name already".into());
         }
         if self.of(&owner_hex).count() >= MOST_PER_MEMBER || self.kept.len() >= MOST {
@@ -423,6 +423,9 @@ impl Computers {
             invites_seen: 0,
             resizing: None,
             resize_failed: false,
+            renaming: None,
+            rename_failed: String::new(),
+            rename_again: None,
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;

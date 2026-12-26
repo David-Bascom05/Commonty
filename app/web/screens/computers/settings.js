@@ -1,11 +1,12 @@
 // Computers' settings, and one computer's: the sections on the left, the
 // picked one's rows on the right, on the kit's settings page. What
-// neither the controller nor a box can change yet is shown, with no button
+// neither the controller nor its box can change yet is shown, with no button
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import "../../kit/sections.js";
+import { popup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
 import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
@@ -98,7 +99,7 @@ function accessTab() {
     const mine = known.filter((c) => !gone(c));
     return [terminal,
       section("Access key", rows(keyRow(v))),
-      mine.length ? el("section", { className: "sect wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "A computer lets in the key of the device it was made on." }),
+      mine.length ? el("section", { className: "sect wide" }, el("h2", { text: "Computers" }),
         rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: opened(v.opened[c.id]), action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id, tab: "access" }) })))) : null];
   });
@@ -188,25 +189,90 @@ function facts(c) {
     fact("Allowance", c.ours || gone(c) ? "Takes none" : size(c)));
 }
 
+// its name, changed in its row: its box puts it on, restarting one that runs
+function naming(c) {
+  const row = el("c-row", { icon: "terminal", title: c.name });
+  if (c.renaming) { row.badge = "Renaming"; row.badgeTone = "amber"; row.meta = `It was ${c.renaming}. Its box is putting the new name on.`; }
+  else row.meta = c.canRename && c.state === "running" ? `${c.address} · A new name restarts it` : c.address;
+  if (c.canRename && !c.renaming && !busy(c)) Object.assign(row, { action2: "Rename", rename: true, onrename: async (name) => {
+    try {
+      const now = await ask({ do: "rename", id: c.id, name });
+      known.splice(known.findIndex((x) => x.id === c.id), 1, now);
+    } catch (e) { fail(e); }
+    go("computerSettings", { id: c.id });
+  } });
+  return el("section", { className: "sect wide" }, el("h2", { text: "Name" }), rows(row),
+    c.renameFailed ? el("c-notice", { tone: "warn", failure: `Its box did not take the last name: ${c.renameFailed}` }) : null);
+}
+
 function generalTab(c) {
   const about = el("section", { className: "sect wide" }, el("h2", { text: "About" }), facts(c));
   const sized = el("section", { className: "sect wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
-    gone(c) ? null : el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name and size are set when it is made." }),
-      button("New computer this size", () => newComputer(c)))));
+    gone(c) ? null : el("div", { className: "cp-made" }, button("New computer this size", () => newComputer(c)))));
   const end = endings(c);
   end.classList.add("wide");
   // what can be done with one in Trash comes first
-  return gone(c) ? sections(end, about, sized) : sections(about, sized, end);
+  return gone(c) ? sections(end, about, sized) : sections(naming(c), about, sized, end);
+}
+
+// a key pasted by hand, with a name to know it by
+function addKey(c, change) {
+  const name = el("c-field", { label: "Name", maxlength: 40, placeholder: "Work laptop" });
+  const key = el("c-field", { label: "Public key", mono: true, maxlength: 1000, placeholder: "ssh-ed25519 AAAA…", oninput: () => { if (key.error) key.error = null; } });
+  const add = el("button", { type: "button", className: "c-btn primary", text: "Add key" });
+  const body = el("form", { className: "cp-new", onsubmit: (e) => { e.preventDefault(); add.click(); } }, name, key, el("button", { type: "submit", hidden: true }));
+  const p = popup({ title: `Add a key to ${c.name}`, className: "cp-pop", body,
+    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), add] });
+  add.onclick = async () => {
+    if (!key.value.trim()) { key.error = "Paste the key first"; key.focus(); return; }
+    add.disabled = true;
+    try { await change({ add: key.value, name: name.value }); p.close(); }
+    catch (e) { key.error = String(e); add.disabled = false; }
+  };
+  name.focus();
+}
+
+// the keys it lets in, as its box says them; a box that cannot change them
+// yet says none, and this device's own is shown
+function keysOf(c, mine) {
+  const now = nows.get(c.id);
+  const change = async (what) => {
+    const v = await ask({ do: "key", id: c.id, ...what });
+    nows.set(c.id, { ...nows.get(c.id), ...v });
+    document.querySelector(".cp-keys")?.redraw();
+  };
+  const did = (what) => () => change(what).catch(fail);
+  if (!now?.keys) return [keyRow(mine)];
+  const waits = c.state === "running" ? "On its way" : "At its next start";
+  const row = (k, more) => el("c-row", { className: "cp-copied", icon: "key", title: k.name || (k.key === mine.key ? "This device" : "Unnamed key"), meta: k.fingerprint, ...more });
+  const here = now.keys.some((k) => k.key === mine.key);
+  return [
+    ...now.keys.map((k) => row(k, { ...(k.due ? { badge: waits, badgeTone: "amber" } : k.key === mine.key ? { badge: "This device", badgeTone: "green" } : {}),
+      ...(now.keys.length > 1 ? { action: "Remove", danger: true, confirm: k.key === mine.key ? "Remove? This device can then not open it." : "Remove?", onaction: did({ remove: k.key }) } : {}) })),
+    ...(now.leaving ?? []).map((k) => row(k, { badge: c.state === "running" ? "Being removed" : "Removed at its next start", badgeTone: "amber" })),
+    el("div", { className: "cp-made" }, here ? null : button("Let this device in", did({ here: true }), "primary"), button("Add a key", () => addKey(c, change))),
+  ];
 }
 
 function oneAccessTab(c) {
-  const key = el("div", { className: "card rows" }, el("div", { className: "empty", text: "Loading…" }));
-  const run = () => ask({ do: "access" }).then((v) => key.replaceChildren(keyRow(v), value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet")))
-    .catch((e) => key.replaceChildren(says(el("div", { className: "empty" }), String(e))));
-  run();
+  const key = el("div", { className: "card rows cp-keys" }, el("div", { className: "empty", text: "Loading…" }));
+  const last = el("div", { className: "card rows" });
+  let mine = null, drawn = "";
+  key.redraw = () => {
+    const says_ = JSON.stringify([nows.get(c.id)?.keys, nows.get(c.id)?.leaving, c.state]);
+    // drawn again only when it says something else: a question being asked in a row stays
+    if (!mine || says_ === drawn) return;
+    drawn = says_;
+    key.replaceChildren(...keysOf(c, mine));
+  };
+  ask({ do: "access" }).then((v) => {
+    mine = v;
+    key.redraw();
+    last.replaceChildren(value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet"));
+  }).catch((e) => key.replaceChildren(says(el("div", { className: "empty" }), String(e))));
   return sections(
-    section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user))),
-    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "It lets in the key of the device it was made on." })));
+    section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user)), last),
+    section("Keys it lets in", key));
 }
 
 export const computerSettings = {
@@ -217,9 +283,11 @@ export const computerSettings = {
   render(p) {
     const root = el("div", { className: "cp-one-set" });
     const params = { id: p.id, ...(p.tab ? { tab: p.tab } : {}) };
+    let was;
     const draw = () => {
       const c = known.find((x) => x.id === p.id);
       if (!c) { go("computers"); return; }
+      was = c.renaming;
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
         // nothing opens one in Trash
@@ -228,7 +296,11 @@ export const computerSettings = {
     // its state and numbers as its box says them, while the page shows
     const now = () => {
       const c = known?.find((x) => x.id === p.id);
-      if (!c || !root.querySelector(".cp-parts")) return;
+      if (!c) return;
+      // its new name put on, or refused: the page by that name
+      if (c.renaming !== was) { draw(); return; }
+      root.querySelector(".cp-keys")?.redraw();
+      if (!root.querySelector(".cp-parts")) return;
       put(root.querySelector(".cp-pill"), pill(c, nows.get(c.id)));
       put(root.querySelector(".cp-parts"), sizeOf(c));
     };
@@ -237,7 +309,7 @@ export const computerSettings = {
     this.ticker = setInterval(() => {
       if (!root.isConnected) { clearInterval(this.ticker); return; }
       const c = known?.find((x) => x.id === p.id);
-      if (c && busy(c)) load().then(now, () => { /* its last state stays, and it is asked for again */ });
+      if (c && (busy(c) || c.renaming)) load().then(now, () => { /* its last state stays, and it is asked for again */ });
       lookNow();
     }, 4000);
     if (known) { draw(); lookNow(); }
