@@ -1377,7 +1377,8 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
     Step { name, act, expect }
 }
 
-// small page helpers the steps use: click by text or selector, type, and the world changed
+// small page helpers the steps use: click by text or selector, up to Home from
+// however deep in and an app opened there, type, and the world changed
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
 // a person's pointer, wheel and keys on Photos (walk_photos.js)
@@ -1391,6 +1392,7 @@ const HANDS: &str = include_str!("walk_photos.js");
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
+  async home(app) { for (let i = 0; i < 4 && !document.querySelector('.home-page .app'); i++) { this.click('c-header .home'); await new Promise((r) => setTimeout(r, 300)); } this.click('.home-page .app', app); },\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   /* a text of the shared editor: what was typed in it comes in as from the keyboard */\
@@ -3418,8 +3420,8 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneMailLabel", "setTimeout(() => { __w.click('.phone-acts c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'Label'), 400) }, 400)", "=document.querySelector('.tags .label-field')?.checkVisibility()"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
-        s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
-        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".fs-list .fs-row"),
+        s("PhonePhotos", "__w.home('Photos')", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
+        s("PhoneFiles", "__w.home('Files')", ".fs-list .fs-row"),
         s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
         s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
         s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
@@ -3428,7 +3430,7 @@ fn phone() -> Vec<Step> {
         s("PhoneFilesGrid", "__w.click('.fs-foot button', 'Undo'); __w.click('c-header .home'); setTimeout(() => import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); }), 400)", ".fs-grid .pic"),
         s("PhoneFile", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page.md h1"),
         s("PhoneFilePdf", "import('./app.js').then((a) => a.go('file', { name: 'Taxes 2026/lease.pdf' })); setTimeout(() => __w.click('.pdfv-acts c-button button', 'Pages'), 900)", "=[...document.querySelectorAll('.pdfv-small img')].some((i) => i.naturalWidth > 0) && document.documentElement.scrollWidth <= innerWidth"),
-        s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
+        s("PhoneGit", "__w.home('Git')", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-home .member-row') && !document.querySelector('c-header').classList.contains('sub')"),
         // Music's search on a phone: the field opens, its list as wide as the window under it
@@ -3460,7 +3462,7 @@ fn phone() -> Vec<Step> {
         s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
         s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         // Pages: the list, a page in its place, and back; the comments all of the screen
-        s("PhonePages", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Pages'), 300); }, 300)", "=document.querySelector('.pages-side .leaf') && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePages", "__w.home('Pages')", "=document.querySelector('.pages-side .leaf') && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhonePagesOpen", "__w.click('.pages-side .leaf .name', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && getComputedStyle(document.querySelector('.pages-side')).display === 'none' && document.querySelector('.ptitle').getBoundingClientRect().top < innerHeight / 2 && document.querySelector('c-header').classList.contains('sub')"),
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
