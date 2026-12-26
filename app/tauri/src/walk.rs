@@ -133,7 +133,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
 });
 
 // the window, for what the app tells the page on its own (online.rs)
-static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+pub(crate) static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
@@ -192,7 +192,7 @@ fn status_now() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
-            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
@@ -968,6 +968,10 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if let Some(done) = crate::walk_crash::set(&name, &value) {
         return done;
+    }
+    if name == "terminalHere" {
+        crate::walk_computers::TERMINAL_HERE.store(value == true, Ordering::SeqCst);
+        return Ok(json!({}));
     }
     if name == "space" {
         world().space = value.as_str().map(String::from);
@@ -2183,6 +2187,19 @@ fn desktop() -> Vec<Step> {
         s("ComputerTerminal", "__w.click('.cp-connect button', 'Open terminal')", "=!document.querySelector('.c-toast.error')"),
         // no terminal opened: said, never nothing
         s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal found') && !document.querySelector('.cp-connect button').disabled"),
+        // in the app's own terminal, a real shell behind it: said at a
+        // terminal of the size drawn, letters in their columns, markup as
+        // letters; 5 MB printed with the page alive; another page and back; a
+        // lock; and its end
+        s("ComputerTerminalSetting", "import('./app.js').then((m) => m.go('settings', { tab: 'developer' }))", ".tab.developer c-select"),
+        s("ComputerTerminalHere", "import('./app.js').then(async (m) => { await m.invoke('set_setting', { name: 'terminalHere', value: true }); await m.refresh(); m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-connect button', 'Open terminal'), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
+        s("ComputerTerminalTyped", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"stty size; echo '<b>中文</b>' $((6*7))\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const l = [...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].map((x) => x.textContent); return l.includes('<b>中文</b> 42') && l.some((x) => /^\\d\\d \\d\\d+$/.test(x)) && !document.querySelector('.cp-terminal .c-term').querySelector('b'); })()"),
+        s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood; if (![...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].some((x) => x.textContent === 'flood is over')) return false; if (!f.done) { f.done = true; window.__TAURI__.core.invoke('set_setting', { name: 'walk-note', value: `5 MB in ${Math.round(performance.now() - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms` }); } return document.querySelector('.cp-terminal .c-term').querySelectorAll('.line').length < 120; })()"),
+        s("ComputerTerminalBack", "import('./app.js').then((m) => { m.go('computers'); setTimeout(() => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('flood is over')"),
+        // a lock: what was on it is gone, and opened again it is a new one
+        s("ComputerTerminalLocked", "(() => { window.dispatchEvent(new CustomEvent('commonty-locked')); window.__termGone = !document.querySelector('.cp-term').childElementCount; import('./app.js').then((m) => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' })); })()", "=window.__termGone && document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$') && !document.querySelector('.cp-terminal .c-term').textContent.includes('flood is over')"),
+        s("ComputerTerminalOver", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = 'exit\\n'; i.dispatchEvent(new Event('input')); })()", "=document.querySelector('.cp-term-over:not([hidden])')?.textContent === 'The connection was closed'"),
+        s("ComputerTerminalOwn", "import('./app.js').then(async (m) => { await m.invoke('set_setting', { name: 'terminalHere', value: false }); await m.refresh(); m.go('computers'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); })", "=document.querySelector('.cp-one h1')?.textContent === 'build'"),
         s("ComputerReset", "__w.click('.cp-more button'); setTimeout(() => { __w.click('.c-menu button', 'Reset system, keep my files'); setTimeout(() => __w.click('.c-popup-foot button', 'Reset system'), 200); }, 200)", "=!document.querySelector('.c-veil') && !document.querySelector('.c-menu')"),
         // a restart shows at once, and as one thing (the controller's stop,
         // then start) until it runs again; the pill's every word is kept
