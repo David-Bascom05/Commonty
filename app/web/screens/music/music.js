@@ -1004,11 +1004,13 @@ function podcastView() {
     if (view !== mine || !page?.isConnected) return;
     const art_ = s.image ? `pc:${s.feed}` : null;
     if (s.image) images.set(art_, s.image);
+    const soon = (e) => warmOnce(`${s.feed}\n${e.id}`, { do: "podcastWarm", url: s.feed, episode: e.id });
     body.replaceChildren(webHead("Podcast", s.title, art_, [el("b", { text: s.author || "" }), `${s.author ? " · " : ""}${plural(s.episodes.length, "episode")}`]),
       el("div", { className: "mu-actions" }, followButton(s)),
       table(s.episodes.map((e) => ({ key: e.id, title: e.title, of: s.title, art: art_, ms: e.seconds ? e.seconds * 1000 : null, sign: e.done ? "✓" : "",
         sub: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "),
-        play: () => playEpisode(s, e), soon: () => warmOnce(`${s.feed}\n${e.id}`, { do: "podcastWarm", url: s.feed, episode: e.id }) })), "Episode"));
+        play: () => playEpisode(s, e), soon: () => soon(e) })), "Episode"));
+    if (s.episodes.length) soon(s.episodes[0]); // as a record's first song
     markNow();
   }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)); });
   return body;
