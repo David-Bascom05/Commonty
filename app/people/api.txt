@@ -5,7 +5,7 @@ crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Ask { per
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Block { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Count
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Decline { person: String }
-crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Find { name: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Find { name: String, here: bool}
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: JoinServer { id: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Link
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: List

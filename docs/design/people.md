@@ -31,8 +31,12 @@ then join it (games.md, Friends' servers): that choice, for that server, is the 
   (games.md, Joining). What the person shared themselves stays shared until they
   stop it there.
 - Limits: 30 asks a month a person, 200 waiting in one inbox, 1000 friends.
-- It lives in the account menu, with a count while an ask waits; no Home tile. No
-  ages are asked, so the safe defaults are everyone's.
+- The way in is plain (asked for twice by the owner, 2026-12-26): a tile on Home and
+  the account menu, both with a count while an ask waits; Friends' servers in Games,
+  there before any friend shows one; and Home's search, which names friends by any
+  part of their name and anybody else only by their whole username. The tile is no
+  app: Settings, Apps does not turn it off, and it is moved like the others.
+- No ages are asked, so the safe defaults are everyone's.
 
 ## Names and pictures
 

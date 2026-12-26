@@ -357,9 +357,12 @@ export const games = {
     };
     const drawFriends = (r) => {
       shows = known(r);
-      const all = shows?.theirs ?? [];
-      friends.hidden = all.length === 0;
-      friends.replaceChildren(el("h2", { text: "Friends' servers" }), el("div", { className: "servers" }, ...all.map((s) => friendCard(s, drawFriends))));
+      friends.hidden = !shows;
+      if (!shows) return;
+      const all = shows.theirs;
+      friends.replaceChildren(el("div", { className: "fhead" }, el("h2", { text: "Friends' servers" }), btn(shows.friends ? "Friends" : "Add a friend", () => go("friends"), { size: "small", icon: "team" })),
+        all.length ? el("div", { className: "servers" }, ...all.map((s) => friendCard(s, drawFriends)))
+          : el("p", { className: "none", text: shows.joined ? "You are on every server your friends show. They are among My servers." : shows.friends ? "None of your friends shows a server now." : "Add a friend, and the servers they show you are here to join." }));
     };
     if (library) draw(library); else loadLibrary().then(draw);
     if (servers) drawServers(servers);

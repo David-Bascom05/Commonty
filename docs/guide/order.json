@@ -11,7 +11,7 @@
     { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] },
     { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"] }
   ] },
-  { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
+  { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/friends", "sharing/folders-and-albums"] },
   { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
   { "title": "Developers", "groups": [
     { "title": "CI", "pages": ["developers/ci/failures"] }

@@ -95,7 +95,8 @@ The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.
 
 - **Show to friends** is a switch on the server's page, off for every new
   server. While it is on, the owner's friends (people.md) see the server's name,
-  its game and whose it is in Games, under Friends' servers. They do not see
+  its game and whose it is in Games, under Friends' servers. That part is there
+  before any is shown, with the way to add a friend. They do not see
   whether it runs, who plays or who else may join.
 - **Join** there asks the owner's devices, which put that friend on the
   server's invite list without the owner doing anything. From then on it is

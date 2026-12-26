@@ -9,4 +9,5 @@ You share by putting people together in a family or an organisation, and giving 
 
 - [Make a family or an organisation](organisations.md)
 - [Add people and choose what they can do](people.md)
+- [Add friends](friends.md)
 - [Shared folders and albums](folders-and-albums.md)

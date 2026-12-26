@@ -7,7 +7,7 @@
 import "../../kit/choice.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
-import { invoke, status, here, when, toast, fail, friendsWait } from "../../app.js";
+import { invoke, status, go, here, when, toast, fail, friendsWait } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 
 const people = (action) => invoke("people", { action });
@@ -64,15 +64,17 @@ const remove = (p) => confirmPopup({ title: `Remove ${nameOf(p)}?`, yes: "Remove
   text: "You leave each other's lists. They get no message. What you shared stays shared until you stop it there.",
   onyes: () => act({ do: "remove", person: p.id }, `${nameOf(p)} removed`) });
 const block = (p) => confirmPopup({ title: `Block ${nameOf(p)}?`, yes: "Block",
-  text: "They can no longer ask to be your friend, and are not told. Game servers they invite you to no longer show. What you shared stays shared until you stop it there.",
+  text: `${list?.friends.some((f) => f.id === p.id) ? "You leave each other's lists, and they" : "They"} can no longer ask to be your friend. They get no message. Game servers they invite you to no longer show. What you shared stays shared until you stop it there.`,
   onyes: () => act({ do: "block", person: p.id }, `${nameOf(p)} blocked`) });
+
+const unblocked = (p) => `${nameOf(p)} unblocked. To be friends, one of you asks again.`;
 
 // what can be done with someone looked up, by how things stand with them
 function foundRow({ person: p, link }) {
   const done = async (action, said) => { await act(action, said); found = null; parts.field.value = ""; drawFound(); };
   if (p.me) return row(p, "That is you.");
   if (p.state === "friend") return row(p, "You are friends.");
-  if (p.state === "blocked") return row(p, "You blocked this person.", button("Unblock", () => done({ do: "unblock", person: p.id })));
+  if (p.state === "blocked") return row(p, "You blocked this person.", button("Unblock", () => done({ do: "unblock", person: p.id }, unblocked(p))));
   if (p.state === "wants") return row(p, "Asks to be your friend.", button("Accept", () => done({ do: "accept", person: p.id }, `You and ${nameOf(p)} are friends`), "primary"));
   if (link) return row(p, "Made this link for you.", button("Be friends", () => done({ do: "open", link }, "Sent. They are in your list once it arrives."), "primary"));
   if (p.state === "asked") return row(p, "Asked already.");
@@ -85,7 +87,8 @@ async function look(text) {
   const link = t.startsWith(LINK) ? t : null;
   try {
     found = { person: await people(link ? { do: "look", link } : { do: "find", name: t }), link };
-  } catch (e) { found = null; fail(e); }
+    parts.field.error = null;
+  } catch (e) { found = null; parts.field.error = e; }
   drawFound();
 }
 
@@ -110,7 +113,7 @@ function linkRow(k, props) {
 function blockedPart(blocked) {
   const all = el("details", { className: "sect", open: Boolean(parts.blockedOpen), dataset: { part: "blocked" } },
     el("summary", { className: "blocked-more", text: `Blocked (${blocked.length})` }),
-    el("div", { className: "card rows" }, ...blocked.map((p) => row(p, null, button("Unblock", () => act({ do: "unblock", person: p.id }))))));
+    el("div", { className: "card rows" }, ...blocked.map((p) => row(p, null, button("Unblock", () => act({ do: "unblock", person: p.id }, unblocked(p)))))));
   all.addEventListener("toggle", () => { parts.blockedOpen = all.open; });
   return all;
 }
@@ -174,6 +177,12 @@ function drawFound() {
 function draw() {
   if (!page?.isConnected || !list) return;
   const l = list;
+  // someone looked up stands as the list now says
+  if (found && !found.person.me) {
+    const state = Object.entries({ friend: l.friends, wants: l.asks, asked: l.asked, blocked: l.blocked })
+      .find(([, all]) => all.some((x) => x.id === found.person.id))?.[0] ?? "nothing";
+    if (state !== found.person.state) { found.person.state = state; drawFound(); }
+  }
   const waits = l.usedUp ? "You have asked as many people as one month allows. The rest go next month."
     : "Something waits to be sent. It goes when your boxes can be reached.";
   parts.lists.replaceChildren(...[
@@ -184,9 +193,9 @@ function draw() {
       button("Accept", () => act({ do: "accept", person: p.id }, `You and ${nameOf(p)} are friends`), "primary"))), "asks"),
     el("section", { className: "sect", dataset: { part: "friends" } }, el("h2", { text: "Friends" }),
       el("div", { className: "card rows" }, ...(l.friends.length
-        ? l.friends.map((p) => row(p, null, button("Block", () => { block(p); }), button("Remove", () => { remove(p); })))
-        : [el("div", { className: "empty", text: "Nobody yet. Friends come first when you share something or invite someone." })]))),
-    sect("Asked", l.asked.map((p) => row(p, `Asked ${when(p.at)}`, button("Take back", () => act({ do: "withdraw", person: p.id }, "Taken back")))), "asked"),
+        ? l.friends.map((p) => row(p, null, p.servers ? button(p.servers === 1 ? "Game server" : `${p.servers} game servers`, () => go("games")) : null, button("Block", () => { block(p); }), button("Remove", () => { remove(p); })))
+        : [el("div", { className: "empty", text: "Nobody yet. Friends can show each other their game servers and join them." })]))),
+    sect("Waiting for their yes", l.asked.map((p) => row(p, `Asked ${when(p.at)}`, button("Take back", () => act({ do: "withdraw", person: p.id }, "Taken back")))), "asked"),
     sect("Open links", l.links.map((k) => linkRow(k, { icon: "invite", title: `…${k.address.slice(-8)}`, meta: `Works once, until ${new Date(k.until * 1000).toLocaleTimeString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`,
       action: "Take back" })), "links"),
     l.blocked.length ? blockedPart(l.blocked) : null,
@@ -203,14 +212,15 @@ const friends = {
   frame: "app",
   service: "Friends",
   search: false,
-  render() {
+  render(p) {
     found = null;
     parts.nameWas = "";
-    const field = parts.field = el("c-field", { id: "friend-name", label: "Exact username or friend link", placeholder: "ann" });
+    const field = parts.field = el("c-field", { id: "friend-name", label: "Their exact username, or a friend link", placeholder: "ann" });
+    field.addEventListener("input", () => { field.error = null; });
     const add = el("form", { onsubmit: (e) => { e.preventDefault(); look(field.value); } }, field, el("c-button", { label: "Find", type: "submit" }));
     const scan = status?.canScan ? el("c-button", { label: "Scan a friend's code", icon: "camera", variant: "secondary", size: "small" }) : null;
     if (scan) scan.onclick = async () => { try { await look((await people({ do: "scan" })).link); } catch (e) { fail(e); } };
-    const link = button("Make a link", async () => {
+    const link = button("Send a link instead", async () => {
       let l;
       try { l = await people({ do: "link" }); } catch (e) { fail(e); throw e; }
       read(l);
@@ -225,13 +235,17 @@ const friends = {
     ] });
     parts.who.addEventListener("change", (e) => act({ do: "who", who: e.detail }, "Saved").catch(() => draw()));
     page = el("div", { className: "friends" }, el("h1", { text: "Friends" }),
-      el("section", { className: "card add" }, add, el("div", { className: "more" }, link, scan), parts.found),
+      el("section", { className: "sect" }, el("h2", { text: "Add a friend" }),
+        el("div", { className: "card add" }, add, el("div", { className: "more" }, link, scan), parts.found),
+        el("p", { className: "hint", text: `Your own username is ${status?.username ?? ""}. Friends find you by it.` })),
       parts.lists,
       mePart(),
       el("section", { className: "sect" }, el("h2", { text: "Who can ask me" }), parts.who,
-        el("p", { className: "hint", text: "Being friends shares nothing by itself. It only puts you first in each other's lists." })));
+        el("p", { className: "hint", text: "Being friends shares nothing by itself. A game server shows to friends only when you turn that on." })));
     queueMicrotask(draw);
     this.load().then(() => this.again(page));
+    // from Home's search: whom to look at
+    if (p?.find) queueMicrotask(() => { field.value = p.find; look(p.find); });
     return page;
   },
   async load() {

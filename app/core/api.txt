@@ -38,6 +38,7 @@ crate::apps: pub const APPS: &[&str]
 crate::apps: pub const BUILT: &[&str]
 crate::apps: pub const FILE: &str
 crate::apps: pub const FOLDER: &str
+crate::apps: pub const FRIENDS: &str
 crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>

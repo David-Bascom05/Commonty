@@ -27,28 +27,39 @@ fn friend(all: &Kept, who: &str) -> bool {
     all.people.get(who).is_some_and(|r| r.state == State::Friend)
 }
 
+// not from before an end of the friendship, nor said too long ago
+fn stands(all: &Kept, who: &str, told: &Told) -> bool {
+    all.people.get(who).is_some_and(|r| r.state == State::Friend && told.at > r.floor) && now() < told.at.saturating_add(ASK_LIFE)
+}
+
 /// For the window: whether Friends works, the names of the person's own
 /// servers that are shown, and what friends show that this person is not on
 pub(crate) fn shown(sitting: &Sitting, me: &Key, st: &Names) -> Result<Value, String> {
     let device = sitting.device();
     let (t, all) = (now(), reading(sitting)?.all);
-    let mut theirs = Vec::new();
+    let (mut theirs, mut joined) = (Vec::new(), 0);
     for (who, told) in &all.theirs {
-        // from before an end of the friendship, or said too long ago to stand
-        let stands = all.people.get(who).is_some_and(|r| r.state == State::Friend && told.at > r.floor) && t < told.at.saturating_add(ASK_LIFE);
-        let Some((key, owner)) = person(who).ok().filter(|_| stands).and_then(|k| Some((k, name_of(st, &k)?))) else { continue };
+        let Some((key, owner)) = person(who).ok().filter(|_| stands(&all, who, told)).and_then(|k| Some((k, name_of(st, &k)?))) else { continue };
         for s in &told.servers {
             // a list outlives the server's place on a network this one is off
             let on = device.privnet.has_server(&key, &s.name)
                 && device.privnet.server_list(&key, &s.name).is_some_and(|l| l.invited.contains(me) || l.managers.contains(me));
-            if !on {
+            if on {
+                joined += 1;
+            } else {
                 let asked = all.joins.get(&s.id).is_some_and(|at| t < at.saturating_add(ASK_LIFE));
                 theirs.push(json!({ "id": s.id, "name": s.name, "game": s.game, "owner": owner, "asked": asked }));
             }
         }
     }
     let mine: Vec<&String> = all.servers.choices.iter().filter(|(_, c)| c.on).map(|(n, _)| n).collect();
-    Ok(json!({ "live": all.settings.is_some() || crate::post::live(device), "mine": mine, "theirs": theirs }))
+    let friends = all.people.values().filter(|r| r.state == State::Friend).count();
+    Ok(json!({ "live": all.settings.is_some() || crate::post::live(device), "friends": friends, "mine": mine, "theirs": theirs, "joined": joined }))
+}
+
+/// How many servers a friend shows now
+pub(crate) fn shown_by(all: &Kept, who: &str) -> usize {
+    all.theirs.get(who).filter(|t| stands(all, who, t)).map_or(0, |t| t.servers.len())
 }
 
 pub(crate) fn show(sitting: &Sitting, me: &Key, name: &str, game: &str, on: bool) -> Result<(), String> {

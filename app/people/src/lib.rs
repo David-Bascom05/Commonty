@@ -45,7 +45,13 @@ pub enum Ask {
     /// not work yet, which shows none of it
     Count,
     /// who has exactly this username
-    Find { name: String },
+    Find {
+        name: String,
+        /// Only among the names this device has, reading nothing anew: Home's
+        /// search, where most words are nobody's name
+        #[serde(default)]
+        here: bool,
+    },
     Ask { person: String },
     Accept { person: String },
     Decline { person: String },
@@ -216,6 +222,7 @@ impl PeopleExt for Device {
             for f in v["friends"].as_array_mut().into_iter().flatten() {
                 let who = f["id"].as_str().unwrap_or_default().to_string();
                 let floor = r.all.people.get(&who).map_or(0, |r| r.floor);
+                f["servers"] = json!(servers::shown_by(&r.all, &who));
                 f["face"] = json!(faces::of(&faces, &who, floor).cloned().unwrap_or_default());
             }
             Ok(v)
@@ -275,7 +282,7 @@ impl PeopleExt for Device {
                 }
                 Ok(json!({ "count": r.all.people.values().filter(|r| r.state_at(t) == State::Wants).count() }))
             }
-            Ask::Find { name } => {
+            Ask::Find { name, here } => {
                 let name = name.trim().trim_start_matches('@').to_lowercase();
                 if name.is_empty() {
                     return Err("Type a username.".into());
@@ -283,13 +290,14 @@ impl PeopleExt for Device {
                 // one who signed up since the log was last read
                 let (st, k) = match named(&st, &name) {
                     Some(k) => (st.clone(), Some(k)),
+                    None if *here => (st.clone(), None),
                     None => {
                         let fresh = self.fresh_state()?;
                         let k = named(&fresh, &name);
                         (fresh, k)
                     }
                 };
-                let k = k.ok_or("Nobody has that username.")?;
+                let k = k.ok_or("Nobody has that username. Check the spelling, or send them a link.")?;
                 let r = reading(&sitting)?.all.of(&k);
                 Ok(json!({ "id": hex::encode(k), "name": name_of(&st, &k), "state": r.state_at(t), "me": k == me }))
             }

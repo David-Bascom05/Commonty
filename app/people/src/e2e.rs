@@ -264,9 +264,12 @@ fn asked_by_name_answered_yes_and_ended() {
     let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
     // the whole name or nobody: no part of one, and no list
     for part in ["be", "benn", "", "%", "*"] {
-        assert!(ann.people(&Ask::Find { name: part.into() }).is_err(), "{part}");
+        assert!(ann.people(&Ask::Find { name: part.into(), here: false }).is_err(), "{part}");
     }
-    let found = ann.people(&Ask::Find { name: " @Ben ".into() }).unwrap();
+    // Home's search asks the names this device has
+    assert_eq!(ann.people(&Ask::Find { name: "ben".into(), here: true }).unwrap()["id"], id(ben));
+    assert!(ann.people(&Ask::Find { name: "lake".into(), here: true }).is_err());
+    let found = ann.people(&Ask::Find { name: " @Ben ".into(), here: false }).unwrap();
     assert_eq!((found["id"].as_str(), found["state"].as_str()), (Some(id(ben).as_str()), Some("nothing")));
     assert!(ann.people(&Ask::Ask { person: id(ann) }).is_err(), "herself");
     ann.people(&Ask::Ask { person: id(ben) }).unwrap();
@@ -662,6 +665,8 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     let invited = ann.privnet.server_list(&ann.account_key().unwrap(), "midgard").unwrap().invited;
     ben.privnet.sign_invites(&ann.account_key().unwrap(), "midgard", &invited, &[], ben.with_client(|c| Ok(c.device_key())).unwrap().as_ref()).unwrap();
     assert!(seen(ben).is_empty());
+    let v = ben.people(&Ask::Servers).unwrap();
+    assert_eq!((&v["joined"], &v["friends"]), (&serde_json::json!(1), &serde_json::json!(1)), "Games says why none is left");
     // cat joins too; then ann ends it with ben alone, and ben is off at once
     join(cat);
     w.until(&all, "cat is let in", || on_list(ann, cat));

@@ -15,6 +15,8 @@ struct World {
     // Games: the person's own servers they show, and what a friend shows
     shown: Vec<String>,
     joined: bool,
+    // whether any friend shows one
+    show: bool,
     // what friends see of the walk's person
     face: Face,
 }
@@ -29,6 +31,7 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         links: vec![],
         shown: vec![],
         joined: false,
+        show: true,
         face: Face::default(),
     }))
 }
@@ -36,6 +39,9 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
 pub fn set(value: &Value) {
     if let Some(live) = value["friendsLive"].as_bool() {
         with(|w| w.live = live);
+    }
+    if let Some(show) = value["friendsShow"].as_bool() {
+        with(|w| w.show = show);
     }
     if value["friendAsks"] == true {
         with(|w| stand(w, "ee", "wants"));
@@ -45,7 +51,8 @@ pub fn set(value: &Value) {
 fn servers(w: &World) -> Value {
     let theirs: Vec<Value> = [("longhouse", "valheim-bepinex", "ann", w.joined), ("a-server-with-a-rather-long-name-of-its-own", "terraria", "cleo", false)]
         .iter().map(|(n, g, o, asked)| json!({ "id": n, "name": n, "game": g, "owner": o, "asked": asked })).collect();
-    json!({ "live": w.live, "mine": w.shown, "theirs": if w.live { theirs } else { vec![] } })
+    let friends = w.people.iter().filter(|p| p.2 == "friend").count();
+    json!({ "live": w.live, "friends": friends, "mine": w.shown, "joined": 0, "theirs": if w.live && w.show { theirs } else { vec![] } })
 }
 
 fn stand(w: &mut World, id: &str, state: &'static str) {
@@ -63,7 +70,7 @@ fn list(w: &World) -> Value {
     let at = commonty_app_people::now();
     // ann set a name, cleo nothing
     let face = |p: &Person| if p.1 == "ann" { json!({ "name": "Ann Lindqvist" }) } else { json!({}) };
-    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at, "face": face(p) })).collect() };
+    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at, "face": face(p), "servers": u8::from(["ann", "cleo"].contains(&p.1) && s == "friend") })).collect() };
     json!({ "me": "david", "face": w.face, "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
         "links": w.links.iter().map(|a| json!({ "address": a, "until": at + 86_400 })).collect::<Vec<_>>(),
         "who": w.who, "unsent": 0, "usedUp": false })
@@ -95,7 +102,7 @@ pub fn people(action: &Value) -> Result<Value, String> {
             "count" if !w.live => return Ok(json!({ "count": null })),
             "count" => return Ok(json!({ "count": w.people.iter().filter(|p| p.2 == "wants").count() })),
             "find" => {
-                let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username.")?;
+                let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username. Check the spelling, or send them a link.")?;
                 return Ok(json!({ "id": p.0.repeat(32), "name": p.1, "state": p.2, "me": false }));
             }
             "ask" => stand(w, id, "asked"),

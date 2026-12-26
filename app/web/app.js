@@ -200,10 +200,11 @@ onSpaces(() => {
 // asks to be friends that wait (docs/design/people.md), for the header; null
 // for who has no Friends: a guest, no account, or before the boxes and the
 // users service can take an ask
-let asks = null;
+export let asks = null;
 export function friendsWait(n) {
   if (n === asks) return;
   asks = n;
+  window.dispatchEvent(new CustomEvent("commonty-friends"));
   if (current?.screen.frame === "app") header.update({ friends: asks });
 }
 async function countFriends() {

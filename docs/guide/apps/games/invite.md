@@ -25,4 +25,6 @@ A friend pastes it into **Paste an invite link** on their Games page and clicks 
 
 ## Show a server to friends
 
+First [add them as friends](../../sharing/friends.md).
+
 On the server's page, under **Who can join**, turn on **Show to friends**. Your friends then see its name and game on their Games page, under **Friends' servers**, and can click **Join**. The first time, one of your devices has to be on to let them in. It is off for every server until you turn it on.

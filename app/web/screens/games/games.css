@@ -53,6 +53,11 @@
 .state-word.broken { color: var(--danger); }
 .state-word.off { color: var(--ink-5); }
 
+/* Friends' servers, there before any is shown: the way to add a friend */
+.games-page .fhead { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
+.games-page .fhead h2 { margin: 0; }
+.games-page .friends-servers .none { margin: 0; padding: 18px 20px; background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); color: var(--ink-3); font-size: var(--t); }
+
 /* a friend's: not opened, only joined */
 .games-page div.server { cursor: default; }
 .games-page div.server:hover { box-shadow: var(--shadow-card); }
