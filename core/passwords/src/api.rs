@@ -43,6 +43,8 @@ pub trait Host: Send + Sync {
     fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
         None
     }
+    /// Something in the shared folders is different: the screen reads again
+    fn shared_changed(&self) {}
     /// Folders shared with the member (None: none, or not available yet)
     fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>> {
         None
@@ -409,10 +411,95 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
+    // The screen's writes into the shared folders, which wait for a box: nothing
+    // else of Passwords waits with them
+    fn shared_screen(&self, action: &Value) -> Result<Value, String> {
+        let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
+        let sh = self.host.shared().ok_or("no folders are shared with you")?;
+        let id = || action["id"].as_str().map(str::to_string).ok_or_else(|| "which item".to_string());
+        let folder = || {
+            let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+            if f.rung != crate::sharing::Rung::Write {
+                return Err("this folder is shared to view only".to_string());
+            }
+            Ok(f)
+        };
+        let out = match action["do"].as_str() {
+            // an item written in, or taken from, a folder shared with the member: at Write only
+            Some("sharedSave") => {
+                let f = folder()?;
+                let mut r = action["item"].clone();
+                if r.as_object().is_none_or(Vault::key_fields) {
+                    return Err("an item never carries keys".into());
+                }
+                Self::check_shared_item(&r)?;
+                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
+                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
+                    return Err("no such item in this folder".into());
+                }
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
+                }
+                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
+                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
+                r["deletedDate"] = Value::Null;
+                r["folderId"] = Value::Null;
+                r["revisionDate"] = iso(now_ms()).into();
+                sh.put(&f.id, &r)?;
+                r
+            }
+            // one of the member's own put into a shared folder: written there first, then taken from the
+            // vault, unless it was changed meanwhile
+            Some("sharedMove") => {
+                let id = id()?;
+                let (mut r, store) = {
+                    let i = self.inner();
+                    let o = i.open.as_ref().ok_or("Passwords is closed")?;
+                    (o.vault.items.get(&id).cloned().ok_or("no such item")?, o.store.clone())
+                };
+                if !crate::vault::attachments(&r).is_empty() {
+                    return Err("take its attached files off first: a shared folder keeps none".into());
+                }
+                let f = folder()?;
+                let was = r["revisionDate"].clone();
+                r["folderId"] = Value::Null;
+                r["favorite"] = false.into();
+                sh.put(&f.id, &r)?;
+                let mut i = self.inner();
+                let o = i.open.as_mut().ok_or("Passwords is closed")?;
+                if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
+                    o.vault.purge(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                }
+                r
+            }
+            Some("sharedDelete") => {
+                let f = folder()?;
+                sh.delete(&f.id, &id()?)?;
+                Value::Null
+            }
+            _ => return Err("not a request".into()),
+        };
+        self.hub.sync_vault(&user);
+        Ok(out)
+    }
+
+    /// The shared folders are different: the screen and the connected apps read again
+    pub fn shared_changed(&self) {
+        let Some(user) = self.inner().open.as_ref().map(|o| o.keys.user.clone()) else { return };
+        self.host.shared_changed();
+        self.hub.sync_vault(&user);
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
     pub fn screen(&self, action: &Value) -> Result<Value, String> {
+        if let Some("sharedSave" | "sharedDelete" | "sharedMove") = action["do"].as_str() {
+            return self.shared_screen(action);
+        }
         let mut i = self.inner();
         let o = i.open.as_mut().ok_or("Passwords is closed")?;
         let store = o.store.clone();
@@ -778,45 +865,6 @@ impl Api {
                 let mut all: Vec<(&str, &[u8])> = vec![("data.json", data.as_bytes())];
                 all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
                 return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
-            }
-            // an item written in, or taken from, a folder shared with the member: at Write only
-            Some("sharedSave") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                let mut r = action["item"].clone();
-                if r.as_object().is_none_or(Vault::key_fields) {
-                    return Err("an item never carries keys".into());
-                }
-                Self::check_shared_item(&r)?;
-                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
-                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
-                    return Err("no such item in this folder".into());
-                }
-                if let Some(m) = r.as_object_mut() {
-                    m.remove("editable");
-                }
-                if let Some(old) = &old {
-                    keep_password_before(old, &mut r);
-                }
-                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
-                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
-                r["deletedDate"] = Value::Null;
-                r["folderId"] = Value::Null;
-                r["revisionDate"] = iso(now_ms()).into();
-                sh.put(&f.id, &r)?;
-                r
-            }
-            Some("sharedDelete") => {
-                let sh = self.host.shared().ok_or("no folders are shared with you")?;
-                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
-                if f.rung != crate::sharing::Rung::Write {
-                    return Err("this folder is shared to view only".into());
-                }
-                sh.delete(&f.id, &id()?)?;
-                Value::Null
             }
             // an item's attachments from the screen: added, read back, taken off (own items only)
             Some("attachmentAdd") => {

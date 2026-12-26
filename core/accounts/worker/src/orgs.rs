@@ -323,6 +323,9 @@ pub fn service_from(s: &str) -> Option<Service> {
     }
 }
 
+/// Passwords' shared folders (`kind-4` in a record)
+pub const PASSWORDS: Service = Service::Later(4);
+
 /// The apps an organisation may hide in its space, by bit (org::Settings's
 /// `hidden`; the app's apps.rs names them the same)
 pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
