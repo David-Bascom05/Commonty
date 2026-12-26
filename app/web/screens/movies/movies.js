@@ -551,6 +551,7 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
     if (playing?.video !== video) return;
     listen();
     trace("sent", wanted.toFixed(1));
+    kept.sure = undefined;
     video.currentTime = wanted;
     clearTimeout(landing);
     landing = setTimeout(landAgain, 2500);
@@ -630,14 +631,31 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
     kept.getContext("2d").drawImage(video, 0, 0, kept.width, kept.height);
     kept.when = performance.now();
   };
+  // The same, looked at before it takes the place of the one there. Under load
+  // the window gave none for seconds on end, and the picture of two jumps
+  // before stood behind the next one. `kept.sure`: when the last one of the
+  // place the film is at was seen to be there
+  const fresh = el("canvas");
+  const keepSure = () => {
+    if (!hasPicture()) return false;
+    if (!kept.full) keepPicture();
+    if (fresh.width !== kept.width || fresh.height !== kept.height) { fresh.width = kept.width; fresh.height = kept.height; }
+    const g = fresh.getContext("2d");
+    g.clearRect(0, 0, fresh.width, fresh.height);
+    g.drawImage(video, 0, 0, fresh.width, fresh.height);
+    if (!gives(fresh)) return false;
+    kept.getContext("2d").drawImage(fresh, 0, 0);
+    kept.full = true;
+    kept.when = kept.sure = performance.now();
+    return true;
+  };
   const holdPicture = async () => {
     if (!hasPicture()) return;
-    keepPicture();
-    // the film's first: waited for, looked at
-    for (const since = performance.now(); !kept.full && performance.now() - since < 3000;) {
-      await drawn();
-      if (gives(kept)) kept.full = true; else keepPicture();
-    }
+    if (performance.now() - (kept.sure ?? -Infinity) < 2500) { keepPicture(); return; }
+    // none of this place yet: waited for, a later picture but never another's
+    const since = performance.now();
+    while (!keepSure() && performance.now() - since < 1500) await drawn();
+    trace("held", kept.sure >= since ? "" : "none", `after ${Math.round(performance.now() - since)}`);
   };
   // the first picture told of near the place of the jump being made: paused,
   // the window can tell of it before it says that the jump has landed
@@ -652,6 +670,10 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
       const past = frame.mediaTime - place;
       mine.came = past >= -0.1 && past <= (video.paused ? 0.1 : 1);
       if (mine.came) { window.__movies.told = frame.mediaTime; trace("told", frame.mediaTime.toFixed(2)); }
+      else trace("told of another", frame.mediaTime.toFixed(2));
+      // (one on the way to the place, which a stopped decoder left standing
+      // for seconds: the kept one over it until the jump has landed)
+      video.style.zIndex = !mine.came && video.paused && video.seeking ? -2 : "";
       if (!mine.came) video.requestVideoFrameCallback(told);
     };
     video.requestVideoFrameCallback?.(told);
@@ -660,16 +682,17 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
   // paused, the window now and then showed black at the new place until it
   // played on (AV1): the picture there is kept as soon as it is told of
   const landed = () => {
+    video.style.zIndex = "";
     if (!video.paused) return;
-    if (atPlace?.came) keepPicture();
+    if (atPlace?.came) keepSure();
     const told = (_, frame) => {
       if (video.seeking || !video.paused) return;
-      if (Math.abs(frame.mediaTime - video.currentTime) <= 0.1) keepPicture();
+      if (Math.abs(frame.mediaTime - video.currentTime) <= 0.1) keepSure();
       video.requestVideoFrameCallback(told);
     };
     video.requestVideoFrameCallback?.(told);
     // (none told of: the jump has landed, so its picture is there)
-    setTimeout(() => { if (video.paused && !video.seeking && hasPicture()) keepPicture(); }, 500);
+    setTimeout(() => { if (video.paused && !video.seeking) keepSure(); }, 500);
   };
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
@@ -1009,7 +1032,7 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
   const ticker = setInterval(() => {
     if (!video.isConnected) return;
     paint();
-    if (!document.hidden && !video.paused && !video.seeking && leaving === null && hasPicture() && !(performance.now() - kept.when < 1000)) { keepPicture(); kept.full ||= gives(kept); }
+    if (!document.hidden && !video.paused && !video.seeking && leaving === null && !(performance.now() - kept.sure < 1000)) keepSure();
   }, 250);
   video.addEventListener("timeupdate", () => {
     if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;

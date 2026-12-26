@@ -119,7 +119,7 @@ const jumpCode = text.slice(jumpFrom, text.indexOf("\n  };\n", jumpFrom) + 6);
 test("the clock is at the place of a jump the moment it is asked for, and the last one asked for wins", async () => {
   const shown = [], held = [];
   const video = { currentTime: 50, seeking: false };
-  const { seekTo, clockAt } = new Function("video", "holdPicture", "playing", "listen", "landAgain", "paint", `let landing = 0; const from = 0, trace = () => {}; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
+  const { seekTo, clockAt } = new Function("video", "holdPicture", "playing", "listen", "landAgain", "paint", `let landing = 0; const from = 0, trace = () => {}, kept = {}; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
     video, () => new Promise((ok) => held.push(ok)), { video }, () => {}, () => {}, (at) => () => shown.push(at()));
   const jump = seekTo(40);
   assert.deepEqual([shown.at(-1), clockAt(), video.currentTime], [40, 40, 50]);
