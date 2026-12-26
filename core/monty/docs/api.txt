@@ -25,6 +25,7 @@ crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Finished :: pub
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub chunk_id: String
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub label: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub page: String
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub place: String
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub url: String
 crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub version: String
@@ -118,7 +119,7 @@ crate::eval: pub fn score(index: &DocsIndex, embedder: &dyn Embedder, cases: &[C
 crate::help: impl MontyApp for HelpApp<'_>
 crate::help: pub const APP: &str
 crate::help: pub const SEARCH_REQUEST: &str
-crate::help: pub fn place_id(page: &str) -> String
+crate::help: pub fn place_of(bundle: &Bundle, page: &str) -> String
 crate::help: pub fn requests() -> RequestSet
 crate::help: pub struct HelpApp<'a>
 crate::help: pub struct HelpApp<'a> :: pub bundle: &'a Bundle
@@ -171,6 +172,7 @@ crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub s
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub heading_path: Vec<String>
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub page: String
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub page_title: String
+crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub place: String
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub routine: Option<String>
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub score: f32
 crate::passage: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Passage :: pub text: String
