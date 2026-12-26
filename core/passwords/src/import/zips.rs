@@ -58,8 +58,9 @@ fn custom(name: &str, value: String, covered: bool) -> Value {
 /// The parts of an identity, by the ids 1Password gives them, as ours are named
 const IDENTITY: &[(&str, &str)] = &[("firstname", "firstName"), ("initial", "middleName"), ("lastname", "lastName"), ("company", "company"), ("defphone", "phone"), ("email", "email"), ("username", "username")];
 
-/// One item: its record, and the ids of the files it names
-fn one_item(it: &Value) -> (Value, Vec<String>) {
+/// One item: its record, and the ids of the files it names. `titles`: every
+/// item's, by its id, as one can point at another
+fn one_item(it: &Value, titles: &std::collections::HashMap<String, String>) -> (Value, Vec<String>) {
     let (o, d) = (&it["overview"], &it["details"]);
     let (title, notes) = (s(&o["title"]), s(&d["notesPlain"]));
     let category = s(&it["categoryUuid"]);
@@ -73,11 +74,19 @@ fn one_item(it: &Value) -> (Value, Vec<String>) {
                 continue;
             }
             let (id, own) = (s(&f["id"]), s(&f["title"]));
-            let own = if own.is_empty() { id.clone() } else { own };
+            let own = [own, id.clone(), "Field".into()].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
             // two fields of one name are told apart by their sections
             let part = s(&sec["title"]);
             let name = if !part.is_empty() && fields.iter().any(|(_, n, _)| *n == own) { format!("{part}: {own}") } else { own };
-            fields.push((id, name, f["value"].clone()));
+            let mut v = f["value"].clone();
+            if let Some(t) = v["reference"].as_str().and_then(|r| titles.get(r)) {
+                v = j!({ "string": t });
+            }
+            let public = v["sshKey"]["metadata"]["publicKey"].as_str().filter(|k| !k.is_empty()).map(str::to_string);
+            fields.push((id, name, v));
+            if let Some(k) = public {
+                fields.push((String::new(), "public key".into(), j!({ "string": k })));
+            }
         }
     }
     let mut take = |id: &str| fields.iter().position(|(i, _, v)| i == id && !value_of(v).0.is_empty()).map(|n| fields.remove(n).2);
@@ -134,7 +143,8 @@ fn one_item(it: &Value) -> (Value, Vec<String>) {
     for f in list(&d["loginFields"]) {
         let (kind, v) = (s(&f["fieldType"]), s(&f["value"]));
         if s(&f["designation"]).is_empty() && !v.is_empty() && !matches!(kind.as_str(), "C" | "B" | "I" | "R") {
-            extra.push(custom(&s(&f["name"]), v, kind == "P"));
+            let name = [s(&f["name"]), s(&f["id"]), "Field".into()].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
+            extra.push(custom(&name, v, kind == "P"));
         }
     }
     extra.extend(urls.into_iter().map(|u| custom("Website", u, false)));
@@ -169,14 +179,28 @@ pub fn one_password(b: &[u8]) -> Result<Parsed, String> {
         let (id, name) = rest.split_once("__").unwrap_or((rest, rest));
         Some((id, (name.rsplit('/').next().unwrap_or(name), e)))
     }).collect();
-    for account in v["accounts"].as_array().ok_or("no accounts in the file")? {
+    let accounts = v["accounts"].as_array().ok_or("no accounts in the file")?;
+    // an item stands under "item", or by itself
+    let whole = |it: &Value| if it["item"].is_object() { it["item"].clone() } else { it.clone() };
+    let mut titles = std::collections::HashMap::new();
+    for it in accounts.iter().flat_map(|a| a["vaults"].as_array().into_iter().flatten()).flat_map(|v| v["items"].as_array().into_iter().flatten()) {
+        let it = whole(it);
+        titles.insert(s(&it["uuid"]), s(&it["overview"]["title"]));
+    }
+    for account in accounts {
         for vault in account["vaults"].as_array().cloned().unwrap_or_default() {
             let folder = vault["attrs"]["name"].as_str().map(str::to_string);
             for it in vault["items"].as_array().cloned().unwrap_or_default() {
-                // an item stands under "item", or by itself
-                let it = if it["item"].is_object() { &it["item"] } else { &it };
-                let (record, named) = one_item(it);
+                let it = whole(&it);
+                let (record, named) = one_item(&it, &titles);
                 let title = record["name"].as_str().unwrap_or("--").to_string();
+                // a part of an item this does not know, as one made later: said, never left out in silence
+                for (part, v) in it["details"].as_object().into_iter().flatten() {
+                    let empty = v.is_null() || v == "" || v == &j!([]) || v == &j!({});
+                    if !empty && !["loginFields", "notesPlain", "sections", "passwordHistory", "documentAttributes", "password"].contains(&part.as_str()) {
+                        out.skipped.push(format!("{title}: its {part} could not be read"));
+                    }
+                }
                 let mut e = Entry::new(record, folder.clone());
                 for id in named {
                     match held.get(id.as_str()) {
@@ -258,13 +282,13 @@ mod tests {
             })),
             item("004", "Me", j!({}), j!({ "sections": [sec("Name", j!([f("firstname", "first name", j!({ "string": "Ana" })), f("lastname", "last name", j!({ "string": "Moreno" })), f("birthdate", "birth date", j!({ "date": 0 })), f("email", "email", j!({ "email": { "email_address": "ana@moreno.test", "provider": null } })), f("address", "address", j!({ "address": { "street": "1 Lake Road", "city": "Zug", "country": "ch", "zip": "6300", "state": "" } }))]))] })),
             item("006", "Deed", j!({}), j!({ "documentAttributes": { "fileName": "deed.txt", "documentId": "doc2", "decryptedSize": 3 } })),
-            item("777", "A kind made later", j!({}), j!({ "notesPlain": "words", "sections": [sec("", j!([f("k", "private key", j!({ "sshKey": { "privateKey": "made-up-key" } })), f("n", "", j!({ "string": "named by its id" })), f("z", "nothing", j!({ "string": "" }))]))] })),
+            item("777", "A kind made later", j!({}), j!({ "notesPlain": "words", "newPart": { "a": 1 }, "emptyPart": {}, "sections": [sec("", j!([f("k", "private key", j!({ "sshKey": { "privateKey": "made-up-key" } })), f("n", "", j!({ "string": "named by its id" })), f("z", "nothing", j!({ "string": "" }))]))] })),
             item("002", "Blue", j!({}), j!({ "sections": [sec("", j!([f("ccnum", "number", j!({ "creditCardNumber": "4111" })), f("type", "type", j!({ "creditCardType": "visa" })), f("expiry", "expiry", j!({ "monthYear": 202_703 })), f("pin", "PIN", j!({ "concealed": "0000" })), f("validFrom", "valid from", j!({ "monthYear": 202_403 }))]))] })),
             item("001", "Lost", j!({}), j!({ "sections": [sec("", j!([f("e", "scan", j!({ "file": { "fileName": "x", "documentId": "gone" } }))]))] })),
         ]);
         let data = j!({ "accounts": [{ "vaults": [{ "attrs": { "name": "Personal" }, "items": items }] }] });
         let p = one_password(&zip::write(&[("export.data", data.to_string().as_bytes()), ("files/doc1__scan.pdf", b"%PDF"), ("files/doc2__deed.txt", b"abc"), ("files/doc3__nobody.txt", b"x")])).unwrap();
-        assert_eq!(p.skipped, ["Lost: a file it names is not in the export", "1 files belong to no item"]);
+        assert_eq!(p.skipped, ["A kind made later: its newPart could not be read", "Lost: a file it names is not in the export", "1 files belong to no item"]);
         let fields = |i: usize| p.items[i].record["fields"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["value"].as_str().unwrap(), f["type"].as_i64().unwrap())).collect::<Vec<_>>();
         let shop = &p.items[0];
         assert_eq!((shop.record["login"]["username"].as_str(), shop.record["login"]["totp"].as_str()), (Some("ana"), Some("ABC")));

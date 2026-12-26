@@ -6,6 +6,7 @@ crate: pub mod folders
 crate: pub mod icons
 crate: pub mod passwords
 crate: pub mod prelude
+crate: pub use commonty_passwords::import
 crate::checks: pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String>
 crate::checks: pub fn of(items: &Value) -> Value
 crate::folders: impl Folders
