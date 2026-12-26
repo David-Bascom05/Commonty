@@ -144,7 +144,7 @@
 .pages-screen .dbtable tr.over td { box-shadow: inset 0 0 0 1px var(--accent); }
 .pages-screen .pthen .dbgrip { display: none; }
 .pages-screen .dbname .dbgrip + input { padding-left: 4px; }
-.pages-screen .pmain .dbtable th:first-child .dbsort, .pages-screen .pinset .dbtable th:first-child .dbsort { padding-left: 36px; }
+.pages-screen .pmain .dbtable th:first-child .dbsort, .pages-screen .pinset .dbtable th:first-child .dbsort { padding-left: 44px; }
 .pages-screen .pthen .dbtable th:first-child .dbsort { padding-left: 12px; }
 @media (hover: none) { .pages-screen .dbgrip { opacity: 1; } }
 .pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px 96px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
