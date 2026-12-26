@@ -360,6 +360,33 @@ Decided by David 2026-12-15:
 - A game server is a computer whose image is the game's (games.md): game
   images are library entries too.
 
+### Other systems for computers
+
+The library has CI's Ubuntu images, which are runners: they end in CI's
+layer, and a computer cannot start from one. A computer's Ubuntu is a
+library image of its own on the same pinned base, never a second list: the
+library's definitions that say `computers` are what the controller takes,
+what a box builds and what the app offers.
+
+- The base is the distribution's own cloud image, pinned by hash. Ubuntu's
+  pin, and the package snapshot's date, are the ones CI's full image has
+  (`core/ci/images/ubuntu-full/source.json`), so the two move together.
+- The computer's layer: the guest agent, from pinned packages, and the line
+  at login that names a newer image. sshd and cloud-init are the cloud
+  image's; the first-boot seed (`core/compute/box/src/seed.rs`) sets the
+  login, DNS, the NICs and /home on the second disk.
+- It is built offline, in a build VM, into one file.
+- The app offers an image once a box that may run the member's computers has
+  it ready.
+- What Ubuntu costs a box, measured 2026-12-26: 0.6 GB for the image and
+  0.6 GB for its base, and 0.6 GB more for the copy computers start from
+  once one is made; built in two and a half minutes on 4 cores without KVM,
+  the downloads included. A box builds it at idle priority.
+- A box builds it once the pinned revision (`core/compute/images/pin.json`)
+  has it and `imageBuild.images` names it, both in one change.
+- Debian and Fedora take the same shape after Ubuntu, each with its own
+  base and its own pinned guest agent.
+
 ## The UI
 
 Git, a repository's Images tab (beside Packages and Actions):
@@ -473,7 +500,11 @@ Built:
   and the controller's computer list says `newerImage` for each; the NixOS image's login message reads it (in the image
   once its pin moves).
 
-Not yet: Public and organisation entries (written in the clear by Git's
+- Ubuntu for computers (`core/compute/images/ubuntu.nix`), in the library,
+  taken by the controller and offered by the app once a box has it.
+
+Not yet: boxes building Ubuntu (the pin), Debian and Fedora for computers
+(Other systems for computers), Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
 box), the Computers pages' Update available (they read `newerImage`),
