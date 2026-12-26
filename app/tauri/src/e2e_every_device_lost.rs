@@ -16,6 +16,8 @@
 //!
 //! Needs what the app's other end-to-end tests need: the `commonty` command,
 //! node with workers/mail, git
+#[cfg(target_os = "linux")]
+mod away;
 mod shared;
 
 use crate::services::prelude::*;
@@ -147,10 +149,15 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
 
 /// This test again, as another process with `part` to play
 fn play(part: &str, at: &Path) {
+    play_with(part, at, &[])
+}
+
+fn play_with(part: &str, at: &Path, more: &[(&str, String)]) {
     let out = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "e2e_every_device_lost::a_device", "--nocapture"])
         .env(PART, part)
         .env(AT, at)
+        .envs(more.iter().map(|(k, v)| (k, v)))
         .env("HOME", at.join(format!("home-{part}")))
         .output()
         .unwrap();
@@ -232,6 +239,10 @@ fn shown() -> &'static (Value, Value) {
 fn a_device() {
     let (Ok(part), Some(at)) = (std::env::var(PART), std::env::var_os(AT).map(PathBuf::from)) else { return };
     std::fs::create_dir_all(at.join(format!("home-{part}"))).unwrap();
+    #[cfg(target_os = "linux")]
+    if let Some(part) = part.strip_prefix("away-") {
+        return away::plays(part, &at);
+    }
     let fleet: Fleet = serde_json::from_slice(&std::fs::read(at.join("fleet.json")).unwrap()).unwrap();
     if let Some(part) = part.strip_prefix("shared-") {
         return shared::plays(part, &fleet, &at);
@@ -297,7 +308,7 @@ fn until(what: &str, f: impl Fn() -> bool) {
 fn sent(d: &Device) {
     until("not all is sent", || {
         let _ = d.send_now(Duration::from_secs(1));
-        d.saves_waiting().is_empty() && d.sync_whole() == Ok(true) && d.with_client(|c| Ok(c.cached_stored().is_empty())) == Ok(true)
+        d.saves_waiting().is_empty() && d.sync_whole() == Ok(true) && d.with_client(|c| Ok(c.cached_stored().is_empty() && !c.unsent())) == Ok(true)
     });
 }
 

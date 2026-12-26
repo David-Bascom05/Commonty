@@ -197,6 +197,11 @@ device, and signs in on a new one with the recovery key: each app must show
 what it showed before, by content. `shared` beside it does the same for spaces
 of several people. What they leave out is said there.
 
+`away` beside it is the opposite case: a device is changed offline in every
+app, is off for 200 days while the person goes on elsewhere, and comes back.
+Nothing it had not sent is lost, and nothing old takes the place of something
+newer.
+
 ## How it is built
 
 - Our own thin layer, in Rust. Nothing existing fits: the systems that encrypt
