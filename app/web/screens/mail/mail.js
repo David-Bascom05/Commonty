@@ -959,7 +959,7 @@ function step(by) {
 
 const KEYS = [
   ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"],
-  ["C", "New email"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
+  ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
 // the messages' rows are on the screen: not under Drafts, where the inbox is
@@ -1261,6 +1261,11 @@ function writer(p, over, under = null) {
       if (at.length > 1 && status.mailDomain && at.at(-1) !== status.mailDomain) { say(`Mail can be sent to members only: ${to.value.trim()} is outside.`); to.focus(); return; }
       sendAs(null);
     });
+    const byKey = (ev) => {
+      if (ev.key !== "Enter" || !(ev.ctrlKey || ev.metaKey) || ev.isComposing) return;
+      ev.preventDefault();
+      if (!ev.repeat && !send.disabled) send.click();
+    };
     const addFiles = async (how) => {
       try {
         const had = files.length;
@@ -1336,6 +1341,7 @@ function writer(p, over, under = null) {
           btn("Full page", whole)),
         body, attached, problem, confirm, others,
         el("div", { className: "reply-acts" }, send, attach, quoting, el("span", { className: "grow" }), discard));
+      mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
     }
@@ -1346,6 +1352,7 @@ function writer(p, over, under = null) {
         el("label", { className: "line" }, el("span", { text: "To" }), to),
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
         attached, problem, confirm, others, body));
+    mine.el.addEventListener("keydown", byKey);
     return mine;
 }
 
