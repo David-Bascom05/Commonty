@@ -1304,6 +1304,7 @@ async function star(page, on, before) {
 function starOf(page) {
   const b = el("button", { type: "button", className: "pshare-open pstar", onclick: async () => { await star(page, !isStar(page)); say(); } }, icon("star", 18));
   const say = () => { b.ariaPressed = String(isStar(page)); b.title = b.ariaLabel = isStar(page) ? "Remove from Favourites" : "Add to Favourites"; };
+  b.say = say;
   say();
   return b;
 }
@@ -2026,6 +2027,7 @@ function hear(o) {
   problems = o.problems ?? [];
   deleted = o.deleted ?? {};
   stars = o.stars ?? [];
+  document.querySelector(".pages-screen .pstar")?.say();
   if (o.said) fail(o.said);
   held = o.behind ?? null;
   drawHeld();
