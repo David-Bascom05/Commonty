@@ -50,9 +50,10 @@ function onKey(e) {
   if (!l || asks(l)) return;
   if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); l.close(); return; }
   if (e.key !== "Tab" || !l.panel.contains(document.activeElement)) return;
-  e.stopImmediatePropagation();
-  if (l.tabCloses) { l.close(); return; }
+  if (l.tabCloses) { e.stopImmediatePropagation(); l.close(); return; }
   wrapTab(e, l.panel);
+  // (a field in it may have its own use for the key: popup.js leaves it alone too)
+  if (e.defaultPrevented) e.stopImmediatePropagation();
 }
 function onPress(e) {
   prune();

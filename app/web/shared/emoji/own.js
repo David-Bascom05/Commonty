@@ -8,7 +8,8 @@ import { adopt } from "../../kit/style.js";
 
 adopt("own-emoji", `
 .ownemoji { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; object-fit: contain; }
-.emoown { width: min(400px, 84vw); }
+.emoown { width: min(460px, 84vw); }
+.emonew > span:empty { display: none; }
 .emohead { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
 .emohead h3 { margin: 0; font-size: 14px; }
 .emolist { display: flex; flex-direction: column; gap: var(--s2); max-height: 40vh; overflow-y: auto; }
