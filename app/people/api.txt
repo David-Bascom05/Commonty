@@ -52,6 +52,7 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub text: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown_since: Option<u64>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed :: pub before: Vec<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed :: pub item: String
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sealed :: pub to: String
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs

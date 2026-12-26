@@ -114,7 +114,11 @@ until as many newer keys came as devices were taken off. Without an answer the m
 device taken off may have the key read last, so that one is never used unasked, and what was sealed to it and has
 not gone is sealed anew (`a_key_that_may_have_moved_is_never_used_unasked`,
 `without_an_answer_a_message_waits_for_the_newest_key_and_goes_by_itself`,
-`what_waits_for_a_box_goes_under_the_newest_key`). For a friend who had taken one off before the first message, or two
+`what_waits_for_a_box_goes_under_the_newest_key`). A box may have taken what was sealed before, and its
+answer been lost. So before an ask or an answer to a link goes sealed anew, the boxes are asked what they hold from the key
+it is written with: one that has it already is enough, and is no refusal, though the box would call the link used and
+the ask changed. A box says it as hashes, to that key alone (`an_answer_a_box_has_already_ends_no_friendship_when_their_key_moves`,
+`an_ask_a_box_has_already_is_not_changed_when_their_key_moves`). For a friend who had taken one off before the first message, or two
 under one new key, that count is never reached and the users service goes on being asked. It can
 then see that this friendship goes on, and when something is sent (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
 `a_friends_new_key_is_used_while_the_removal_is_only_asked_for`, `a_friends_new_key_is_used_however_late_it_comes`).
