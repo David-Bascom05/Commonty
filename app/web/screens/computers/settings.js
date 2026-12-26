@@ -74,7 +74,7 @@ function newTab() {
       : where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
   };
   draw();
-  if (!known) load().then(draw, () => {});
+  if (!known) load().then(draw).catch((e) => says(fits, `What your boxes have room for did not come: ${e}`));
   return sections(
     el("section", { className: "sect cp-wide" }, el("h2", { text: "A new computer starts with" }),
       el("div", { className: "card cp-starts" }, el("div", {}, line, fits),
@@ -232,7 +232,7 @@ export const computerSettings = {
     this.ticker = setInterval(() => {
       if (!root.isConnected) { clearInterval(this.ticker); return; }
       const c = known?.find((x) => x.id === p.id);
-      if (c && busy(c)) load().then(now, () => {});
+      if (c && busy(c)) load().then(now, () => { /* its last state stays, and it is asked for again */ });
       lookNow();
     }, 4000);
     if (known) { draw(); lookNow(); }
