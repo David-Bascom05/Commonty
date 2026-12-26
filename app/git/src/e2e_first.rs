@@ -187,6 +187,27 @@ fn the_app_fetches_a_first_copy_once_behind_the_page() {
     }
 }
 
+/// The app's fresh look answers with the list, and makes the first copies
+/// behind it without the repository ever opened
+#[test]
+fn the_app_makes_first_copies_behind_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("one");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_bound(&dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
+    let (d, _) = with_slow_box(&dir);
+    pushed(&d, tmp.path(), 2, 3, 2 << 20);
+    let local = crate::git::local(&d, &dir.join("git"), "maria");
+    assert!(local.cold("first-garden"));
+    let list = d.git_in(None, act(&json!({ "do": "refresh" }))).unwrap();
+    assert_eq!(list[0]["name"], "first-garden");
+    let began = Instant::now();
+    while !local.uncopied().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(30), "never copied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Measured by hand: cargo test -p commonty-app-git first_opening -- --ignored --nocapture
 #[test]
 #[ignore = "about a minute: 300 MB over a line of 50 Mbit/s"]
@@ -199,4 +220,64 @@ fn first_opening_of_300_mb() {
         println!("{what}: {at:.1?}");
     }
     println!("whole: {whole:.1?}");
+}
+
+/// The walk's own world opens a large repository as the app does: its front
+/// page before its copy is whole. MB=300 for one as large as people have
+#[test]
+fn the_walks_world_opens_a_large_one_before_its_copy_is_whole() {
+    use crate::gitworld::{World, BOX_MS, BOX_RATE};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mb: usize = std::env::var("MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    let ask = |v: Value| w.run(act(&v)).unwrap();
+    let began = Instant::now();
+    w.push_large("first-workshop", mb, 5000, 131).unwrap();
+    println!("pushed {mb} MB in {:.1?}", began.elapsed());
+    commonty_git::app::tell_moved("first-workshop");
+    assert!(w.local().cold("first-workshop"));
+    // 50 Mbit/s, 40 ms away
+    BOX_RATE.store(6_250_000, Relaxed);
+    BOX_MS.store(40, Relaxed);
+    let began = Instant::now();
+    let got: Vec<Value> = std::thread::scope(|s| {
+        let w = &w;
+        ["repo", "tree", "commits", "readme"].map(|d| s.spawn(move || {
+            let v = w.first(&act(&json!({ "do": d, "repo": "first-workshop" })), |copy| { std::thread::spawn(copy); }).unwrap().unwrap();
+            println!("{d} after {:.1?}", began.elapsed());
+            v
+        })).into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let page = began.elapsed();
+    assert!(w.local().cold("first-workshop"), "the page waited for the whole copy");
+    BOX_RATE.store(0, Relaxed);
+    BOX_MS.store(0, Relaxed);
+    assert_eq!(got[3]["text"], "# Workshop\n\nBuild 4999\n");
+    assert_eq!(got[2]["commits"][0]["summary"], "Build 4999");
+    // a model kept as a Git LFS object, once the copy is there
+    let model = ask(json!({ "do": "bytes", "repo": "first-workshop", "path": "models/post-130.stl" }));
+    println!("page {page:.1?}, a model after {:.1?}: {model:.60}", began.elapsed());
+    assert!(model["size"].as_u64().unwrap() > 1000, "{model}");
+}
+
+/// A large repository made on another device: the fresh look lists it at
+/// once and answers, and never waits for its first copy
+#[test]
+fn a_fresh_look_lists_a_large_one_before_its_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 12 MiB on a line of 4 MiB a second
+    let mut c = new_device(tmp.path(), 1, 6, 2 << 20, Some(4 << 20), 2);
+    let local = Local::new(&tmp.path().join("two/git"), "maria");
+    let began = Instant::now();
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    let took = began.elapsed();
+    assert_eq!(list[0]["name"], "first-garden");
+    assert!(took < Duration::from_millis(1500), "the list came after {took:?}");
+    // its copy is left to be made behind the list, which then has it whole
+    assert_eq!(local.uncopied(), ["first-garden"]);
+    let card = local.run(&mut c, act(&json!({ "do": "repo", "repo": "first-garden" }))).unwrap();
+    assert!(local.uncopied().is_empty());
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    assert_eq!(list, json!([card]));
 }

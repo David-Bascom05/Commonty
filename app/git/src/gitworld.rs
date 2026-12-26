@@ -111,16 +111,55 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_shapes(|path, file, beside| commonty_shapes::shapes(path, file, beside, || true))
     }
 
     pub fn storage(&self) -> PathBuf {
         self.root.join("storage")
     }
 
+    /// The first copies a fresh look left out, one after another
+    pub fn copies(&self) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let Ok(_one) = ONE.try_lock() else { return };
+        for repo in self.local().uncopied() {
+            if let Err(e) = self.run(Action::Repo { repo: repo.clone() }) {
+                eprintln!("walk: git: {repo} not fetched: {e}");
+            }
+        }
+    }
+
+    /// A read of a repository's front page whose copy is not here yet: the
+    /// copy is made `behind` and the page answered from what has come of it,
+    /// as the app does it (git.rs, first_copy); None: `run` answers
+    pub fn first(&self, action: &Action, behind: impl FnOnce(Box<dyn FnOnce() + Send>)) -> Option<Result<Value, String>> {
+        static FETCHING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let local = self.local();
+        let repo = commonty_git::app::front(action).filter(|r| local.cold(r))?;
+        let (going, at) = (local.beginning(repo), local.kept(repo));
+        if FETCHING.lock().unwrap_or_else(|e| e.into_inner()).insert(at.clone()) {
+            let (w, repo) = (World { root: self.root.clone(), username: self.username.clone() }, repo.to_string());
+            behind(Box::new(move || {
+                let _going = going;
+                if let Err(e) = w.run(Action::Repo { repo: repo.clone() }) {
+                    eprintln!("walk: git: {repo} not fetched: {e}");
+                }
+                FETCHING.lock().unwrap_or_else(|e| e.into_inner()).remove(&at);
+            }));
+        } else {
+            drop(going);
+        }
+        local.early(action)
+    }
+
     /// One action, as the window's command answers it; numbers for issues
     /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
+        self.run_with(self.local(), action)
+    }
+
+    /// The same, with repositories read another way
+    pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
         // one client, lent to one action at a time, as the device's is: a
         // read waits while a fresh look has it out on the network
         static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -143,7 +182,7 @@ impl World {
         }
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
-        self.local()
+        local
             .with_counter(counter, Some(names_key))
             .run(&mut c, action)
     }
@@ -213,30 +252,100 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
     }
 
+    /// A repository as large as `mb` MB of files that do not compress, with
+    /// `commits` commits over the last year and `large` 3D models kept as Git
+    /// LFS objects
+    pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String> {
+        use std::io::Write;
+        let io = |e: std::io::Error| e.to_string();
+        let work = self.root.join(format!("work-{repo}"));
+        std::fs::create_dir_all(&work).map_err(io)?;
+        self.stock_git(&work, &["init", "--quiet", "--initial-branch=main"])?;
+        // bytes nothing shrinks: no time spent trying
+        self.stock_git(&work, &["config", "core.compression", "0"])?;
+        let mut pointers = Vec::new();
+        {
+            let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+            ordered(&c.owner());
+            c.sync().map_err(|e| format!("sync: {e}"))?;
+            let object = self.root.join("object");
+            let mut area = commonty_git::repo::area(&mut c, repo, false);
+            for i in 0..large {
+                std::fs::write(&object, part(Some(10.0 + i as f32))).map_err(io)?;
+                let (oid, size) = commonty_git::area::sha256_file(&object)?;
+                area.lfs_put(&oid, &object)?;
+                pointers.push(format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n"));
+            }
+            area.done()?;
+            std::fs::remove_file(&object).map_err(io)?;
+        }
+        // its history, as `git fast-import` reads it
+        let stream = self.root.join("stream");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&stream).map_err(io)?);
+        let file = |out: &mut std::io::BufWriter<std::fs::File>, path: &str, bytes: &[u8]| -> std::io::Result<()> {
+            write!(out, "M 100644 inline {path}\ndata {}\n", bytes.len())?;
+            out.write_all(bytes)?;
+            out.write_all(b"\n")
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let (mut assets, mut models) = (0, pointers.iter().enumerate());
+        for n in 0..commits {
+            let at = now - (commits - 1 - n) as u64 * (300 * 86400 / commits as u64);
+            let message = format!("Build {n}");
+            (|| {
+                write!(out, "commit refs/heads/main\ncommitter {0} <{0}@commonty.org> {at} +0000\ndata {1}\n{message}\n", self.username, message.len())?;
+                if n == 0 {
+                    file(&mut out, ".gitattributes", b"*.stl filter=lfs diff=lfs merge=lfs -text\n")?;
+                }
+                while assets < mb * (n + 1) / commits {
+                    let bytes: Vec<u8> = (0..1 << 17).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
+                    file(&mut out, &format!("assets/{assets}.bin"), &bytes)?;
+                    assets += 1;
+                }
+                for (i, pointer) in models.by_ref().take(large.div_ceil(commits)) {
+                    file(&mut out, &format!("models/post-{i:03}.stl"), pointer.as_bytes())?;
+                }
+                file(&mut out, &format!("src/part{}.rs", n % 200), format!("// made by build {n}\npub const HEIGHT: u32 = {};\n", n * 7 % 1000).as_bytes())?;
+                if n + 1 == commits || n % 50 == 0 {
+                    file(&mut out, "README.md", format!("# Workshop\n\nBuild {n}\n").as_bytes())?;
+                }
+                writeln!(out)
+            })().map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        drop(out);
+        let done = Command::new("git").current_dir(&work).args(["fast-import", "--quiet"]).stdin(std::fs::File::open(&stream).map_err(io)?).output().map_err(io)?;
+        std::fs::remove_file(&stream).map_err(io)?;
+        if !done.status.success() {
+            return Err(format!("git fast-import: {}", String::from_utf8_lossy(&done.stderr)));
+        }
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, "main"])
+    }
+
     /// Files for the viewers: a board, a drawing, and a 3D part, part.stl: a
     /// block, and in a second commit a smaller one on top of it
     pub fn push_part(&self, repo: &str) -> Result<(), String> {
-        fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
-            let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
-            [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-                .iter()
-                .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
-                .map(|t| {
-                    let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
-                    format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
-                })
-                .collect()
-        }
-        self.push_file(repo, "main", "board.kicad_pcb", r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
-(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
-(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
-(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
-(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
+        self.push_file(repo, "main", "board.kicad_pcb", BOARD)?;
         self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
-        let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
-        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
-        let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);
-        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\nsolid post\n{more}endsolid post\n"))
+        // an assembly of a part beside it, twice, both read from storage
+        self.push_file(repo, "main", "plate.fg", "shared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n")?;
+        self.push_file(repo, "main", "stand.fg", "assembly\nbase = part(\"plate.fg\", ground: true)\nlid = part(\"plate.fg\", at: pose(at: (0, 0, 20)))\n")?;
+        self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
+        self.push_file(repo, "main", "part.stl", &part(None))?;
+        self.push_file(repo, "main", "part.stl", &part(Some(18.0)))
+    }
+
+    /// For a pull request on what `push_part` pushed: a part as STEP, and on
+    /// `branch` a post on top of it and a track more on the board
+    pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String> {
+        let (plate, post) = (([0., 0., 0.], [60., 40., 6.]), ([10., 10., 6.], [22., 22., 18.]));
+        self.push_file(repo, "main", "bracket.step", &step_blocks("Bracket", &[plate]))?;
+        self.stock_git(&self.root.join(format!("work-{repo}")), &["checkout", "--quiet", "-b", branch])?;
+        self.push_file(repo, branch, "bracket.step", &step_blocks("Bracket", &[plate, post]))?;
+        let more = r#"(segment (start 15 26) (end 45 26) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20)"#;
+        self.push_file(repo, branch, "board.kicad_pcb", &BOARD.replace("(segment (start 15 20)", more))
     }
 
     /// A commit writing `path` on `branch`, pushed
@@ -253,9 +362,100 @@ impl World {
     }
 }
 
+// a 3D part: a block, and with `post` a smaller one on it, up to that height
+fn part(post: Option<f32>) -> String {
+    fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
+        let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+        [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+            .iter()
+            .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+            .map(|t| {
+                let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
+                format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
+            })
+            .collect()
+    }
+    let mut out = format!("solid part\n{}endsolid part\n", block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]));
+    if let Some(top) = post {
+        out += &format!("solid post\n{}endsolid post\n", block([10.0, 10.0, 6.0], [22.0, 22.0, top]));
+    }
+    out
+}
+
+const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
+(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
+(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#;
+
+/// A STEP file of one part, `name`, made of blocks, each by two corners
+fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
+    let mut lines: Vec<String> = [
+        "APPLICATION_CONTEXT('automotive design')",
+        "PRODUCT_CONTEXT('',#1,'mechanical')",
+        "PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design')",
+        "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))",
+        "(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))",
+        "(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())",
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#4,'distance_accuracy_value','')",
+        "(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#7))GLOBAL_UNIT_ASSIGNED_CONTEXT((#4,#5,#6))REPRESENTATION_CONTEXT('',''))",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut add = |line: String| {
+        lines.push(line);
+        format!("#{}", lines.len())
+    };
+    let triple = |v: [f32; 3]| v.map(|n| format!("{n:?}")).join(",");
+    let mut solids = Vec::new();
+    for (lo, hi) in blocks {
+        let at = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+        let points: Vec<String> = (0..8).map(|i| add(format!("CARTESIAN_POINT('',({}))", triple(at(i))))).collect();
+        let corners: Vec<String> = points.iter().map(|p| add(format!("VERTEX_POINT('',{p})"))).collect();
+        let mut edges = std::collections::BTreeMap::new();
+        let mut faces = Vec::new();
+        for (ring, out) in [([0, 2, 3, 1], [0., 0., -1.]), ([4, 5, 7, 6], [0., 0., 1.]), ([0, 1, 5, 4], [0., -1., 0.]), ([2, 6, 7, 3], [0., 1., 0.]), ([0, 4, 6, 2], [-1., 0., 0.]), ([1, 3, 7, 5], [1., 0., 0.])] {
+            let mut along = String::new();
+            let round: Vec<String> = (0..4)
+                .map(|k| {
+                    let (a, b): (usize, usize) = (ring[k], ring[(k + 1) % 4]);
+                    let (from, to) = (a.min(b), a.max(b));
+                    let way: [f32; 3] = std::array::from_fn(|k| if (from ^ to) >> k & 1 == 1 { 1. } else { 0. });
+                    let edge = edges.entry((from, to)).or_insert_with(|| {
+                        let d = add(format!("DIRECTION('',({}))", triple(way)));
+                        let v = add(format!("VECTOR('',{d},1.)"));
+                        let line = add(format!("LINE('',{},{v})", points[from]));
+                        (add(format!("EDGE_CURVE('',{},{},{line},.T.)", corners[from], corners[to])), d)
+                    });
+                    along.clone_from(&edge.1);
+                    add(format!("ORIENTED_EDGE('',*,*,{},.{}.)", edge.0, if a < b { "T" } else { "F" }))
+                })
+                .collect();
+            let ring_ = add(format!("EDGE_LOOP('',({}))", round.join(",")));
+            let bound = add(format!("FACE_OUTER_BOUND('',{ring_},.T.)"));
+            let normal = add(format!("DIRECTION('',({}))", triple(out)));
+            let place = add(format!("AXIS2_PLACEMENT_3D('',{},{normal},{along})", points[ring[0]]));
+            let plane = add(format!("PLANE('',{place})"));
+            faces.push(add(format!("ADVANCED_FACE('',({bound}),{plane},.T.)")));
+        }
+        let shell = add(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+        solids.push(add(format!("MANIFOLD_SOLID_BREP('{name}',{shell})")));
+    }
+    let shape = add(format!("ADVANCED_BREP_SHAPE_REPRESENTATION('{name}',({}),#8)", solids.join(",")));
+    let product = add(format!("PRODUCT('{name}','{name}','',(#2))"));
+    let formed = add(format!("PRODUCT_DEFINITION_FORMATION('','',{product})"));
+    let design = add(format!("PRODUCT_DEFINITION('design','',{formed},#3)"));
+    let its = add(format!("PRODUCT_DEFINITION_SHAPE('','',{design})"));
+    add(format!("SHAPE_DEFINITION_REPRESENTATION({its},{shape})"));
+    let data: String = lines.iter().enumerate().map(|(i, l)| format!("#{}={l};\n", i + 1)).collect();
+    format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('{name}','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n{data}ENDSEC;\nEND-ISO-10303-21;\n")
+}
+
 /// How long each request to one of the world's boxes takes, in ms (the
 /// walk's slow network)
 pub static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many bytes a second all of them send together; 0: as fast as it goes
+pub static BOX_RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct Far(std::sync::Arc<dyn PieceStore>);
 
@@ -266,6 +466,23 @@ impl Far {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
     }
+
+    // what was read, down the one line they all share
+    fn carry(bytes: usize) {
+        static FREE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let rate = BOX_RATE.load(std::sync::atomic::Ordering::Relaxed);
+        if rate == 0 {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let until = {
+            let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+            let until = free.unwrap_or(now).max(now) + std::time::Duration::from_secs_f64(bytes as f64 / rate as f64);
+            *free = Some(until);
+            until
+        };
+        std::thread::sleep(until.saturating_duration_since(now));
+    }
 }
 
 impl PieceStore for Far {
@@ -275,11 +492,11 @@ impl PieceStore for Far {
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get(name)
+        self.0.get(name).inspect(|b| Far::carry(b.len()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get_range(name, offset, len)
+        self.0.get_range(name, offset, len).inspect(|b| Far::carry(b.len()))
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
         Far::wait();
