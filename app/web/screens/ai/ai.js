@@ -186,6 +186,10 @@ function composer(chatId, meta) {
         images = [];
         attached.replaceChildren();
         grow();
+      } else if (box.value) {
+        // the app lets a chat's draft go with any message: what is still typed here is kept again
+        kept.on = null;
+        kept.type(box.value);
       }
       let oc = ai.opened.get(r.chat);
       if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
