@@ -532,10 +532,26 @@ pub struct Slow {
     held: std::sync::Mutex<(bool, usize)>,
     let_go: std::sync::Condvar,
     each: std::sync::atomic::AtomicU64,
+    asked: std::sync::atomic::AtomicUsize,
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
+    // sends stop half way: whether they do, and how many have
+    halved: std::sync::Mutex<(bool, usize)>,
+    whole: std::sync::Condvar,
     // done as something of the first name's kind is read next
     then: std::sync::Mutex<Option<Then>>,
+}
+
+// Whether this call to a box can be left for someone who waits (net.rs, its
+// thread's name). The sender asks on a copy of its own, on its own thread
+fn with_the_client() -> bool {
+    std::thread::current().name() == Some("network call")
+}
+
+/// A folder in memory where there is one: how long something waits there says
+/// nothing of the disk
+pub fn in_memory() -> tempfile::TempDir {
+    tempfile::tempdir_in("/dev/shm").or_else(|_| tempfile::tempdir()).unwrap()
 }
 
 /// `alone`, its account made on one box in memory, reached as a box on the
@@ -552,6 +568,24 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
     .unwrap();
     until_whole(&d);
     (d, slow)
+}
+
+/// What the storage under `at` keeps of what the boxes have, gone, as on a
+/// device that has the list alone; how many files it was
+pub fn let_go(at: &Path) -> usize {
+    let of = |at: &Path| std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    of(at)
+        .into_iter()
+        .map(|path| match path.file_name().and_then(|n| n.to_str()) {
+            Some("cache" | "keep") => {
+                let kept: Vec<_> = of(&path).into_iter().filter(|f| f.file_name().is_some_and(|n| n.len() == 64)).collect();
+                kept.iter().for_each(|f| std::fs::remove_file(f).unwrap());
+                kept.len()
+            }
+            _ if path.is_dir() => let_go(&path),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The place `with_slow_box` puts its box at
@@ -668,9 +702,22 @@ impl Slow {
     pub fn waiting(&self) -> usize {
         self.held.lock().unwrap().1
     }
+    /// Every send stops half way from now on, and goes on once this is off
+    pub fn halve(&self, on: bool) {
+        self.halved.lock().unwrap().0 = on;
+        self.whole.notify_all();
+    }
+    /// How many sends stopped half way that a holder of the client made
+    pub fn stopped(&self) -> usize {
+        self.halved.lock().unwrap().1
+    }
     /// Every call takes this long from now on
     pub fn each(&self, ms: u64) {
         self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// How many calls a holder of the client made
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
     /// The names of its files that begin so
     pub fn names(&self, prefix: &str) -> Vec<String> {
@@ -689,6 +736,7 @@ impl Slow {
         *self.then.lock().unwrap() = Some((prefix.into(), Box::new(f)));
     }
     fn files(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
+        self.asked.fetch_add(with_the_client() as usize, std::sync::atomic::Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(self.each.load(std::sync::atomic::Ordering::SeqCst)));
         let mut h = self.held.lock().unwrap();
         h.1 += 1;
@@ -701,6 +749,9 @@ impl Slow {
 
 impl commonty_storage::boxes::PieceStore for Slow {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let mut h = self.halved.lock().unwrap();
+        h.1 += (h.0 && with_the_client()) as usize;
+        drop(self.whole.wait_while(h, |h| h.0).unwrap());
         self.files().insert(name.into(), bytes.to_vec());
         Ok(())
     }

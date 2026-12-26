@@ -7,6 +7,9 @@ use super::*;
 pub(super) enum Base {
     Head,
     On(Option<VersionId>),
+    /// the same, for a change to join later: one saved before is the answer
+    /// only while nothing was made from it
+    Beside(Option<VersionId>),
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
@@ -55,11 +58,11 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Beside(Some(b)) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Saved(None, _) | Base::Late(_) => None,
+            Base::On(None) | Base::Beside(None) | Base::Saved(None, _) | Base::Late(_) => None,
         }
     }
 
@@ -84,6 +87,10 @@ impl Client {
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
         let mut standing = BTreeSet::new();
         for head in self.heads_of(path) {
+            if matches!(base, Base::Beside(_)) {
+                standing.insert(head.id);
+                continue;
+            }
             let mut at = Some(head.id);
             while let Some(id) = at.filter(|id| standing.insert(*id)) {
                 at = made_from.get(&id).copied().flatten();
@@ -114,7 +121,13 @@ impl Client {
         own.map(|v| v.id).collect()
     }
 
-    /// The same as `put_on`, read in segments
+    // a change made on `base`, for the next join to find: what was made from
+    // the same save since may have taken it off again, so that is no answer
+    pub(crate) fn put_beside(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
+        self.put_at(usable_name(path)?, data, Base::Beside(base))
+    }
+
+    /// `put_on`, read in segments
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_reader_at(usable_name(path)?, reader, Base::On(base))
     }

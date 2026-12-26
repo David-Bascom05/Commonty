@@ -48,6 +48,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
+/// What an app keeps on this device alone (`Saves::keep_here`): never sent
+const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
 // in the listed name of a version beside the one that has the path
 const COPY: &str = " (conflict from ";
@@ -362,6 +364,10 @@ fn under(app: &str, name: &str) -> bool {
 
 fn file_of(name: &str) -> String {
     format!("{FOLDER}/{}", hex::encode(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
+}
+
+fn here_of(name: &str) -> String {
+    file_of(name).replacen(FOLDER, HERE, 1)
 }
 
 fn now_ms() -> u64 {
@@ -932,6 +938,28 @@ impl Folder {
         Ok((Stamp { at, base: on.and_then(|s| s.base) }, rx))
     }
 
+    fn keep_here(&self, app: &str, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        if !under(app, name) {
+            return Err(NotSaved::Refused(format!("not a name of {app}'s")));
+        }
+        if bytes.len() > MOST_BYTES {
+            return Err(NotSaved::TooLarge);
+        }
+        let at = now_ms();
+        let (gen, sealed) = self.seal(name, at, None, bytes)?;
+        let k = Kept { kind: Kind::Text, how: How::Typed, app: app.into(), at, since: at, size: bytes.len() as u64, base: None, given: None, gone: vec![], gen, sealed };
+        commonty_storage::kept::write(&self.dir.join(here_of(name)), &k.encode()).map_err(|e| NotSaved::Refused(e.to_string()))
+    }
+
+    fn read_here(&self, ring: &Ring, app: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(b) = commonty_storage::kept::read(&self.dir.join(here_of(name))).map_err(|e| e.to_string())? else { return Ok(None) };
+        let k = Kept::decode(&b).map_err(|e| e.to_string())?;
+        match k.open(ring).map_err(|e| e.to_string())? {
+            (n, text) if k.app == app && n == name => Ok(Some(text)),
+            _ => Err("kept under another's name".into()),
+        }
+    }
+
     // the text waiting for this file, if one is, written by whoever comes first
     fn write_next(&self, file: &str) {
         if guard(&self.state).turns.get(file).is_none_or(|t| t.next.is_none()) {
@@ -1073,6 +1101,12 @@ impl Folder {
             k = Kept { kind: Kind::Removed, size: 0, gen, sealed, ..k };
         }
         self.write(&file, &k)
+    }
+
+    /// Whatever text of `name` waits here let go, the newest of the name or
+    /// not: for one whose versions storage forgets too (`Client::purge`)
+    pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved> {
+        self.remove(app, name, Stamp { at: u64::MAX, base: None })
     }
 
     /// What the boxes do not have, oldest first; the names with a ring only
@@ -1572,6 +1606,14 @@ impl Device {
         }
     }
 
+    // the app closes: every save goes into storage, due or not
+    pub(crate) fn give_all_saves(&self) {
+        let f = folder(&self.storage_dir());
+        if f.heads(None).iter().any(|(_, k)| matches!(k.kind, Kind::Text | Kind::Removed)) {
+            let _ = self.with_client_mut_bg(|c| Ok(f.give(c, true)));
+        }
+    }
+
     // the uploader's part (send.rs): what is due goes into storage, the
     // client free for others between the rounds. Whether any still waits
     pub(crate) fn give_saves(&self) -> bool {
@@ -1614,6 +1656,17 @@ impl Saves {
     pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.known()?;
         self.told(name, self.folder().save(self.app, name, bytes, on))
+    }
+
+    /// On this device alone, sealed as a save is and never sent: what is
+    /// written every few seconds and only wanted after a crash
+    pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        self.known()?;
+        self.folder().keep_here(self.app, name, bytes)
+    }
+
+    pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.folder().read_here(self.device.read_copy()?.ring(), self.app, name)
     }
 
     /// The save of `name`, or every save here, that does not open, set aside
@@ -1909,6 +1962,23 @@ mod tests {
         at(c).give(c, true);
         c.sync().unwrap();
         at(c).give(c, true);
+    }
+
+    // kept on this device alone: read back, nothing of it waits or is given
+    #[test]
+    fn what_is_kept_here_never_goes_to_the_boxes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.read_here(a.ring(), "music", "music/p/queue"), Ok(None));
+        for text in [&b"one"[..], b"two"] {
+            f.keep_here("music", "music/p/queue", text).unwrap();
+            assert_eq!(f.read_here(a.ring(), "music", "music/p/queue").unwrap().as_deref(), Some(text));
+        }
+        assert!(f.waiting(Some(a.ring())).is_empty());
+        assert_eq!(f.give(&mut a, true), 0);
+        assert!(a.heads_of("music/p/queue").is_empty());
+        assert!(f.keep_here("music", "mail/drafts/1", b"x").is_err() && f.read_here(a.ring(), "mail", "music/p/queue").is_err());
     }
 
     #[test]
