@@ -80,6 +80,7 @@ our own voice can take its place. Off until the person turns Speak on.
   speed up to 1.3 times it for what has waited a second. The screen
   keeps every word; the voice leaves out only what means nothing (`unsaid.rs`:
   "um", "you know" between commas, words said twice in a row);
+  pauses inside what it says are cut to 0.3 s, and to 0.1 s at its fastest;
   more than 8 s behind, the screen says so. The next piece's sound is made
   while the last of the one before is heard.
 - While the phone's speaker talks the engine does not listen, and the

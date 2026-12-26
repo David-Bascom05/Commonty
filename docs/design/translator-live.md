@@ -501,7 +501,7 @@ needs more:
   into English and 83% into Mandarin for three lines together (12 and 7
   samples; 80% is calculated with). It sometimes loses a detail, and left some
   Mandarin untranslated, so its answer has to be checked. Not built.
-- **Pauses at the marks inside a joined piece** are not in these figures. At
+- **Pauses at the marks inside a joined piece** are not in these figures (below). At
   0.2 s each the 28.0 s would be 47.1 s, and 32.4 s with them cut to 0.05 s.
   The phone's real pauses are not measured.
 - Leaving "um" and words said twice out before translating saves only 0.5%:
@@ -529,6 +529,19 @@ no number, name, negation or event. Three ways, on the same recorded meetings
   into English goes from 11.3 / 28.2 s to 10.3 / 24.8 s (median, slowest tenth),
   the other from 5.2 / 10.7 to 4.8 / 9.3 s. Into Mandarin nothing changes to
   speak of.
+
+### Pauses while the voice catches up
+
+Built: once a piece is said faster than the voice's own speed, a pause inside it
+is cut to 0.3 s, and to 0.1 s at speed 1.3 (`VoiceEnds.kt`). A stop inside a word is
+shorter. Calculated as above, with "um" already left out, median / slowest
+tenth; how long the phone's voice pauses at a mark is not measured:
+
+| A pause at its own speed | Dense Mandarin into English | Mandarin into English | Dense English into Mandarin |
+| --- | --- | --- | --- |
+| 0.15 s | 13.7 / 38.9 s, cut 13.2 / 37.4 | 5.7 / 15.1 s, cut 5.7 / 14.2 | 3.9 / 7.0 s, cut 3.9 / 6.8 |
+| 0.25 s | 16.2 / 48.9 s, cut 13.2 / 37.1 | 6.1 / 20.8 s, cut 5.7 / 14.3 | 4.1 / 7.7 s, cut 3.9 / 6.9 |
+| 0.40 s | 20.7 / 65.3 s, cut 13.2 / 37.1 | 9.1 / 30.5 s, cut 5.7 / 14.3 | 4.6 / 9.2 s, cut 3.9 / 6.9 |
 
 ## Models and data: what their licences ask
 
