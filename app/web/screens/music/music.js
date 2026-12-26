@@ -1296,19 +1296,19 @@ function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
 }
 
 // the words as typed, else the names the suggestions found (a wrong letter)
-const says = (...x) => { const q = query.toLowerCase(); return x.some((s) => (s || "").toLowerCase().includes(q)); };
-const own = (list, exact, kind) => { const e = list.filter(exact); return e.length ? e : list.filter((x) => search.names.some((n) => !n.source && n.kind === kind && n.id === x.id)); };
+const typedIn = (...x) => { const q = query.toLowerCase(); return x.some((s) => (s || "").toLowerCase().includes(q)); };
+const ownOf = (list, exact, kind) => { const e = list.filter(exact); return e.length ? e : list.filter((x) => search.names.some((n) => !n.source && n.kind === kind && n.id === x.id)); };
 // a name as two sources may write it: without its accents, signs and capitals
 const plain = (s) => (s || "").normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // Albums and artists: the library's, what was saved, and what the catalogues answered, each once. Whether there are any
 function fillFound(body, l) {
-  const albums = own(l.albums, (a) => says(a.title, a.artist), "album");
-  const artists = own(l.artists, (a) => says(a.name), "artist");
+  const albums = ownOf(l.albums, (a) => typedIn(a.title, a.artist), "album");
+  const artists = ownOf(l.artists, (a) => typedIn(a.name), "artist");
   const had = new Set(albums.map((a) => `${plain(a.title)}\n${plain(a.artist)}`)), of = new Set(artists.map((a) => plain(a.name)));
-  const all = [...new Map([...(ownOnly() ? [] : search.items), ...l.saved.filter((r) => says(r.title, r.by))].reverse().map((r) => [`${r.source}/${r.id}`, r])).values()];
+  const all = [...new Map([...(ownOnly() ? [] : search.items), ...l.saved.filter((r) => typedIn(r.title, r.by))].reverse().map((r) => [`${r.source}/${r.id}`, r])).values()];
   const records = all.filter((r) => !had.has(`${plain(r.title)}\n${plain(r.by)}`));
-  const makers = [...new Map(all.filter((r) => says(r.by) && !of.has(plain(r.by))).reverse().map((r) => [plain(r.by), r])).values()].reverse();
+  const makers = [...new Map(all.filter((r) => typedIn(r.by) && !of.has(plain(r.by))).reverse().map((r) => [plain(r.by), r])).values()].reverse();
   const cards = [...albums.map((a) => listCard(a.id, albumItem(a), a.tracks, { kind: "album", id: a.id })), ...records.map(recordCard)];
   const parts = [
     cards.length > 0 && { name: "title", draw: () => el("h2", { className: "mu-h2", text: "Albums" }) },
@@ -1323,8 +1323,8 @@ function fillFound(body, l) {
 
 // the person's own songs and playlists
 function fillOwn(body, l) {
-  const songs_ = own(l.songs, (s) => says(s.title, s.artist, s.album), "song");
-  const lists = own(l.playlists, (p) => says(p.name), "playlist");
+  const songs_ = ownOf(l.songs, (s) => typedIn(s.title, s.artist, s.album), "song");
+  const lists = ownOf(l.playlists, (p) => typedIn(p.name), "playlist");
   const ids = songs_.map((s) => s.id);
   const parts = [
     songs_.length > 0 && { name: "songs", draw: () => el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table([])),

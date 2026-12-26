@@ -4,7 +4,8 @@
 //   node --test tests/web/music.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 const text = readFileSync(new URL("../../app/web/screens/music/music.js", import.meta.url), "utf8");
 function cut(from) {
@@ -70,6 +71,15 @@ function searching(own) {
   m(body);
   return asked;
 }
+// the other tests take pieces of the page: a name declared twice would pass them, and no page would come
+test("each of Music's scripts is read whole, as the window reads it", () => {
+  const at = new URL("../../app/web/screens/music/", import.meta.url);
+  for (const f of readdirSync(at).filter((f) => f.endsWith(".js"))) {
+    const r = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: readFileSync(new URL(f, at)), encoding: "utf8" });
+    assert.equal(r.status, 0, `${f}: ${r.stderr}`);
+  }
+});
+
 test("a search of one's own music alone asks no catalogue, and one of everything does", async () => {
   const own = searching(true), all = searching(false);
   await settled(); await settled();
@@ -88,8 +98,8 @@ test("an album or artist of the library that a catalogue has too stands once in 
     const fill = (_, p) => { filled.push(p); };
     const m = new Function("fill", "ownOnly", "query", "search", `const el = () => {}, markNow = () => {}, artOf = () => null, plural = (n, w) => n + " " + w, show = () => {}, albumItem = (a) => a;
       const listCard = (key) => ({ name: key }), recordCard = (r) => ({ name: r.source + "/" + r.id }), card = listCard, shelfPart = (title, cards) => cards.length > 0 && { name: title, cards };
-      ${line("const says = ")}
-      ${line("const own = (list")}
+      ${line("const typedIn = ")}
+      ${line("const ownOf = (list")}
       ${line("const plain = ")}
       ${cut("function fillFound(")}
       return fillFound;`)(fill, () => ownOnly, query, { names: [], items });
