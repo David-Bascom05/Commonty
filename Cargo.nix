@@ -9680,9 +9680,20 @@ rec {
         crateName = "commonty-links-boxes";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-links-door";
+            path = "src/bin/commonty-links-door.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/links/boxes; };
         libName = "commonty_links_boxes";
         dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+          }
           {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
@@ -9716,8 +9727,17 @@ rec {
             packageId = "ed25519-dalek 2.2.0";
           }
           {
+            name = "futures-util";
+            packageId = "futures-util";
+          }
+          {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
           {
             name = "serde_json";
@@ -9726,6 +9746,11 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
           }
         ];
         devDependencies = [
@@ -9752,9 +9777,9 @@ rec {
             packageId = "tempfile";
           }
           {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "net" "rt-multi-thread" ];
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
           }
         ];
 

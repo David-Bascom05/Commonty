@@ -3,6 +3,8 @@
 //! else: a door is given what opens each stored chunk of it, and finds bytes
 //! sealed once more, to the link.
 
+pub mod serving;
+
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::policy::Purpose;
 use commonty_accounts_keys::content::{Content, Opener};

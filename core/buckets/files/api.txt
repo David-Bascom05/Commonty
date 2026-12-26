@@ -28,6 +28,7 @@ crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Site
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub id: String
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub member: String
 crate::boxserve: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
+crate::boxserve: pub async fn through_tunnel(mut request: Request, next: Next) -> Response
 crate::boxserve: pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String>
 crate::boxserve: pub fn visitor(peer: SocketAddr, said: Option<&str>) -> SocketAddr
 crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication

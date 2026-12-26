@@ -20,4 +20,4 @@ if runTests then
     }
   ]
 else
-  members.commonty-links-boxes.build
+  members.commonty-links-boxes.build.overrideAttrs { meta.mainProgram = "commonty-links-door"; }

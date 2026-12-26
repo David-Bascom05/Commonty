@@ -10,8 +10,9 @@ what is shown and how its page draws it.
 
 | For | State |
 | --- | --- |
-| The rules and the core, with tests | built, used by nothing yet |
-| Files: a file, a folder; the page; the list of one's links | next |
+| The rules and the core, with tests | built |
+| The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
+| Files: a file, a folder; the list of one's links | next |
 | Adding through a link | after it |
 | Photos: a photo, an album | to do |
 | Passwords: Sends (passwords.md) | to do |
@@ -24,8 +25,9 @@ what is shown and how its page draws it.
    nothing after the `#`. The version is one byte and says how all the rest is
    done, a password's rounds too, so both can change later and no box is ever
    asked. The link names no member: two links do not show that they are one
-   person's, and nobody can be looked up by one. From the secret it works out the link's **id**, which
-   a box is told, and the **list key**, which never leaves the browser.
+   person's, and nobody can be looked up by one. From the secret it
+   works out the link's **id**, which a box is told, and the **list key**, which
+   never leaves the browser.
 2. Making a link **copies** what is shared: the device seals each thing under a
    fresh key of its own, one after the other into **packs**, and seals a
    **list** (title, names, types, the keys) under the list key.
@@ -75,6 +77,24 @@ is open. It looks at one opener (`current`); if the key has moved, it makes
 each link's parts again (`renewed`), sends them and orders the index. No chunk
 is read for it, as a chunk is known by its id whatever the reader key. If no
 device of the member is on, links wait until one is.
+
+## The page
+
+`app/links-site`, with the app's kit, fonts and table of file kinds; the box's
+`commonty-links-door` hands it out. One script, no library.
+
+- Folders and files as a list; pictures, films, sound, text, Markdown and PDFs
+  open there, everything else is offered as a download. One shared thing opens
+  at once.
+- A film plays from any place: a service worker answers the player, and only a
+  player, with the segments it asks for, opened in the browser. Where there is
+  no service worker, it is read whole first.
+- "Download all" is one ZIP, written as it is read: from 200 MB on straight to
+  the disk where the browser can, else kept by the browser until it is whole.
+- Everything shared is data to it. Names are text; a picture, a film and a PDF
+  are given to the browser under a type from the page's own table, never the
+  one the sender said; HTML and scripts are shown as text, an SVG is only
+  downloaded.
 
 ## What ending a link does, and what it cannot
 
@@ -141,8 +161,9 @@ too few for films much larger than it (Later).
 
 ## Threats
 
-Tests are in `core/links/tests` (`door.rs`, `seal.rs`) and
-`core/links/boxes/tests/contract.rs`.
+Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
+`core/links/boxes/tests/contract.rs`, and the page's in a real browser in
+`tests/links/page.mjs`.
 
 | Threat | Limit | Test |
 | --- | --- | --- |
@@ -161,7 +182,9 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`) and
 | Very many readers at once | 64 answers at a time, 32 for a link, 8 for an address, 400 requests in 10 s; an answer has at most 4 MiB | `very_many_readers_at_once_leave_room_for_others` |
 | Filling a door's disk | only members' devices, and only what an index names: 1 MiB of index and 128 MiB of parts a member, 1,000 members; a bounded cache | `a_box_takes_only_so_much_and_only_what_an_index_names`, `the_cache_is_bounded_checks_what_it_keeps_and_spares_the_boxes`, `only_a_members_own_device_gives_a_door_anything` |
 | Running the Worker out of its free day | the bounds above, and a share for each member | `one_members_readers_leave_the_boxes_to_the_others`, `a_hundred_links_opened_a_hundred_times_a_day_stay_within_the_free_limit` |
-| The page runs what was uploaded | with the page: names and types are text, nothing shared is ever opened as a page, and its rules allow no other origin | with the page |
+| The page runs what was uploaded | the above; and its rules (`RULES`, serving.rs) let no script run but its own files, and nothing load from elsewhere | `tests/links/page.mjs`, hostile |
+| The page sends the key or a name | it asks only for its own files and for sealed parts by the id | `tests/links/page.mjs`, all along |
+| Readers who are slow on purpose | what a stranger holds open is counted; a device's part of the door is its own | `strangers_who_send_slowly_keep_no_device_out` |
 | What is added overwrites or reads something | with adding: a place of its own, sealed to the owner, with a size limit | with adding |
 
 Counts are in memory: a door that restarts starts its day again.

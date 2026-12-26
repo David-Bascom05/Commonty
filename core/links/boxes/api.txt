@@ -16,4 +16,21 @@ crate: pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: Option<&Pa
 crate: pub fn renewed(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<Parts, String>
 crate: pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, bytes: &[u8]) -> [u8; 64]
 crate: pub fn stage(door: &Door, asked: &Asked, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> Result<Vec<String>, Refused>
+crate: pub mod serving
 crate: pub struct Next(Index)
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boxes: Vec<String>
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cache: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub cache_bytes: u64
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub fleet: String
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub page: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub state: PathBuf
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub tunnelled: bool
+crate::serving: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
+crate::serving: impl Page
+crate::serving: impl Served
+crate::serving: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
+crate::serving: pub const RULES: &str

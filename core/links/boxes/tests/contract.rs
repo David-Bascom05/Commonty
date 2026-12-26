@@ -21,6 +21,7 @@ use commonty_links::index::{digest, Entry as Listed, Index, Parts, MOST_LINKS, M
 use commonty_links::link::{Key, Keys, Link};
 use commonty_links::pieces::Pieces;
 use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, WHOLE};
+use commonty_links_boxes::serving::{run, Config};
 use commonty_links_boxes::{current, list_id, parts, put_pack, remove_packs, renewed, sign, stage, Asked, Next};
 use commonty_storage::{
     boxes::{DirStore, MemStore, PieceStore},
@@ -499,4 +500,152 @@ fn a_door_that_cannot_read_the_names_takes_nobody_for_gone() {
     w.order(&w.next(None, &[]).unwrap());
     let (orders, _) = w.asked().orders(&[w.owner, [3; 32]]).unwrap();
     assert!(orders[0].is_some_and(|o| o.number == 1 && !o.public) && orders[1].is_none());
+}
+
+/// The door's own program, on a port of its own.
+struct Running {
+    at: String,
+    _dir: tempfile::TempDir,
+}
+
+impl Running {
+    fn new(w: &World) -> Running {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page");
+        std::fs::create_dir_all(page.join("site")).unwrap();
+        std::fs::write(page.join("index.html"), "<script type=\"module\" src=\"/_/site/a.js\"></script>").unwrap();
+        std::fs::write(page.join("site/a.js"), "let a;").unwrap();
+        std::fs::write(page.join("site/notes.txt"), "not a page's file").unwrap();
+        let listener = w._rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let config = Config {
+            listen: listener.local_addr().unwrap(),
+            users_url: String::new(),
+            fleet: hex::encode(Speaker::public(&key(200))),
+            names_key: hex::encode(Speaker::public(&key(77))),
+            admins: vec![admin().public_key().to_openssh().unwrap()],
+            boxes: w.specs.clone(),
+            state: dir.path().join("state"),
+            cache: dir.path().join("cache"),
+            cache_bytes: 64 << 20,
+            page,
+            tunnelled: true,
+        };
+        let at = format!("http://{}", config.listen);
+        w._rt.spawn(run(config, Box::new(w.transport.clone()), listener));
+        Running { at, _dir: dir }
+    }
+
+    fn agent() -> ureq::Agent {
+        ureq::Agent::config_builder().http_status_as_error(false).build().new_agent()
+    }
+
+    fn get(&self, path: &str, headers: &[(&str, &str)]) -> (u16, ureq::http::HeaderMap, Vec<u8>) {
+        let mut ask = Running::agent().get(format!("{}{path}", self.at));
+        for (name, value) in headers {
+            ask = ask.header(*name, *value);
+        }
+        let mut r = ask.call().unwrap();
+        let body = r.body_mut().with_config().limit(1 << 30).read_to_vec().unwrap();
+        (r.status().as_u16(), r.headers().clone(), body)
+    }
+
+    fn put(&self, path: &str, headers: &[(&str, String)], body: &[u8]) -> (u16, String) {
+        let mut ask = Running::agent().put(format!("{}{path}", self.at));
+        for (name, value) in headers {
+            ask = ask.header(*name, value);
+        }
+        let mut r = ask.send(body).unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_string().unwrap())
+    }
+
+    fn give(&self, w: &World, by: &SigningKey, index: &Index) -> (u16, String) {
+        let bytes = index.bytes();
+        let path = format!("/v1/index/{}/{}", hex::encode(w.owner), hex::encode(commonty_links::index::digest(&bytes)));
+        let signature = hex::encode(sign(&w.users, &w.owner, by, &bytes));
+        self.put(&path, &[("link-by", hex::encode(Speaker::public(by))), ("link-signature", signature)], &bytes)
+    }
+}
+
+#[test]
+fn a_box_answers_a_browser_and_a_device_over_http() {
+    let w = World::new();
+    let door = Running::new(&w);
+    let link = Link::new().unwrap();
+    let keys = link.keys(Some("a word"));
+    let data: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    let p = w.put(&keys, &[("a.jpg", data.clone())]);
+    let next = w.next(None, &[(&keys, &p)]).unwrap();
+    let first = next.index().clone();
+
+    // a device: strangers are told nothing, not even that there is such a place
+    assert_eq!(door.give(&w, &key(66), &first).0, 404);
+    let (account, name) = (hex::encode(w.owner), hex::encode(commonty_links::index::digest(&p.bytes())));
+    let to = format!("/v1/parts/{account}/{name}");
+    assert_eq!(door.put(&to, &[], &p.bytes()).0, 404, "no index names them");
+    assert_eq!(door.give(&w, &w.way, &first), (200, format!("[\"{name}\"]")));
+    assert_eq!(door.put(&to, &[], b"others").0, 404);
+    assert_eq!(door.put(&to, &[], &vec![0; p.bytes().len() + 1]).0, 400);
+    assert_eq!(door.put(&to, &[], &p.bytes()).0, 204);
+    assert_eq!(door.give(&w, &w.way, &first), (200, "[]".into()));
+    w.order(&next);
+
+    // the page and its files, and nothing else on the disk
+    let (status, headers, html) = door.get("/", &[]);
+    let rules = headers["content-security-policy"].to_str().unwrap();
+    assert!(status == 200 && rules.starts_with("default-src 'none'; script-src 'self';") && !rules.contains("http") && !rules.contains("unsafe"));
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    let html = String::from_utf8(html).unwrap();
+    let src = html.split('"').find(|s| s.starts_with("/_/v-")).unwrap();
+    let (status, headers, js) = door.get(src, &[]);
+    assert!(status == 200 && js == b"let a;" && headers["cache-control"].to_str().unwrap().contains("immutable"));
+    assert!(!door.get("/_/site/a.js", &[]).1["cache-control"].to_str().unwrap().contains("immutable"));
+    for not in ["/_/site/notes.txt", "/_/index.html", "/_/..%2fstate", "/_/v-x/..%2f..%2fstate", "/v1/packs/x/0?from=0&to=9", "/anything"] {
+        assert_eq!(door.get(not, &[]).0, 404, "{not}");
+    }
+
+    // a browser
+    let at = |pack: &str, span: &str| format!("/v1/packs/{}/{pack}?{span}", hex::encode(keys.id));
+    let proof = hex::encode(keys.proof.unwrap());
+    let known = [("link-proof", proof.as_str()), ("cf-connecting-ip", "192.0.2.7")];
+    let mut got = door.get(&at("list", "from=0&to=4096"), &known);
+    // ordered moments ago, and the door asks again within seconds
+    for _ in 0..200 {
+        if got.0 != 429 { break }
+        assert!(got.1.contains_key("retry-after"));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        got = door.get(&at("list", "from=0&to=4096"), &known);
+    }
+    let (status, headers, sealed) = got;
+    assert_eq!(status, 200);
+    for (name, value) in [("content-type", "application/octet-stream"), ("content-disposition", "attachment"), ("x-content-type-options", "nosniff"), ("content-security-policy", "sandbox; default-src 'none'")] {
+        assert_eq!(headers[name], value);
+    }
+    assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
+    assert_eq!(headers["link-length"], sealed.len().to_string().as_str());
+    let list = List::open(&sealed, &keys).unwrap();
+    let whole = &list.items[0].parts[WHOLE];
+    let (status, _, sealed) = door.get(&at("0", &format!("from=0&to={}", sealed_len(whole.size))), &known);
+    assert!(status == 200 && whole.open_all(&sealed).unwrap() == data);
+    assert_eq!(door.get(&at("0", "from=99999999&to=100000000"), &known).0, 404);
+    assert_eq!(door.get(&at("list", "from=0&to=4096"), &[]).0, 401, "the password is asked for");
+    assert_eq!(door.get(&at("list", "from=0&to=4096"), &[("link-proof", &"0".repeat(64))]).0, 401);
+}
+
+#[test]
+fn strangers_who_send_slowly_keep_no_device_out() {
+    use std::io::Write;
+    let w = World::new();
+    let door = Running::new(&w);
+    let host = door.at.strip_prefix("http://").unwrap();
+    let account = hex::encode(w.owner);
+    let held: Vec<_> = (0..20)
+        .map(|i| {
+            let mut s = std::net::TcpStream::connect(host).unwrap();
+            let what = if i % 2 == 0 { "index" } else { "parts" };
+            write!(s, "PUT /v1/{what}/{account}/{} HTTP/1.1\r\nhost: x\r\nlink-by: {account}\r\nlink-signature: {}\r\ncontent-length: 999\r\n\r\nx", "1".repeat(64), "2".repeat(128)).unwrap();
+            s
+        })
+        .collect();
+    assert_eq!(door.give(&w, &w.way, &index(1, &[])).0, 200);
+    drop(held);
 }
