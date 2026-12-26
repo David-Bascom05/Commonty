@@ -48,8 +48,8 @@ export async function audio(stage, asked, cannot) {
     }
     if (!on) return;
     // what it is first, then played: told to play at once, WebKit on Linux
-    // keeps the sound in a file of its own meanwhile and reads that at the
-    // wrong places, which is noise or nothing (2.52, app/tauri/src/walk.rs, FileSound)
+    // loses the first two seconds, or says it cannot play it (2.52, 2026-12-26;
+    // app/tauri/src/walk.rs, FileSound)
     a = el("audio", { controls: true, preload: "metadata", onerror: () => cannot(), src: URL.createObjectURL(new Blob(parts)) });
     a.addEventListener("loadedmetadata", () => { if (on) a.play().catch(() => {}); }, { once: true }); // stopped meanwhile, or not let play by itself: its own Play is there
     stage.replaceChildren(a);

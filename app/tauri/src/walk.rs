@@ -1500,20 +1500,29 @@ const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatc
 
 // the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
 // nothing beside it, for three seconds. A window hears its own sound from
-// 1.1 s on; read at the wrong places its beginning is lost, to 2.2 s and more
+// 1.1 s on; one told to play before it is known is heard from 2.2 s, or not at all
 const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
 import('./app.js').then(async (app) => {
   // listening already as the file is opened
   const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
   while (!(c.currentTime > 0.2)) await new Promise((r) => setTimeout(r, 20));
-  app.go('file', { name: 'lullaby.m4a' });
-  const h = window.__heard, look = () => {
-    const a = document.querySelector('.fv-box audio[src]');
-    if (a && !h.n) {
-      const n = h.n = c.createAnalyser();
+  // on each element as it is made: put in while one plays, it breaks the sound itself
+  const h = window.__heard, make = document.createElement, heard = new Map();
+  document.createElement = function (name, ...rest) {
+    const e = make.call(this, name, ...rest);
+    if (name === 'audio') {
+      const n = c.createAnalyser();
       n.fftSize = 4096; n.smoothingTimeConstant = 0;
-      c.createMediaElementSource(a).connect(n); n.connect(c.destination);
+      c.createMediaElementSource(e).connect(n); n.connect(c.destination);
+      heard.set(e, n);
     }
+    return e;
+  };
+  app.go('file', { name: 'lullaby.m4a' });
+  const look = () => {
+    const a = document.querySelector('.fv-box audio[src]');
+    h.n = heard.get(a);
+    if (h.n) document.createElement = make;
     if (h.n && a?.currentTime > 0) {
       const f = new Float32Array(h.n.frequencyBinCount), at = (i) => i * h.c.sampleRate / 4096;
       h.n.getFloatFrequencyData(f);
