@@ -46,8 +46,10 @@ impl Drop for Bare {
 /// Where each answers is the boxes' own word (the reach book). A box is tried
 /// directly, then through our boxes' relays, and through Cloudflare's last;
 /// one that answers nowhere is among the places all the same, for the test to
-/// name. Called from a plain thread, not a runtime's.
-pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key) -> Result<Bare, String> {
+/// name. Called from a plain thread, not a runtime's. It stops at its next
+/// step once `still` says no.
+pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key, still: &dyn Fn() -> bool) -> Result<Bare, String> {
+    let go_on = || if still() { Ok(()) } else { Err("stopped".to_string()) };
     let signer: Arc<dyn KeySigner> = Arc::new(keys.signer().clone());
     let service = Worker::new(url, signer.clone());
     let mut boxes = service.boxes_signed(worker).or_else(|_| fleet_boxes(url, worker))?;
@@ -58,7 +60,8 @@ pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key) -> Result<Bare,
     let store = |b: &FleetBox, via: &[String]| {
         RemoteStore::new(b.key, signer.clone(), fleet_routes(&b.key, &b.addrs, url, via)).urgency(Urgency::Background)
     };
-    let book = boxes.iter().find_map(|b| crate::reach::ask(&store(b, &[]), worker).ok());
+    go_on()?;
+    let book = boxes.iter().take_while(|_| still()).find_map(|b| crate::reach::ask(&store(b, &[]), worker).ok());
     if let Some(mut book) = book {
         book.keep_only(&listed);
         book.apply(&mut boxes);
@@ -66,11 +69,13 @@ pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key) -> Result<Bare,
     let relays: Vec<RelaySpec> = boxes.iter().filter_map(|b| b.relay.as_ref().filter(|r| r.ok).map(|r| r.spec.clone())).collect();
     let via: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
 
+    go_on()?;
     // our relays let in who shows the account's chain; without it the other
     // ways are left
     let token = service.account_now().ok().and_then(|all| {
         all.into_iter().find(|b| Account::decode(b).is_ok_and(|a| a.owner == *account)).map(|b| crate::relay_gate::token(&b))
     });
+    go_on()?;
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
     let roster = Roster::new();
     roster.replace(roster_of(&boxes.iter().map(|b| (b.name.clone(), b.key)).collect::<Vec<_>>()));
@@ -151,7 +156,7 @@ pub fn scheduled(fleet: &Fleet, keys: &Keys) -> (Vec<String>, bool) {
         Ok(Some((account, _))) => account,
     };
     // printed only as this: what went wrong may name an address
-    let Ok(bare) = find(keys, &account, &fleet.storage, &fleet.storage_key) else {
+    let Ok(bare) = find(keys, &account, &fleet.storage, &fleet.storage_key, &|| true) else {
         return stopped("the storage service does not give the fleet's boxes");
     };
     let ask = Ask { key: keys, account: Some(account), places: &bare.places, known: Default::default(), amount: Amount::Everything, now: now() };

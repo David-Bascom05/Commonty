@@ -156,6 +156,10 @@ commits are not needed: they exist only with home-loss protection on.
 | A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
 | A log or an artifact tells of the person | what is printed has no key and no name of a file, a device or a box |
 | The scheduled run is given a person's key | refused unless the users log says it is a declared test account's |
+| The app's test holds up a sync or a save | it takes no lock on the storage client, and its requests are background ones |
+| The key stays behind after the app's test | held by its thread alone; a lock ends it, and nothing of it is kept |
+| "Good" in the app is read as more than it says | files not whole on the boxes stand beside it, and all it did not prove on its page |
+| Boxes not asked, to save Cloudflare's day, look lost | then the app says "not tested" |
 | The scheduled run uses up Cloudflare's day | its relay requests are capped, and what was not asked is said |
 
 It ends in one of: good; weakened (every file came back, and something is
@@ -168,6 +172,13 @@ read, newer files and older versions not whole on the boxes, the loss of a
 home, what others share with the account, and anything newer that every box
 holds back.
 
+A person runs it with **Test my recovery** (Settings, Account): the recovery
+key typed, a random sample of at most 64 MB (32 on a phone), behind the window
+(`app/device/src/recovery_test.rs`). It uses nothing the device holds to reach
+or open a file; the device adds only how far it knows the others had come. The
+result stays on that device, sealed, with when it was and what it did not
+prove.
+
 A silent box is asked twice, then not waited for again. The boxes know the
 account by its first root, so after a replaced recovery key the account's name
 is needed beside the key.
@@ -177,6 +188,7 @@ Tests: `core/storage/store/tests/restore.rs` puts in each fault;
 their disks before and after; `core/storage/net/tests/restore_run.rs` runs the
 scheduled command whole, against the stand-in Workers, and with a missing piece,
 an altered one, an old catalog, a wrong key and a silent box.
+`app/device/src/e2e_homes.rs` runs the app's test on the real path.
 
 ## How it is built
 

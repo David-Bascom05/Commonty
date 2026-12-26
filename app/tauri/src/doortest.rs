@@ -250,6 +250,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "newRecovery", "key": "x", "pin": pin }),
         json!({ "do": "replaceRecovery", "check": "x" }),
         json!({ "do": "checkRecovery", "key": "x" }),
+        json!({ "do": "testRecovery", "key": "x" }),
         json!({ "do": "askRecovery", "pin": pin }),
         json!({ "do": "confirmAskRecovery", "check": "x" }),
         json!({ "do": "cancelAskRecovery", "pin": pin }),

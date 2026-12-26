@@ -17,6 +17,13 @@ The app shows the key once, when you make your account. Print it or write it dow
 
 The app asks now and then. Click **Check** and type it. You can do it at any time when **Settings**, **Account** shows **Check** beside **Recovery key**.
 
+## Test that it brings your files back
+
+1. Open **Settings**, then **Account**. Beside **Test my recovery**, click **Test**.
+2. Type your **Recovery key** and click **Test**.
+
+The app brings some of your files back from the boxes with the key alone, and compares each with what you saved. It changes nothing, and you can go on working. When it is done, the same place shows how many files came back, when, and what the test did not prove.
+
 ## Replace it
 
 Do this if someone else may have seen it.

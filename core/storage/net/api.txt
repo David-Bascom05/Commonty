@@ -130,7 +130,7 @@ crate::bare: impl Drop for Bare
 crate::bare: impl Fleet
 crate::bare: impl Fleet :: pub fn parse(text: &str) -> Option<Fleet>
 crate::bare: pub const RUN: Caps
-crate::bare: pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key) -> Result<Bare, String>
+crate::bare: pub fn find(keys: &Keys, account: &Key, url: &str, worker: &Key, still: &dyn Fn() -> bool) -> Result<Bare, String>
 crate::bare: pub fn scheduled(fleet: &Fleet, keys: &Keys) -> (Vec<String>, bool)
 crate::bare: pub struct Bare
 crate::bare: pub struct Bare :: pub places: Places
