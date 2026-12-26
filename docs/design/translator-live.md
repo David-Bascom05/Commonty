@@ -507,6 +507,29 @@ needs more:
 - Leaving "um" and words said twice out before translating saves only 0.5%:
   the translator leaves them out already.
 
+### Fewer words for the voice
+
+The screen shows the full translation; the voice may be shorter, but may lose
+no number, name, negation or event. Three ways, on the same recorded meetings
+(the phone's 0.18 s a batch and 0.065 s a token; delays calculated):
+
+- **Both made live.** The translator is at work 60% of the time for the full
+  text in the Mandarin meetings and 50 and 37% in the English ones; with the
+  short one too 119, 119, 100 and 75%. It does not fit.
+- **The short one made from the full one, once a line.** It fits (9 to 21% of
+  the time more), but not one of 78 lines kept every word that counts; made
+  from what was said instead, one did. "Many property owners are not satisfied
+  and ask why my vehicle stops, while other vehicles can stop here" became
+  "Vehicles stop, owners upset". A check that holds the short one to every such
+  word leaves next to nothing to say shorter.
+- **Leaving out only what means nothing** (built, `app/translate/src/unsaid.rs`):
+  sounds of thinking, "you know" and "I mean" between commas, words said twice in
+  a row, and "it's" for "it is". It costs no computing and saves 0.5 to 1.8% of
+  the sound. Where the voice hardly keeps up that counts: the densest meeting
+  into English goes from 11.3 / 28.2 s to 10.3 / 24.8 s (median, slowest tenth),
+  the other from 5.2 / 10.7 to 4.8 / 9.3 s. Into Mandarin nothing changes to
+  speak of.
+
 ## Models and data: what their licences ask
 
 | | Licence | What follows |

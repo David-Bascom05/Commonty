@@ -1,6 +1,7 @@
 //! Speaking the translations: the interface the phone's voice stands behind
 //! (our own can take its place), and the queue of what is to be said.
 //! Committed words only, in the pieces the engine gives, none twice
+use crate::unsaid;
 use commonty_translate::Lang;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -64,9 +65,11 @@ fn speed(waited: Duration) -> u32 {
     100 + (FASTEST - 100) * waited.min(CATCH_UP).as_millis() as u32 / CATCH_UP.as_millis() as u32
 }
 
+type Pieces = VecDeque<(String, Lang, Instant, u64)>;
+
 #[derive(Default)]
 struct Waiting {
-    pieces: VecDeque<(String, Lang, Instant, u64)>,
+    pieces: Pieces,
     /// the utterance being said there
     busy: Option<u64>,
 }
@@ -97,8 +100,8 @@ impl Queue {
     }
 
     /// What to say now: for each output that is free, what waits in one
-    /// language, together, and the faster the longer it waited. Nothing is
-    /// left out
+    /// language, together, and the faster the longer it waited. Nothing that
+    /// means something is left out
     pub fn ready(&mut self, now: Instant) -> Vec<Utterance> {
         let mut ready = Vec::new();
         for out in OUTS {
@@ -106,12 +109,7 @@ impl Queue {
             if w.busy.is_some() {
                 continue;
             }
-            let Some((mut text, lang, since, after_ms)) = w.pieces.pop_front() else { continue };
-            while text.len() < MOST && w.pieces.front().is_some_and(|p| p.1 == lang) {
-                let (mut more, ..) = w.pieces.pop_front().unwrap_or((String::new(), lang, now, 0));
-                text.push_str(&more);
-                more.zeroize();
-            }
+            let Some((text, lang, since, after_ms)) = next(&mut w.pieces) else { continue };
             self.next += 1;
             w.busy = Some(self.next);
             let waited = now.saturating_duration_since(since);
@@ -148,7 +146,26 @@ impl Queue {
     }
 }
 
-fn drop_all(pieces: &mut VecDeque<(String, Lang, Instant, u64)>) {
+// What waits in one language, together, as it is said (`unsaid`)
+fn next(pieces: &mut Pieces) -> Option<(String, Lang, Instant, u64)> {
+    while let Some((mut text, lang, since, after_ms)) = pieces.pop_front() {
+        while text.len() < MOST && pieces.front().is_some_and(|p| p.1 == lang) {
+            if let Some((mut more, ..)) = pieces.pop_front() {
+                text.push_str(&more);
+                more.zeroize();
+            }
+        }
+        let mut said = unsaid::said(&text, lang);
+        text.zeroize();
+        if unsaid::something(&said) {
+            return Some((said, lang, since, after_ms));
+        }
+        said.zeroize();
+    }
+    None
+}
+
+fn drop_all(pieces: &mut Pieces) {
     pieces.iter_mut().for_each(|p| p.0.zeroize());
     pieces.clear();
 }
