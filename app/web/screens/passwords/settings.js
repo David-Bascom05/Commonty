@@ -11,7 +11,7 @@ import "../../kit/codebox.js";
 import { says } from "../../kit/failure.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast, take, go } from "../../app.js";
+import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
@@ -43,7 +43,8 @@ function pinStep({ id, app }) {
     close();
     try { await ask({ do: "refuse", id }); } catch (e) { fail(e); }
   } });
-  const esc = (e) => { if (e.key === "Escape") cancel.click(); };
+  // taken away by a lock: Esc is not its any more
+  const esc = (e) => { if (!veil.isConnected) document.removeEventListener("keydown", esc, true); else if (e.key === "Escape") cancel.click(); };
   veil = el("div", { className: "locked over", role: "dialog", ariaLabel: `Unlock Passwords for Bitwarden ${app}` }, lockCard({
     id: "passwords-pin",
     state: `Passwords · Bitwarden ${app}`,
@@ -54,6 +55,7 @@ function pinStep({ id, app }) {
       toast(`Bitwarden ${app} signed in`);
     },
   }));
+  if (!isOpen()) return;
   document.addEventListener("keydown", esc, true);
   document.body.append(veil);
   veil.querySelector("c-pin, c-button")?.focus?.();
