@@ -405,3 +405,25 @@ fn a_removed_record_only_the_box_has_is_not_asked_for() {
     assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked");
     assert!(merged::here(&w.devices[0], PATH), "it wrote it");
 }
+
+// While what another device left is only on the box, a record changed again and
+// again is one copy beside it, and all of it is there once joined
+#[test]
+fn many_changes_beside_a_box_are_one_copy() {
+    let mut w = world(2);
+    w.devices[1].keep_prefixes = vec!["mail/".into()];
+    w.devices[0].put(PATH, &on(&["theirs"])).unwrap();
+    w.sync(&[0, 1]);
+    let c = &mut w.devices[1];
+    let names = ["a", "b", "b", "c"];
+    for (n, name) in names.iter().enumerate() {
+        assert!(!merged::here(c, PATH));
+        merged::update_here(c, PATH, join, &mut |now| join(None, now.unwrap_or(&on(&[])), &on(&[name])).map(Some).ok_or("unread".into())).unwrap();
+        assert_eq!(c.heads_of(PATH).len(), 2, "after change {n}");
+    }
+    assert_eq!(c.versions_of(PATH).len(), 4, "the same again is no new version");
+    w.sync(&[1, 0]);
+    for c in &mut w.devices {
+        assert_eq!(merged::update(c, PATH, join, &mut |_| Ok(None)).unwrap(), Some(on(&["a", "b", "c", "theirs"])));
+    }
+}
