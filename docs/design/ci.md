@@ -105,6 +105,11 @@ Private code runs only on the owner's own boxes, public code on any box.
 | State, live log, results | box, readers | the same space, sealed with the run's key; in the clear for a public repository, after masking | signed by the box, with the warrant |
 | Turn, pass, call, end | box, Worker | HTTPS | signed by the box the warrant names |
 
+- **Another member's push.** Their device makes the member's part of the pack;
+  what it may do is in the owner's grant, which the box already has, and the box
+  works out the plan itself ([run-secrets.md](run-secrets.md), Who still counts).
+- **Attempts.** The box numbers a new attempt itself only for a job that names no
+  secret and can write nothing. Any other needs a device's order or a turn.
 - **Any device.** Today the key a box takes jobs from is on the one device that
   added it. The box instead takes the account's own devices, which it reads
   from the account's chain in the storage it already has. A removed device's
@@ -145,7 +150,7 @@ protection still holds.
 | Every device | nothing stops but a job waiting for the owner's approval |
 | The box, at the push | the push is done all the same. The pack goes to another own box that has the image; with none on, it stays on the device and goes when one answers |
 | The box, in the middle | it goes on when it is back. Finished jobs stay finished. The job it was in runs again if it named no secret and could write nothing; else it fails and says the box restarted |
-| The box, for good | a device moves the run to another own box after 15 minutes, as a new attempt. Only the newest attempt's results and passes count |
+| The box, for good | a device moves the run to another own box after 15 minutes, by a signed order that numbers the new attempt. Only the newest attempt's results and passes count |
 | Another member's box | the controller places the run again, as now |
 | The Worker | private runs go on; schedules come late, once; jobs that name a secret, and public runs not yet placed, wait |
 
@@ -160,7 +165,7 @@ Nothing here delays a push or asks anyone to try again.
 | The Worker, or Cloudflare | that a public run exists; when schedules run. It can hold them back | code, logs, results, names in private runs; it cannot start or change a run |
 | A stolen, unlocked device | what the owner can do, until it is removed | |
 | A job's own code | its VM, the internet, what its warrant lets it write | the pack, the box, other jobs, the next jobs' secrets |
-| An outsider's pull request | after an approval, a run without secrets that writes only its result | everything else |
+| An outsider's pull request | after an approval, a run without secrets that writes only its result; the same for every `workflow_run` that follows from it | everything else |
 | Someone with Write | runs of what they push, with the secrets that branch may have, as on GitHub | settings, approvals |
 
 ### Proofs and tests
@@ -603,7 +608,8 @@ Decided 2026-12-07 (David):
 - A pull request from someone without Write on the repository, or from a
   fork, waits until someone with Write approves that revision, and never
   gets a secret, whatever the mode (`pull_request` and
-  `pull_request_target` alike).
+  `pull_request_target` alike). Nor does any `workflow_run` that follows from
+  it, unlike on GitHub (not built: no `workflow_run` is raised yet).
 - Public jobs use the 1,000-minute allowance on other people's boxes, then
   run on the owner's own hardware by themselves.
 - Private repositories, deploys (a job naming an environment), and
