@@ -607,13 +607,18 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     const mine = ++holding;
     // (one begun again after its decoder stopped can stand there with nothing in it)
     if ((!heldPicture.hidden && heldPicture.full) || video.readyState < 2 || !video.videoWidth) return;
-    for (const since = performance.now(); ; await new Promise((ok) => setTimeout(ok, 30))) {
-      if (performance.now() - since > 600 || mine !== holding) return;
+    // (looked at each time: also a film that had played on for a while gave
+    // none now and then on a busy computer, and an empty copy is black. A
+    // jump waits for it: a later picture, but never none)
+    const since = performance.now();
+    for (; ; await new Promise((ok) => setTimeout(ok, 15))) {
+      if (mine !== holding) return;
+      if (performance.now() - since > 3000) { trace("held none"); return; }
       copyPicture();
-      // (played on for a while, it gives its picture)
-      if ((!video.paused && performance.now() - landedAt > 500) || gives(heldPicture)) break;
+      if (gives(heldPicture)) break;
       heldPicture.full = false;
     }
+    trace("held", video.currentTime.toFixed(2), `after ${Math.round(performance.now() - since)}`);
     heldPicture.hidden = false;
     await drawn();
   };
@@ -632,9 +637,14 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     video.requestVideoFrameCallback?.(told);
   };
   const pictureOut = () => Promise.race([atPlace?.out, new Promise((ok) => setTimeout(ok, 250))]);
+  // let go, nothing stays in it: shown again for the next jump, the window
+  // first drew what it held for the one before
+  // (kept aside: a decoder that stops just after needs it, `cannot`)
+  const over = (to, from) => { to.width = from.width; to.height = from.height; to.getContext("2d").drawImage(from, 0, 0); };
+  const empty = () => { over(spare, heldPicture); heldPicture.getContext("2d").clearRect(0, 0, heldPicture.width, heldPicture.height); heldPicture.full = false; };
   const letPictureGo = () => {
     const mine = ++holding;
-    const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; letGoAt = performance.now(); });
+    const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; empty(); letGoAt = performance.now(); trace("let go"); });
     if (!video.requestVideoFrameCallback) { go(); return; }
     // One of this place: of two jumps on each other's heels the window can
     // still tell of the first one's picture after the second has landed. And
@@ -647,6 +657,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     const standIn = () => { if (video.paused && !heldPicture.hidden) copyPicture(true); };
     const told = (_, frame) => {
       if (mine !== holding) return;
+      if (!one) trace("told", frame.mediaTime.toFixed(2));
       const near = Math.abs(frame.mediaTime - video.currentTime);
       if (one && !video.paused) { go(); return; }
       // (paused, a second one told of is no sign that the window shows it: it
@@ -1074,6 +1085,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     if ((!convert || (stopped && !whole)) && lib?.converts) {
       if (stopped) undecodable.add(v.id);
       const at = wanted || from, picture = heldPicture.hidden && performance.now() - letGoAt > 3000 ? null : heldPicture;
+      if (picture && !heldPicture.full && gives(spare)) { over(heldPicture, spare); heldPicture.full = true; }
       heldPicture.hidden = false;
       stopPlaying(false);
       play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, burn, picture);
