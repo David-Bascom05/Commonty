@@ -26,6 +26,8 @@ export const catalog = [
     about: "Code, repositories and pull requests" },
   { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
     about: "Issues, boards and plans for any team" },
+  { key: "dictation", name: "Dictation", icon: "mic", tile: "dictation", screen: "dictation", service: "Dictation",
+    about: "Speak instead of typing, record meetings, keep your notes" },
   { key: "games", name: "Games", icon: "game", tile: "games", screen: "games", service: "Games",
     about: "Game servers for you and your friends" },
   { key: "computers", name: "Computers", icon: "laptop", tile: "computers", screen: "computers", service: "Computers",
@@ -88,7 +90,7 @@ export async function setHidden(space, key, hidden) {
 // the screen's app, by its header name: a screen of an app turned off is not shown
 export function screenOn(service) {
   // a guest's account has Games and nothing else (docs/design/games.md, Guests)
-  if (status?.guest) return service === "Games" || service === "Commonty";
+  if (status?.guest) return ["Games", "Commonty", "Docs"].includes(service);
   const a = catalog.find((x) => x.service === service);
   return !a || appOn(a.key);
 }

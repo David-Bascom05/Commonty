@@ -221,7 +221,23 @@ impl Device {
     pub fn fresh_state(&self) -> Result<State, String> {
         let st = self.users()?.state()?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
+        self.share_own_devices(&st);
         Ok(st)
+    }
+
+    /// The account's other devices as this log names them now, told to the transport: the list a
+    /// helper (or any protocol an app serves for the member's own devices) trusts. Replaced whole at
+    /// each check of the log, so a device the newest link drops is refused from then on.
+    fn share_own_devices(&self, st: &State) {
+        let Some(account) = self.bound().filter(|b| !b.joining).and_then(|b| b.key()) else { return };
+        let me = self.with_client(|c| Ok(c.device_key().public())).ok();
+        let keys = rules::find(&st.signin, &account)
+            .map(|i| {
+                let a = &st.signin.accounts[i];
+                a.ways.iter().filter(|w| w.kind == commonty_accounts_core::signin::DEVICE && Some(w.key) != me).map(|w| w.key).collect()
+            })
+            .unwrap_or_default();
+        self.net.own().set(&account, keys);
     }
 
     pub fn bound(&self) -> Option<Bound> {
@@ -1122,6 +1138,7 @@ impl Device {
         let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
             .unwrap_or_else(|| Err("no box answered in time".into()))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
+        self.share_own_devices(&st);
         Ok(st)
     }
 

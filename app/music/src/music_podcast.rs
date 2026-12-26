@@ -22,13 +22,21 @@ use std::time::Duration;
 pub(crate) trait Ready {
     fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>);
     fn get(&self, id: &str) -> Option<Pair>;
+    /// An item of the Internet Archive as it last said its files (and when), and its pictures: also of the sitting
+    fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)>;
+    fn keep_files(&self, id: &str, l: ArchiveFiles);
+    fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>>;
+    fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>);
 }
+
+/// An Archive item and its audio files
+pub(crate) type ArchiveFiles = (commonty_music_core::archive::Item, Vec<commonty_music_core::archive::File>);
 
 /// What is ready of one: its look and its stream
 pub(crate) type Pair = (Arc<Playing>, Arc<Remote>);
 
 #[derive(Default)]
-pub(crate) struct Readied(HashMap<String, Pair>);
+pub(crate) struct Readied(HashMap<String, Pair>, HashMap<String, (std::time::Instant, ArchiveFiles)>, HashMap<String, Arc<Vec<u8>>>);
 impl commonty_app_device::sitting::OfSitting for Readied {
     const APP: &'static str = "music";
 }
@@ -37,6 +45,14 @@ impl Ready for commonty_app_device::sitting::Sitting {
         self.memory(|r: &mut Readied| r.0.insert(id.to_string(), (playing, source)));
     }
     fn get(&self, id: &str) -> Option<Pair> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
+    fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.memory(|r: &mut Readied| r.1.get(id).cloned()).flatten() }
+    fn keep_files(&self, id: &str, l: ArchiveFiles) {
+        self.memory(|r: &mut Readied| { if r.1.len() >= 64 { r.1.clear(); } r.1.insert(id.to_string(), (std::time::Instant::now(), l)); });
+    }
+    fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.memory(|r: &mut Readied| r.2.get(name).cloned()).flatten() }
+    fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>) {
+        self.memory(|r: &mut Readied| { if r.2.len() >= 300 { r.2.clear(); } r.2.insert(name.to_string(), bytes); });
+    }
 }
 
 /// The space an episode's `TrackRef` is in: the web's, not a library's.
@@ -45,6 +61,8 @@ pub(crate) const SPACE: &str = "podcast";
 /// How a feed is fetched: the app's is HTTP, a test's a table.
 pub(crate) trait Feeds {
     fn text(&self, url: &str) -> Result<String, String>;
+    /// A picture's bytes, at most `most`; not every table has them
+    fn picture(&self, _url: &str, _most: u64) -> Result<Vec<u8>, String> { Err("no pictures here".into()) }
 }
 
 pub(crate) struct Web;
@@ -56,22 +74,43 @@ impl Feeds for Web {
         let body = agent.get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(podcast::MOST_FEED as u64).read_to_vec().map_err(|e| e.to_string())?;
         String::from_utf8(body).map_err(|_| "that feed is not text".to_string())
     }
+    fn picture(&self, url: &str, most: u64) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://") { return Err("not a web address".into()); }
+        if local_host(url) { return Err("an address on this computer's own network is not asked".into()); }
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).max_redirects(3).user_agent(commonty_music_core::lookup::USER_AGENT).build().into();
+        agent.get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(most).read_to_vec().map_err(|e| e.to_string())
+    }
 }
 
 /// An episode's id for the player: the feed and the episode's own id, hashed.
-fn id_of(feed: &str, episode: &str) -> String {
+pub(crate) fn id_of(feed: &str, episode: &str) -> String {
     let h = blake3::hash(format!("{feed}\n{episode}").as_bytes());
     format!("p{}", &hex::encode(h.as_bytes())[..30])
 }
 
 /// What the player needs of an episode played: its address and its look.
+#[derive(Default)]
 pub(crate) struct Playing {
     pub feed: String,
     pub episode: String,
+    /// what a stream of the Archive or another server was made ready under (empty for an episode)
+    pub key: String,
+    /// its own picture, as the window asks for it (`mu/<name>`)
+    pub art: Option<String>,
     pub title: String,
     pub show: String,
     pub seconds: Option<u64>,
     pub mime: Option<String>,
+    /// a catalogue's song: its source, record and song
+    pub record: Option<Record>,
+}
+pub(crate) struct Record { pub source: String, pub id: String, pub song: String, /** its name and maker, as the player leads to them */ pub title: String, pub by: String }
+
+/// What the window shows of one that plays or is queued.
+pub(crate) fn look(p: &Playing) -> Value {
+    let r = p.record.as_ref();
+    json!({ "title": p.title, "show": p.show, "feed": p.feed, "episode": p.episode, "key": p.key, "art": p.art,
+        "record": r.map(|r| json!({ "source": r.source, "id": r.id, "song": r.song, "title": r.title, "by": r.by })) })
 }
 
 
@@ -101,24 +140,26 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
     let id = id_of(feed, episode);
     // the opened source is the one the queue's item reads
     ready.put(&id, Arc::new(Playing {
-        feed: feed.into(), episode: episode.into(), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(),
+        feed: feed.into(), episode: episode.into(), key: String::new(), art: None, title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(), record: None,
     }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
 }
 
-/// A song of another server made ready to play: its look and its opened stream, registered under an id the queue holds.
-pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, remote: Arc<Remote>, ready: &dyn Ready) -> String {
-    let id = id_of("server", key);
-    ready.put(&id, Arc::new(Playing {
-        feed: String::new(), episode: String::new(), title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
-    }), remote);
+/// The id a stream made ready under `key` has.
+pub(crate) fn stream_id(key: &str) -> String { id_of("server", key) }
+
+/// A song of another server made ready to play: its look and its opened
+/// stream, registered under an id the queue holds. `p` has its `key`.
+pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready) -> String {
+    let id = stream_id(&p.key);
+    ready.put(&id, Arc::new(p), remote);
     id
 }
 
 
 struct Web1(Arc<Remote>);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.for_playing()) }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,
@@ -148,10 +189,14 @@ pub(crate) mod tests {
 
     struct Table(BTreeMap<&'static str, String>);
     #[derive(Default)]
-    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>);
+    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>, std::sync::Mutex<HashMap<String, (std::time::Instant, ArchiveFiles)>>, std::sync::Mutex<HashMap<String, Arc<Vec<u8>>>>);
     impl Ready for Kept {
         fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
         fn get(&self, id: &str) -> Option<Pair> { self.0.lock().unwrap().get(id).cloned() }
+        fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.1.lock().unwrap().get(id).cloned() }
+        fn keep_files(&self, id: &str, l: ArchiveFiles) { self.1.lock().unwrap().insert(id.into(), (std::time::Instant::now(), l)); }
+        fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.2.lock().unwrap().get(name).cloned() }
+        fn keep_picture(&self, name: &str, b: Arc<Vec<u8>>) { self.2.lock().unwrap().insert(name.into(), b); }
     }
     impl Feeds for Table {
         fn text(&self, url: &str) -> Result<String, String> { self.0.get(url).cloned().ok_or_else(|| "404".to_string()) }

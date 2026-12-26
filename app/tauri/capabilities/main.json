@@ -42,7 +42,9 @@
     "allow-crash",
     "allow-buckets",
     "allow-projects",
+    "allow-dictation",
     "allow-passwords",
-    "allow-explain"
+    "allow-explain",
+    "allow-files"
   ]
 }

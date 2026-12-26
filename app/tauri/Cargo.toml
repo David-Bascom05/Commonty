@@ -39,6 +39,9 @@ commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+# Dictation: settings, history, the library (docs/design/dictation.md)
+commonty-app-dictation = { path = "../dictation" }
+commonty-voice = { path = "../../core/voice" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }
@@ -151,6 +154,7 @@ objc2-foundation = { version = "0.3", features = [
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
 
 [dev-dependencies]
+# tests are built given no pinned address (signin.rs)
 commonty-app-device = { path = "../device", features = ["testing"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }

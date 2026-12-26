@@ -1059,8 +1059,28 @@ no longer gives, an answer it does not give, a changed `changes.py`.
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
-machines: vm.yml's build job evaluates a test that passed before at both
-commits, and starts no job for one whose machines are the same.
+machines: vm.yml's build job evaluates a test here, at the commit the change
+is measured against and where it last passed, and starts no job for one whose
+machines are the same.
+
+### The flake's checks
+
+`checks` evaluates every check of the flake that is no VM test (`CHECKS`,
+`.github/nixchecks.py`) and builds those whose derivation is not on main's
+record of what passed. A derivation's name is a hash of all it is made from, so
+no list says which files a check reads. A green run leaves the names of what it
+built itself as an artifact. After a merge `passed.yml` adds them to the
+record, a cache only main writes, for a run of this repository's `os.yml` that
+was dispatched and green, whose commits are all on main (its merges may add
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+builds nothing. A run without a record, or with a check that does not evaluate,
+builds all; so does a complete run, whatever the record says. As with every
+earlier pass, who may already push here could forge one, by a planted cache of
+their branch too.
+
+In the same job, the tests that evaluate every check run for a change to what
+an evaluation reads or to `.github`; the disk keys' power cuts for one to
+`os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
@@ -1077,7 +1097,7 @@ What only a complete run tests, and the queue does not:
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`; a path not in it
-  starts them all).
+  starts every one whose machines it alters).
 
 A fault only they show is found before the release and not before the merge.
 
@@ -1095,8 +1115,8 @@ app  linux             every crate's tests and clippy but storage's
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
-os   checks            the flake's quick checks, the workflows' own tests
-     builds            the control and accounts Workers, storage as it ships
+os   checks            the flake's checks but the VM tests, the workflows' own
+                       tests, every box's evaluation
      engine            every job here planned by the pinned CI engine
      ci-windows        core/ci's Windows crates, checked
 storage tests          storage, transport and network, in both builds
@@ -1247,16 +1267,17 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job (`build`) evaluates and builds every test the run needs, and hands on
-what nixpkgs' cache does not have as the run's own artifact, each path once.
-Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
-takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
-cases need nothing of each other lists them (`passthru.parts`): each is a job,
-`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
-every one did. The artifact needs no secret, no other run reads it,
-and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
-in [repository-ci.md](repository-ci.md), VM tests.
+A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+evaluates its test, builds what is not there yet, and runs it away from the
+network (`.github/vm-plan.py`). Where the test's machines are the same as at a
+commit where it passed, it runs nothing. A test whose cases need nothing of
+each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
+the test passed only if every one did. No job takes anything another one
+built, but three slow parts that only `flake.lock` changes (the ZFS module,
+the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
+its cache by store path (`kept.yml`), as it does the outside crates of
+the flake's checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
+[repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
 

@@ -238,16 +238,16 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     device.activity();
     match &action {
         #[cfg(not(target_os = "android"))]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.attach(&paths)
+            device.attach(files, &paths)
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             device.account_key()?;
-            device.attach_files(commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_files(files, commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
@@ -453,6 +453,18 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
+    }
+    // a world from another host, the zip the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "upload" {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+            return Ok(serde_json::json!({ "rolling": false }));
+        };
+        let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        let src: std::sync::Arc<dyn commonty_app_games::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device));
+        return crate::games::live().upload(&src, id, &path);
     }
     #[cfg(target_os = "android")]
     let _ = app;
@@ -874,6 +886,15 @@ fn sync_soon(app: &tauri::AppHandle) {
     });
 }
 
+/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
+/// library of meetings and notes, recording. Movies' decoder is handed over
+/// here: one app never uses another, the window puts them together
+#[tauri::command(async)]
+pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    commonty_app_dictation::DictationExt::dictation(&*device, &action, commonty_app_movies::movies::decode_audio)
+})}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
@@ -884,6 +905,12 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     };
     match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
+        // subtitles for a film: its sound from Movies, the words from Dictation, kept with it by
+        // Movies: the window puts the two together, as one app never uses another
+        Some("makeSubtitles") => device.movie_make_subtitles(&app, &action, &|pcm, still| {
+            let t = commonty_app_dictation::DictationExt::dictation_transcribe(&*device, pcm, still)?;
+            Ok((commonty_voice::recording::language_code(&t), t.vtt))
+        }),
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
@@ -933,6 +960,17 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
     device.apps(&action)
 })}
 
+// a website a person pressed, in the system's browser: web addresses only
+fn open_site(app: &tauri::AppHandle, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = action["url"].as_str().ok_or("which site")?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+        return Err("not a web address".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Settings, Passwords (docs/design/passwords.md): the loopback server
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
@@ -940,13 +978,7 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
-        use tauri_plugin_opener::OpenerExt;
-        let url = action["url"].as_str().ok_or("which site")?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Err("not a web address".into());
-        }
-        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
-        return Ok(serde_json::json!({ "ok": true }));
+        return open_site(&app, &action);
     }
     device.passwords(&action)
 })}
@@ -1009,6 +1041,11 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        // a link in an issue's text
+        Some("openSite") => {
+            device.unlocked_here()?;
+            open_site(&app, &action)
+        }
         _ => commonty_app_projects::handle(&device, &action),
     }
 })}
@@ -1087,3 +1124,34 @@ mod sitting_tests {
         }
     }
 }
+
+// a phone's picker gives a file's bytes, all in memory
+#[cfg(target_os = "android")]
+const PHONE_MOST: usize = 500 << 20;
+
+/// Files' screen (docs/design/files.md): its lists, and a change to the
+/// person's own files. A change that waited for a sync past a lock is refused
+/// by the lock itself
+#[tauri::command(async)]
+pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action.by_the_person() { device.activity(); }
+    // the person picks in the system's dialog, here: the page names no file to read
+    if let commonty_app_device::files::Action::Pick { to, folders } = &action {
+        device.unlocked_here()?;
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to); }
+            let d = app.dialog().file().set_title("Upload");
+            let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
+            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (&app, folders);
+            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+        }
+    }
+    let _ = &app;
+    device.files(&action)
+})}

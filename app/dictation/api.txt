@@ -1,0 +1,49 @@
+# commonty-app-dictation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl DictationExt for Device
+crate: impl Fetch for Source
+crate: impl Files for Own<'_>
+crate: impl OfSitting for Live
+crate: impl hooks::Service for Dictation
+crate: impl<'a> Own<'a>
+crate: pub const WORKER_FLAG: &str
+crate: pub fn decode_with(decode: Decode)
+crate: pub fn is_worker() -> bool
+crate: pub fn register()
+crate: pub fn worker_main() -> i32
+crate: pub mod prelude
+crate: pub trait DictationExt
+crate: pub trait DictationExt :: fn dictation(&self, action: &Value, decode: Decode) -> Result<Value, String>
+crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32], still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>
+crate: pub type Decode = fn(&str, u64, Read) -> Option<Vec<f32>>
+crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
+crate::helper: impl Backend for Ears
+crate::helper: impl Backend for Remote
+crate::helper: impl Ears
+crate::helper: impl Gate
+crate::helper: pub fn ask(device: &Device, pcm: &[f32], languages: Vec<String>, vocabulary: Vec<String>, model: &str) -> Result<(String, Option<String>), String>
+crate::helper: pub fn publish(device: &Device)
+crate::helper: pub fn register_protocol()
+crate::helper: pub fn unlocked(device: &Device)
+crate::helper: pub struct Remote
+crate::helper: pub struct Remote :: pub device: Device
+crate::host: impl<P: Platform> Host for Hosted<'_, P>
+crate::host: impl<P: Platform> Hosted<'_, P>
+crate::mac: impl Platform for Mac
+crate::mac: pub fn start_hotkey(device: &Device)
+crate::mic: impl Capture for Open
+crate::mic: impl Drop for Open
+crate::mic: impl Microphone
+crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
+crate::mic: impl Source for Microphone
+crate::mic: pub struct Microphone
+crate::prelude: pub use crate::DictationExt
+crate::wayland: impl Platform for Portal
+crate::wayland: pub const APP_ID: &str
+crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String
+crate::wayland: pub fn start_hotkey(device: &Device)
+crate::wayland: pub fn trigger(chord: &str) -> String
+crate::wayland: pub fn typing_refused(e: &PortalError) -> String
+crate::windows: impl Platform for Win
+crate::windows: pub fn start_hotkey(device: &Device)
+crate::x11: impl Platform for X
+crate::x11: pub fn start_hotkey(device: &Device)

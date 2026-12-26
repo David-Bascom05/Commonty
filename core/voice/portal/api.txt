@@ -1,0 +1,25 @@
+# commonty-voice-portal: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Declined
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Failed(String)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoPortal
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotBound
+crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
+crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
+crate: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
+crate: impl Drop for Closer
+crate: impl Keyboard
+crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
+crate: impl Keyboard :: pub fn text(&self, text: &str) -> Result<(), Error>
+crate: impl Shortcut
+crate: impl Shortcut :: pub fn connection(&self) -> &Connection
+crate: impl Shortcut :: pub fn wait(&mut self) -> Option<Edge>
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
+crate: pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error>
+crate: pub fn register(address: Option<&str>, app_id: &str)
+crate: pub struct Closer(Option<Connection>)
+crate: pub struct Keyboard
+crate: pub struct Shortcut
+crate: pub struct Shortcut :: pub trigger: Option<String>

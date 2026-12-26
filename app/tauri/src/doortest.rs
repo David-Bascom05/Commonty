@@ -49,6 +49,9 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     commonty_git::local_only();
+    // the control calls are to be refused for the lock: there is an address
+    // to refuse to ask, where nothing listens
+    commonty_app_device::signin::stand_in("controlUrl", "http://127.0.0.1:9");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         eprintln!("door test: no verdict within ninety seconds");
@@ -172,6 +175,21 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
+        ("files", json!({ "action": { "do": "list" } })),
+        ("files", json!({ "action": { "do": "trash" } })),
+        ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
+        ("files", json!({ "action": { "do": "rename", "name": format!("{MARKER}.txt"), "to": "x" } })),
+        ("files", json!({ "action": { "do": "move", "names": [format!("{MARKER}.txt")], "to": "x" } })),
+        ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
+        ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
+        ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
+        ("files", json!({ "action": { "do": "uploads" } })),
+        ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
+        ("files", json!({ "action": { "do": "dropped", "to": "" } })),
+        ("files", json!({ "action": { "do": "answer", "id": 1, "how": "both" } })),
+        ("files", json!({ "action": { "do": "retry", "id": 1 } })),
+        ("files", json!({ "action": { "do": "pause", "on": true } })),
+        ("files", json!({ "action": { "do": "stop", "id": null } })),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -241,7 +259,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "label", "id": id, "label": "x", "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "attach" }),
-        json!({ "do": "unattach", "index": 0 }),
+        json!({ "do": "drafts" }),
+        json!({ "do": "draftOpen", "id": id }),
+        json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
+        json!({ "do": "draftRemove", "draft": { "id": id, "stamp": "1" } }),
+        json!({ "do": "draftKeepOpen", "open": null }),
+        json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
         json!({ "do": "aliases" }),
@@ -305,7 +328,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
             "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "gitRepos",
             "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "list", "logTime",
-            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "postUpdate", "project",
+            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "postUpdate", "project",
             "projectLinks", "readAll", "redo", "relate", "report", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach",
             "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timerStart", "timerStop", "triage", "undo", "unlink",
@@ -316,7 +339,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "terminal", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "dont-wait", "keep", "resize"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "ahead", "deep", "deepDone", "pixels", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
@@ -327,14 +350,19 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("music", &[
             "open", "refresh", "status", "play", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
-            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave",
+            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
-            "archiveSearch", "archiveItem", "archivePlay", "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
+            "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "cataloguePlay",
+            "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
         ]),
         ("movies", &[
             "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
-            "list", "trash", "restore", "rename", "still",
+            "list", "trash", "restore", "rename", "still", "makeSubtitles",
+        ]),
+        ("dictation", &[
+            "models", "pause", "download", "start", "stop", "transcribe", "cancel", "note", "retry", "status", "level",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "put", "remove",
         ]),
     ];
     for (command, dos) in by_do {
@@ -364,6 +392,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let commit = "1".repeat(40);
     git.extend([
         repo("blob", r#","path":"a""#),
+        repo("bytes", r#","path":"a""#),
         repo("commit", &format!(r#","id":"{commit}""#)),
         repo("visibility", r#","public":true"#),
         repo("rename", r#","to":"y""#),
@@ -701,6 +730,7 @@ mod tests {
         assert_eq!(rows("manage", "do"), variants::<Manage>("do"));
         assert_eq!(rows("mail", "do"), variants::<Mail>("do"));
         assert_eq!(rows("admin", "do"), variants::<Admin>("do"));
+        assert_eq!(rows("files", "do"), variants::<commonty_app_device::files::Action>("do"));
         assert_eq!(rows("git", "do"), variants::<Git>("do"));
         assert_eq!(rows("org", "do"), variants::<Org>("do"));
         for (command, args) in calls() {
@@ -709,6 +739,7 @@ mod tests {
                 "manage" => drop(serde_json::from_value::<Manage>(args["action"].clone()).unwrap()),
                 "mail" => drop(serde_json::from_value::<Mail>(args["action"].clone()).unwrap()),
                 "admin" => drop(serde_json::from_value::<Admin>(args["action"].clone()).unwrap()),
+                "files" => drop(serde_json::from_value::<commonty_app_device::files::Action>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "git" => drop(commonty_app_git::git::action(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 "org" => drop(serde_json::from_value::<Org>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
                 _ => {}

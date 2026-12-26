@@ -1,0 +1,11 @@
+[package]
+name = "commonty-voice-typex"
+description = "Typing into X11 apps by XTest, with libX11 and libXtst opened at run time (docs/design/dictation.md, Typing into other apps)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-voice = { path = ".." }
+libloading = "0.8"

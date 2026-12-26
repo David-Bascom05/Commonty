@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -35,6 +35,7 @@ WALKED = {
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
+    "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-updater": ["shell"],
 }
@@ -52,12 +53,14 @@ SCREENS = {
     "app/web/screens/pages": ["pages"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
+    "app/web/screens/dictation": ["dictation"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],
     "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings/music.js": ["settings", "music"],
+    "app/web/screens/settings/dictation.js": ["settings", "dictation"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
@@ -72,6 +75,7 @@ WALK_FILES = {
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_music.rs": ["music"],
+    "app/tauri/src/walk_dictation.rs": ["dictation"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
@@ -87,6 +91,10 @@ READ_BY = {
     # the app's version (the device's and the updater's build scripts)
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
 }
+
+# files outside a crate whose change starts that crate's tests, but not its
+# walk: app/core's page audits (tests/config.rs) read the window's pages
+TESTS_READ = {"app/web": ["app/core"], "app/isolation": ["app/core"]}
 
 # what else a unit's tests read, for whether an earlier pass still stands
 # (reads, below); a change here alone does not start them in the queue
@@ -178,6 +186,7 @@ def reads(d, deps):
             todo += deps.get(x, ())
     more = [p for x in all_of for p in ALSO_READ.get(x, [])]
     more += [p for p, ds in READ_BY.items() if all_of & set(ds)]
+    more += [p for p, ds in TESTS_READ.items() if all_of & set(ds)]
     return sorted(all_of) + more + EVERYTHING
 
 
@@ -201,11 +210,14 @@ def plan(files, names, deps):
     """What a change runs. files None: everything (main, tags, an unknown range)"""
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
-        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [],
+        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
     files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
-    touched, promised, sections = set(), set(), set()
+    touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
+        for p, ds in TESTS_READ.items():
+            if matches(f, p):
+                tested.update(x for x in ds if x in deps)
         for p, ds in READ_BY.items():
             if matches(f, p):
                 touched.update(x for x in ds if x in deps)
@@ -218,6 +230,10 @@ def plan(files, names, deps):
     run = touched | up(promised, rev)
     for d in run:
         sections.update(WALKED.get(names[d], []))
+    # started only for their audits of what they read: apart, so they never
+    # stand in for the units a change touches (changes.py's desktop fallback)
+    audits = tested - run
+    run |= tested
     # the window's own code, beyond the walk's fixtures: every section
     for f in files:
         if matches(f, "app/tauri") and f not in WALK_FILES and f not in WALK_ALL:
@@ -240,6 +256,7 @@ def plan(files, names, deps):
         "units": sorted(names[d] for d in run),
         "touched": sorted(names[d] for d in touched),
         "promised": sorted(names[d] for d in promised),
+        "audits": sorted(names[d] for d in audits),
         "sections": [s for s in SECTIONS if s in sections],
         "walk": walk,
         "every_section": every,
@@ -247,12 +264,14 @@ def plan(files, names, deps):
 
 
 # The walk over up to SHARDS machines side by side: seconds each section took
-# in one whole walk, to share them out evenly; only the balance depends on these
+# in one whole walk, to share them out evenly; only the balance depends on
+# these. Measured on GitHub's machines, 2026-12-25
 SHARDS = 3
-SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
-# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
-# Passwords' were), not measured yet
+SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
+           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215, "dictation": 30}
+# (Dictation's: a guess from its steps, not measured there yet.)
+# the agent, locked-app and mail-frame tests, on the first machine
+AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
@@ -263,7 +282,7 @@ def shards(sections, n=SHARDS):
     for s in SECONDS:
         if s in sections:
             groups.setdefault(TOGETHER.get(s, s), []).append(s)
-    bins = [[0, []] for _ in range(n)]
+    bins = [[AGENT if i == 0 else 0, []] for i in range(n)]
     for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
         least = min(bins, key=lambda b: b[0])
         least[0] += sum(SECONDS[s] for s in group)

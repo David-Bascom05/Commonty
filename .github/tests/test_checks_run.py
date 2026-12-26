@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import changes  # noqa: E402
+import nixchecks  # noqa: E402
 import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -34,7 +35,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "ai", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
             "projects-monty", "provenance", "updates"}
 
@@ -73,6 +74,8 @@ FILES = {
     # the listener's own: its check runs it on the library it builds
     "core/listen/native/abi_test.py": ("core/listen/package.nix", "${./native/abi_test.py}"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
+    # the guides against the screens: run by a test in .github/tests
+    "tests/web/guide.test.mjs": (".github/tests/test_guide.py", "tests/web/guide.test.mjs"),
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
@@ -95,16 +98,21 @@ FILES = {
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
     "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
+    "tests/web/preview.test.mjs": (".github/tests/test_web.py", "tests/web/preview.test.mjs"),
+    "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
+    "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
+    "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
     "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
-    "tests/prebuilt.sh": (".github/vm-plan.py", '"tests/prebuilt.sh", "take"'),
+    "tests/dictation-gpu.sh": None,  # by hand, on a computer with a graphics card
+    "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
@@ -165,7 +173,7 @@ def checks():
 
 
 def named():
-    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows()))
+    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows())) | set(nixchecks.CHECKS)
 
 
 def crates():
@@ -185,7 +193,7 @@ class Checks(unittest.TestCase):
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
                          and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
-        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks), or say why not")
+        self.assertEqual(missing, [], "add each to a workflow (nixchecks.py), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
         names, ran = checks(), named()

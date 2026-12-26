@@ -170,6 +170,26 @@ independent expiry evidence.
   ratio is kept as the target, and bundles are re-encoded up to it as places
   are added.
 
+### Taking in a large file
+
+A file saved from a reader (a film, an import, a program's Files write) is
+taken in step by step (`store/src/take.rs`). It is read, cut and sealed with
+no client. The client is held only to ask which chunks are new, to enter at
+most 4 MiB of them at a time, each step on the disk when it ends, and at the
+end to add the file. In the app a step lets whoever waits for the device go
+first, so a save, a sync and a lock wait for one step at most.
+
+- A lock or a crash leaves no file. The same file given again finds what was
+  stored of it: none of that is stored or sent twice.
+- Each chunk is pinned for a day from when it is entered. Pins are written
+  with the whole catalog and not with the log, so a crash can lose them, and an
+  error lets go of them at once. So a file that takes longer than a day, or is
+  paused longer, may be refused at its end and must then be given again.
+- A save of the same name made meanwhile stays beside the file. One taken in
+  as a new file (`take_reader_on`) goes beside whatever has its name by its
+  end, also what a sync brought in between two steps.
+- One of at most 4 MiB goes in with a single step.
+
 ## Devices
 
 - Offline first. Each device keeps the file index and the files it has used,
@@ -1175,7 +1195,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   are on one box alone are spread again once a box has room.
 - For 20 minutes after a box sent a rebuilt piece, no other piece of that
   stripe is taken from another box, which picks again in its next round
-  (`server.rs`, `arrives`). That memory is gone when the box starts again.
+  (`server.rs`, `arrives`): it may have picked this one before it heard. That
+  memory is gone when the copy is let go, and when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it
@@ -1616,6 +1637,10 @@ Not yet:
   removed member until then.
 - Holder lists are not signed per box: a lying box can cost availability,
   not data, until the owner's next keep record.
+- A box that gives no answer to reads of keep records is left out of the next
+  passes, however it answers for its room: asked for one record after a minute,
+  then after twice as long each time up to an hour, and back at its first
+  answer.
 - Device keys in secure hardware for the storage command: the app's are
   (app.md), the command's are in a file.
 - Packing git objects; sharing, a friend's box, moving the old system's

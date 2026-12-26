@@ -10,9 +10,13 @@
   wrapGAppsHook3,
   makeDesktopItem,
   copyDesktopItems,
+  cmake,
   pkg-config,
   openssl,
   tpm2-tss,
+  # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+  libx11,
+  libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
   # Music's player: the sound output (cpal) and the Opus decoder
@@ -47,45 +51,26 @@
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
+  # the streaming recogniser (Dictation's words while one speaks): opened by name at run time, found through the wrapper's library path
+  listen = import ../core/listen/package.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
-  # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, fleet.json and the export renderer's font
-  src = rust.cargoSource [
-    ./tauri/build.rs
-    # the build scripts of the device's and the services' crates (desktop and
-    # mobile, the app's version)
-    ./device/build.rs
-    ./org/build.rs
-    ./photos/build.rs
-    ./movies/build.rs
-    ./mail/build.rs
-    ./git/build.rs
-    ./computers/build.rs
-    ./games/build.rs
-    ./passwords/build.rs
-    ./updater/build.rs
-    ./tauri/tauri.conf.json
-    ./tauri/capabilities
-    ./tauri/icons
-    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
-    ./photos/map
-    # used folders as releases left them, which a photos test opens
-    ./photos/tests/data
-    # data folders of the last releases, which the app's upgrade test opens
-    ./device/tests/data
-    ./web
-    ./isolation
-    ../fleet/fleet.json
-    # the export renderer's font, compiled in (photos-render text.rs)
-    ../core/photos/render/fonts
-    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
-    ../core/passwords/pages
-    # the Ente fixtures the Photos import's end-to-end test reads
-    ../core/photos/import/tests
-    # named by the storage crate's manifest, so cargo wants the file
-    ../core/storage/store/tests/scale_pins.rs
-  ];
+  # the workspace, what every app build takes (sources.nix), and the desktop
+  # tests' own data
+  src = rust.cargoSource (
+    import ./sources.nix
+    ++ [
+      # the speech engine, built with CMake from its vendored source
+      ../core/ai/engine/native
+      ../core/ai/engine/vendor
+      # used folders as releases left them, which a photos test opens
+      ./photos/tests/data
+      # data folders of the last releases, which the app's upgrade test opens
+      ./device/tests/data
+      # the Ente fixtures the Photos import's end-to-end test reads
+      ../core/photos/import/tests
+    ]
+  );
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
     version = "0.6.0";
@@ -136,6 +121,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-dictation"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;
@@ -161,7 +148,10 @@ let
       git
       ffmpeg-headless
     ];
+    # CMake is the speech engine's build script's, not this package's
+    dontUseCmakeConfigure = true;
     nativeBuildInputs = [
+      cmake
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
@@ -206,7 +196,8 @@ let
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst listen ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";

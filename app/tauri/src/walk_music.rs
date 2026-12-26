@@ -3,7 +3,7 @@
 // and says where it is (what the real player says, music.rs `status_json`)
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
     ("s1", "Harbour Lights", "The Low Tide Choir", "Night Ferry", 232_000, true),
@@ -16,13 +16,99 @@ const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
 // the player: its queue, where it is, whether it plays
 static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
+// a file of the Archive playing: its title, the key it was made ready under, whose, its picture
+static ARCHIVE: Mutex<Option<(String, String, String, String)>> = Mutex::new(None);
+
 // a library with nothing in it, until songs are added (`musicEmpty`)
 static EMPTY: AtomicBool = AtomicBool::new(false);
+// off the network with no row kept (`musicOffline`)
+static OFFLINE: AtomicBool = AtomicBool::new(false);
+// the searches made before, the newest first
+static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOOKUPS: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
-    if let Some(on) = value["musicEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["musicEmpty"].as_bool() {
+        EMPTY.store(on, Ordering::SeqCst);
+        // nothing plays in a library with nothing in it
+        if on { *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = None; *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+    }
+    if let Some(on) = value["musicOffline"].as_bool() {
+        OFFLINE.store(on, Ordering::SeqCst);
+    }
+    // a playlist longer than the window, and two records saved, with covers
+    if value["musicLong"] == true {
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.0.retain(|p| p["id"] != "long");
+        lists.0.push(json!({ "id": "long", "name": "Long evening", "tracks": (0..60).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null }));
+        *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = vec![0, 1];
+    }
+    // a record saved on another device
+    if let Some(i) = value["musicElsewhere"].as_u64() {
+        SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(i as usize);
+    }
 }
+
+// the catalogues' records, made up as the library is
+const RECORDS: [(&str, &str); 8] = [("Rooftop Arithmetic", "Kite Assembly"), ("Letters to a Lighthouse", "Paper Tides"), ("Mango Season", "Tamarind Club"), ("Relay", "Juno Static"),
+    ("Fence Line", "Copper Fields"), ("Snow on the Antenna", "Polar Post"), ("Kitchen Radio", "Otis Vale"), ("Half Past Blue", "Ines Marlow")];
+fn record(i: usize) -> Value {
+    let (title, by) = RECORDS[i % RECORDS.len()];
+    json!({ "kind": "album", "source": "made", "id": format!("r{i}"), "title": title, "by": by, "art": (i % 4 != 3).then(|| format!("mr/made/r{i}")), "licence": "CC BY", "link": format!("https://example.org/r{i}") })
+}
+fn at(id: &Value) -> Result<usize, String> { id.as_str().and_then(|s| s.strip_prefix('r')).and_then(|n| n.parse().ok()).filter(|n| *n < RECORDS.len()).ok_or_else(|| "that is not there any more".into()) }
+fn record_songs(i: usize) -> Vec<Value> { (1..=4).map(|n| json!({ "id": format!("{n}.mp3"), "title": format!("{} {n}", ["Morning", "Noon", "Dusk", "Night"][(i + n) % 4]), "by": RECORDS[i].1, "seconds": 150 + n * 20 })).collect() }
+
+// a song of a record, as the player's queue holds it: "r3/2.mp3"
+fn look(id: &str) -> Option<Value> {
+    let (r, song) = id.split_once('/')?;
+    let i = at(&json!(r)).ok()?;
+    let s = record_songs(i).into_iter().find(|s| s["id"] == song)?;
+    Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song, "title": RECORDS[i].0, "by": RECORDS[i].1 } }))
+}
+
+// the playlists and the folders, as the walk leaves them
+static LISTS: LazyLock<Mutex<(Vec<Value>, Vec<Value>)>> = LazyLock::new(|| Mutex::new((vec![json!({ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"], "folder": null })], vec![])));
+fn change(action: &Value) -> Result<Value, String> {
+    let mut both = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (lists, folders) = &mut *both;
+    let id = action["id"].clone();
+    if action["op"] == "new" {
+        let id = format!("p{}", lists.len() + 1);
+        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"] }));
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "newFolder" {
+        let id = format!("f{}", folders.len() + 1);
+        folders.push(json!({ "id": id, "name": action["name"] }));
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "removeFolder" {
+        folders.retain(|f| f["id"] != id);
+        for p in lists.iter_mut().filter(|p| p["folder"] == id) { p["folder"] = Value::Null; }
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "remove" { lists.retain(|p| p["id"] != id); return Ok(json!({ "id": id })); }
+    let p = lists.iter_mut().find(|p| p["id"] == id).ok_or("that playlist is not there any more")?;
+    let tracks = p["tracks"].as_array_mut().ok_or("no songs")?;
+    match action["op"].as_str() {
+        Some("add") => tracks.extend(action["tracks"].as_array().ok_or("no songs")?.iter().cloned()),
+        Some("take") => {
+            let at = action["at"].as_u64().ok_or("no place")? as usize;
+            // the same song nearest to its place, as the app does
+            if let Some(at) = (0..tracks.len()).filter(|i| tracks[*i] == action["song"]).min_by_key(|i| i.abs_diff(at)) { tracks.remove(at); }
+        }
+        Some("rename") => p["name"] = action["name"].clone(),
+        Some("place") => p["folder"] = action["folder"].clone(),
+        _ => return Err("not something Music does".into()),
+    }
+    Ok(json!({ "id": id }))
+}
+
+// the records saved, the newest first
+static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
+// shuffle and repeat, as the walk leaves them
+static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
 fn library() -> Value {
     if EMPTY.load(Ordering::SeqCst) {
@@ -42,7 +128,7 @@ fn library() -> Value {
             { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
             { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
         ],
-        "playlists": [{ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"] }],
+        "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "saved": SAVED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|i| record(*i)).collect::<Vec<_>>(), "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
         "loose": [], "trash": 0,
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
@@ -53,8 +139,10 @@ fn status() -> Value {
     match PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         None => Value::Null,
         Some((queue, at, playing)) => json!({
+            "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
+                .or_else(|| queue.get(*at).and_then(|id| look(id))),
             "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
-            "shuffle": false, "repeat": "off", "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
+            "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
 }
@@ -63,6 +151,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
         "refresh" | "remove" => Ok(json!({ "ok": true })),
+        "playlist" => change(action),
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
         // what was picked is in the library at once
@@ -74,7 +163,24 @@ pub fn music(action: &Value) -> Result<Value, String> {
             let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
             let start = action["start"].as_u64().unwrap_or(0) as usize;
             if queue.is_empty() { return Err("nothing is queued".into()); }
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((queue, start, true));
+            Ok(status())
+        }
+        // the Internet Archive: two items, three files in the first; a picture and a warm-up answer at once
+        "archiveSearch" => Ok(json!({ "items": [{ "id": "ferry-logs", "title": "Ferry logbooks", "creator": "Harbour archive" }, { "id": "tram-radio", "title": "Tram radio, 1962", "creator": "" }] })),
+        "archiveItem" => {
+            let files: Vec<Value> = [("t1.mp3", "Morning crossing"), ("t2.mp3", "Fog at the pier"), ("t3.mp3", "Last boat")].iter().enumerate()
+                .map(|(i, (n, t))| json!({ "name": n, "title": t, "track": i + 1, "seconds": 180, "format": "VBR MP3" })).collect();
+            Ok(json!({ "item": { "id": action["id"], "title": "Ferry logbooks", "creator": "Harbour archive" }, "files": files }))
+        }
+        "archiveCover" => Ok(json!({ "name": format!("ia-{}", action["id"].as_str().unwrap_or_default()) })),
+        "archiveWarm" => Ok(json!({ "ok": true })),
+        "archivePlay" => {
+            let (id, file) = (action["id"].as_str().unwrap_or_default(), action["file"].as_str().unwrap_or_default());
+            let title = match file { "t1.mp3" => "Morning crossing", "t2.mp3" => "Fog at the pier", _ => "Last boat" };
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some((title.into(), format!("archive\n{id}\n{file}"), "Harbour archive".into(), format!("ia-{id}")));
+            *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec!["pending".into()], 0, true));
             Ok(status())
         }
         "control" => {
@@ -84,9 +190,15 @@ pub fn music(action: &Value) -> Result<Value, String> {
                     Some("play") => p.2 = true,
                     Some("pause") => p.2 = false,
                     Some("next") => p.1 = (p.1 + 1).min(p.0.len() - 1),
+                    Some("jump") => { p.1 = (action["at"].as_u64().unwrap_or(0) as usize).min(p.0.len() - 1); p.2 = true; }
                     Some("previous") => p.1 = p.1.saturating_sub(1),
                     _ => {}
                 }
+            }
+            match action["op"].as_str() {
+                Some("shuffle") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = action["on"] == true,
+                Some("repeat") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).1 = action["mode"].as_str().unwrap_or("off").into(),
+                _ => {}
             }
             Ok(status())
         }
@@ -95,6 +207,60 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         "podcasts" => Ok(json!({ "feeds": [] })),
+        "catalogueHome" => {
+            let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
+            let rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
+            Ok(json!({ "played": [], "rows": rows, "old": false, "asking": false }))
+        }
+        "catalogueSuggest" => {
+            let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
+            if words.is_empty() { return Ok(json!({ "words": words, "recent": *RECENT.lock().unwrap_or_else(|e| e.into_inner()), "genres": [{ "source": "made", "key": "jazz", "title": "Jazz" }, { "source": "made", "key": "ambient", "title": "Ambient" }] })); }
+            // a wrong letter forgiven, as the app does for every name
+            let words = if words == "nigth" { "night".to_string() } else { words };
+            let l = library();
+            let name = |kind: &str, source: &str, v: &Value, by: &str| json!({ "kind": kind, "source": source, "id": v["id"], "title": v["title"], "by": v[by], "art": if source.is_empty() { &Value::Null } else { &v["art"] } });
+            let mut names: Vec<Value> = l["albums"].as_array().into_iter().flatten().map(|a| name("album", "", a, "artist")).collect();
+            names.extend(l["songs"].as_array().into_iter().flatten().map(|s| name("song", "", s, "artist")));
+            names.extend((0..RECORDS.len()).map(|i| name("album", "made", &record(i), "by")));
+            names.retain(|n| n["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)));
+            names.truncate(8);
+            Ok(json!({ "words": words, "names": names }))
+        }
+        "catalogueSearch" => {
+            let words = action["words"].as_str().unwrap_or_default().to_lowercase();
+            let off = OFFLINE.load(Ordering::SeqCst);
+            let items: Vec<Value> = (0..RECORDS.len()).map(record).filter(|r| !off && (r["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)) || r["by"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)))).collect();
+            Ok(json!({ "source": "made", "words": action["words"], "turn": action["turn"], "items": items, "late": off }))
+        }
+        "catalogueRecent" => {
+            let mut r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+            let words = action["words"].as_str().unwrap_or_default().to_string();
+            match action["op"].as_str() {
+                Some("add") => { r.retain(|w| *w != words); r.insert(0, words); }
+                Some("remove") => r.retain(|w| *w != words),
+                Some("clear") => r.clear(),
+                _ => return Err("not something Music does".into()),
+            }
+            Ok(json!({ "recent": *r }))
+        }
+        "catalogueRow" | "catalogueArtist" => Ok(json!({ "items": (0..RECORDS.len()).map(record).collect::<Vec<_>>(), "old": false })),
+        "catalogueAlbum" => { let i = at(&action["id"])?; Ok(json!({ "found": record(i), "songs": record_songs(i), "old": false })) }
+        "catalogueSave" => {
+            let i = at(&action["id"])?;
+            let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+            s.retain(|x| *x != i);
+            if action["on"] == true { s.insert(0, i); }
+            Ok(json!({ "ok": true }))
+        }
+        "cataloguePlay" => {
+            let i = at(&action["id"])?;
+            let songs = record_songs(i);
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let start = songs.iter().position(|s| s["id"] == action["song"]).unwrap_or(0);
+            *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((songs.iter().map(|s| format!("r{i}/{}", s["id"].as_str().unwrap_or(""))).collect(), start, true));
+            Ok(status())
+        }
+        "queued" => Ok(PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.iter().filter_map(|id| Some((id.clone(), look(id)?))).collect::<serde_json::Map<_, _>>()).unwrap_or_default().into()),
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
             Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 0 }))
@@ -114,6 +280,9 @@ mod tests {
         let s = music(&json!({ "do": "play", "tracks": ["s1", "s2"], "start": 1 })).unwrap();
         assert_eq!(s["track"], "s2");
         assert_eq!(music(&json!({ "do": "control", "op": "toggle" })).unwrap()["playing"], false);
+        let s = music(&json!({ "do": "cataloguePlay", "source": "made", "id": "r3", "song": "2.mp3" })).unwrap();
+        assert_eq!((s["podcast"]["record"]["id"].as_str(), s["at"].as_u64()), (Some("r3"), Some(1)));
+        assert!(music(&json!({ "do": "catalogueAlbum", "id": "r99" })).is_err());
         assert!(music(&json!({ "do": "nonsense" })).is_err());
     }
 }

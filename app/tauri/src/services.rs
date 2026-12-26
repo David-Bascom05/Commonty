@@ -18,7 +18,7 @@ pub mod prelude {
 
 /// Each service told what the device does, in the order the device calls
 /// them: Photos and its map, Movies, Music, remote computers, Git, Games' covers,
-/// the updater, Projects, the Files folder
+/// Dictation, the updater, Projects, the Files folder
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_mail::register();
@@ -29,6 +29,8 @@ pub fn register() {
     commonty_app_passwords::register();
     commonty_app_git::register();
     commonty_app_games::register();
+    commonty_app_dictation::decode_with(commonty_app_movies::movies::decode_audio);
+    commonty_app_dictation::register();
     commonty_app_updater::register();
     commonty_app_projects::register();
     commonty_app_files::register();

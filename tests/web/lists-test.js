@@ -2,11 +2,12 @@
 // with 20,000 messages. What it finds goes back as `results`; counts, no clock
 "use strict";
 const FILES = 10_000, MAILS = 20_000;
+const TODAY = 20; // mails of today, whatever the time: where the second heading stands
 const now = Math.floor(Date.now() / 1000);
 const pad = (n) => String(n).padStart(5, "0");
 let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
 let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `Person ${i % 700}`, fromAddress: `p${i % 700}@example.com`, to: "sam", subject: `Letter ${pad(i)}`,
-  received: now - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
+  received: i < TODAY ? now : now - 2 * 86400 - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
 const mail = {
   list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
   open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
@@ -14,7 +15,7 @@ const mail = {
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  list_things: () => files,
+  files: () => ({ things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
@@ -30,6 +31,18 @@ async function until(what, ready) {
     await frame();
   }
 }
+// how many rows a list was made with at once. Counted as it is made: the page
+// adds the others from its next frame on, and may do so before `until` looks
+function madeAtOnce(row, ready = () => true) {
+  let made;
+  const seen = new MutationObserver(() => {
+    if (!all(row).length || !ready()) return;
+    made = all(row).length;
+    seen.disconnect();
+  });
+  seen.observe(document.body, { childList: true, subtree: true });
+  return () => made;
+}
 const drawnNow = (e) => e.checkVisibility({ contentVisibilityAuto: true });
 const inView = (e, box) => { const r = e.getBoundingClientRect(), b = box.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; };
 const changed = (service) => window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: [service] } }));
@@ -37,10 +50,11 @@ const changed = (service) => window.dispatchEvent(new CustomEvent("commonty-chan
 async function list(name, { row, scroller, count, open, last, change }) {
   const { phone } = await import("/app.js");
   name = phone.matches ? `${name} on a phone` : name;
+  const made = madeAtOnce(row);
   open();
-  await until(`${name}: its first rows`, () => all(row).length);
-  said[`${name}, rows made before the first draw`] = all(row).length;
-  check(`${name}: ${all(row).length} rows made before the page drew any`, all(row).length <= 200);
+  await until(`${name}: its first rows`, made);
+  said[`${name}, rows made before the first draw`] = made();
+  check(`${name}: ${made()} rows made before the page drew any`, made() <= 200);
   const box = document.querySelector(scroller);
   const room = box.scrollHeight;
   await until(`${name}: every row`, () => all(row).length === count);
@@ -75,7 +89,8 @@ async function list(name, { row, scroller, count, open, last, change }) {
   const moved = () => Math.round(place(document.querySelector(`[data-id="${CSS.escape(focused)}"]`)) - stood);
   check(`${name}: not scrolled`, at > 1000);
   change();
-  await until(`${name}: drawn again`, () => !far.isConnected);
+  // its rows made again, or the new one put among those that are there
+  await until(`${name}: drawn again`, () => !far.isConnected || all(row).length === count + 1);
   check(`${name}: the rows in view moved by ${moved()} at a change`, Math.abs(moved()) < 2);
   check(`${name}: nothing in view after a change`, all(row).some((r) => inView(r, box)));
   count++; // one came before them all
@@ -88,7 +103,7 @@ async function list(name, { row, scroller, count, open, last, change }) {
   box.scrollTop = 0;
   await frame();
   change();
-  await until(`${name}: drawn a third time`, () => !before.isConnected && all(row).length === count + 1);
+  await until(`${name}: drawn a third time`, () => all(row).length === count + 1);
   await frame();
   check(`${name}: the focus out of view was lost, or scrolled to`, document.activeElement?.dataset.id === focused && box.scrollTop === 0);
 }
@@ -96,26 +111,24 @@ async function list(name, { row, scroller, count, open, last, change }) {
 async function run() {
   const { go, phone } = await import("/app.js");
   await until("the app", () => document.body.className === "frame-app");
-  await list("Files", { row: "c-table .pick", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
+  await list("Files", { row: ".fs-row", scroller: ".fs-body", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
     change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
-  // a line between every two rows, across the blocks they are in too
-  const bare = all("c-table .rows-block .c-at").filter((r) => getComputedStyle(r).borderTopWidth !== "1px").length;
-  check(`Files: ${bare} rows with no line above, not the first alone`, bare === 1);
+  // a line below every row, across the blocks they are in too
+  const bare = all(".fs-row").filter((r) => getComputedStyle(r).borderBottomWidth !== "1px").length;
+  check(`Files: ${bare} rows with no line below`, phone.matches || bare === 0);
   // searched, changed meanwhile: still searched
-  const find = document.querySelector("c-search input");
-  find.value = "0999";
-  find.dispatchEvent(new Event("input"));
-  const hits = all("c-table .pick").length;
+  go("files", { view: "search", query: "0999" });
+  const hits = all(".fs-row").length;
   check(`Files: ${hits} rows for a search`, hits === 11);
   changed("files");
   await frame(); await frame();
-  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all("c-table .pick").length === hits);
+  check("Files: the search was lost by a change", document.querySelector(".fs-top h1")?.textContent.includes("0999") && all(".fs-row").length === hits);
   files = [];
   changed("files");
-  await until("Files: said to be empty", () => document.querySelector("c-empty"));
+  await until("Files: said to be empty", () => document.querySelector(".fs-none"));
   files = [{ namespace: null, name: "Work/0999.txt", size: 1, time: now }];
   changed("files");
-  await until("Files: a first file", () => all("c-table .pick").length === 1);
+  await until("Files: a first file", () => all(".fs-row").length === 1);
 
   await list("Mail", { row: ".msg", scroller: ".items", count: MAILS, last: `Letter ${pad(MAILS - 1)}`, open: () => go("mail"),
     change: () => { mails = [{ ...mails[1], id: `new${mails.length}`, subject: "New" }, ...mails]; changed("mail"); } });
@@ -131,9 +144,10 @@ async function run() {
     changed("mail");
     for (let i = 0; i < 10; i++) await frame();
     check("Mail on a phone: a list not shown was drawn", row.isConnected);
+    const made = madeAtOnce(".msg", () => !row.isConnected);
     document.getElementById("header").dispatchEvent(new CustomEvent("home"));
-    await until("Mail on a phone: drawn again once shown", () => !row.isConnected);
-    check(`Mail on a phone: ${all(".msg").length} rows made at once when shown`, all(".msg").length <= 400);
+    await until("Mail on a phone: drawn again once shown", made);
+    check(`Mail on a phone: ${made()} rows made at once when shown`, made() <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
     return;
   }

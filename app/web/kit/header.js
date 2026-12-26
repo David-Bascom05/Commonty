@@ -3,13 +3,15 @@ import { Kit, el, icon, prop } from "./dom.js";
 // The navy bar on every app screen: the logo and the service's name (home),
 // "Search" (not on Home), and the person's initial with a menu.
 // `placeholder`: the search's own words ("Search code and repositories");
+// `monty`: the control Monty points at as this screen's search (kit/monty.js):
+// its box, and on a phone the button that opens it;
 // `me: false`: no initial and no menu, as on a public web page.
 // `spaces`: { list: [{ id, title, kind, colour }], current } for the space
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
 // its menu the person's own space, then families, then organisations;
 // without it the bar is as before.
 // `wrong()`: whether there are errors to look at again, for the menu.
-// Fires: home, search (detail: the text), settings, errors, lock, space (detail: an id)
+// Fires: home, search (detail: the text), settings, docs, errors, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -27,15 +29,16 @@ class Header extends Kit {
         if (e.key === "Enter" && this.searchField.value.trim()) fire("search", this.searchField.value.trim());
         if (e.key === "Escape") this.classList.remove("searching");
       } });
-    const mid = el("span", { className: "mid" }, el("label", { className: "search" }, icon("search", 16), this.searchField));
-    const searchOpen = el("button", { type: "button", className: "search-open", ariaLabel: "Search",
+    const marked = this.opt("monty") ? { dataset: { monty: this.opt("monty") } } : {};
+    const mid = el("span", { className: "mid" }, el("label", { className: "search", ...marked }, icon("search", 16), this.searchField));
+    const searchOpen = el("button", { type: "button", className: "search-open", ariaLabel: "Search", ...marked,
       onclick: () => {
         if (this.classList.contains("no-search")) { fire("search", ""); return; }
         this.classList.add("searching");
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
@@ -99,5 +102,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces");
+prop(Header, "service", "search", "name", "sub", "query", "placeholder", "monty", "me", "spaces");
 customElements.define("c-header", Header);

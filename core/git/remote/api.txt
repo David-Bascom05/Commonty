@@ -4,6 +4,7 @@ crate: pub mod actions
 crate: pub mod app
 crate: pub mod area
 crate: pub mod caches
+crate: pub mod changes
 crate: pub mod checks
 crate: pub mod ci
 crate: pub mod collabapp
@@ -59,6 +60,7 @@ crate::actions: pub fn updates(c: &mut dyn Storage, local: &Local, repo: &str) -
 crate::actions: pub struct Device<'a>
 crate::actions: pub struct Device<'a> :: pub c: &'a mut dyn Storage
 crate::actions: pub struct Device<'a> :: pub local: &'a Local
+crate::app: #[derive(Clone)] pub struct Handed
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionAdd { repo: String, uses: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdate { repo: String, uses: String, to: String }
@@ -66,6 +68,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: A
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Actions { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Blob { repo: String, reference: Option<String>, path: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Bytes { repo: String, reference: Option<String>, path: String, from: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: CacheDelete { repo: String, key: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Caches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Comment { owner: Option<String>, repo: String, number: u64, text: String}
@@ -130,6 +133,8 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: T
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
+crate::app: impl Handed
+crate::app: impl Handed :: pub fn read(which: &str, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Handed, String>
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
 crate::app: impl Local :: pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String>
@@ -149,6 +154,7 @@ crate::app: impl Local :: pub fn wants_whole(&self, owner: &[u8; 32]) -> bool
 crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
+crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
@@ -166,6 +172,9 @@ crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::coll
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
 crate::app: pub struct Local :: pub username: String
+crate::app: pub trait Pieces: Send + Sync
+crate::app: pub trait Pieces: Send + Sync :: fn held(&self) -> Option<Handed>
+crate::app: pub trait Pieces: Send + Sync :: fn hold(&self, file: Option<Handed>)
 crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
 crate::area: impl Area for Public
@@ -249,6 +258,9 @@ crate::caches: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Cache>
 crate::caches: pub fn lookup(c: &mut dyn Storage, repo: &str, scopes: &[String], key: &str, restore_keys: &[String], version: &str) -> Result<Option<Cache>, String>
 crate::caches: pub fn read(c: &mut dyn Storage, repo: &str, e: &Cache, dest: &Path) -> Result<u64, String>
 crate::caches: pub fn save(c: &mut dyn Storage, repo: &str, scope: &str, key: &str, version: &str, archive: &Path, now: u64, fresh: &Fresh) -> Result<Cache, String>
+crate::changes: impl Changes
+crate::changes: pub fn tell()
+crate::changes: pub fn wait(since: Option<u64>, most: Duration) -> u64
 crate::checks: #[derive(Clone)] pub struct Held
 crate::checks: #[derive(Clone)] pub struct Held :: pub assigners: BTreeSet<String>
 crate::checks: #[derive(Clone)] pub struct Held :: pub checks: Vec<Check>
@@ -564,6 +576,7 @@ crate::protect: pub struct Judged
 crate::protect: pub struct Judged :: pub broken: Vec<Broken>
 crate::protect: pub struct Judged :: pub bypassed: Vec<(String, u8)>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched
+crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub again: Option<bool>
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub content: String
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub ran: bool
 crate::pulls: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Dispatched :: pub rev: u64
@@ -587,6 +600,7 @@ crate::pulls: impl Seen
 crate::pulls: impl Seen :: pub fn due(&self, pulls: &[Pull]) -> Vec<(Pull, &'static str)>
 crate::pulls: impl Seen :: pub fn load(local: &Local, repo: &str) -> Seen
 crate::pulls: impl Seen :: pub fn save(&self, local: &Local, repo: &str) -> Result<(), String>
+crate::pulls: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Vec<u64>, String>
 crate::pulls: pub fn content(head: &[u8], base: &[u8], patch: &[u8]) -> String
 crate::pulls: pub fn fork_copy(local: &Local, repo: &str, number: u64) -> std::path::PathBuf
 crate::pulls: pub fn fork_head_is(local: &Local, repo: &str, number: u64, commit: &str) -> bool
@@ -598,6 +612,7 @@ crate::queue: #[derive(Default)] pub struct Passed :: pub built: Vec<(String, u6
 crate::queue: #[derive(Default)] pub struct Passed :: pub merged: Vec<(String, String, String)>
 crate::queue: #[derive(Default)] pub struct Passed :: pub steps: Vec<Value>
 crate::queue: pub const SETTING: &str
+crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Value, String>
 crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
@@ -824,6 +839,7 @@ crate::runs: impl Runs
 crate::runs: impl Runs :: pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String>
 crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
 crate::runs: impl Runs :: pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String>
+crate::runs: impl Runs :: pub fn forget(&self, repo: &str, commit: &str) -> Result<(), String>
 crate::runs: impl Runs :: pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String>
 crate::runs: impl Runs :: pub fn live(&self, repo: &str) -> Vec<Live>
 crate::runs: impl Runs :: pub fn notices(&self) -> Vec<Notice>

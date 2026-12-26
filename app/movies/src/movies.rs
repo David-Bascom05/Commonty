@@ -130,6 +130,7 @@ impl Blobs for Store<'_> {
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.by("movies").save_file(name, bytes);
@@ -142,6 +143,7 @@ impl Blobs for Store<'_> {
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").with_client_mut(|c| {
             let now = merged::update(c, name, join, change)?;
@@ -150,12 +152,15 @@ impl Blobs for Store<'_> {
         })
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("movies").take_file(name, r)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
@@ -177,6 +182,7 @@ impl InShared<'_, '_> {
 impl Blobs for InShared<'_, '_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes, now_ms())?;
         self.wrote();
         Ok(())
@@ -189,11 +195,12 @@ impl Blobs for InShared<'_, '_> {
         Ok(())
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name))
             .map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put_reader(name, r, now_ms())?;
         self.wrote();
         Ok(())
@@ -211,13 +218,14 @@ struct Own<'c> {
 }
 impl Blobs for Own<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name).map_err(|e| e.to_string()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { commonty_app_core::apps::declared("movies", name)?; self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).delete(name).map(|_| ()).map_err(|e| e.to_string()) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { self.age }
@@ -235,7 +243,7 @@ impl Blobs for Lazy<'_> {
     fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("not written from here".into()) }
     fn delete(&self, _: &str) -> Result<(), String> { Err("not written from here".into()) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
+        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
@@ -265,6 +273,10 @@ fn import_state(st: &Importing) -> Value {
     json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
 }
 
+/// Writes down what 16 kHz sound says (the second argument is asked whether to go on): the language heard and the WebVTT.
+/// Dictation's, handed over by the window: one app never uses another.
+pub type Transcribe<'a> = &'a dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>;
+
 /// What movies.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MoviesExt {
     fn movies_reader(&self, space: &str) -> Box<dyn Blobs + '_>;
@@ -283,6 +295,7 @@ pub trait MoviesExt {
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
     fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
     fn movies_token(&self) -> Result<String, String>;
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: Transcribe) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
@@ -588,6 +601,37 @@ impl MoviesExt for Device {
         Ok((v.size, v.container.clone(), commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"), v.duration_ms as f64 / 1000.0))
     }
     fn movies_token(&self) -> Result<String, String> { Ok(opened(self, &self.movies_space())?.token) }
+
+    /// Subtitles made on this computer for a video that has none (docs/design/dictation.md,
+    /// Subtitles for Movies): its sound decoded in ffmpeg's containment and handed to
+    /// `transcribe` (the window's: Movies never uses Dictation), what comes back kept with
+    /// the video. `transcribe` is given the samples and a check that the sitting still stands,
+    /// and answers the language heard and the WebVTT
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: Transcribe) -> Result<Value, String> {
+        self.unlocked_here()?;
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let space = self.movies_space();
+        let o = opened(self, &space)?;
+        let video = id_of(action, "video")?.to_string();
+        let anyway = action["anyway"].as_bool().unwrap_or(false);
+        let (size, container, text_tracks, sidecars) = {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let v = m.library().videos.get(&video).ok_or("no such video")?;
+            (v.size, v.container.clone(), v.tracks.iter().filter(|t| t.kind == "text").count(), v.subtitles.len())
+        };
+        // made only for a video with none, unless asked anyway
+        if !(anyway || (text_tracks == 0 && sidecars == 0)) {
+            return Err("That video already has subtitles".into());
+        }
+        let handle = app.clone();
+        let v2 = video.clone();
+        let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| tauri::Manager::state::<Device>(&handle).movie_range(&v2, at, len));
+        let pcm = commonty_movies_convert::audio::pcm_of(&container, size, read, std::time::Duration::from_secs(4 * 3600))
+            .ok_or("This computer cannot decode that video safely")?;
+        let (lang, vtt) = transcribe(&pcm, &|| sitting.now())?;
+        self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).add_subtitle(b, &video, &lang, &vtt))?;
+        Ok(json!({ "lang": lang }))
+    }
 
     /// Files and folders the person picked, read for the Import screen:
     /// parsed and grouped here; the window sees names, never paths.
@@ -1071,6 +1115,12 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
             .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })
 }
 
+/// A recording's or film's sound as 16 kHz mono samples, decoded in the containment
+/// conversions run in: what the window hands to Dictation for the recordings it transcribes.
+pub fn decode_audio(extension: &str, total: u64, read: Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>) -> Option<Vec<f32>> {
+    commonty_movies_convert::audio::pcm_of(extension, total, read, std::time::Duration::from_secs(3600))
+}
+
 /// The library's first screen in one call, from this device alone.
 fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Value {
     let lib = m.library();
@@ -1284,5 +1334,26 @@ mod tests {
         let names: Vec<&str> = m.library().titles.values().map(|t| t.name.as_str()).collect();
         for want in ["Mine 1", "Mine 2", "Mine 3", "Meanwhile", "Theirs"] { assert!(names.contains(&want), "{want} is not in {names:?}"); }
         assert!(m.library().titles.contains_key(&theirs));
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called movies: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("movies/o/{id}", id = "a".repeat(32));
+        for n in [own.as_str(), "movies/o/film.mkv", "movies/film.mkv", "movies/s/one/1"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("movies/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
     }
 }

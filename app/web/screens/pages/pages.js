@@ -589,7 +589,7 @@ async function historyPopup(page) {
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "pages-pop", body: el("div", { className: "hwrap" }, list, preview),
+  const p = popup({ title: "Page history", className: "pages-pop pages-history", body: el("div", { className: "hwrap" }, list, preview),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
 }
 
@@ -1045,7 +1045,7 @@ async function pickFile(b, mirror) {
   const list = el("div", { className: "fpick" });
   const draw = () => {
     const q = find.value.trim().toLowerCase();
-    const hits = things.filter((t) => !t.name.startsWith(".commonty/") && t.name.toLowerCase().includes(q)).slice(0, 100);
+    const hits = things.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 100);
     list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
       b.name = t.name;
       b.namespace = t.namespace ?? null;
