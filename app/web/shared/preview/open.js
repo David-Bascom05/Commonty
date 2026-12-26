@@ -16,7 +16,7 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, kicad_sch: plan, kicad_sym: plan };
+const VIEWERS = { stl: solid, "3mf": solid, step: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -43,7 +43,8 @@ adopt("preview", `
   .pv-head { flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s2) 0 var(--s3); }
   .pv-ways:not([hidden]) { width: 100%; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
   .pv-path { padding-left: var(--s3); }
-  .pv-tools { gap: 0; min-height: 44px; }
+  .pv-tools { gap: 0; min-height: 44px; flex-wrap: wrap; }
+  .pv-keys { flex-wrap: wrap; white-space: normal; }
   .pv-names { flex-direction: column; }
   .pv-names span + span { border-left: 0; border-top: 1px solid var(--line); }
 }
@@ -73,7 +74,7 @@ export function open(root, of) {
     over = true;
     viewer?.leave();
     root.dataset.state = "plain";
-    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !(of.now ?? of.old) ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
+    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !of.file ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
     root.replaceChildren(...[el("div", { className: "pv" }, said), of.text ? el("div", { className: "pv-plain" }, of.plain?.() ?? null) : null].filter(Boolean));
   }
 
@@ -83,7 +84,7 @@ export function open(root, of) {
   async function save({ currentTarget: button }) {
     button.disabled = true;
     try {
-      const got = await (of.now ?? of.old)();
+      const got = await of.file();
       if (left) return;
       drop();
       held = URL.createObjectURL(new Blob([got].flat().map((b) => (typeof b === "string" ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : b)), { type: "application/octet-stream" }));
@@ -141,7 +142,7 @@ export function open(root, of) {
     const coming = viewers().then(({ make }) => { if (!over) viewer = make(frame); });
     coming.catch(() => { /* said below */ });
     let old, now;
-    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { console.error("preview:", e); plainly(`This file can't be fetched: ${e.message ?? e}`); return; }
+    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { if (!of.made) console.error("preview:", e); plainly(of.made ? `${e.message ?? e}` : `This file can't be fetched: ${e.message ?? e}`); return; }
     if (over) return;
     try {
       worker = reads();
