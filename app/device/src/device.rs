@@ -3,6 +3,7 @@
 //! is wiped, and never crosses to the window
 use commonty_app_core::commands::{self, Status, Thing, View};
 use commonty_app_core::lock::{Lock, Why};
+use commonty_app_core::names;
 use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
@@ -61,7 +62,6 @@ pub struct Inner {
     // whether that one ended well
     network: Option<String>,
     // files attached to the message being written, as the person picked them
-    pub draft: Vec<commonty_app_core::message::Attached>,
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
@@ -72,6 +72,9 @@ pub struct Inner {
     // changes waiting for the client to come back from a sync: its next
     // step waits until they have had it, so they wait one step at most
     writers: usize,
+    // syncs waiting for the client to begin: a large file's next step lets
+    // them go first
+    syncs: usize,
     // who has the client while it is out, and since when: said by the log
     holder: Option<Held>,
 }
@@ -176,6 +179,10 @@ impl std::ops::Deref for Device {
     }
 }
 
+/// run inside each step of `take_file`, given the client it holds
+#[cfg(test)]
+pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+
 pub struct Parts {
     pub dir: PathBuf,
     pub store: Box<dyn KeyStore>,
@@ -215,6 +222,13 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
+    // how far the uploads were that a lock ended (uploads.rs): numbers alone
+    pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
+    // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
+    pub(crate) arranges: std::sync::atomic::AtomicBool,
+    // run inside each step of `take_file`, with the client held
+    #[cfg(test)]
+    pub(crate) in_step: Mutex<Option<InStep>>,
     // writes this device had no room for (`refused_for_room`)
     no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
@@ -276,7 +290,7 @@ pub struct Parts {
     /// the last unlock found the device's key gone
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
-    before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    pub(crate) before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
     #[cfg(test)]
     pub(crate) before_told: Mutex<Option<Arc<std::sync::Barrier>>>,
     // run by a send between its uploads and its last step, with no client held
@@ -332,6 +346,16 @@ impl By<'_> {
     pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.device.save_file_by(Some(self.app), name, bytes)
     }
+
+    pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.device.take_file_by(Some(self.app), name, false, reader)
+    }
+
+    /// A new file, never a new version of one: what has the name by the time
+    /// it is in, brought by a sync it waited for, stays beside it
+    pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.device.take_file_by(Some(self.app), name, true, reader)
+    }
 }
 
 impl Lent<'_> {
@@ -383,7 +407,6 @@ impl Inner {
             self.away = false;
             self.lent = false;
             self.holder = None;
-            self.draft.clear();
         }
     }
 }
@@ -419,7 +442,56 @@ fn keep_settings(dir: &Path, next: &Settings) -> Result<(), String> {
     kept::write_keeping_last(&path, &bytes).map_err(|e| e.to_string())
 }
 
+/// The person's own files, each under the name it is shown as, none of the
+/// apps' (docs/design/files.md, Names)
+pub fn persons_files(c: &Client) -> Vec<commonty_storage::client::Listed> {
+    let listed = c.list();
+    let shown: Vec<_> = names::persons(listed.iter().map(|l| (l.name.as_str(), l.path.as_str()))).collect();
+    listed.into_iter().zip(shown).filter_map(|(l, name)| name.map(|name| commonty_storage::client::Listed { name, ..l })).collect()
+}
+
+/// The stored name of the person's file shown as `name`: never an app's
+pub fn persons_file(c: &Client, name: &str) -> Result<String, String> {
+    let path = |n: &str| c.resolve(n).ok().map(|v| String::from_utf8_lossy(&v.path).into_owned());
+    match names::find(name, path) {
+        Some(at) => Ok(at),
+        // one another device is still sending says so
+        None => match c.resolve(&names::place(name)) {
+            Err(e @ commonty_storage::Error::OnItsWay(_)) => Err(e.to_string()),
+            _ => Err(format!("{name}: no such file")),
+        },
+    }
+}
+
+/// Where a save under the shown `name` goes: the file shown so, wherever it
+/// lies, else a new one in the person's own place
+fn persons_place(c: &Client, name: &str) -> String {
+    persons_file(c, name).unwrap_or_else(|_| names::place(name))
+}
+
 impl Device {
+    /// `persons_place`; refused where it would be a reserved name and this
+    /// device writes none (files.rs, ARRANGES)
+    pub fn place(&self, c: &Client, name: &str) -> Result<String, String> {
+        self.writable(name, persons_place(c, name))
+    }
+
+    /// The stored name of the person's file `name`, to change or delete it
+    pub fn to_change(&self, c: &Client, name: &str) -> Result<String, String> {
+        self.writable(name, persons_file(c, name)?)
+    }
+
+    fn writable(&self, name: &str, at: String) -> Result<String, String> {
+        if at != name && !self.arranges() {
+            return Err(format!("{name}: Commonty keeps files of its own under that name"));
+        }
+        Ok(at)
+    }
+
+    pub(crate) fn arranges(&self) -> bool {
+        self.arranges.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn open(dir: &Path) -> Device {
         Device::with_store(dir, keystore::open(dir))
     }
@@ -463,11 +535,11 @@ impl Device {
                 heard: 0,
                 ended: 0,
                 network: None,
-                draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
                 lent: false,
                 writers: 0,
+                syncs: 0,
                 holder: None,
             }),
             cfg,
@@ -487,6 +559,10 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
+            uploads_cut: Default::default(),
+            arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
+            #[cfg(test)]
+            in_step: Mutex::new(None),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
@@ -909,11 +985,15 @@ impl Device {
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
             // already, unless it is to be waited for
+            inner.syncs += 1;
             while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
                 #[cfg(test)]
                 self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
+            inner.syncs -= 1;
+            // a large file's next step may be waiting on the last of them
+            self.back.notify_all();
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
@@ -1509,6 +1589,57 @@ impl Device {
         true
     }
 
+    // its tests run on Unix alone
+    #[cfg(all(test, unix))]
+    pub(crate) fn waiting_for_client(&self) -> usize {
+        let inner = self.inner();
+        inner.writers + inner.syncs
+    }
+
+    // its tests run on Unix alone
+    #[cfg(all(test, unix))]
+    pub(crate) fn delete_for_test(&self, name: &str) {
+        self.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    }
+
+    /// A file saved from a reader, however large: the client is held only for
+    /// short steps (storage's take.rs), so saves, a sync and a lock wait for
+    /// one step at most. A lock ends it with no file; the same file given
+    /// again is not stored or sent a second time
+    pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.take_file_by(None, name, false, reader)
+    }
+
+    fn take_file_by(&self, by: Option<&'static str>, name: &str, new: bool, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        use commonty_storage::client::{take_reader, take_reader_on, TakeStep};
+        let sitting = self.sitting();
+        let mut held = |step: &mut TakeStep<'_>| {
+            // whoever waits for the client goes first
+            let mut inner = self.inner();
+            while !inner.away && inner.writers + inner.syncs > 0 {
+                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            }
+            drop(inner);
+            self.client_change(false, by, |c| {
+                // the client may have been waited for past a lock and an
+                // unlock: this one is then another sitting's
+                if sitting.is_none() || self.sitting() != sitting {
+                    return Err("locked".into());
+                }
+                #[cfg(test)]
+                if let Some(f) = self.in_step.lock().unwrap().as_mut() {
+                    f(c);
+                }
+                step(c).map_err(|e| self.write_failed(e))
+            })
+            .map_err(commonty_storage::Error::Refused)
+        };
+        let done = if new { take_reader_on(name, reader, None, &mut held) } else { take_reader(name, reader, &mut held) };
+        done.map(|_| ())
+        // for lack of room outside a step (the copy it reads ahead)
+        .map_err(|e| self.write_failed(e))
+    }
+
     // Kept beside the catalog it is about, after that one was saved: never
     // newer than what is on the disk
     fn took_in(&self, asked: u64) {
@@ -1961,20 +2092,10 @@ impl Device {
     }
 
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
-        self.with_client(|c| {
-            Ok(c.list()
-                .into_iter()
-                // the inbox's, Projects' and Music's own files show there, the app's own
-                // settings nowhere. By path: a copy two devices left is its file's
-                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.path))
-                .map(|l| Thing {
-                    namespace: None,
-                    name: l.name,
-                    size: l.size,
-                    time: l.time,
-                })
-                .collect())
-        })
+        Ok(persons_files(&*self.read_copy()?)
+            .into_iter()
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time })
+            .collect())
     }
 
     /// Everything in the account, downloaded into a new folder in `dir`
@@ -2018,8 +2139,13 @@ impl Device {
         if self.settings().space.is_some() {
             return self.shared_view(name, None);
         }
-        let bytes = self.get_file(name)?;
-        Ok(commands::view(name, &bytes))
+        let c = self.read_copy()?;
+        let at = persons_file(&c, name)?;
+        let size = c.resolve(&at).map_err(|e| e.to_string())?.size;
+        if size > commands::VIEW_LIMIT as u64 {
+            return Ok(View { name: name.into(), size, text: None });
+        }
+        Ok(commands::view(name, &self.get_file(&at)?))
     }
 
     /// Saving while locked (docs/design/app.md, Using it): a new file is
@@ -2260,7 +2386,7 @@ pub(crate) mod tests {
     use commonty_storage::keys::Keys;
 
     // an app folder as a device from before per-device keys left it
-    fn old_device(dir: &Path) -> Keys {
+    pub(crate) fn old_device(dir: &Path) -> Keys {
         old_device_with(dir, None)
     }
 
@@ -2291,13 +2417,15 @@ pub(crate) mod tests {
         let mut cfg = Config::from_fleet();
         cfg.storage_url = None;
         cfg.storage_key = None;
-        Device::with_parts(
+        let d = Device::with_parts(
             dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             cfg,
             commonty_app_authn::security_key(),
             commonty_app_authn::native_passkey(),
-        )
+        );
+        d.arranges.store(true, std::sync::atomic::Ordering::Relaxed);
+        d
     }
 
     #[test]
@@ -4222,6 +4350,17 @@ pub(crate) mod tests {
         c
     }
 
+    // a device, and the account's other one, on one box (its tests run on Unix alone)
+    #[cfg(unix)]
+    pub(crate) fn with_a_second(dir: &Path) -> (Device, Client) {
+        let box_dir = dir.join("box");
+        let keys = old_device_with(dir, Some(&box_dir));
+        let d = device(dir);
+        d.unlock(Some("654321")).unwrap();
+        let b = second(dir, keys, &box_dir);
+        (d, b)
+    }
+
     // unlocked, its uploader running as the app runs it
     fn sending(dir: &Path) -> Arc<Device> {
         let d = Arc::new(device(dir));
@@ -4409,6 +4548,81 @@ pub(crate) mod tests {
         assert!(b.get("note.txt").is_err(), "not sent before the quit");
         let _d = sending(tmp.path());
         arrives(&mut b, "note.txt", b"just before");
+    }
+
+    // a device that keeps every name as it is called, as earlier versions do,
+    // beside this one: a person's folder called like an app's never meets the
+    // app's files, and the two devices share one file, whichever wrote it
+    #[test]
+    fn a_folder_called_like_an_app_is_the_persons_on_every_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let (entry, original) = (format!("photos/e/{}", "a".repeat(64)), format!("movies/o/{}", "b".repeat(32)));
+        let apps = ["photos/state", &entry, &original, "mail/index.json", "git/notes/tips/x", ".commonty/apps"];
+        let folders = ["photos", "movies", "git", "mail", ".commonty", "games"];
+        let save = |name: &str, body: &[u8]| {
+            d.with_client_mut(|c| {
+                let at = persons_place(c, name);
+                c.put(&at, body).map_err(|e| e.to_string())?;
+                c.sync().map(|_| ()).map_err(|e| e.to_string())
+            })
+            .unwrap()
+        };
+        let shown = || -> Vec<String> { d.personal_things().unwrap().into_iter().map(|t| t.name).filter(|n| n != "notes.txt").collect() };
+        let text = |name: &str| d.view(name).map(|v| v.text.unwrap());
+        d.with_client_mut(|c| {
+            for n in apps {
+                c.put(n, b"the app's").map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(shown(), [""; 0], "an app's files are not the person's");
+
+        // the very names the apps have, and one of the person's own
+        for n in apps {
+            assert!(d.view(n).is_err(), "{n}");
+            save(n, b"mine");
+        }
+        for f in folders {
+            save(&format!("{f}/cat.txt"), b"cat");
+        }
+        let mut want: Vec<String> = apps.iter().map(|n| n.to_string()).chain(folders.map(|f| format!("{f}/cat.txt"))).collect();
+        want.sort();
+        let mut all = shown();
+        all.sort();
+        assert_eq!(all, want);
+        for n in apps {
+            assert_eq!(text(n).unwrap(), "mine", "{n}");
+            assert_eq!(d.get_file(n).unwrap(), b"the app's", "{n}");
+        }
+
+        // the other device has them under their own names, but for those an
+        // app would take for its own
+        arrives(&mut b, "games/cat.txt", b"cat");
+        for f in folders {
+            let (at, not) = if ["mail", "git", ".commonty"].contains(&f) { ("~", "") } else { ("", "~") };
+            assert_eq!(b.get(&format!("{at}{f}/cat.txt")).unwrap(), b"cat", "{f}");
+            assert!(b.get(&format!("{not}{f}/cat.txt")).is_err(), "{f}");
+        }
+
+        // it saves under the plain name: shown here, and one file for both
+        b.put("photos/2026/dog.txt", b"dog").unwrap();
+        b.put("photos/cat.txt", b"another cat").unwrap();
+        b.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(text("photos/2026/dog.txt").unwrap(), "dog");
+        assert_eq!(text("photos/cat.txt").unwrap(), "another cat");
+        save("photos/2026/dog.txt", b"old dog");
+        save("photos/cat.txt", b"older cat");
+        arrives(&mut b, "photos/cat.txt", b"older cat");
+        assert_eq!(b.get("photos/2026/dog.txt").unwrap(), b"old dog");
+        assert_eq!(b.get("photos/state").unwrap(), b"the app's");
+        assert_eq!(shown().len(), want.len() + 1);
     }
 
     // told before the contents are up (as a sync, and older releases, do):
