@@ -115,19 +115,16 @@ pub fn set(value: &Value) {
         let mut w = world();
         if quiet {
             w.games.push(entry("00000000000000c3", "quiet", "valheim-bepinex", 4096));
+            // and a Satisfactory server with no mods yet
+            w.games.push(entry("00000000000000d4", "plant", "satisfactory", 12288));
+            let mut s = server("satisfactory", &[], vec![]);
+            s.settings = json!({});
+            w.boxes.insert("plant.david".into(), s);
         } else {
             let mut s = server("valheim-bepinex", &[], vec![]);
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
             w.boxes.insert("quiet.david".into(), s);
         }
-    }
-    // a Satisfactory server of the member's, with no mods yet (`gamesFactory`)
-    if value["gamesFactory"] == true {
-        let mut w = world();
-        w.games.push(entry("00000000000000d4", "plant", "satisfactory", 12288));
-        let mut s = server("satisfactory", &[], vec![]);
-        s.settings = json!({});
-        w.boxes.insert("plant.david".into(), s);
     }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
