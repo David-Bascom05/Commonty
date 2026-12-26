@@ -121,6 +121,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Outside :: pub on: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Outside :: pub stopped: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct OutsideMail
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct OutsideMail :: pub at: u64
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct OutsideMail :: pub entry: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct OutsideMail :: pub state: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct OutsideMail :: pub to: String

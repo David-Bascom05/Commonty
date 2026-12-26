@@ -759,8 +759,9 @@ pub struct Outside {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OutsideMail {
-    /// the message in Sent
+    /// the message in Sent, and when it was sent
     pub entry: String,
+    pub at: u64,
     pub to: String,
     /// waiting, sent, delivered, refused, bounced or reported
     pub state: String,

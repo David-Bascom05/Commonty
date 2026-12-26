@@ -115,6 +115,7 @@ pub(crate) fn standing(d: &Device, account: &Key) -> Result<Outside, String> {
             let waits = matches!(m["state"].as_str(), Some("waiting" | "unsure"));
             mails.push(OutsideMail {
                 entry: e.id.clone(),
+                at: e.received,
                 to,
                 state: if waits { "waiting".into() } else { m["to"][0]["s"].as_str().unwrap_or("sent").into() },
                 why: m["to"][0]["why"].as_str().map(message::plain),
