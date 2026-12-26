@@ -20,8 +20,9 @@ export function backLink(label, onclick) {
 }
 
 // one of a few ways to look at the same thing
-export function seg(ariaLabel, options, active, onpick) {
-  return el("c-tabs", { className: "pj-seg", ariaLabel, tabs: options.map(([key, label]) => ({ key, label })), active, onchange: (e) => onpick(e.detail) });
+// `options`: [key, label, icon]; with an icon only that is seen
+export function seg(ariaLabel, options, active, onpick, cls = "") {
+  return el("c-tabs", { className: `pj-seg ${cls}`.trim(), ariaLabel, tabs: options.map(([key, label, ic]) => ({ key, label, ...(ic ? { icon: ic, only: true } : {}) })), active, onchange: (e) => onpick(e.detail) });
 }
 
 export const field = (label, props = {}) => el("c-field", { label, ...props });

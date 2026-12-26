@@ -441,7 +441,8 @@ function issueMenu(e) {
 }
 
 function navItem(label, p, { count, ic, sub } = {}) {
-  const on = p.kind === "mine" ? place.kind === "mine" : placeKey(p) === placeKey(besideInbox() ? place.from : place);
+  const here = besideInbox() ? place.from : place, all = here.kind === "list" && ["planned", "backlog"].includes(here.scope) ? { ...here, scope: "" } : here; // a part of a team's issues
+  const on = p.kind === "mine" ? place.kind === "mine" : placeKey(p) === placeKey(all);
   return el("button", { type: "button", className: `pj-nav-item${sub ? " sub" : ""}${on ? " on" : ""}`, ariaCurrent: on ? "page" : undefined,
     onclick: () => moveTo(p) },
   ic ? icon(ic, 16) : null, el("span", { className: "label", text: label }), count ? el("span", { className: "count", text: String(count) }) : null);
@@ -484,7 +485,6 @@ function drawNav() {
       navItem("Triage", { kind: "list", team: t.id, scope: "triage" }, { ic: "inbox", count: t.triage, sub: true }),
       navItem("Issues", { kind: "list", team: t.id, scope: "" }, { ic: "issue", sub: true }),
       ...(t.cycle ? [navItem(`Cycle ${t.cycle}`, { kind: "list", team: t.id, scope: "cycle" }, { ic: "play", sub: true })] : []),
-      navItem("Backlog", { kind: "list", team: t.id, scope: "backlog" }, { ic: "status-backlog", sub: true }),
       navItem("Projects", { kind: "projects", team: t.id }, { ic: "repo", sub: true }),
       navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "cycle", sub: true }),
       ...ex.navItems(t, navItem),
@@ -516,7 +516,7 @@ function title() {
   if (place.view) return t?.views.find((v) => v.id === place.view)?.name ?? "View";
   const one = place.scope?.startsWith("cycle:") && meta(place.team)?.cycles.find((c) => `cycle:${c.id}` === place.scope);
   if (one) return `${t?.name ?? ""} · Cycle ${one.number}`;
-  const word = { triage: "Triage", cycle: `Cycle ${t?.cycle ?? ""}`, backlog: "Backlog", deleted: "Deleted issues", "": "Issues" }[place.scope ?? ""] ?? "Issues";
+  const word = { triage: "Triage", cycle: `Cycle ${t?.cycle ?? ""}`, deleted: "Deleted issues", "": "Issues" }[place.scope ?? ""] ?? "Issues";
   return `${t?.name ?? ""} · ${word}`;
 }
 
@@ -616,6 +616,20 @@ function filterChips(s, list) {
   place.team && place.kind === "list" && !place.scope && !viewNow() ? act("Save view", () => saveView(s)) : null);
 }
 
+// The parts of a list a press away: a team's issues all, those planned or under
+// way, or the backlog, as the list is shown now where that part never was; my issues by
+// what makes them mine
+const PARTS = { mine: [["", "Assigned"], ["created", "Created"], ["subscribed", "Subscribed"]], list: [["", "All"], ["planned", "Active"], ["backlog", "Backlog"]] };
+function which(s) {
+  const parts = PARTS[place.kind], at = place.scope ?? "";
+  if (!parts || place.view || !parts.some(([k]) => k === at)) return null;
+  return seg("Which", parts, at, (scope) => {
+    const to = { ...place, scope };
+    if (to.kind === "list" && !shapes.has(placeKey(to)) && !home?.shapes?.[keptBy(to)]) shapes.set(placeKey(to), { ...s, hide: [...s.hide] });
+    moveTo(to);
+  }, "pj-which");
+}
+
 function toolbar(s, triage) {
   const list = filterTerms(s);
   const words = list.filter((t) => !t.key);
@@ -628,12 +642,11 @@ function toolbar(s, triage) {
       if (e.key === "Escape") find.blur();
     } });
   const bar = el("div", { className: "pj-bar" },
-    backTo(), el("h1", { className: "pj-title", text: title() }), el("c-iconbutton", { className: "pj-filter-by", icon: "filter", label: "Filter (F)", size: "small", variant: "edge", onclick: () => filterMenu(s) }), find);
+    backTo(), el("h1", { className: "pj-title", text: title(), title: title() }), which(s), el("c-iconbutton", { className: "pj-filter-by", icon: "filter", label: "Filter (F)", size: "small", variant: "edge", onclick: () => filterMenu(s) }), find);
   if (list.length > words.length) bar.append(filterChips(s, list));
   if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
-    bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
+    bar.append(seg("Layout", [["list", "List", "list"], ["board", "Board", "board"], ["calendar", "Calendar", "calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }, "pj-layout"));
   }
-  if (place.kind === "mine") bar.append(seg("Which", [["", "Assigned"], ["created", "Created"], ["subscribed", "Subscribed"]], place.scope ?? "", (scope) => moveTo({ kind: "mine", scope })));
   bar.append(displayFor(s));
   const v = viewNow();
   if (v) bar.append(starButton("view", v.id, place.team, v.name));

@@ -147,6 +147,42 @@ Jira           proprietary  Java             the incumbent    project roles mapp
   plain text; Linear does similar for issue descriptions. That confirms the
   editing model (a text CRDT per description), not the trust model.
 
+## What Linear gives a small group, and what is here
+
+Projects' screens and actions gone through on 2026-12-26, beside what Linear is
+known to offer (its public documentation read through a search's summaries,
+not its app). "Missing" is in the order people meet it, and is the order it is
+built in; a line goes when it is.
+
+```
+                    here                                  missing
+List and board      grouped, lanes, order, shown symbols, groups that fold
+                    parts (All, Active, Backlog), drag
+An issue            title, text, symbols, comments with   copying its key or text, making a
+                    answers and reactions, activity       copy, deleting it from its own page
+Sub-issues          under their parent, progress, made    typed in place one after another,
+                    in a popup, an issue made one         several from pasted lines
+Quick filters       by symbols, typed, find in the list   -
+Saved views         own or the team's, favourites         renaming one; saying that one is
+                                                          changed, to save it or put it back
+Cycles              made by themselves, carried over,     what a cycle's page says of how the
+                    dates, progress in the list of them   cycle goes
+Triage              accept, decline, duplicate, snooze    by digit keys
+Labels, statuses    named, limits                         a label's colour and name, a team's
+                                                          own statuses
+Relations           blocks, blocked by, related,          -
+                    duplicates, follows, sub-issue of
+Templates           issues, recurring issues              projects from one
+Projects            page as a document, symbols, "/",     grouping the list of them
+                    links, milestones, members, health
+Project updates     health and text, notified             changing or deleting one, answering
+Keyboard            every action, Find                    -
+```
+
+Three need a new stored form, and wait for David: a project update changed,
+deleted or answered; projects from a template; issues archived by a rule of
+the team's own.
+
 ## How it fits together
 
 ```
@@ -352,6 +388,9 @@ links         Git links, page links, attachments (Integrations)
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
+- A team's issues are shown all, those planned or under way (Active) or those
+  in the backlog, a press apart in the list's bar; a part never shown before is
+  shown as the one it was pressed on. The layouts are symbols beside it.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page read from the top like a document: its icon and name, a
   summary of a line or two, its properties as symbols, its resources (web
