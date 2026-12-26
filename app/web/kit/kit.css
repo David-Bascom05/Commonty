@@ -302,6 +302,7 @@ c-tree .find { display: flex; align-items: center; gap: 8px; height: 34px; margi
 c-tree .find .icon { width: 14px; height: 14px; }
 c-tree .find input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 14px var(--sans); color: var(--ink); }
 c-tree .rows { display: flex; flex-direction: column; gap: 1px; }
+c-tree .rows > * + * { border-top: 0; }
 c-tree .leaf { display: flex; align-items: center; box-sizing: border-box; height: 32px; padding: 0 4px 0 calc(var(--depth, 0) * 16px); border-radius: var(--r-sm); color: var(--ink); font: 14px var(--sans); cursor: pointer; }
 c-tree .leaf:hover { background: var(--panel); }
 c-tree .leaf.on { background: var(--picked); color: var(--navy); font-weight: 600; }
