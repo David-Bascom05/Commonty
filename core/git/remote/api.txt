@@ -335,6 +335,7 @@ crate::collabapp: pub fn list_of(threads: &[collab::Thread], kind: &str, state: 
 crate::collabapp: pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, method: Method) -> Result<Value, String>
 crate::collabapp: pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &str, username: &str) -> Result<(Option<String>, bool), String>
 crate::collabapp: pub fn method(s: &str) -> Result<Method, String>
+crate::collabapp: pub fn move_base(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, to: &str) -> Result<(), String>
 crate::collabapp: pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, String>
 crate::collabapp: pub fn patch_id(git: &Git, base: &str, head: &str) -> Result<Vec<u8>, String>
 crate::collabapp: pub fn ref_of(id: &str) -> Result<Ref, String>

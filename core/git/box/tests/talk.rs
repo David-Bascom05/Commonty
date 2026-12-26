@@ -523,6 +523,24 @@ fn the_owner_merges_a_pull_request() {
     let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
     assert_eq!((&v["merge"]["ready"], &v["merge"]["ways"]), (&serde_json::json!(true), &serde_json::json!([{ "way": "squash", "why": [] }])), "{v}");
     assert!(ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "merge".into() }).is_err());
+
+    // into another branch: a revision there, so nothing shown or approved is
+    // of the change into the one before; never into itself or into nothing
+    let base = |c: &mut Client, to: &str| ann.run(c, Action::SetIssue { owner: None, repo: "demo".into(), number: n, field: "base".into(), key: String::new(), value: to.into() });
+    let shown = |c: &mut Client| {
+        let v = ann.run(c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        (v["base"].as_str().unwrap().to_string(), v["revisions"].as_array().unwrap().len())
+    };
+    for wrong in ["only", "nothing", ""] {
+        assert!(base(&mut c, wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(shown(&mut c), ("main".into(), 1));
+    base(&mut c, "b0").unwrap();
+    assert_eq!(shown(&mut c), ("b0".into(), 2));
+    let files = |c: &mut Client| ann.run(c, Action::PullDiff { repo: "demo".into(), number: n }).unwrap()["files"].as_array().unwrap().len();
+    assert!(files(&mut c) > 1);
+    base(&mut c, "main").unwrap();
+    assert_eq!((shown(&mut c), files(&mut c)), (("main".into(), 3), 1));
     ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "squash".into() }).unwrap();
 }
 

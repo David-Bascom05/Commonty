@@ -2092,8 +2092,18 @@ function thread(p, host, root) {
       const head = el("div", { className: "thead" }, heading, el("span", { className: "grow" }),
         canEdit ? btn("Edit", "", () => {
           const input = el("input", { className: "retitle", value: t.title, ariaLabel: "Title", maxLength: 256 });
-          heading.replaceWith(el("form", { className: "retitle-form", onsubmit: (e) => { e.preventDefault(); if (input.value.trim() && input.value.trim() !== t.title) set("title", input.value.trim()); else draw(t); } },
-            input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
+          // between one's own branches, also what it goes into
+          const base = pull && t.canManage && t.state === "open" && !t.headRepo ? el("c-select", { label: "Into", bare: true, size: "small", value: t.base, options: [{ value: t.base, label: t.base }] }) : null;
+          if (base) host.data.branches(p.owner, p.repo, true).then((all) => base.update({ value: base.value, options: all.filter((b) => b.name !== t.head).map((b) => ({ value: b.name, label: b.name })) })).catch(host.fail);
+          heading.replaceWith(el("form", { className: "retitle-form", onsubmit: (e) => {
+            e.preventDefault();
+            const title = input.value.trim(), into = base?.value ?? t.base;
+            if ((!title || title === t.title) && into === t.base) { draw(t); return; }
+            act(async () => {
+              if (into !== t.base) await host.data.setIssue(p.owner, p.repo, p.number, "base", into);
+              if (title && title !== t.title) await host.data.setIssue(p.owner, p.repo, p.number, "title", title);
+            });
+          } }, input, base, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
           input.focus();
         }, "edit-title") : null,
         pull || t.verified === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
