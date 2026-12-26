@@ -28,7 +28,7 @@ To stop someone reaching the server at all, use **Remove** beside their name und
 ## If something goes wrong
 
 - **Nobody on now** while someone plays: the game may be one that does not say. Otherwise wait a few seconds.
-- It says who is on is not known: the server's box has not answered. Commonty asks again by itself.
+- A line over the tabs says who is on is not known: [the server's box does not answer](manage.md#if-its-box-does-not-answer).
 
 ## Related
 

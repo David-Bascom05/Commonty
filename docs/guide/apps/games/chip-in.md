@@ -1,9 +1,9 @@
 ---
 title: Give a server memory and cores
-description: Members lend some of their free allowance to a server they play on.
+description: Members lend some of their allowance to a server they play on.
 ---
 
-A server on other people's boxes uses its owner's free allowance. Members who play on it can chip in some of theirs, so that it can be bigger. A server on the owner's own box does not need this.
+A server on other people's boxes uses its owner's allowance. Members who play on it can chip in some of theirs, so that it can be bigger. A server on the owner's own box does not need this.
 
 ## Chip in
 
