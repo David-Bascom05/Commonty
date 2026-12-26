@@ -23,6 +23,7 @@ test("a command is found by any word a person would try", () => {
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
     copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
+    remind: ["reminder", "remind", "alarm", "due", "deadline"],
     template: ["template", "meeting notes", "recipe", "boilerplate"],
     history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };
@@ -57,7 +58,7 @@ test("what a line becomes, its colours, and what a cell takes", () => {
   const kit = readFileSync(new URL("../../shared/kit/tones.js", import.meta.url), "utf8");
   for (const { tone } of COLOURS) assert.ok(!tone || kit.includes(`["${tone}", `), tone);
   assert.equal(COLOURS.length, 20);
-  assert.deepEqual([...new Set(KINDS.filter(inCell).map(name))], ["link", "web", "today", "emoji", "colour", "tone"]);
+  assert.deepEqual([...new Set(KINDS.filter(inCell).map(name))], ["link", "web", "today", "remind", "emoji", "colour", "tone"]);
 });
 
 test("a photo and a file come from this device, or from the app that has them", () => {
