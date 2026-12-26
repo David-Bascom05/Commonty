@@ -98,6 +98,63 @@ fn drawn(o: &Output) -> (u32, [f64; 6], u32) {
     (uses, span.map(|v| (v * 1000.0).round() / 1000.0), number(at))
 }
 
+// a drawing by ForgeCAD's own writer
+fn plate() -> Vec<u8> {
+    use forge_dwg::{Doc, Entity, HAlign, Layer, Shape, Weight};
+    let layer = |name: &str, colour| Layer { name: name.into(), colour, line_type: "Continuous".into(), weight: Weight::Default };
+    let on = |layer: &str, shape| Entity { layer: layer.into(), shape };
+    forge_dwg::write(&Doc {
+        layers: vec![layer("0", 7), layer("Outline", 7), layer("Holes", 1)],
+        entities: vec![
+            on("Outline", Shape::Polyline { points: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]], closed: true }),
+            on("Holes", Shape::Circle { c: [10.0, 10.0], r: 3.0 }),
+            on("0", Shape::Text { at: [20.0, 20.0], h: 5.0, angle: 0.0, align: HAlign::Left, text: "PLATE".into() }),
+        ],
+        limits: ([0.0, 0.0], [60.0, 40.0]),
+        font: "txt".into(),
+        ..Doc::default()
+    })
+}
+
+#[test]
+fn a_dwg_drawing_is_drawn() {
+    let o = run(&["dwg"], &plate());
+    assert!(o.status.success(), "{:?}", o.status);
+    let b = &o.stdout;
+    assert_eq!((&b[..8], f64::from_le_bytes(b[8..16].try_into().unwrap()), b.last_chunk().unwrap()), (&b"CDWG\x01\0\0\0"[..], 1.0, &[0u8; 4]));
+    for name in ["Outline", "Holes"] { assert!(b.windows(name.len()).any(|w| w == name.as_bytes()), "{name}"); }
+    // every point is on the plate, and its far corner is one
+    let number = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 20;
+    for _ in 0..number(16) { at += 4 + number(at) + 4; }
+    let (items, mut far) = (number(at), [0f64; 2]);
+    at += 4;
+    for _ in 0..items {
+        let rings = number(at + 12);
+        at += 16;
+        for _ in 0..rings { let n = number(at); at += 4; for k in 0..n * 2 { let v = f64::from_le_bytes(b[at..at + 8].try_into().unwrap()); assert!((-1e-9..=60.0 + 1e-9).contains(&v), "{v}"); far[k % 2] = far[k % 2].max(v); at += 8; } }
+    }
+    assert!(items > 6, "its letters too: {items}");
+    assert_eq!((far.map(f64::round), at + 4), ([60.0, 40.0], b.len()));
+    // one older than this reads says so; what is none doesn't
+    let o = run(&["dwg"], b"AC1012 and more");
+    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).contains("before AutoCAD 2000")), (Some(8), true));
+    for no in [&b""[..], b"AC1015", b"AC9999 and more", STAND] { assert_eq!(run(&["dwg"], no).status.code(), Some(5)); }
+}
+
+#[test]
+fn a_spoiled_drawing_ends_plainly() {
+    let mut seed = 3u64;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    let whole = plate();
+    for i in 0..400 {
+        let mut b = whole.clone();
+        for _ in 0..=next(6) { let at = next(b.len()); if next(8) == 0 { b.truncate(at.max(6)); } else { b[at] = next(256) as u8; } }
+        let end = run(&["dwg"], &b).status;
+        assert!(matches!(end.code(), Some(0 | 5 | 6 | 8)), "{i}: {end:?} {:?}", end.signal());
+    }
+}
+
 // what is no STEP file is told by itself, not by its name
 #[test]
 fn iges_and_parasolid_are_drawn_in_their_own_measure() {
