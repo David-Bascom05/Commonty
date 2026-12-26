@@ -61,7 +61,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
   const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
   const count = el("span", { className: "pdfv-count" });
-  const tool = (label, icon, onclick, more = {}) => el("c-iconbutton", { label, icon, size: "small", onclick, ...more });
+  // `does`: what it does, for a menu that has it in a narrow window
+  const tool = (label, icon, does, more = {}) => Object.assign(el("c-iconbutton", { label, icon, size: "small", onclick: does, ...more }), { does });
   const less = tool("Zoom out", "minus", () => step(-1));
   const more = tool("Zoom in", "plus", () => step(1));
   const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
@@ -95,7 +96,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
-    m.menuButton(also, () => [lists, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: b.onclick })), { label: "More", align: "end" });
+    m.menuButton(also, () => [lists, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() })), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
