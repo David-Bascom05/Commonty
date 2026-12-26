@@ -284,6 +284,12 @@ crate::mine: impl Free :: pub fn merge(&self, other: &Free) -> Free
 crate::mine: impl Free :: pub fn valid(&self) -> bool
 crate::mine: impl FreeSong
 crate::mine: impl FreeSong :: pub fn id(source: &str, record: &str, song: &str) -> String
+crate::mine: impl Grows for Folders
+crate::mine: impl Grows for Free
+crate::mine: impl Grows for Marks
+crate::mine: impl Grows for Saved
+crate::mine: impl Grows for Servers
+crate::mine: impl Grows for Subscriptions
 crate::mine: impl Item
 crate::mine: impl Item :: pub fn key(&self) -> String
 crate::mine: impl Marks
@@ -322,3 +328,6 @@ crate::mine: pub const MOST_SAVED: usize
 crate::mine: pub const MOST_SERVERS: usize
 crate::mine: pub const MOST_SUBSCRIPTIONS: usize
 crate::mine: pub const MOST_TRACKS: usize
+crate::mine: pub trait Grows
+crate::mine: pub trait Grows :: fn counts(&self) -> Vec<(usize, usize)>
+crate::mine: pub trait Grows :: fn outgrows(&self, was: &Self) -> bool

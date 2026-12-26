@@ -1480,6 +1480,63 @@ fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by
     assert!(a.servers().items.len() <= 20);
 }
 
+// Two devices that each add a server while there is room for one have one too
+// many together: all of them are there on both, one can go, and only another
+// new one is refused
+#[test]
+fn more_servers_than_one_device_may_add_are_read_and_changed_like_any() {
+    use commonty_music_store::mine::{Servers, MOST_SERVERS};
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let add = |m: &mut Music, id: &str, at| m.add_server(&mine, id, src("n", "https://x.example", "u", "p", at));
+    for i in 0..MOST_SERVERS - 1 { add(&mut a, &format!("n{i}"), 100).unwrap(); }
+    t.look(&mut b, 200);
+    let before: Servers = serde_json::from_slice(&t.mine.get("music/p/servers").unwrap()).unwrap();
+    add(&mut a, "one", 300).unwrap();
+    let with_one: Servers = serde_json::from_slice(&t.mine.get("music/p/servers").unwrap()).unwrap();
+    t.mine.put("music/p/servers", &serde_json::to_vec(&before).unwrap()).unwrap();
+    add(&mut b, "two", 300).unwrap();
+    let with_two: Servers = serde_json::from_slice(&t.mine.get("music/p/servers").unwrap()).unwrap();
+    // as storage joins the two devices' copies
+    t.mine.put("music/p/servers", &serde_json::to_vec(&with_one.merge(&with_two)).unwrap()).unwrap();
+    for m in [&mut a, &mut b] {
+        t.look(m, 400);
+        assert_eq!(m.servers().active().count(), MOST_SERVERS + 1);
+    }
+    assert!(add(&mut a, "three", 500).unwrap_err().contains("too many"));
+    a.remove_server(&mine, "one", 500).unwrap();
+    add(&mut b, "two", 600).unwrap();
+    t.look(&mut b, 700);
+    assert!(b.servers().active().all(|(id, _)| id != "one"));
+    assert_eq!(b.servers().items["two"].at, 600);
+}
+
+// The last word stands: within one second, and after a word from a device whose
+// clock is ahead
+#[test]
+fn a_star_a_server_and_a_podcast_go_within_the_second_they_came() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let song = Item::Track("x".into());
+    let star = |m: &Music| m.marks("me").and_then(|k| k.items.get(&song.key()).map(|k| k.star));
+    for ahead in [0, 5_000] {
+        a.mark(&mine, &song, true, None, 100 + ahead).unwrap();
+        a.add_server(&mine, "s1", src("n", "https://x.example", "u", "p", 100 + ahead)).unwrap();
+        a.subscribe(&mine, "https://x.example/feed", "Boats", 100 + ahead).unwrap();
+        t.look(&mut b, 200);
+        assert_eq!(star(&b), Some(true));
+        b.mark(&mine, &song, false, None, 100).unwrap();
+        b.remove_server(&mine, "s1", 100).unwrap();
+        b.unsubscribe(&mine, "https://x.example/feed", 100).unwrap();
+        for m in [&mut a, &mut b] {
+            t.look(m, 300);
+            assert_eq!((star(m), m.servers().active().count(), m.subscriptions().active().count()), (Some(false), 0, 0), "{ahead}");
+        }
+    }
+}
+
 fn record(id: &str, title: &str, at: i64, removed: bool) -> commonty_music_store::mine::Record {
     commonty_music_store::mine::Record { source: "archive".into(), id: id.into(), title: title.into(), by: "Kite Assembly".into(), cover: true, at, removed }
 }
