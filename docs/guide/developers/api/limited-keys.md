@@ -19,7 +19,7 @@ It lasts 30 days and may store 10 GiB.
 
 ## A key for repositories
 
-Use one for a program that wants a password for git, such as a build server or an editor on this computer. In the app, open **Git**, then **Keys**. For one repository only, make it in that repository's **Settings**, under **Deploy keys**. You choose:
+Use one for a program that wants a password for git, such as a build server or an editor on this computer. In the app, open **Git**, then **Settings** in the row at the top, then **Keys**. For one repository only, make it in that repository's **Settings**, under **Deploy keys**. You choose:
 
 - **Repositories**: which ones it reaches, with all their branches. It can always read them.
 - **Write**: push commits and make branches. **Replace history** and **Delete branches** are each one more choice.
@@ -65,4 +65,4 @@ The fixed beginning is there so that programs which look for leaked secrets can 
 
 - Give each program its own key, so you can stop one without the others.
 - Put the secret in an environment variable or the program's own settings, never in a repository.
-- If a secret may have got out, press **Replace** beside the key, under **Files**, **Buckets** or **Git**, **Keys**. The old one stops, and the new one may do the same.
+- If a secret may have got out, press **Replace** beside the key, under **Files**, **Buckets** or in the **Settings** of **Git**. The old one stops, and the new one may do the same.
