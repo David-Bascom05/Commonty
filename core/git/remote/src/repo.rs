@@ -1161,7 +1161,11 @@ pub fn move_to_with(
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
-        crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
+        let (mut files, objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+        // and what its owner wrote in issues and pull requests while public,
+        // beside what was written before
+        files.extend(crate::talk::for_move(from.as_mut())?);
+        (files, objects)
     } else {
         (Vec::new(), BTreeMap::new())
     };
@@ -2037,14 +2041,17 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
-    // and those left private when it went public, which stay private
-    let (old_private, private_objects) = if public {
+    // issues, pull requests and comments
+    renamed_records.extend(crate::talk::for_move(from.as_mut())?);
+    // and what was left private when it went public, which stays private
+    let (old_private, private_objects, private_talk) = if public {
         drop(from);
         let mut p = area(c, repo, false);
-        crate::ci::for_move(p.as_mut(), &owner, repo, &signers)
+        let (files, objects) = crate::ci::for_move(p.as_mut(), &owner, repo, &signers);
+        (files, objects, crate::talk::for_move(p.as_mut())?)
     } else {
         drop(from);
-        (Vec::new(), BTreeMap::new())
+        (Vec::new(), BTreeMap::new(), Vec::new())
     };
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
@@ -2080,7 +2087,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     };
     out.extend(resign(runs));
     out.extend(renamed_records);
-    let private_runs = resign(old_private);
+    let mut kept_private = resign(old_private);
+    kept_private.extend(private_talk);
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {
         named.entry(oid).or_insert(size);
@@ -2095,9 +2103,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         a.put_all(None, &out)?;
         a.done()?;
     }
-    if !private_runs.is_empty() {
+    if !kept_private.is_empty() {
         let mut a = area(c, to, false);
-        a.put_all(None, &private_runs)?;
+        a.put_all(None, &kept_private)?;
         a.done()?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
