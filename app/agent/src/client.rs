@@ -15,6 +15,7 @@ pub const NOT_RUNNING: &str =
 pub struct Client {
     s: Way,
     said: Option<String>,
+    ended: bool,
 }
 
 // the app's own socket, or a limited key's requests one at a time
@@ -47,7 +48,7 @@ impl Client {
 
     /// Asking by a limited key, `<id>:<secret>`, at the app's loopback address
     pub fn keyed(address: String, key: String) -> Client {
-        Client { s: Way::Key { address, key, answer: Box::new(std::io::empty()) }, said: None }
+        Client { s: Way::Key { address, key, answer: Box::new(std::io::empty()) }, said: None, ended: false }
     }
 
     /// The same, with the app's first answer: the program as it is known,
@@ -65,7 +66,7 @@ impl Client {
         })?;
         let hello = Hello { version: VERSION, service, interactive };
         frame::write_json(&mut s, &hello).map_err(|_| NOT_RUNNING.to_string())?;
-        let mut c = Client { s: Way::App(s), said: None };
+        let mut c = Client { s: Way::App(s), said: None, ended: false };
         let v = c.answer()?;
         Ok((c, v))
     }
@@ -85,13 +86,23 @@ impl Client {
                     return Ok(v);
                 }
                 Ok(Answer::Error(e)) => return Err(e),
-                Err(_) => return Err("Commonty ended the connection (locked, or stopped in Developer settings)".into()),
+                Err(_) => {
+                    self.ended = true;
+                    return Err("Commonty ended the connection (locked, or stopped in Developer settings)".into());
+                }
             }
         }
     }
 
+    /// Whether the app ended the connection: what was asked got no answer
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
     pub fn call(&mut self, req: &Request) -> Result<Value, String> {
-        self.send(|w| frame::write_json(w, req).map_err(|e| e.to_string()))?;
+        // (a key's request that cannot be sent is no ended connection: nothing was kept open)
+        let kept = matches!(self.s, Way::App(_));
+        self.send(|w| frame::write_json(w, req).map_err(|e| e.to_string())).inspect_err(|_| self.ended = kept)?;
         self.answer()
     }
 
