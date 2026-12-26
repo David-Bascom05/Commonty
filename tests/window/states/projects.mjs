@@ -433,7 +433,7 @@ async function displayed(p) {
       if (innerWidth > 720) no("the list's bar takes two lines", $(".pj-bar").getBoundingClientRect().height < 70);
       const whole = keys(); await layout("Board"); await part("Active"); no("Active is not the board it was pressed on", $(".pj-board:not(.away)") && keys() === whole && $(".pj-which [aria-selected=true]").textContent === "Active");
       no("the sidebar loses the place in a part of the issues", $(".pj-nav-item.on")?.textContent === "Issues");
-      await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); }
+      await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); no("what the other parts show stays hidden in the page", all(".pj-main .pj-list, .pj-main .pj-board").length <= 2); }
     // Settings: what a thing of a list has done to it is a symbol, a label wears its colour, and taking one away asks first
     m.go("projects", { place: { kind: "settings", team: "T" } }); await wait(300); const things = [...document.querySelectorAll(".pj-settings .pj-item")], home1 = things.find((x) => x.querySelector(".title").textContent === "home");
     no("a thing in settings has words for buttons", things.length > 3 && things.every((x) => !x.querySelector("button")?.textContent) && !$(".pj-settings c-row") && !$('.pj-settings .pj-set-row c-button:not(.pj-addline)'));
