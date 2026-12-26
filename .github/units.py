@@ -272,10 +272,10 @@ def plan(files, names, deps, walked=None):
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
 # these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
-# own window; Pages reckoned, its walk was cut off at the time limit)
-SHARDS = 4
-SECONDS = {"mail": 65, "photos": 300, "movies": 325, "files": 175, "git": 290, "settings": 230, "games": 165,
-           "computers": 145, "org": 100, "passwords": 375, "pages": 400, "projects": 370, "music": 375}
+# own window)
+SHARDS = 5
+SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
+           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
