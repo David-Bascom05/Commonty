@@ -218,15 +218,7 @@ fn a_device() {
         d.sign_in(&SignIn::Recovery { name: "ann".into(), key, pin: pin() }).unwrap();
         goes_on(&d);
     }
-    let mut all = screens(&d);
-    if part == "new" {
-        // not yet at its first opening on a device new to it: Photos shows the
-        // library from the next unlock on
-        d.lock(Why::Asked);
-        d.unlock(Some(PIN)).unwrap();
-        goes_on(&d);
-        all["Photos"] = screens(&d)["Photos"].take();
-    }
+    let all = screens(&d);
     std::fs::write(at.join(format!("{part}.json")), serde_json::to_vec(&all).unwrap()).unwrap();
     sent(&d);
     d.lock(Why::Asked);
