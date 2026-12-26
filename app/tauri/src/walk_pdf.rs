@@ -10,21 +10,35 @@ fn sessions() -> &'static Sessions {
     OPEN.get_or_init(Sessions::new)
 }
 
-/// `n` pages that say "Page 1" and on, the last with a form of one line
+/// `n` pages that say "Page 1" and on, the last with a form of one line; on
+/// the first a link to the last and one to the web, and a contents list
 pub fn file(n: usize) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
     let mut objects = vec![
-        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{0} 0 R] /DA (/F1 12 Tf 0 g) >> >>", 4 + 2 * n),
+        format!("<< /Type /Catalog /Pages 2 0 R /Outlines {1} 0 R /AcroForm << /Fields [{0} 0 R] /DA (/F1 12 Tf 0 g) >> >>", 4 + 2 * n, 7 + 2 * n),
         format!("<< /Type /Pages /Kids [{}] /Count {n} /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> >>", kids.join(" ")),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
     for i in 0..n {
         let text = format!("BT /F1 40 Tf 72 720 Td (Page {}) Tj ET", i + 1);
-        let form = if i + 1 == n { format!(" /Annots [{} 0 R]", 4 + 2 * n) } else { String::new() };
+        let mut on = String::new();
+        if i == 0 {
+            on += &format!("{} 0 R {} 0 R ", 5 + 2 * n, 6 + 2 * n);
+        }
+        if i + 1 == n {
+            on += &format!("{} 0 R", 4 + 2 * n);
+        }
+        let form = if on.is_empty() { on } else { format!(" /Annots [{on}]") };
         objects.push(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R{form} >>", 5 + 2 * i));
         objects.push(format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()));
     }
     objects.push("<< /Type /Annot /Subtype /Widget /F 4 /FT /Tx /T (name) /TU (Full name) /Rect [72 600 300 624] >>".into());
+    let last = 2 + 2 * n;
+    objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [72 640 200 660] /Dest [{last} 0 R /XYZ 0 700 0] >>"));
+    objects.push("<< /Type /Annot /Subtype /Link /Rect [72 600 200 620] /A << /S /URI /URI (https://example.org/lease) >> >>".into());
+    objects.push(format!("<< /First {} 0 R >>", 8 + 2 * n));
+    objects.push(format!("<< /Title (Start) /Dest [4 0 R /Fit] /Next {} 0 R >>", 9 + 2 * n));
+    objects.push(format!("<< /Title (Signing) /Dest [{last} 0 R /Fit] >>"));
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut rows = String::new();
     for (i, o) in objects.iter().enumerate() {
@@ -41,6 +55,15 @@ pub fn open() -> Result<Value, String> {
 }
 
 pub fn handle(action: &Value) -> Result<Value, String> {
+    if action["do"] == "openLink" {
+        let n = |k: &str| action[k].as_u64().unwrap_or(99) as usize;
+        let to = action["session"].as_u64().and_then(|id| sessions().get(id)?.address(n("page"), n("index")));
+        return to.map(|to| json!({ "opened": to })).ok_or_else(|| "no such link".into());
+    }
+    if action["do"] == "copy" {
+        let open = action["session"].as_u64().is_some_and(|id| sessions().get(id).is_some());
+        return if open { Ok(json!({ "saved": true })) } else { Err("this PDF is not open".into()) };
+    }
     if action["do"] != "save" {
         return sessions().handle(action);
     }

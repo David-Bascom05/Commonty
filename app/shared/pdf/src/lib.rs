@@ -13,12 +13,12 @@
 //! Opening is the app's, so an app decides what may be opened and by whom.
 #![forbid(unsafe_code)]
 
-use commonty_pdf::{Cancel, Document, Error, Limits};
+use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many PDFs one window keeps open at once
 pub const MAX_OPEN: usize = 8;
@@ -106,6 +106,8 @@ pub struct Viewer {
     doc: Document,
     pages: Vec<commonty_pdf::Page>,
     info: Info,
+    /// where its links go, read at the first that is asked for
+    places: OnceLock<Places>,
 }
 
 /// One line of a page's text, where it is on the page as shown (points from the top left)
@@ -121,6 +123,8 @@ pub struct Hit {
     pub page: usize,
     pub line: usize,
     pub text: String,
+    /// where the line is, as `TextLine` has it
+    pub bounds: [f64; 4],
 }
 
 /// The most hits a search gives, and the longest query it takes
@@ -145,7 +149,7 @@ impl Viewer {
             pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
             warnings: doc.warnings().len(),
         };
-        Ok(Viewer { doc, pages, info })
+        Ok(Viewer { doc, pages, info, places: OnceLock::new() })
     }
 
     /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
@@ -166,7 +170,7 @@ impl Viewer {
             for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
                 let low = l.text.to_lowercase();
                 if words.iter().all(|w| low.contains(w.as_str())) {
-                    hits.push(Hit { page: n, line: i, text: l.text });
+                    hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
                     if hits.len() >= MAX_HITS {
                         return Ok(hits);
                     }
@@ -300,6 +304,44 @@ impl Viewer {
         }).collect())
     }
 
+    fn places(&self, cancel: &Cancel) -> Result<&Places, Failure> {
+        if let Some(there) = self.places.get() {
+            return Ok(there);
+        }
+        let read = self.doc.places(&self.pages, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+        Ok(self.places.get_or_init(|| read))
+    }
+
+    /// The links of page `n`: to a page of this PDF, or to an address of the web or of mail
+    pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| Ok(self.doc.links(page, &self.pages, self.places(cancel)?)));
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?
+    }
+
+    /// The address link `index` of page `n` goes to. The shell opens this one, never one the window names
+    pub fn address(&self, n: usize, index: usize) -> Option<String> {
+        match self.links(n, &Cancel::new()).ok()?.into_iter().nth(index)?.goal {
+            Goal::Address(to) => Some(to),
+            Goal::Page(..) => None,
+        }
+    }
+
+    /// Its contents list: `[{ title, depth, page?, down? }]`
+    pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| {
+            let all = self.doc.outline(&self.pages, self.places(cancel)?, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+            Ok(all.iter().map(|h| {
+                let mut out = json!({ "title": h.title, "depth": h.depth });
+                if let Some(Goal::Page(page, down)) = &h.goal {
+                    (out["page"], out["down"]) = (json!(page), json!(down));
+                }
+                out
+            }).collect())
+        });
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?
+    }
+
     /// The words of page `n`, to be marked: `[left, top, right, bottom, run]`
     pub fn words(&self, n: usize, cancel: &Cancel) -> Result<Value, Failure> {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
@@ -376,7 +418,7 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -389,6 +431,7 @@ impl Sessions {
                     "pages": i.sizes(),
                     "warnings": i.warnings,
                     "form": has_form(v.document()),
+                    "contents": v.document().has_outline(),
                 }))
             }
             Some("text") => {
@@ -397,11 +440,24 @@ impl Sessions {
                 let lines = v.text(n, &Cancel::new()).map_err(|e| e.to_string())?;
                 Ok(json!({ "lines": lines.iter().map(|l| json!({ "text": l.text, "box": l.bounds })).collect::<Vec<_>>() }))
             }
+            Some("links") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let links = v.links(n, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "links": links.iter().map(|l| match &l.goal {
+                    Goal::Page(page, down) => json!({ "box": l.bounds, "page": page, "down": down }),
+                    Goal::Address(to) => json!({ "box": l.bounds, "address": to }),
+                }).collect::<Vec<_>>() }))
+            }
+            Some("contents") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "contents": v.outline(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
             Some("search") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let q = action["query"].as_str().ok_or("no query")?;
                 let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
-                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text })).collect::<Vec<_>>() }))
+                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
             }
             Some(what @ ("marks" | "words")) => {
                 let v = self.get(id).ok_or("this PDF is not open")?;

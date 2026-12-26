@@ -291,7 +291,7 @@ fn entries() -> Vec<Value> {
     }
     let hour = 3600;
     vec![
-        entry("m1", "lingyun", "lingyun@commonty.org", "david@commonty.org", "Photos from the weekend", hour / 2, true, false, 1),
+        entry("m1", "lingyun", "lingyun@commonty.org", "david@commonty.org", "Photos from the weekend", hour / 2, true, false, 2),
         entry("m2", "Hardware Store", "orders@store.example", "shopping.k7d2@commonty.org", "Your order has shipped", hour, false, false, 0),
         entry("m3", "sam", "sam@commonty.org", "david@commonty.org", "Box is plugged in", 26 * hour, true, true, 0),
         entry("m4", "Bank", "notices@bank.example", "bank.p4x9@commonty.org", "Your statement is ready", 4 * 24 * hour, false, true, 0),
@@ -317,7 +317,8 @@ fn opened(id: &str) -> Result<Value, String> {
             None,
             vec![],
             0,
-            json!([{ "index": 0, "name": "lake-sunset.jpg", "mime": "image/jpeg", "size": 4_200_000, "ext": "jpg" }]),
+            json!([{ "index": 0, "name": "lake-sunset.jpg", "mime": "image/jpeg", "size": 4_200_000, "ext": "jpg" },
+                { "index": 1, "name": "lease.pdf", "mime": "application/pdf", "size": 2_100, "ext": "pdf" }]),
         ),
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
@@ -412,7 +413,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "files" | "open_pdf" | "pdf" => true,
+        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -445,7 +446,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 None => crate::walk_files::files(&args["action"]),
             }
         }
-        "open_pdf" => crate::walk_pdf::open(),
+        "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {
@@ -1364,6 +1365,9 @@ fn desktop() -> Vec<Step> {
         s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100); setTimeout(() => __w.click('.doc-side c-button button'), 200); setTimeout(() => __w.click('.doc-side c-button button'), 300)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
+        // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
+        s("MailPdf", "__w.click('.file-chip button', 'View'); __w.click('.file-chip button', 'View')", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
+        s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
@@ -1803,6 +1807,16 @@ fn desktop() -> Vec<Step> {
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
         s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
+        // read: to a page, larger with the place kept, and a word found in view
+        s("FilePdfZoom", "(() => { const i = document.querySelector('.pdfv-where input'); i.value = '3'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); const z = document.querySelector('.pdfv-group select'); const to = (v) => { z.value = v; z.dispatchEvent(new Event('change', { bubbles: true })); }; to('2'); window.__big = [document.querySelector('.pdfv-page').offsetWidth, document.querySelector('.pdfv-where input').value]; setTimeout(() => to('wide'), 300); })()", "=document.querySelector('.pdfv-where input').value === '3' && Math.abs(window.__big[0] - 595 * 2 * 96 / 72) < 2 && window.__big[1] === '3' && document.querySelector('.pdfv-pages').scrollWidth <= document.querySelector('.pdfv-pages').clientWidth && document.querySelector('.pdfv-count').textContent === 'of 4'"),
+        // its links and its contents list lead on, and Back returns; the web is asked about first
+        s("FilePdfList", "document.querySelector('.pdfv-tools button[aria-label=Contents]').click(); setTimeout(() => __w.click('.pdfv-side button', 'Signing'), 300)", "=document.querySelector('.pdfv-where input').value === '4' && document.querySelector('.pdfv-side [aria-current]')?.textContent === 'Signing' && document.querySelector('.pdfv-tools button[aria-label^=Back]').offsetWidth > 0"),
+        s("FilePdfLink", "document.querySelector('.pdfv-tools button[aria-label^=Back]').click(); (() => { const i = document.querySelector('.pdfv-where input'); i.value = '1'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })(); setTimeout(() => document.querySelector('.pdfv-links button[title^=https]').click(), 500)", "=document.querySelector('.c-popup h2')?.textContent === 'Open example.org?' && document.querySelector('.c-popup-text').textContent === 'https://example.org/lease'"),
+        s("FilePdfLinked", "__w.click('.c-popup-foot button', 'Open'); setTimeout(() => document.querySelector('.pdfv-links button[title=\"Page 4\"]').click(), 300); setTimeout(() => document.querySelector('.pdfv-tools button[aria-label=Contents]').click(), 500)", "=document.querySelector('.pdfv-where input').value === '4' && !document.querySelector('.c-popup') && !document.querySelector('.pdfv c-notice') && document.querySelector('.pdfv-side').hidden"),
+        s("FilePdfFind", "(() => { const i = document.querySelector('.pdfv-search input'); i.value = 'page 4'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=((m, v) => m && m.top >= v.top && m.bottom <= v.bottom)(document.querySelector('.pdfv-here mark')?.getBoundingClientRect(), document.querySelector('.pdfv-pages').getBoundingClientRect()) && document.querySelector('.pdfv-found').textContent === '1 of 1'"),
+        s("FilePdfFirst", "document.querySelector('.pdfv-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); (() => { const i = document.querySelector('.pdfv-where input'); i.value = '1'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=!document.querySelector('.pdfv-text mark') && document.querySelector('.pdfv-found').textContent === '' && document.querySelector('.pdfv-where input').value === '1' && document.querySelector('.pdfv-page .pdfv-text')?.textContent === 'Page 1'"),
+        s("FilePdfMore", "document.querySelector('.pdfv-acts button[aria-label=More]').click()", "=[...document.querySelectorAll('.c-menu button:enabled .words')].map((w) => w.textContent).join('|') === 'Save a copy|Print'"),
+        s("FilePdfPrint", "window.print = () => { window.__paper = [...document.querySelectorAll('.pdfv-print img')].filter((i) => i.naturalWidth > 1000).length; }; if (!document.querySelector('.c-menu')) document.querySelector('.pdfv-acts button[aria-label=More]').click(); setTimeout(() => __w.click('.c-menu button', 'Print'), 200)", "=window.__paper === 4 && !document.querySelector('.c-popup') && document.querySelector('.pdfv-print').offsetHeight === 0"),
         s("FilePdfPages", "__w.click('.pdfv-acts c-button button', 'Pages')", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo-,Done,Save-,Turn-,Delete-'"),
         s("FilePdfMoved", "(() => { const t = document.querySelector('.pdfv-small'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); document.querySelectorAll('.pdfv-small')[0].click(); __w.click('.pdfv-arrange c-button button', 'Turn'); })()", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0' && document.querySelector('.pdfv-arrange').textContent.includes('Cancel')"),
         s("FilePdfDelete", "__w.click('.pdfv-small:nth-of-type(3)'); __w.click('.pdfv-small'); __w.click('.pdfv-arrange c-button button', 'Delete')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete page 3?'"),

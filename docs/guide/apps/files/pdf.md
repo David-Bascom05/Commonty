@@ -29,6 +29,13 @@ While reading, click a note, or a highlight with a comment, to see what it says 
 3. To turn or delete pages, click them, then **Turn** or **Delete**.
 4. Choose **Save**, then **Done**.
 
+## Print or save a copy
+
+1. Open the PDF and choose **More** (the three dots).
+2. Choose **Print** or **Save a copy**.
+
+Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted: anyone who can open that folder can read it. Printing is not on Android yet.
+
 ## What is gone after you save
 
 - **A page you deleted.** Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.

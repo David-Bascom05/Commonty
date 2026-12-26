@@ -94,9 +94,40 @@ fn the_text_of_a_page_with_where_it_is_and_a_search() {
     assert!(b[1].as_f64().unwrap() > 70.0 && b[1].as_f64().unwrap() < 92.0 && b[0].as_f64().unwrap() == 72.0, "{b}");
     assert!(lines[1]["box"][1].as_f64().unwrap() > b[1].as_f64().unwrap());
     let h = s.handle(&json!({ "do": "search", "session": id, "query": "REVENUE  grew" })).unwrap();
-    assert_eq!(h["hits"], json!([{ "page": 0, "line": 1, "text": "Revenue grew" }]));
+    assert_eq!(h["hits"], json!([{ "page": 0, "line": 1, "text": "Revenue grew", "box": lines[1]["box"] }]));
     assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "nothing like it" })).unwrap()["hits"], json!([]));
     assert!(s.handle(&json!({ "do": "text", "session": id, "page": 9 })).is_err());
+}
+
+#[test]
+fn links_and_contents_lead_where_they_say_and_the_shell_gets_the_address() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 100] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Link /Rect [10 80 60 90] /Dest [4 0 R /XYZ 0 70 0] >> << /Subtype /Link /Rect [10 60 60 70] /A << /S /URI /URI (https://example.org/a) >> >>] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /First 6 0 R >>",
+        "<< /Title (Two) /Dest [4 0 R /Fit] >>",
+    ];
+    let mut f = b"%PDF-1.4\n".to_vec();
+    let mut rows = String::new();
+    for (i, o) in objects.iter().enumerate() {
+        rows += &format!("{:010} 00000 n \n", f.len());
+        f.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let at = f.len();
+    f.extend(format!("xref\n0 7\n0000000000 65535 f \n{rows}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").bytes());
+    let s = Sessions::new();
+    let id = s.open(f, &Cancel::new()).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "info", "session": id })).unwrap()["contents"], json!(true));
+    let links = s.handle(&json!({ "do": "links", "session": id, "page": 0 })).unwrap();
+    assert_eq!(links["links"], json!([{ "box": [10.0, 10.0, 60.0, 20.0], "page": 1, "down": 30.0 }, { "box": [10.0, 30.0, 60.0, 40.0], "address": "https://example.org/a" }]));
+    let list = s.handle(&json!({ "do": "contents", "session": id })).unwrap();
+    assert_eq!(list["contents"], json!([{ "title": "Two", "depth": 0, "page": 1, "down": null }]));
+    // by its place alone, and only an address
+    let v = s.get(id).unwrap();
+    assert_eq!(v.address(0, 1).as_deref(), Some("https://example.org/a"));
+    assert_eq!((v.address(0, 0), v.address(0, 2), v.address(1, 0), v.address(9, 0)), (None, None, None, None));
 }
 
 #[test]

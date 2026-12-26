@@ -21,6 +21,13 @@ function park() {
 // what the mail screen remembers while the app runs
 const view = { folder: "inbox", show: "all", to: null, label: null, pane: true, labels: new Set() };
 let screen = null;
+// the attachment shown over the mail, from the press on View: one at a time
+let pdf = null;
+function shutPdf() {
+  pdf?.shown?.close();
+  pdf?.over?.remove();
+  pdf = null;
+}
 
 function filter(text) {
   return {
@@ -106,12 +113,14 @@ export const mail = {
   // message left as it is
   changed(services) { if (services.includes("mail")) load(); },
   leave() {
+    shutPdf();
     // the frame goes back where it waits, emptied
     park();
     $("header").update({ sub: false });
     screen = null;
   },
   back() {
+    if (pdf?.shown) { shutPdf(); return true; }
     if (!screen?.root.classList.contains("reading")) return false;
     closeMessage();
     return true;
@@ -299,6 +308,7 @@ function drawDrafts() {
 }
 
 async function open(id) {
+  shutPdf();
   screen.open = id;
   markOpen();
   let m;
@@ -410,17 +420,21 @@ function drawReader() {
       el("span", { className: "fname", text: a.name, title: `${a.name} (${a.mime})` }),
       el("span", { className: "fsize", text: size(a.size) }),
       ...((a.ext || "").toLowerCase() === "pdf" ? [btn("View", async () => {
+        if (pdf) return;
+        const mine = pdf = {};
         try {
           const session = await invoke("open_mail_pdf", { id: e.id, index: a.index });
-          const over = el("div", { className: "pdf-over" });
-          document.querySelector(".mail")?.append(over);
+          // the mail was left while it was opened: nothing is to hold it
+          if (pdf !== mine) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
+          const over = mine.over = el("div", { className: "pdf-over" });
+          screen.root.append(over);
           let base; try { base = window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { base = "pdf://localhost/"; }
-          mountPdf(over, {
-            session, title: a.name, onClose: () => over.remove(),
+          mine.shown = mountPdf(over, {
+            session, title: a.name, onClose: shutPdf,
             call: (action) => invoke("pdf", { action }),
             tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}`,
           });
-        } catch (err) { fail(err); }
+        } catch (err) { if (pdf === mine) shutPdf(); fail(err); }
       })] : []),
       btn("Save", async () => {
         try {
