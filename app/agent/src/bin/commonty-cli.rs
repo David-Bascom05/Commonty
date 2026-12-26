@@ -35,6 +35,15 @@ commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
 commonty git action-add <repo> <owner/repo@ref>
+commonty site show <repo>   (its deployments, and which is live)
+commonty site set-up <repo> [--name <name>] [--install <command>] [--build <command>] [--output <folder>]
+commonty site live <repo> <deployment> [--hold]   (with --hold pushes wait until one is put live)
+commonty site previews <repo> on | off   (pull requests' previews at public addresses)
+commonty site mine-only <repo> on | off   (only your own boxes hold it)
+commonty site let-back <repo>   (boxes taken out for a wrong answer may hold it again)
+commonty site forget <repo> <deployment>
+commonty site remove <repo>
+  every change to a site is asked in the app first
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
@@ -243,6 +252,75 @@ fn git(args: &[String]) -> Result<(), String> {
         Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
+    }
+    Ok(())
+}
+
+// a deployment by the start of its id, as `site show` prints it
+fn deployment(site: &Value, start: &str) -> Result<String, String> {
+    let ids = site["site"]["deployments"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str());
+    let mut found = ids.filter(|i| !start.is_empty() && i.starts_with(start));
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(id.into()),
+        (None, _) => Err(format!("no deployment {start}")),
+        _ => Err(format!("{start} is the start of several deployments")),
+    }
+}
+
+// what `site <what>` asks to change; `now` reads the site as it is
+fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> Result<(String, Option<Value>), String> {
+    let what = args.first().map(String::as_str).ok_or(USAGE)?;
+    let (plain, named) = flags(&args[1..], &["name", "install", "build", "output"])?;
+    let repo = repo_arg(&plain)?;
+    let on = || match plain.get(1).map(String::as_str) {
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        _ => Err(format!("site {what} <repo> on | off")),
+    };
+    let id = || deployment(&now(&repo)?, plain.get(1).ok_or("which deployment?")?);
+    let change = match what {
+        "show" => None,
+        "set-up" => {
+            let v = now(&repo)?;
+            if let Some(instead) = v["plan"]["needsServer"].as_str() {
+                return Err(format!("{} needs a server, and sites are only files for now: {instead}", v["plan"]["framework"].as_str().unwrap_or("this")));
+            }
+            let or = |flag: &str, found: &Value| named.get(flag).cloned().unwrap_or_else(|| found.as_str().unwrap_or("").into());
+            Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &v["plan"]["install"]),
+                "build": or("build", &v["plan"]["build"]), "output": or("output", &v["plan"]["output"]) }))
+        }
+        "live" => Some(json!({ "to": "live", "id": id()?, "hold": named.contains_key("hold") })),
+        "previews" => Some(json!({ "to": "previews", "open": on()? })),
+        "mine-only" => Some(json!({ "to": "mineOnly", "on": on()? })),
+        "let-back" => Some(json!({ "to": "letBack" })),
+        "forget" => Some(json!({ "to": "forget", "id": id()? })),
+        "remove" => Some(json!({ "to": "remove" })),
+        _ => return Err(USAGE.into()),
+    };
+    Ok((repo, change))
+}
+
+fn site(args: &[String]) -> Result<(), String> {
+    let ask = |repo: &str, change: Option<Value>| {
+        let req = Request::GitSite { repo: repo.into(), change };
+        req.check()?;
+        Client::connect(Service::Git)?.call(&req)
+    };
+    let (repo, change) = site_change(args, |repo| ask(repo, None))?;
+    let v = ask(&repo, change)?;
+    let s = &v["site"];
+    let Some(label) = s["label"].as_str() else {
+        println!("{repo} has no site");
+        return Ok(());
+    };
+    println!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
+        if s["mineOnly"] == true { "  my hardware only" } else { "" },
+        s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
+    for d in s["deployments"].as_array().into_iter().flatten() {
+        let at = |k: &str| safe(d[k].as_str().unwrap_or(""));
+        let pull = d["pull"].as_u64().map(|n| format!("  pull request {n}")).unwrap_or_default();
+        println!("{}  {}  {}  {}{pull}{}", at("id").get(..12).unwrap_or(""), when(d["built"].as_u64().unwrap_or(0)), at("commit").get(..7).unwrap_or(""),
+            at("summary"), if d["live"] == true { "  live" } else { "" });
     }
     Ok(())
 }
@@ -1154,6 +1232,7 @@ fn main() -> ExitCode {
     let r = match args.first().map(String::as_str) {
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
+        Some("site") => site(&args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
@@ -1181,6 +1260,26 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn site_commands_are_changes_the_protocol_takes_and_asks_about() {
+        let now = |_: &str| Ok(json!({ "name": "blog", "plan": { "install": "npm ci", "build": "npm run build", "output": "dist" },
+            "site": { "deployments": [{ "id": "ab12" }, { "id": "ab34" }] } }));
+        let of = |s: &str| site_change(&words(s), now);
+        assert_eq!(of("show me/Blog").unwrap(), ("Blog".into(), None));
+        assert_eq!(of("set-up blog --output out").unwrap().1.unwrap(),
+            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "output": "out" }));
+        assert_eq!(of("live blog ab1 --hold").unwrap().1.unwrap(), json!({ "to": "live", "id": "ab12", "hold": true }));
+        assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
+        for wrong in ["live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
+            assert!(of(wrong).is_err(), "{wrong}");
+        }
+        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog"] {
+            let (repo, change) = of(changes).unwrap();
+            let req = Request::GitSite { repo, change };
+            assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");
+        }
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

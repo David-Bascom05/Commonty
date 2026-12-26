@@ -8,7 +8,7 @@ use commonty_app_device::signin::Speak;
 /// CI settings no borrow of a shared repository reaches, whatever its rung
 fn owners_alone(action: &commonty_git::app::Action) -> bool {
     use commonty_git::app::Action;
-    matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. })
+    matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. } | Action::Site { .. })
 }
 
 /// What shared.rs adds to the device
@@ -196,6 +196,7 @@ mod owners_alone_tests {
             serde_json::json!({ "do": "secretSet", "repo": "a", "name": "A", "value": "v" }),
             serde_json::json!({ "do": "secretDelete", "repo": "a", "name": "A" }),
             serde_json::json!({ "do": "onFailure", "repo": "a", "choice": "stop" }),
+            serde_json::json!({ "do": "site", "repo": "a" }),
         ] {
             assert!(owners_alone(&action(refused)));
         }

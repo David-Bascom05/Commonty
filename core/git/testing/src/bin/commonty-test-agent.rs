@@ -5,6 +5,11 @@
 //                                     standard input closes
 //   commonty-test-agent owner <storage folder>
 //                                     the owner's key, as boxes know it
+//   commonty-test-agent built <storage folder> <repo> <commit> <branch> <turn> <archive>
+//                                     keeps what a finished run left for the
+//                                     repository's site, as the app does
+//   commonty-test-agent show <storage folder> <repo>
+//                                     brings the boxes up to the site
 use std::process::ExitCode;
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -25,7 +30,20 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", commonty_git::record::hex(&c.owner()));
             Ok(())
         }
-        _ => Err("serve <storage folder> <username> <address> | owner <storage folder>".into()),
+        Some("built") => {
+            let [_, storage, repo, commit, branch, turn, archive] = args else {
+                return Err("built <storage folder> <repo> <commit> <branch> <turn> <archive>".into());
+            };
+            let turn = turn.parse().map_err(|_| "a turn is a number")?;
+            println!("{}", commonty_git_testing::site::built(storage.as_ref(), repo, commit, branch, turn, archive.as_ref())?);
+            Ok(())
+        }
+        Some("show") => {
+            let [_, storage, repo] = args else { return Err("show <storage folder> <repo>".into()) };
+            println!("{}", commonty_git_testing::site::show(storage.as_ref(), repo)?);
+            Ok(())
+        }
+        _ => Err("serve <storage folder> <username> <address> | owner <storage folder> | built … | show <storage folder> <repo>".into()),
     }
 }
 
