@@ -551,9 +551,18 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
-        "git_keys" => Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": null, "keys": [{
-            "id": "CMNTYEXAMPLE", "name": "Build server", "repos": ["garden"], "ends": 1_800_000_000u64, "lastUsed": null,
-            "actions": ["create-branch", "fetch", "push"] }] })),
+        "git_keys" => {
+            let key = |id: &str, name: &Value, repos: &Value| json!({ "id": id, "name": name, "repos": repos, "ends": 1_800_000_000u64, "lastUsed": null,
+                "actions": ["create-branch", "fetch", "push"] });
+            let mut keys = vec![key("CMNTYEXAMPLE", &json!("Build server"), &json!(["garden"]))];
+            let asked = &args["action"];
+            // one made here is a key of the repositories chosen, its secret shown the once
+            let made = (asked["do"] == "key").then(|| {
+                keys.push(key("CMNTYLAPTOP", &asked["name"], &asked["repos"]));
+                json!({ "id": "CMNTYLAPTOP", "secret": "made-up-secret" })
+            });
+            Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": made, "keys": keys }))
+        }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -938,7 +947,30 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
         commonty_git::app::Action::PublicSave { name, .. } => crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog"),
-        a => walk_git()?.run(a),
+        // counted behind the answer, as the app does (git.rs, count_behind)
+        commonty_git::app::Action::Activity => {
+            let w = walk_git()?;
+            let said = w.run(commonty_git::app::Action::Activity)?;
+            let left: Vec<String> = said["repos"].as_array().into_iter().flatten().filter(|r| r["counting"] == true).filter_map(|r| r["name"].as_str().map(String::from)).collect();
+            std::thread::spawn(move || {
+                for repo in left {
+                    if let Err(e) = w.local().count_about(&repo, None) {
+                        eprintln!("walk: git: {repo} not counted: {e}");
+                    }
+                }
+            });
+            Ok(said)
+        }
+        a => {
+            let w = walk_git()?;
+            let listed = matches!(a, commonty_git::app::Action::Refresh { repo: None });
+            let said = w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a));
+            // the first copies behind the list, as the app makes them (git.rs, copies_behind)
+            if listed {
+                std::thread::spawn(move || w.copies());
+            }
+            said
+        }
     }
 }
 
@@ -1212,6 +1244,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(n) = value["uploadsWaiting"].as_u64() {
             w.uploads = (n, value["uploadsError"].as_str().map(String::from));
         }
+        if let Some(on) = value["photosEdited"].as_bool() {
+            *SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = (on, None);
+        }
         if let Some(on) = value["photosMany"].as_bool() {
             PHOTOS_MANY.store(on, Ordering::SeqCst);
         }
@@ -1265,6 +1300,28 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitTaller"].as_str() {
             walk_git()?.push_taller(repo, "taller")?;
             commonty_git::app::tell_moved(repo);
+        }
+        // a large one, with 5000 commits and 131 models kept as Git LFS objects; WALK_GIT_MB
+        // makes it as large as people have
+        if let Some(repo) = value["gitLarge"].as_str() {
+            let mb = std::env::var("WALK_GIT_MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
+            let began = std::time::Instant::now();
+            walk_git()?.push_large(repo, mb, 5000, 131)?;
+            eprintln!("walk:   {repo}: {mb} MB and 131 models pushed in {} s", began.elapsed().as_secs());
+            commonty_git::app::tell_moved(repo);
+        }
+        // bytes a second the git world's boxes send together
+        if let Some(rate) = value["gitBoxRate"].as_u64() {
+            commonty_app_git::gitworld::BOX_RATE.store(rate, std::sync::atomic::Ordering::Relaxed);
+        }
+        // the large part of what is read held back, until it is let go
+        if let Some(on) = value["gitHold"].as_bool() {
+            use commonty_app_git::gitworld::BOX_GATE;
+            if on { BOX_GATE.shut(commonty_git::early::MOST) } else { BOX_GATE.open() }
+        }
+        // whether this device has the whole copy
+        if let Some(repo) = value["gitWhole"].as_str() {
+            return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
         }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
@@ -1437,10 +1494,20 @@ const HELPERS: &str = "window.__w = {\
       clearInterval(poll); window.__acts = t.textContent; window.__toasts = document.querySelectorAll('.c-toast.acts').length; [...t.querySelectorAll('button')].find((b) => b.textContent === press)?.click(); window.__saved = await ask('walk_saved'); setTimeout(async () => { window.__opened = await ask('walk_opened'); }, 300); }, 100);\
     if (before) { document.querySelector('.pages-screen .pmenu-open').click(); this.click('.pmenu button', 'Export'); document.querySelector('.pexport input[value=' + before + ']').click(); } },\
   popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title; },\
+  /* a click on something that comes in its own time: waited for, then clicked */\
+  async press(sel, text) { for (let i = 0; i < 1000 && ![...document.querySelectorAll(sel)].some((x) => !text || x.textContent.includes(text)); i++) await new Promise((done) => setTimeout(done, 20)); this.click(sel, text); },\
   homeWithout(...off) { return window.__home.filter((n) => !off.includes(n)).join(); },\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
+  async largeTabs(name) { const got = {}, wait = (ms) => new Promise((r) => setTimeout(r, ms));\
+    for (const tab of ['Issues', 'Pull requests', 'Commits', 'Branches', 'Tags', 'Releases', 'Packages', 'Actions', 'Activity', 'Images', 'Settings', 'Code']) {\
+      const t = performance.now(); this.click('c-repohead .tabs a', tab); got[tab] = -1;\
+      while (performance.now() - t < 2500) { await wait(20); const main = document.querySelector('.git-page'); if (document.querySelector('c-repohead .tabs a[aria-selected=true]')?.textContent.startsWith(tab) && main?.textContent.trim() && !main.textContent.includes('Loading…')) { got[tab] = Math.round(performance.now() - t); break; } } }\
+    got.whole = (await this.world({ gitWhole: name })).whole; window.__tabs = got; },\
+  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 9, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4999', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
+    const o = new MutationObserver(() => { for (const [k, there] of Object.entries(at)) if (!(k in l) && there()) l[k] = Math.round(performance.now() - t); if (Object.keys(l).length === 3) { o.disconnect(); this.world({ gitWhole: name }).then((w) => { l.whole = w.whole; }); } });\
+    o.observe(document.body, { childList: true, subtree: true, characterData: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
 
 // Restart on a computer's page, after its reset is through: the pill as
@@ -1668,6 +1735,8 @@ fn desktop() -> Vec<Step> {
         // the line of the song's place takes a press beside it as well
         s("MusicSeekWide", "", "=[...document.querySelectorAll('.mu-bar .mu-seek')].every((n) => { const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [-9, 0, 9].every((d) => document.elementFromPoint(x, y + d) === n); }) && document.querySelectorAll('.mu-bar .mu-seek').length > 0"),
         s("MusicHeldButton", "window.__held = document.querySelector('.mu-bar [aria-label=Next]'); window.__held.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.querySelector('.mu-bar [aria-label=Shuffle]').click(); setTimeout(() => { window.__stayed = window.__held.isConnected; window.dispatchEvent(new PointerEvent('pointerup')); }, 700)", "=window.__stayed === true && !window.__held.isConnected && Boolean(document.querySelector('.mu-bar [aria-label=Next]'))"),
+        // the seconds are written in place: no node comes or goes in the bar while a song only plays on
+        s("MusicSecondsInPlace", "window.__nodes = null; { const p = document.querySelector('.mu-ctl.big'); if (p.ariaLabel === 'Play') p.click(); setTimeout(() => { let n = 0; const see = new MutationObserver((l) => { n += l.length; }); see.observe(document.querySelector('.mu-page'), { childList: true, subtree: true }); setTimeout(() => { see.disconnect(); window.__nodes = n; if (window.__lbl === 'Play') p.isConnected ? p.click() : document.querySelector('.mu-ctl.big').click(); }, 2300); }, 600); }", "=window.__nodes === 0"),
         s("MusicHeldButtonAfter", "document.querySelector('.mu-bar [aria-label=Shuffle]').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === window.__lbl"),
         s("MusicQueue", "document.querySelector('.mu-tab [aria-label=Queue]').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 3 && document.querySelector('.mu-panel-over .mu-q.now > span:last-child b')?.textContent === 'Harbour Lights'"),
         s("MusicLyrics", "document.querySelector('.mu-tab [aria-label=Lyrics]').click()", "=[...document.querySelectorAll('.mu-panel-over p')].some((p) => p.textContent === 'We left at dusk')"),
@@ -1782,9 +1851,9 @@ fn desktop() -> Vec<Step> {
         s("MusicFreshTake", "document.querySelectorAll('.mu-table tbody tr')[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); window.__menu = [...document.querySelectorAll('.c-menu .words')].map((w) => w.textContent).join(); window.__choose('Remove from this playlist')", "=window.__menu === 'Play next,Add to queue,Start radio,Add to a playlist…,Remove from this playlist' && document.querySelectorAll('.mu-table tbody tr').length === 5 && document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now')"),
         // off the network the first time: the songs of this computer are what there is
         // Home while it fills: a row has its place before it comes, a press held keeps its card, and the
-        // record just played is among the rows at the next visit
-        s("MusicComing", r#"(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), app = await import('./app.js'), place = (t) => { const h = [...document.querySelectorAll('.mu-home .mu-shelf h2')].find((x) => x.textContent === t); return h ? Math.round(h.closest('.mu-shelf').getBoundingClientRect().top) : null; }, all = ['Keep listening', 'Popular songs', 'Popular', 'New'], come = async (n) => { await __w.world({ musicComing: n }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); return all.map(place); }; app.go('music', { view: { kind: 'songs' } }); await __w.world({ musicComing: 0 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); app.go('music', { view: { kind: 'home' } }); await rest(400); const c = window.__come = { waits: document.querySelectorAll('.mu-home .mu-coming').length, one: await come(1), two: await come(2) }; const card = [...document.querySelectorAll('.mu-home .mu-shelf')].find((x) => x.querySelector('h2').textContent === 'Popular').querySelector('.mu-card'); card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); c.held = await come(3); window.dispatchEvent(new PointerEvent('pointerup')); await rest(300); c.all = all.map(place); c.same = card.isConnected; c.after = await come(4); c.lately = place('Played lately'); app.go('music', { view: { kind: 'songs' } }); await rest(300); app.go('music', { view: { kind: 'home' } }); await rest(400); c.next = place('Played lately') !== null; c.left = document.querySelectorAll('.mu-coming').length; await __w.world({ musicComing: 3 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(300); c.done = true; })()"#,
-            "=(() => { const c = window.__come; if (!c?.done) return false; const y = c.all; return c.waits === 4 && c.one[0] === y[0] && c.one[1] === null && c.one[2] === y[2] && c.two[2] === y[2] && c.two[3] === y[3] && c.held[1] === null && c.held[2] === y[2] && y.every((v) => v !== null) && c.same && c.after.join() === y.join() && c.lately === null && c.next && c.left === 0; })()"),
+        // record just played, or rows the catalogue has in another order, are there at the next visit
+        s("MusicComing", r#"(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), app = await import('./app.js'), place = (t) => { const h = [...document.querySelectorAll('.mu-home .mu-shelf h2')].find((x) => x.textContent === t); return h ? Math.round(h.closest('.mu-shelf').getBoundingClientRect().top) : null; }, all = ['Keep listening', 'Popular songs', 'Popular', 'New'], come = async (n) => { await __w.world({ musicComing: n }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); return all.map(place); }; app.go('music', { view: { kind: 'songs' } }); await __w.world({ musicComing: 0 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); app.go('music', { view: { kind: 'home' } }); await rest(400); const c = window.__come = { waits: document.querySelectorAll('.mu-home .mu-coming').length, one: await come(1), two: await come(2) }; const card = [...document.querySelectorAll('.mu-home .mu-shelf')].find((x) => x.querySelector('h2').textContent === 'Popular').querySelector('.mu-card'); card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); c.held = await come(3); window.dispatchEvent(new PointerEvent('pointerup')); await rest(300); c.all = all.map(place); c.same = card.isConnected; c.after = await come(4); c.lately = place('Played lately'); const names = () => [...document.querySelectorAll('.mu-home .mu-card b')].map((b) => b.textContent).join(); c.names = names(); await come(5); c.kept = names() === c.names; app.go('music', { view: { kind: 'songs' } }); await rest(300); app.go('music', { view: { kind: 'home' } }); await rest(400); c.next = place('Played lately') !== null; c.renewed = names() !== c.names; c.left = document.querySelectorAll('.mu-coming').length; await __w.world({ musicComing: 3 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(300); c.done = true; })()"#,
+            "=(() => { const c = window.__come; if (!c?.done) return false; const y = c.all; return c.waits === 4 && c.one[0] === y[0] && c.one[1] === null && c.one[2] === y[2] && c.two[2] === y[2] && c.two[3] === y[3] && c.held[1] === null && c.held[2] === y[2] && y.every((v) => v !== null) && c.same && c.after.join() === y.join() && c.lately === null && c.kept && c.renewed && c.next && c.left === 0; })()"),
         s("MusicEmpty", "__w.world({ musicEmpty: true, musicOffline: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-start h2')?.textContent === 'Add your music' && !document.querySelector('.mu-card') && !document.querySelector('.mu-panel-over') && document.querySelector('.mu-prog').textContent === '' && document.querySelector('.mu-ctl.big').disabled && document.querySelector('.mu-ask button')?.getAttribute('aria-checked') === 'false'"),
         s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent)[0] === 'Add songs…'"),
         s("MusicFirstSongs", "if (!document.querySelector('.c-menu')) document.querySelector('.mu-start .mu-play').click(); document.querySelector('.c-menu button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.c-menu')"),
@@ -1923,7 +1992,7 @@ fn desktop() -> Vec<Step> {
         // added, then closed: the upload goes on, its progress on the covers
         s("MoviesImportAdding", "__w.click('.mv-pop .c-popup-foot button', 'Add 2 films')", "=!document.querySelector('.mv-pop') && document.querySelectorAll('.mv-shelf.adding .mv-card.adding .mv-progress i').length === 2"),
         s("MoviesImportProgress", "", "=(() => { const w = [...document.querySelectorAll('.mv-card.adding .mv-progress i')].map((i) => parseFloat(i.style.width)); return w.length === 2 && w.every((x) => x > 10); })()"),
-        s("MoviesImportDone", "", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
+        s("MoviesImportDone", "__w.world({ moviesArrived: true })", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
         // a title's ribbon over the library: the same veil, below the header
         s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && getComputedStyle(document.querySelector('.mv-main')).filter.includes('blur') && document.querySelector('.mv-title'); })()"),
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
@@ -2311,7 +2380,7 @@ fn desktop() -> Vec<Step> {
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
         s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200); setTimeout(() => { window.__whole = document.querySelector('.ph-whole')?.textContent ?? 'not asked'; __w.click('.ph-tools-row .ph-btn', 'Add without the blur'); }, 1800)", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-sq'); document.querySelectorAll('.ph-sq')[1].click(); await tool('Add 2 photos'); await __w.press('.ph-whole'); window.__whole = document.querySelector('.ph-whole').textContent; await tool('Add without the blur'); })()", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
@@ -2478,8 +2547,17 @@ fn desktop() -> Vec<Step> {
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
         s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
+        // the account's own year: this one repository's, and the way back to it
+        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
+        // an environment with a secret of its own, and a branch rule, each made and there after
+        s("GitEnvironment", "(() => { const f = [...document.querySelectorAll('.ci-secrets')].find((c) => c.querySelector('h2').textContent === 'Environments').querySelector(':scope > form'); f.querySelector('c-field').value = 'production'; f.querySelector('c-check input').click(); f.querySelector('button[type=submit]').click(); })()", "=[...document.querySelectorAll('.ci-secrets .rrow')].some((r) => r.textContent.includes('production') && r.textContent.includes('the default branch; each run waits for your approval'))"),
+        s("GitEnvironmentSecret", "(() => { const d = [...document.querySelectorAll('.ci-secrets details')].find((x) => x.textContent.includes('production')); d.open = true; const [name, value] = d.querySelectorAll('c-field'); name.value = 'DEPLOY_TOKEN'; value.value = 'made up'; d.querySelector('button[type=submit]').click(); })()", "=[...document.querySelectorAll('.ci-secrets .rrow.ci-of')].some((r) => r.textContent.includes('DEPLOY_TOKEN')) && !document.querySelector('.settings-page').textContent.includes('made up')"),
+        s("GitRules", "__w.click('.settings-side a', 'Branch and tag rules')", "=document.querySelector('.rule-page .setting .note')?.textContent.startsWith('No rules')"),
+        s("GitRule", "__w.click('.rule-bar button', 'New rule'); setTimeout(() => { document.querySelector('.rule-edit c-field').value = 'Main stays'; const add = [...document.querySelectorAll('.rule-edit c-select')].find((c) => c.textContent.includes('Add a rule')); add.value = 'nonFastForward'; add.dispatchEvent(new Event('change', { bubbles: true })); __w.click('.rule-edit button[type=submit]'); }, 300)", "=(window.__note = document.querySelector('.rule-edit .said')?.textContent || null, true) && document.querySelector('.rule-page .setting h3')?.textContent === 'Main stays' && document.querySelector('.rule-page .setting c-badge')?.textContent === 'Enforced'"),
+        s("GitRuleKept", "__w.click('.rule-page .setting button', 'Edit')", "=document.querySelector('.rule-edit c-field')?.value === 'Main stays' && document.querySelector('.rule-list')?.textContent.includes('Refuse force pushes')"),
         s("GitMadePublic", "__w.click('.settings-side a', 'Access'); setTimeout(() => { __w.click('.settings-page button', 'Make public'); setTimeout(() => __w.click('.c-popup button', 'Make public'), 300); }, 300)", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.settings-page button')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
         s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
@@ -2501,6 +2579,7 @@ fn desktop() -> Vec<Step> {
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
+        s("GitAccountKeyMade", "(() => { const f = document.querySelector('.key-form'); f.querySelector('c-field').value = 'Laptop editor'; [...f.querySelectorAll('.key-switch')].find((l) => l.textContent.startsWith('garden')).querySelector('c-toggle input, c-toggle button, c-toggle [role=switch]').click(); f.querySelector('button[type=submit]').click(); })()", "=document.querySelector('.made h2')?.textContent === 'Your new key' && document.querySelector('.made').textContent.includes('made-up-secret') && [...document.querySelectorAll('.keys-body c-row')].some((r) => r.textContent.includes('Laptop editor') && r.textContent.includes('garden'))"),
         s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
@@ -2554,6 +2633,21 @@ fn desktop() -> Vec<Step> {
         s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
         s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
         s("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')"),
+        // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
+        // its files, newest commit and README before its copy is whole
+        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
+        s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
+        s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
+        // each tab beside Code, the large part still held back
+        s("GitLargeTabs", "__w.largeTabs('workshop')", "=(window.__note = `tabs meanwhile: ${JSON.stringify(window.__tabs)}`) && window.__tabs?.whole === false && Object.values(window.__tabs).every((ms) => ms === false || ms >= 0)"),
+        // any file is found, and a folder behind the large ones opens
+        s("GitLargeFind", "(() => { const i = document.querySelector('.files-pop').parentElement.querySelector('input'); i.value = 'kernel/src/part299'; i.dispatchEvent(new Event('input', { bubbles: true })); __w.world({ gitWhole: 'workshop' }).then((w) => { window.__whole = w.whole; }); })()", "=window.__whole === false && [...document.querySelectorAll('.files-pop a.item')].map((a) => a.textContent).join() === 'crates/kernel/src/part299.rs'"),
+        s("GitLargeFolder", "window.__whole = null; __w.click('.tree-card .frow .fname', 'tests'); __w.world({ gitWhole: 'workshop' }).then((w) => { window.__whole = w.whole; })", "=window.__whole === false && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === '..,shapes' && document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 0'"),
+        s("GitLargeCode", "__w.click('c-repohead .tabs a', 'Code')", "=document.querySelectorAll('.tree-card .frow .fname').length === 9"),
+        s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0, gitHold: false }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
+        s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),
+        // the account's year again, over all its repositories
+        s("GitAccountAll", "__w.click('c-repohead .owner')", "=(window.__note = document.querySelector('.git-profile .year-card')?.textContent.slice(-160)) && (() => { const n = (t) => Number(/^[0-9,]+/.exec(t)?.[0].replaceAll(',', '')), l = [...document.querySelectorAll('.git-profile .year-card .about-line .note')].map((r) => n(r.textContent)); return l.length === 4 && l.reduce((a, b) => a + b, 0) === n(document.querySelector('.git-profile .year-top b').textContent) && !document.querySelector('.git-profile .year-card p.note'); })()"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
@@ -2840,6 +2934,8 @@ fn desktop() -> Vec<Step> {
         // a comment stays through it
         s("ProjectsIssueEsc", "window.__open = false; __w.chain('s', () => { window.__open = !!document.querySelector('.c-picker'); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__open && !document.querySelector('.c-picker') && document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelector('.pj-issue-head .back-link')"),
         s("ProjectsIssuePainted", "window.__added = window.__taken = false; __w.write('.pj-comment-in', 'Half a'); __w.chain('l', () => { const label = () => [...document.querySelectorAll('.pj-props .pj-label')].map((x) => x.textContent); const had = label().length; const all = () => [...document.querySelectorAll('.c-picker [role=option]')]; const o = all().find((x) => !label().includes(x.textContent)); o.click(); window.__added = label().length === had + 1; all().find((x) => x.textContent === o.textContent).click(); window.__taken = label().length === had; document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__added && window.__taken && __w.words('.pj-comment-in') === 'Half a'"),
+        // "@" offers the team's people, and Enter names the first of them
+        s("ProjectsMention", "(() => { __w.write('.pj-comment-in', 'Ask @'); setTimeout(() => { window.__whom = document.querySelectorAll('.pj-comment-box .slash [role=option]').length; document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }, 200); })()", "=window.__whom > 0 && /^Ask @[\\w.-]+ ?$/.test(__w.words('.pj-comment-in')) && !document.querySelector('.pj-comment-box .slash')"),
         s("ProjectsComment", "(() => { __w.write('.pj-comment-in', 'Looked at it; the clock was off.'); __w.click('.pj-comment-box c-button button'); })()", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'Looked at it; the clock was off.')"),
         // what is typed is drawn: a press opens the text, leaving it saves, a
         // checklist is ticked where it is read, and a link never takes this window
@@ -2911,6 +3007,11 @@ fn desktop() -> Vec<Step> {
         s("ProjectsFieldBoard", "__w.chain(['.pj-seg button', 'Board'], () => { if (!document.querySelector('.pj-display-body')) __w.click('.pj-display button'); }, () => { const g = document.querySelector('.pj-display-body select[aria-label=\"Group\"]'); g.value = [...g.options].find((o) => o.textContent === 'Area').value; g.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.pj-display button').click(); })", "=(() => { const c = [...document.querySelectorAll('.pj-colhead .name')].map((n) => n.textContent); return ['Gate', 'App', 'Docs'].every((o) => c.includes(o)); })()"),
         s("ProjectsRecurring", "__w.click('.pj-nav-item', 'Settings'); setTimeout(() => { __w.type('.pj-settings .pj-rec input', 'Water the plants'); document.querySelector('.pj-settings .pj-rec').parentElement.querySelector('c-button button').click(); }, 600)", "=[...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Water the plants') && r.textContent.includes('Every Monday'))"),
         s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.write('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
+        // an answer stands inside the comment it answers, and an emoji under it
+        s("ProjectsReply", "__w.chain(() => __w.click('.pj-comment .pj-answer'), () => { __w.write('.pj-comment .pj-comment-box .etext', 'Set it right'); [...document.querySelectorAll('.pj-comment .pj-comment-box c-button button')].at(-1).click(); })", "=[...document.querySelectorAll('.pj-comment .pj-answers .pj-comment p')].some((p) => p.textContent === 'Set it right') && !document.querySelector('.pj-comment .pj-comment-box')"),
+        s("ProjectsReact", "__w.click('.pj-comment > .who .pj-react'); setTimeout(() => __w.click('.icopick .ico'), 1500)", "=document.querySelector('.pj-comment > .pj-reacts [aria-pressed=true]') && !document.querySelector('.icopick')"),
+        // a picture pasted into an answer is there from this device's disk, and drawn
+        s("ProjectsPicture", "__w.chain(() => __w.click('.pj-comment .pj-answer'), () => { const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 }); c.getContext('2d').fillRect(0, 0, 64, 40); __w.write('.pj-comment .pj-comment-box .etext', 'As drawn'); c.toBlob((png) => { const e = new Event('paste', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: { files: [new File([png], 'plan.png', { type: 'image/png' })], items: [], types: ['Files'], getData: () => '' } }); document.activeElement.dispatchEvent(e); setTimeout(() => [...document.querySelectorAll('.pj-comment .pj-comment-box c-button button')].at(-1)?.click(), 700); }); })", "=[...document.querySelectorAll('.pj-answers .pj-written .epic img')].some((i) => { i.scrollIntoView({ block: 'center' }); return i.naturalWidth === 64; })"),
         // every popup open at every size, for the layout check (2026-12-25:
         // New issue was wider than its popup and no step ended with it open)
         s("ProjectsPopDue", "__w.chain('D', ['.c-picker [role=option]', 'Another day'])", "=__w.popped('Due date')"),
@@ -3689,9 +3790,13 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoButtonsStay", "window.__h = null; window.__hands.buttons(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoButtonsStayZoomed", "window.__h = null; window.__hands.buttons(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoWheel", "window.__h = null; window.__hands.wheel().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoPercent", "window.__h = null; window.__hands.percent().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShown", "window.__h = null; __w.world({ photosEdited: true }).then(() => window.__hands.edited()).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShownDone", "window.__h = null; __w.world({ photosEdited: false }).then(async () => { (await import('./screens/photos/photos.js')).forgetMonths(); (await import('./app.js')).go('photos'); window.__h = []; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
@@ -3699,6 +3804,40 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     // a photo open again, as the steps after these find it
     ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
 ];
+// Photos opened with 20,000 photos, from Home, from Trash and back from a
+// photo: from the click until every place on the screen has its own picture,
+// the longest wait for a frame meanwhile, and the grid where it was left.
+// Then scrolled: the time between frames, and places passed without a picture
+#[cfg(target_os = "linux")]
+const MANY_OPEN_OK: &str = "=window.__open20 && (window.__note = JSON.stringify(window.__open20)) && ['fromHome', 'fromTrash', 'fromPhoto'].every((k) => window.__open20[k]?.[1] < 100) && window.__open20.kept === 50 && window.__open20.scroll1500.blank === 0 && window.__open20.scroll6000.blank === 0";
+#[cfg(target_os = "linux")]
+const MANY_OPEN: &str = r#"(async () => {
+    window.__open20 = null;
+    const q = (s) => document.querySelector(s), wait = (n) => new Promise((d) => setTimeout(d, n)), out = {};
+    const until = async (f, most = 8000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > most) throw new Error('waited: ' + f); await new Promise(requestAnimationFrame); } };
+    await __w.world({ photosMany: true });
+    await window.__hands.many();
+    // every place on the screen with its own picture
+    const full = () => { const s = q('.ph-scroll'); if (!s) return false; const v = s.getBoundingClientRect(); const on = [...s.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); return on.length > 8 && on.every((t) => t.classList.contains('none') || t.querySelector('img, canvas:not(.rough):not(.glance)')); };
+    const visit = async (name, go) => { let longest = 0, last = performance.now(), on = true; const f = (t) => { longest = Math.max(longest, t - last); last = t; if (on) requestAnimationFrame(f); }; const t0 = performance.now(); requestAnimationFrame(f); go(); const task = performance.now() - t0; await wait(0); await until(full); out[name] = [Math.round(task), Math.round(performance.now() - t0), Math.round(longest)]; await wait(700); on = false; };
+    __w.click('c-header .home'); await until(() => q('.home-page .app')); await wait(600);
+    await visit('fromHome', () => __w.click('.home-page .app', 'Photos'));
+    await visit('trash', () => __w.click('.ph-nav button', 'Trash'));
+    await visit('fromTrash', () => __w.click('.ph-nav button', 'Photos'));
+    const s = q('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; await wait(1500);
+    q('.ph-tile').click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
+    await visit('fromPhoto', () => q('.ph-act[aria-label=Back]').click());
+    out.kept = Math.round(q('.ph-scroll').scrollTop / q('.ph-scroll').scrollHeight * 100);
+    // scrolled steadily for two seconds, at a reading and at a searching pace
+    for (const speed of [1500, 6000]) {
+        const sc = q('.ph-scroll'), gaps = [], from = sc.scrollTop, t0 = performance.now(); let last = t0; window.__photos.blank = 0; window.__photos.drawMax = 0;
+        await new Promise((done) => { const f = (t) => { gaps.push(t - last); last = t; sc.scrollTop = from + (t - t0) * speed / 1000; if (t - t0 < 2000) requestAnimationFrame(f); else done(); }; requestAnimationFrame(f); });
+        gaps.sort((a, b) => a - b);
+        out[`scroll${speed}`] = { p50: Math.round(gaps[gaps.length >> 1]), p95: Math.round(gaps[Math.floor(gaps.length * 0.95)]), max: Math.round(gaps.at(-1)), blank: window.__photos.blank, draw: Math.round(window.__photos.drawMax) };
+        await wait(600);
+    }
+    window.__open20 = out;
+})().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
 const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
 #[cfg(target_os = "linux")]
@@ -4195,7 +4334,10 @@ fn walk_month(m: u32) -> Value {
     let n = month_count(u32::from(m != 202512));
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
         "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
-        "tile": !no_tile(m, i) })).collect::<Vec<_>>())
+        "tile": !no_tile(m, i) })).map(|mut e| {
+            if let Some((_, n, r)) = walk_edit(e["id"].as_str().unwrap_or("")) { let (_, _, w, h) = r.frame(8640, 5760); (e["edit"], e["w"], e["h"]) = (json!(n), json!(w), json!(h)); }
+            e
+        }).collect::<Vec<_>>())
 }
 // months asked while `.0` are answered only when `.1` moves on
 static MONTHS_LATE: (Mutex<(bool, u64)>, std::sync::Condvar) = (Mutex::new((false, 0)), std::sync::Condvar::new());
@@ -4215,6 +4357,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(commonty_app_photos::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
+        "deep" if action["edit"].is_i64() => walk_deep_edited(action["id"].as_str().unwrap_or("")).map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "deep" => walk_deep().map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "pixels" => {
             use base64::Engine;
@@ -4230,11 +4373,23 @@ fn photos(action: &Value) -> Result<Value, String> {
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
-            Ok(json!({ "ok": true }))
+            let mut at = SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner());
+            if at.0 { at.1 = Some((action["id"].as_str().unwrap_or("").into(), at.1.as_ref().map_or(1, |e| e.1 + 1), serde_json::from_value(action["recipe"].clone()).unwrap_or_default())); }
+            Ok(json!({ "ok": true, "edit": at.1.as_ref().map(|e| e.1) }))
         }
         "walkTextExport" => text_export(action),
+        // how far from grey the picture at an address is: the page may not
+        // read the pixels of what the scheme gave it
+        "walkColour" => {
+            let (bytes, _, _) = photo(action["path"].as_str().unwrap_or(""))?;
+            let g = commonty_photos_render::glance(&bytes).ok_or("not a picture")?;
+            Ok(json!(g.chunks(3).map(|c| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0)).max()))
+        }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
+        "download" => { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); Ok(json!({ "saved": true })) }
+        // what each Download asked for, since it was last looked at
+        "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
@@ -4277,6 +4432,17 @@ fn photos(action: &Value) -> Result<Value, String> {
 }
 
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+// with the world's `photosEdited`, the photo saved last shows with its edits,
+// drawn as the device draws them (photos.rs, with_edits): its id, which edit
+type ShownEdit = (String, i64, commonty_photos_core::recipe::Recipe);
+static SHOWN_EDIT: Mutex<(bool, Option<ShownEdit>)> = Mutex::new((false, None));
+fn walk_edit(id: &str) -> Option<ShownEdit> {
+    let of = id.split('.').next().unwrap_or("");
+    SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()).1.clone().filter(|e| e.0 == of)
+}
+fn walk_edited(id: &str, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+    walk_edit(id).map_or(Ok(picture.clone()), |e| commonty_photos_render::edited(&picture, &e.2))
+}
 static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 
 // A large import running beside the walk's Photos steps: the real library
@@ -4287,6 +4453,7 @@ static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DOWNLOADS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world
@@ -4573,6 +4740,18 @@ fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
     D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8640, 5760, 90))).as_ref().map_err(Clone::clone)
 }
 
+// the same with the edits it shows with
+fn walk_deep_edited(id: &str) -> Result<std::sync::Arc<commonty_photos_render::Deep>, String> {
+    type Made = Option<(i64, std::sync::Arc<commonty_photos_render::Deep>)>;
+    static D: Mutex<Made> = Mutex::new(None);
+    let (_, n, r) = walk_edit(id).ok_or("no edits")?;
+    let mut d = D.lock().unwrap_or_else(|e| e.into_inner());
+    if d.as_ref().is_none_or(|d| d.0 != n) {
+        *d = Some((n, std::sync::Arc::new(commonty_photos_render::Deep::edited(&commonty_photos_render::sample(8640, 5760, 90), &r)?)));
+    }
+    Ok(d.as_ref().ok_or("no edits")?.1.clone())
+}
+
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
@@ -4581,10 +4760,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     // the page's own time on a CPU, asked and waited for (`work` in HELPERS)
     if rest == "cpu" { return Ok((web_cpu().to_string().into_bytes(), "application/json", true)); }
     let id = rest.rsplit('/').next().unwrap_or("");
-    let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let n = id.split('.').next().unwrap_or("").bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
-            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h, 16).ok());
+            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h.split('.').next()?, 16).ok());
             if let (Some(m), Some(i)) = (num(id.get(..32)), num(id.get(32..))) {
                 if no_tile(m, i) { return Err("no tile for that photo".into()); }
             }
@@ -4606,7 +4785,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
                 return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true));
             }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
-            Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
+            Ok((walk_edited(id, pics[n % pics.len()].clone())?, "image/jpeg", true))
         }
         // a view's photos in 16 colours each, as photos_glance.rs gives them
         "gl" => walk_glances(),
@@ -4619,6 +4798,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "d" => {
             let mut at = rest.split(['/', '-']).filter_map(|n| n.parse().ok());
             let (Some(level), Some(c), Some(r)) = (at.next(), at.next(), at.next()) else { return Err("no such picture".into()) };
+            if id.contains('.') { return Ok((walk_deep_edited(id)?.piece(level as usize, c, r)?, "image/jpeg", false)); }
             Ok((walk_deep()?.piece(level as usize, c, r)?, "image/jpeg", false))
         }
         // the map's built-in world, as the app serves it
@@ -4632,7 +4812,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| commonty_app_photos::photos::fit_size(d)).ok_or("no such picture")?;
-            Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
+            Ok((walk_fitted().get(id, size, |s| walk_edited(id, walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
     }

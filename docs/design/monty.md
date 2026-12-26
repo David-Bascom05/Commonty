@@ -755,9 +755,22 @@ with the app's own vector art; no animation library.
 ### The button and the panel
 
 - A round chat button, 52 px, navy, 20 px from the lower right corner and
-  clear of the system's navigation (insets respected on phones). He lies over
-  no control that scrolling cannot move out from under him: he moves up over
-  it (`app/web/monty/place.js`), and in past a scroll bar. A real
+  clear of the system's navigation (insets respected on phones). That is his
+  place in every app and at every size: he never moves out of the way, the
+  page makes room (`app/web/monty/corner.css`). While he is out, pages and
+  lists can be scrolled on until their end is clear of him, so
+  nothing to read or press stays under him; tucked away, that room is given
+  back. Menus, dialogs and films open over him. What stands in his corner
+  gives way by kind, and he always comes in from the side. A button on its
+  own (Mail's New email) goes up and ends straight over him, and he never
+  touches it: he peeks in beside it, raises a wand, a glow and a few
+  sparkles go over, and it lifts by itself, sways, hovers and settles; only
+  then does he come in. A bar (Music's player) ends beside him: he frowns at
+  it and shoves it aside. About a second either way, pleased at the end; the
+  whole scene the first time in an app, after that a short one. The new place takes a press at once, and so does the
+  button on its way. It happens once for each time he comes out, as he does
+  or as the first page with something there opens; never while the member
+  types or has the pointer there, and not at all with reduced motion. A real
   button with the accessible name "Ask Monty". It appears in every app once
   unlocked (not on the lock, sign-in or unlock screens) and in the AI app.
 - Click: a panel opens over the page, above the button, 370 by 520 px on
@@ -774,15 +787,17 @@ with the app's own vector art; no animation library.
 
 ### Face events
 
-- Every 20 to 60 minutes of use (a random wait, drawn again each time; time
-  counts only while the window is visible and the member did something in the
-  last two minutes), at most 3 a day (local day), the button grows eyes
+- Every 10 to 30 minutes of use (a random wait, drawn again each time; time
+  counts only while the window is in front and the member did something in the
+  last half minute; it is kept over a restart), at most 10 a day (local day), the button grows eyes
   over the chat-mark mouth, with one random look of four (look, wink,
   surprised, happy). The pupils follow the pointer, or a finger, for about
   5 s, then the eyes fade back into the plain button.
 - Never while the panel is open, a routine's `point` is running, a modal or
-  an ask card is showing, a form field has focus, or another app is in front
-  of the window.
+  an ask card is showing, a film, a photo or anything else has the window or
+  lies over him, the member is typing (a field that only has the focus is not
+  that), or another app is in front of the window. A look that comes due then
+  waits for the next good moment; it counts only once it was shown.
 - Sleepy: between 23:00 and 06:00 local time his eyes are half closed and a
   small "z" floats up beside the button, in place of the four looks and as
   long as they last.
@@ -797,7 +812,7 @@ party   31 Dec to 1 Jan
 
   If two overlap the later row wins; the table has a test that every day of
   the year picks at most one. On those days he wears the hat, tilted
-  on top of the button, while he looks up or peeks; the plain button has none.
+  on top of the button, all day long: still, looking up and as he peeks.
 - Birthday: the profile gets an optional birthday (month and day; the year is
   never asked or stored); stored in the account's sealed profile, read on the
   device, never sent anywhere. On that day, once, at the first unlock, a
