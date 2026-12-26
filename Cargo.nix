@@ -6249,6 +6249,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null));
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
