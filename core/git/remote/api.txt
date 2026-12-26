@@ -143,6 +143,7 @@ crate::app: impl Local :: pub fn mirror(&self, c: &mut dyn Storage, repo: &str) 
 crate::app: impl Local :: pub fn new(dir: &Path, username: &str) -> Local
 crate::app: impl Local :: pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String>
 crate::app: impl Local :: pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String>
+crate::app: impl Local :: pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::app: impl Local :: pub fn quick(&self, a: &Action) -> Option<Result<Value, String>>
 crate::app: impl Local :: pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String>
 crate::app: impl Local :: pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String>

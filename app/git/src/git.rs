@@ -194,6 +194,18 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
     })
 }
 
+/// Which file of a public repository the window asks to save: its owner, the
+/// repository, the file's SHA-256 and its name
+pub fn public_file(action: &Value) -> Result<(&str, &str, &str, &str), String> {
+    let t = |k: &str| action[k].as_str().unwrap_or_default();
+    let (owner, repo, oid) = (t("owner"), t("repo"), t("oid"));
+    let hex = oid.len() == 64 && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex || !commonty_app_core::git::public_ok(&format!("repos/{owner}/{repo}/releases"), &Default::default()) {
+        return Err("not a public repository's file".into());
+    }
+    Ok((owner, repo, oid, t("name")))
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;

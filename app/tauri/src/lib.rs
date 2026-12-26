@@ -28,8 +28,12 @@ mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
+mod walk_save;
+#[cfg(target_os = "linux")]
+mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod save;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]

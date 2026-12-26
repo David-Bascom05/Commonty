@@ -381,6 +381,7 @@ crate::crash: pub fn scrub(message: &str, fixed: bool) -> String
 crate::crash: pub fn shown(r: &Report) -> String
 crate::crash: pub fn source_path(file: &str) -> String
 crate::crash: pub struct Waiting
+crate::files: pub fn plain(e: &std::io::Error) -> String
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }

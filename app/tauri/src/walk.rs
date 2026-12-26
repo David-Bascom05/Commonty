@@ -133,7 +133,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
 });
 
 // the window, for what the app tells the page on its own (online.rs)
-static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+pub(crate) static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
@@ -460,6 +460,17 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             } else {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
+        }
+        // a file saved, in the system's own dialog (walk_save.rs)
+        "git" if args["action"]["do"] == "publicSave" => {
+            let (_, _, _, name) = commonty_app_git::git::public_file(&args["action"])?;
+            crate::walk_save::save(name, b"%PDF- soups", "GitSaveDialog")
+        }
+        "passwords" if args["action"]["do"] == "walk_save" => crate::walk_save::next(&args["action"]),
+        "passwords" if args["action"]["do"] == "walk_saved" => crate::walk_save::saved(),
+        "passwords" if crate::save::of_passwords(&args["action"]).is_some() => {
+            let made = crate::walk_passwords::passwords(&args["action"])?;
+            crate::walk_save::save(crate::save::of_passwords(&args["action"]).unwrap_or_default(), &crate::save::bytes_of(&made)?, "PasswordsSaveDialog")
         }
         "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
@@ -872,7 +883,7 @@ fn site(path: &str, q: &std::collections::BTreeMap<String, String>) -> Result<Va
                 ["runs"] => Ok(json!({ "schema": 1, "runs": [] })),
                 ["releases"] => Ok(json!({ "schema": 1, "releases": [{ "tag": "v1.0", "commit": commit["id"], "name": "Winter",
                     "notes": "Soups for the cold months.", "prerelease": false, "created": now() - 86400,
-                    "assets": [{ "name": "recipes.pdf", "oid": "f".repeat(64), "size": 81_920, "url": null }] }] })),
+                    "assets": [{ "name": "recipes.pdf", "oid": "f".repeat(64), "size": 81_920, "url": format!("https://git.invalid/{o}/{r}.git/info/lfs/objects/{}", "f".repeat(64)) }] }] })),
                 ["packages"] => Ok(json!({ "schema": 1, "packages": [{ "kind": "npm", "name": "@ann/soups", "version": "1.0.0", "published": now() - 86400,
                     "files": [{ "name": "soups-1.0.0.tgz", "oid": "e".repeat(64), "size": 2_048, "url": null }] }] })),
                 ["commits"] => Ok(json!({ "commits": [commit], "next": null })),
@@ -1208,6 +1219,8 @@ const HELPERS: &str = "window.__w = {\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
   import(path) { return import(new URL(path, location.href).href); },\
+  kept(name) { window.__kept = null; const poll = setInterval(async () => { if (![...document.querySelectorAll('.c-toast .words')].some((t) => t.textContent === 'Saved ' + name)) return;\
+      clearInterval(poll); window.__kept = await window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_saved' } }); }, 100); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   filter(text) { document.querySelector('.pj-chips-clear button')?.click(); const f = document.querySelector('.pj-filter'); f.value = text; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); document.activeElement?.blur(); },\
   chain(...acts) { document.querySelector('.c-veil .c-popup-x')?.click(); acts.forEach((a, i) => setTimeout(() => (typeof a === 'string' ? document.dispatchEvent(new KeyboardEvent('keydown', { key: a, bubbles: true })) : typeof a === 'function' ? a() : this.click(...a)), 100 + i * 400)); },\
@@ -1796,6 +1809,8 @@ fn desktop() -> Vec<Step> {
         s("GitMemberRepo", "__w.click('.git-search .kind', 'Repositories'); setTimeout(() => __w.click('.repo-row .rname', 'ann/garden-planner'), 600)", "=document.querySelector('.readme .md h1')?.textContent === 'garden-planner' && ![...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent === 'Settings')"),
         s("GitMemberClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=document.querySelector('.clone-pop').textContent.includes('https://git.commonty.org/ann/garden-planner.git') && !document.querySelector('.clone-pop').textContent.includes('commonty://')"),
         s("GitMemberFork", "__w.click('.tools .gbtn', 'Fork')", "=!document.querySelector('.fork-pop').hidden && document.querySelector('.fork-pop .fork-name').value === 'garden-planner' && document.querySelector('.clone-pop').hidden"),
+        // a file of someone's release: asked where, and said that it is there
+        s("GitMemberFile", "__w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { __w.kept('recipes.pdf'); __w.click('.rel .asset .linkish', 'recipes.pdf'); }, 600)", "=window.__kept?.text === '%PDF- soups' && !document.querySelector('.rel .asset a') && document.querySelector('.rel .asset .linkish').disabled === false"),
         s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
         s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
         // Git's home after a restart (nothing kept in the page) with no
@@ -2277,6 +2292,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank' && !document.querySelector('.locked.over')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
+        // an item's file goes where the person says
+        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw-value')].find((v) => v.textContent.startsWith('key.txt')).parentElement.querySelector('.pw-pill').click()", "=window.__kept?.text === 'the spare key'"),
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsCleanCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
@@ -2347,6 +2364,12 @@ fn desktop() -> Vec<Step> {
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-settings') && !document.querySelector('.locked.over')"),
         s("PasswordsSettings", "__w.click('.pw-settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        // an export asks where in the system's own dialog (walk_dialog.rs is the hand in it), is on the disk
+        // there and says so; the dialog closed says nothing and keeps the password typed
+        s("PasswordsExportPage", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click()", "=!!document.querySelector('#export-password input')"),
+        s("PasswordsExportNowhere", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save', cancel: true } }).then(() => { __w.type('#export-password input', 'open sesame'); __w.click('c-button', 'Export as JSON'); setTimeout(async () => { window.__asked = await window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_saved' } }); }, 4000); })", "=window.__asked?.dialogs === 1 && document.querySelector('#export-password').value === 'open sesame' && !document.querySelector('.c-toast')"),
+        s("PasswordsExported", "window.__TAURI__.core.invoke('passwords', { action: { do: 'walk_save' } }).then(() => { __w.kept('commonty-passwords.json'); __w.click('c-button', 'Export as JSON'); })", "=window.__kept?.text === '{\"protected\":true}' && document.querySelector('#export-password').value === ''"),
+        s("PasswordsExportedZip", "__w.kept('commonty-passwords.zip'); __w.click('c-button', 'Export with attachments (zip)')", "=window.__kept?.text === 'PK zip'"),
         s("PasswordsOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=!!document.querySelector('.pw-set-head h1')"),
         s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
         // the app's mark is the padlock where the apps are listed too, and the Lock action is not it
@@ -2609,7 +2632,7 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
     }
 }
 
-fn shot(name: &str) {
+pub(crate) fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
     }

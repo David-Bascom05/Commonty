@@ -1,0 +1,96 @@
+//! A file the app gives a person, saved where they say in the system's own
+//! dialog: one way for every app. The window learns whether it was saved and
+//! under which name, never the place
+use serde_json::{json, Value};
+use std::io::Write;
+
+/// Asks where a file called `name` goes, then has `make` write it there, whole
+/// or not at all: what stood there stays when it fails. `saved` is false when
+/// the person closed the dialog, and then nothing was made
+pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String> {
+    let name = commonty_app_core::message::safe_file_name(name);
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri::Manager;
+        use tauri_plugin_dialog::DialogExt;
+        let mut dialog = app.dialog().file().set_title("Save").set_file_name(&name);
+        if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }
+        let Some(place) = dialog.blocking_save_file() else { return Ok(json!({ "saved": false })) };
+        let place = place.into_path().map_err(|e| format!("Nothing can be saved in that place: {e}"))?;
+        write(&place, make)
+    }
+    // Android's dialog gives a place to write to once, not a path
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        let mut bytes = Vec::new();
+        make(&mut bytes)?;
+        match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+            Ok(()) => Ok(json!({ "saved": true, "name": name })),
+            Err(e) if e == "not saved" => Ok(json!({ "saved": false })),
+            Err(e) => Err(format!("{name} was not saved: {e}")),
+        }
+    }
+}
+
+/// The file at `place` itself, once it is known
+pub fn write(place: &std::path::Path, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String> {
+    let name = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    commonty_app_core::files::replace_file(place, |f| make(f)).map_err(|e| match e.strip_prefix(&format!("{}: ", place.display())) {
+        Some(why) => format!("{name} was not saved: {why}"),
+        None => e,
+    })?;
+    Ok(json!({ "saved": true, "name": name }))
+}
+
+/// All of `bytes`, with a reason a person can do something with
+pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String> {
+    f.write_all(bytes).map_err(|e| commonty_app_core::files::plain(&e))
+}
+
+/// What Passwords gives to be saved, and its file's name: an export, or an
+/// item's attachment
+pub fn of_passwords(action: &Value) -> Option<&str> {
+    match action["do"].as_str()? {
+        "export" => Some("commonty-passwords.json"),
+        "exportZip" => Some("commonty-passwords.zip"),
+        "attachmentGet" => Some(action["name"].as_str().unwrap_or("attachment")),
+        _ => None,
+    }
+}
+
+/// The bytes in Passwords' answer to it
+pub fn bytes_of(answer: &Value) -> Result<Vec<u8>, String> {
+    match answer["text"].as_str() {
+        Some(t) => Ok(t.as_bytes().to_vec()),
+        None => answer["zip"].as_str().or(answer["data"].as_str()).and_then(commonty_projects::zip::unb64).ok_or("There was nothing to save".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_saved_whole_or_what_stood_there_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.json");
+        assert_eq!(write(&to, |f| all(f, b"one")).unwrap(), json!({ "saved": true, "name": "a.json" }));
+        let why = write(&to, |f| { all(f, b"half")?; Err("Passwords is closed".into()) }).unwrap_err();
+        assert_eq!(why, "Passwords is closed");
+        assert_eq!(std::fs::read(&to).unwrap(), b"one");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing half written is left");
+        let why = write(&dir.path().join("gone/a.json"), |f| all(f, b"x")).unwrap_err();
+        assert_eq!(why, "a.json was not saved: the folder is not there any more");
+    }
+
+    #[test]
+    fn what_passwords_gives_to_be_saved() {
+        assert_eq!(of_passwords(&json!({ "do": "attachmentGet", "name": "key.txt" })), Some("key.txt"));
+        assert_eq!(of_passwords(&json!({ "do": "items" })), None);
+        assert_eq!(bytes_of(&json!({ "text": "{}" })).unwrap(), b"{}");
+        assert_eq!(bytes_of(&json!({ "zip": "UEs=" })).unwrap(), b"PK");
+        assert_eq!(bytes_of(&json!({ "name": "x", "data": "aGk=" })).unwrap(), b"hi");
+        assert!(bytes_of(&json!({})).is_err());
+    }
+}

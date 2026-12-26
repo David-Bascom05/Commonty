@@ -192,14 +192,8 @@ const sizeWords = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
 
 async function saveAttachment(r, att) {
   try {
-    const got = await ask({ do: "attachmentGet", id: r.id, attachment: att.id });
-    const bin = Uint8Array.from(atob(got.data), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bin], { type: "application/octet-stream" }));
-    const a = el("a", { href: url, download: got.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    const got = await ask({ do: "attachmentGet", id: r.id, attachment: att.id, name: att.fileName });
+    if (got.saved) toast(`Saved ${got.name}`);
   } catch (e) { fail(e); }
 }
 

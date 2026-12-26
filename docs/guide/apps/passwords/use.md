@@ -17,7 +17,7 @@ Click **Edit**, change what you like and click **Save**.
 
 ## Attach a file
 
-On your own item, click **Attach a file**. **Save** on the file writes it to your computer. A file can be up to 50 MB.
+On your own item, click **Attach a file**. **Save** on the file asks where to put it. A file can be up to 50 MB.
 
 ## Delete
 

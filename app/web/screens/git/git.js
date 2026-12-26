@@ -180,6 +180,23 @@ function vis(pub) {
   return el("c-badge", { className: "vis", text: pub ? "Public" : "Private", tone: pub ? "green" : "amber", icon: pub ? "globe" : "lock" });
 }
 
+// a file of a run, a release or a package: a link on the website; in the app a
+// button, `mine` for one's own repository, or anyone's public one saved where
+// the person says. Words only where there is no way to it
+function fileOf(host, p, f, mine, { text = f.name, className = "" } = {}) {
+  const name = f.name.split("/").pop();
+  if (f.url && host.web) return el("a", { className, href: f.url, download: name, text });
+  const save = mine ?? (f.url && (async () => {
+    b.disabled = true;
+    try { const r = await host.data.savePublic(p.owner, p.repo, f.oid, name); if (r.saved) host.toast(`Saved ${r.name}`); }
+    catch (e) { host.fail(e); }
+    b.disabled = false;
+  }));
+  if (!save) return el("span", { className, text });
+  const b = el("button", { type: "button", className: className || "linkish", text, onclick: save });
+  return b;
+}
+
 function findField(placeholder, oninput, width) {
   const input = el("input", { type: "search", ariaLabel: placeholder, placeholder, autocomplete: "off", oninput });
   const l = el("label", { className: "gfind" }, icon("search", 14), input);
@@ -998,10 +1015,7 @@ function actions(p, host, root) {
       if (run.live) return liveRun(run, commitLink);
       const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
-      const outs = (run.outputs ?? []).map((o) => (o.url
-        ? el("a", { className: "out", href: o.url, download: o.name.split("/").pop(), text: `${o.name} · ${size(o.size)}` })
-        : mine ? el("button", { type: "button", className: "out", text: `${o.name} · ${size(o.size)}`, onclick: () => save(run, o) })
-          : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
+      const outs = (run.outputs ?? []).map((o) => fileOf(host, p, o, mine ? () => save(run, o) : null, { className: "out", text: `${o.name} · ${size(o.size)}` }));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
           el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
@@ -1125,9 +1139,7 @@ function releases(p, host, root) {
       rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
       (rel.assets ?? []).length ? el("div", { className: "assets" }, ...(rel.assets ?? []).map((a) => el("div", { className: "asset" },
         icon("file", 16),
-        a.url ? el("a", { href: a.url, download: a.name, text: a.name })
-          : mine ? el("button", { type: "button", className: "linkish", text: a.name, onclick: () => save(rel, a) })
-            : el("span", { text: a.name }),
+        fileOf(host, p, a, mine ? () => save(rel, a) : null),
         el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
       : [el("div", { className: "card" }, nothing("No releases yet"))]));
     if (mine) {
@@ -1204,9 +1216,7 @@ function packages(p, host, root) {
           el("b", { className: "mono", text: v.version }),
           el("span", { className: "when", text: ago(v.published) }),
           el("span", { className: "files" }, ...(v.files ?? []).filter((f) => pkg.kind !== "oci").map((f) =>
-            f.url ? el("a", { href: f.url, download: f.name, text: f.name })
-              : mine ? el("button", { type: "button", className: "linkish", text: f.name, onclick: () => save(v, f) })
-                : el("span", { text: f.name }))),
+            fileOf(host, p, f, mine ? () => save(v, f) : null))),
           el("span", { className: "grow" }),
           el("span", { className: "size", text: size((v.files ?? []).reduce((n, f) => n + f.size, 0)) }),
           mine ? askDelete("Delete", "version", async () => {
@@ -1939,6 +1949,7 @@ export function appData(call, me, onChange) {
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
     deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
+    savePublic: (o, r, oid, name) => call({ do: "publicSave", owner: o, repo: r, oid, name }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
     actions: (r) => call({ do: "actions", repo: r }),
