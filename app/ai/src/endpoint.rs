@@ -6,7 +6,7 @@
 //! every request. A model endpoint only: no Commonty data and no tools of
 //! ours. Each answer carries its provenance in `commonty.provenance` and
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
-use crate::{Begun, ai, candidates, held, AiDevice, AppRunner, Https, APP};
+use crate::{Begun, ai, candidates, held, load_path, this_device, AiDevice, AppRunner, Https, APP};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::Sitting;
 use axum::body::Body;
@@ -14,12 +14,13 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use commonty_ai::engine::{self, Ask};
+use commonty_ai::keep::Loaded;
 use commonty_ai::openai;
 use commonty_ai::route::Limit;
 use commonty_ai::runtime::backend::{Event, Flow, ToolCall};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 pub const OFFERED: bool = cfg!(target_os = "linux");
 /// The port asked for first, so a program set up once keeps working
@@ -40,25 +41,59 @@ impl Drop for Running {
     }
 }
 
-/// On until the person turns it off or quits: a lock closes it, and the
-/// unlock opens it again
-static WANTED: AtomicBool = AtomicBool::new(false);
+/// The person's switch: this account's, on this device. A lock closes the
+/// address and leaves the switch; no other account and no other device of this
+/// one opens it by that
+fn switch(d: &Device) -> Result<String, String> {
+    Ok(format!("ai/programs/{}", this_device(d)?))
+}
+
+/// Of two copies, off wins
+fn wanted(d: &Device) -> Loaded<bool> {
+    match switch(d) {
+        Ok(n) => load_path(d, &n, |b| serde_json::from_slice(b).ok(), |a, b| a && b),
+        Err(_) => Loaded::Unreadable,
+    }
+}
+
+/// The person's turn, or the unlock's: neither opens it over the other's off
+static TURN: Mutex<()> = Mutex::new(());
 
 pub fn go_on(device: &Device) {
-    if WANTED.load(Ordering::SeqCst) {
-        if let Err(e) = set(device, true) {
+    let _turn = held(&TURN);
+    if wanted(device).for_view(false) {
+        if let Err(e) = open(device) {
             eprintln!("AI: the address for programs did not open again: {e}");
         }
     }
 }
 
+/// The port open in this sitting
+pub(crate) fn port(device: &Device) -> Option<u16> {
+    let now = Begun::now(device).ok()?;
+    held(&ai().endpoint).as_ref().filter(|r| r.sitting == now).map(|r| r.port)
+}
+
 pub fn set(device: &Device, on: bool) -> Result<Value, String> {
-    WANTED.store(on, Ordering::SeqCst);
-    let mut ep = held(&ai().endpoint);
-    if !on {
-        *ep = None;
-        return Ok(json!({ "port": null }));
+    let _turn = held(&TURN);
+    let port = if on {
+        Some(open(device)?)
+    } else {
+        *held(&ai().endpoint) = None;
+        None
+    };
+    // never turned on, there is nothing to turn off
+    if on || wanted(device).for_write(false)? {
+        let kept = switch(device).and_then(|n| device.ai_write(&n, if on { b"true" } else { b"false" }));
+        if let Err(e) = kept {
+            *held(&ai().endpoint) = None;
+            return Err(e);
+        }
     }
+    Ok(json!({ "port": port }))
+}
+
+fn open(device: &Device) -> Result<u16, String> {
     if !device.ai_settings().on {
         return Err("Turn AI on first".into());
     }
@@ -66,9 +101,12 @@ pub fn set(device: &Device, on: bool) -> Result<Value, String> {
     if !OFFERED {
         return Err("apps on this computer use AI on Linux first".into());
     }
-    if let Some(r) = ep.as_ref() {
-        return Ok(json!({ "port": r.port }));
+    let mut ep = held(&ai().endpoint);
+    if let Some(r) = ep.as_ref().filter(|r| r.sitting == sitting) {
+        return Ok(r.port);
     }
+    // one of a sitting that is over
+    *ep = None;
     let listener = std::net::TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| std::net::TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -88,7 +126,7 @@ pub fn set(device: &Device, on: bool) -> Result<Value, String> {
         return Err("Commonty is locked".into());
     }
     *ep = Some(Running { port, sitting, stop: Some(tx) });
-    Ok(json!({ "port": port }))
+    Ok(port)
 }
 
 fn reply(status: u16, body: Value) -> Response {

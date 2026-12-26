@@ -411,10 +411,15 @@ fn let_go(d: &Device, name: &str) -> Result<(), String> {
     }
 }
 
+/// This device, in the names of what is its own among the account's
+fn this_device(d: &Device) -> Result<String, String> {
+    let me = d.with_client(|c| c.devices().into_iter().find(|x| x.3).map(|x| x.0).ok_or("this device is not in its storage".into()))?;
+    Ok(format!("{me:016x}"))
+}
+
 /// The answers this device was writing when it was locked or closed
 fn list_of_writing(d: &Device) -> Result<String, String> {
-    let me = d.with_client(|c| c.devices().into_iter().find(|x| x.3).map(|x| x.0).ok_or("this device is not in its storage".into()))?;
-    Ok(format!("ai/writing/{me:016x}"))
+    Ok(format!("ai/writing/{}", this_device(d)?))
 }
 
 /// That list as `ai().writing` is now. A lock leaves it as it is
@@ -567,28 +572,30 @@ impl AiDevice for Device {
     fn ai(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("state") => {
-                let ep = held(&ai().endpoint).as_ref().map(|r| r.port);
                 Ok(json!({
                     "settings": self.ai_settings(),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
                     "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
-                    "endpoint": { "offered": endpoint::OFFERED, "port": ep },
+                    "endpoint": { "offered": endpoint::OFFERED, "port": endpoint::port(self) },
                     "local": local::state(self),
                 }))
             }
             Some("set") => {
                 let mut s = self.ai_load_settings().for_write(Settings::default())?;
+                let mut programs = Ok(Value::Null);
                 if let Some(on) = action["on"].as_bool() {
                     s.on = on;
                     if !on {
-                        endpoint::set(self, false)?;
+                        programs = endpoint::set(self, false);
                         stop_answers(|_| true);
                         local::end(self, u64::MAX);
                     }
                 }
                 s.at = now();
                 self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
+                // AI is off whatever became of that switch
+                programs?;
                 Ok(json!({ "settings": s }))
             }
             Some("addKey") => {

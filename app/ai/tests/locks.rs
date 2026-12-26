@@ -297,6 +297,56 @@ fn programs_are_answered_by_this_devices_model_and_not_while_locked() {
     d.lock(Why::Asked);
 }
 
+#[test]
+fn the_address_for_programs_is_each_accounts_own_and_off_until_turned_on() {
+    let (_one, tmp) = turn();
+    let port = |d: &Device| ok(d, json!({ "do": "state" }))["endpoint"]["port"].as_u64();
+    // whatever an unlock begins has had its time: an address that would open has opened
+    let stays_closed = |d: &Device| {
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(2) {
+            assert_eq!(port(d), None);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let (ann, ben) = (tmp.path().join("ann"), tmp.path().join("ben"));
+    for dir in [&ann, &ben] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let a = unlocked(&ann);
+    assert_eq!(port(&a), None);
+    ok(&a, json!({ "do": "endpoint", "on": true }));
+    let open = port(&a).unwrap();
+    a.lock(Why::Asked);
+    until("closed", || TcpStream::connect(("127.0.0.1", open as u16)).is_err().then_some(()));
+
+    // another account, unlocked in the same run with AI on
+    let b = unlocked(&ben);
+    relock(&b);
+    stays_closed(&b);
+    // it turning its own off leaves the first one's
+    ok(&b, json!({ "do": "endpoint", "on": false }));
+    b.lock(Why::Asked);
+
+    // the first one's is on after a restart too, until it is turned off
+    drop(a);
+    let a = again(&ann);
+    a.unlock(Some(PIN)).unwrap();
+    until("open again", || port(&a));
+    ok(&a, json!({ "do": "endpoint", "on": false }));
+    assert_eq!(port(&a), None);
+    relock(&a);
+    stays_closed(&a);
+
+    // AI turned off turns it off
+    ok(&a, json!({ "do": "endpoint", "on": true }));
+    ok(&a, json!({ "do": "set", "on": false }));
+    ok(&a, json!({ "do": "set", "on": true }));
+    relock(&a);
+    stays_closed(&a);
+    a.lock(Why::Asked);
+}
+
 /// Whether storage has any version of `name`, or it waits here for the boxes
 fn kept(d: &Device, name: &str) -> bool {
     d.with_client(|c| Ok(c.history(name).is_ok_and(|h| !h.is_empty()))).unwrap() || d.saves("ai").waiting().iter().any(|w| w.name.as_deref() == Some(name))

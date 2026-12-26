@@ -848,7 +848,10 @@ JSON"):
 
 ### OpenAI-compatible endpoint
 
-- AI, Settings: "Let programs use AI", off by default. It works while the
+- AI, Settings: "Let programs use AI", off by default. The switch is the
+  account's on this device (`ai/programs/<device>`, sealed): another account
+  unlocked here, or another device of this one, has its own. It stays as the
+  person left it over a lock and a restart. It works while the
   app is unlocked. On, the app serves `http://127.0.0.1:<port>/v1` (and `::1`), as the
   passwords server does (passwords.md, The in-app server): loopback only,
   the other end's user checked where the system tells (Linux, Windows,
