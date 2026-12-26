@@ -89,6 +89,10 @@ async function mouse() {
   await p.until(`${names} === "home,plans,spring,notes,costs,last"`, "the page moved, in its folder, that one open");
   check("moved once", JSON.stringify((await asked("move_page")).map((a) => [a.page, a.parent])) === '[["last","notes"]]');
 
+  // a drag that gave no click of its own: the next press is one, in the very same turn
+  await p.run(`(() => { const row = (n) => document.querySelector('.pages-side .leaf[data-path=' + n + ']'), e = (n, t, C = PointerEvent) => { const b = row(n).getBoundingClientRect(); row(n).querySelector(".name").dispatchEvent(new C(t, { bubbles: true, cancelable: true, pointerType: "mouse", button: 0, clientX: b.x + 60, clientY: b.y + b.height / 2 })); };
+    e("plans", "pointerdown"); e("home", "pointermove"); e("home", "pointerup"); e("spring", "pointerdown"); e("spring", "pointerup"); e("spring", "click", MouseEvent); })()`);
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'spring'", "a press right after a drag opens its page");
   await press("notes", " .label");
   await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'notes'", "a press on a name opens the page");
   check("said as the one shown", await p.run("document.querySelector('.leaf.on').ariaCurrent") === "page");
