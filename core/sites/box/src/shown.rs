@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 type Key = [u8; 32];
@@ -46,6 +46,35 @@ const AGAIN: u64 = 12;
 /// More than any placement is.
 const PLACED: u64 = 64 << 10;
 
+/// Reads for visitors at once, and how long one waits for its turn. The store
+/// keeps this program a small queue.
+const AT_ONCE: usize = 4;
+const TURN: Duration = Duration::from_secs(20);
+
+/// The turns to read.
+struct Turns {
+    left: Mutex<usize>,
+    given_back: Condvar,
+}
+
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    fn wait(&self) -> Option<Turn<'_>> {
+        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut left, _) = self.given_back.wait_timeout_while(left, TURN, |n| *n == 0).unwrap_or_else(PoisonError::into_inner);
+        *left = left.checked_sub(1)?;
+        Some(Turn(self))
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.left.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.given_back.notify_one();
+    }
+}
+
 struct Held {
     owner: Key,
     len: usize,
@@ -62,6 +91,7 @@ pub struct Shown {
     /// they were judged with, and at which look.
     bad: Mutex<HashMap<(Key, String), (u64, u64)>>,
     looks: AtomicU64,
+    turns: Turns,
 }
 
 /// What is left of a member's share of a look.
@@ -127,7 +157,7 @@ fn names(space: &Scoped, member: &str) -> std::io::Result<(Vec<String>, bool)> {
 
 impl Shown {
     pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0) }
+        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
     }
 
     /// Looks once at the spaces of `members` (username, storage name). A
@@ -259,6 +289,7 @@ impl Chunks for Shown {
         let space = space(&self.data, &owner);
         let (mut at, end) = (starts(chunk)?, starts(chunk)?.checked_add(chunk.len)?);
         let mut out = Vec::new();
+        let _turn = self.turns.wait()?;
         while at < end {
             let within = at % PART;
             let some = space.get_range(&part(label, id, at / PART), within, (end - at).min(PART - within)).ok()?;

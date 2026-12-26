@@ -232,7 +232,7 @@ fn the_files_service_takes_none_of_the_protections_requests() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_account_that_may_only_read_changes_nothing() {
-    use commonty_storage::retention_rpc::{serve_listener_to, Disk};
+    use commonty_storage::retention_rpc::{serve_listener_to, Accounts, Disk};
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").unwrap().uid();
     let dir = TempDir::new().unwrap();
@@ -243,7 +243,7 @@ fn an_account_that_may_only_read_changes_nothing() {
         let socket = dir.path().join(socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let disk = Arc::new(Disk::new(store.clone(), 0));
-        std::thread::spawn(move || serve_listener_to(listener, vec![Some(disk)], readers).unwrap());
+        std::thread::spawn(move || serve_listener_to(listener, vec![Some(disk)], Accounts { readers, public: vec![] }).unwrap());
         DirStore::remote(&dir.path().join("state"), &socket, 0)
     };
     let reader = ask("reader", vec![me]);

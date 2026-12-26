@@ -2074,12 +2074,16 @@ crate::retention_rpc: #[cfg(not(target_os="linux"))] pub fn custody_usage(_root:
 crate::retention_rpc: #[cfg(not(unix))] pub fn usage(_store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path) -> io::Result<BTreeMap<String, u64>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
+crate::retention_rpc: #[cfg(unix)] impl Queues
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
-crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, readers:Vec<u32>) -> io::Result<()>
+crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, accounts:Accounts) -> io::Result<()>
 crate::retention_rpc: #[derive(Clone)] pub struct Client
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub disk: u64
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub socket: PathBuf
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts :: pub public: Vec<u32>
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts :: pub readers: Vec<u32>
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage :: pub custody_metadata_bytes: u64
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage :: pub granted_bytes: u64
@@ -2135,6 +2139,7 @@ crate::retention_rpc: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage :: pub namespaces: BTreeMap<String, u64>
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage :: pub physical_bytes: u64
+crate::retention_rpc: impl Accounts
 crate::retention_rpc: impl Client
 crate::retention_rpc: impl Client :: #[cfg(not(unix))] pub fn call(&self, _: Request, _: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Client :: #[cfg(unix)] pub fn call(&self, request: Request, body: &[u8]) -> io::Result<Vec<u8>>

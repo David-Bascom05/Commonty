@@ -369,28 +369,45 @@ impl Op {
     }
 }
 
-/// The accounts of this machine that may only read, by name, in the variable
-/// `COMMONTY_RETENTION_READERS`: programs strangers talk to. A name the machine
-/// does not have is an error, never a reader let through.
+/// The accounts of this machine that are asked apart, by number: the sites
+/// program's (docs/design/sites.md).
+#[derive(Clone, Debug, Default)]
+pub struct Accounts {
+    /// May read and nothing else.
+    pub readers: Vec<u32>,
+    /// Wait in a queue of their own.
+    pub public: Vec<u32>,
+}
+
+impl Accounts {
+    /// By name, in the variables `COMMONTY_RETENTION_READERS` and
+    /// `COMMONTY_RETENTION_PUBLIC`. A name the machine does not have is an
+    /// error, never a program let through.
+    #[cfg(unix)]
+    fn named() -> io::Result<Accounts> {
+        Ok(Accounts { readers: accounts("COMMONTY_RETENTION_READERS")?, public: accounts("COMMONTY_RETENTION_PUBLIC")? })
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn readers() -> io::Result<Vec<u32>> {
-    let Ok(names) = std::env::var("COMMONTY_RETENTION_READERS") else { return Ok(Vec::new()) };
+fn accounts(variable: &str) -> io::Result<Vec<u32>> {
+    let Ok(names) = std::env::var(variable) else { return Ok(Vec::new()) };
     let users = std::fs::read_to_string("/etc/passwd")?;
     names.split_whitespace().map(|name| {
         let user = users.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.first() == Some(&name));
-        user.and_then(|f| f.get(2)?.parse().ok()).ok_or_else(|| invalid(format!("no such reader: {name}")))
+        user.and_then(|f| f.get(2)?.parse().ok()).ok_or_else(|| invalid(format!("{variable}: no such account: {name}")))
     }).collect()
 }
 #[cfg(all(unix, not(target_os = "linux")))]
-fn readers() -> io::Result<Vec<u32>> { Ok(Vec::new()) }
+fn accounts(_: &str) -> io::Result<Vec<u32>> { Ok(Vec::new()) }
 
-/// Whether the program at the other end is one of `readers`, by the account
-/// the kernel says it connected as; one it cannot tell is, when there are any.
+/// Whether the program at the other end is one of `these`, by the account the
+/// kernel says it connected as; one it cannot tell is, when there are any.
 #[cfg(unix)]
-fn is_reader(stream: &std::os::unix::net::UnixStream, readers: &[u32]) -> bool {
-    if readers.is_empty() { return false; }
+fn is_one_of(stream: &std::os::unix::net::UnixStream, these: &[u32]) -> bool {
+    if these.is_empty() { return false; }
     #[cfg(target_os = "linux")]
-    { rustix::net::sockopt::socket_peercred(stream).map_or(true, |c| readers.contains(&c.uid.as_raw())) }
+    { rustix::net::sockopt::socket_peercred(stream).map_or(true, |c| these.contains(&c.uid.as_raw())) }
     #[cfg(not(target_os = "linux"))]
     { let _ = stream; true }
 }
@@ -401,7 +418,7 @@ pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()> {
     if socket.exists() { std::fs::remove_file(socket)?; }
     let listener = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))?;
-    serve_listener_to(listener,disks,readers()?)
+    serve_listener_to(listener,disks,Accounts::named()?)
 }
 
 fn worker_slots(ram_bytes: u64, cgroup_bytes: Option<u64>) -> usize {
@@ -435,13 +452,12 @@ pub const MEMORY_FLOOR_MESSAGE:&str="this box has too little memory to store (at
 /// before starting their authority thread; no readiness polling is required.
 #[cfg(unix)]
 pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>)->io::Result<()> {
-    serve_listener_to(listener,disks,Vec::new())
+    serve_listener_to(listener,disks,Accounts::default())
 }
 
-/// The same, where the accounts `readers` may only read.
+/// The same, with the accounts that are asked apart.
 #[cfg(unix)]
-pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>,readers:Vec<u32>)->io::Result<()> {
-    let disks = Arc::new(disks);
+pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>,accounts:Accounts)->io::Result<()> {
     // Limit body/response residency, not just pending socket count. Small
     // boxes serialize authority operations; larger boxes get two workers.
     let workers = authority_workers();
@@ -451,7 +467,33 @@ pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Opt
         eprintln!("ALERT: {MEMORY_FLOOR_MESSAGE}");
         return refuse_all(listener);
     }
-    let (tx, rx) = std::sync::mpsc::sync_channel::<(crate::coverage::DeadlineStream,bool)>(8);
+    let queues=Queues::new(Arc::new(disks),workers);
+    accept(&listener,&queues,&accounts)
+}
+
+/// How many requests wait while the workers of a queue are at others.
+#[cfg(unix)]
+const WAITING: usize = 8;
+
+#[cfg(unix)]
+type Queue = std::sync::mpsc::SyncSender<(crate::coverage::DeadlineStream,bool)>;
+
+/// The box's own queue and one, with a single worker, for the accounts in
+/// `Accounts::public`. The memory floor leaves half the service's own for
+/// that worker, which holds one answer at a time.
+#[cfg(unix)]
+struct Queues { own: Queue, public: Queue }
+
+#[cfg(unix)]
+impl Queues {
+    fn new(disks: Arc<Vec<Option<Arc<Disk>>>>, workers: usize) -> Queues {
+        Queues { own: queue(disks.clone(), workers), public: queue(disks, 1) }
+    }
+}
+
+#[cfg(unix)]
+fn queue(disks: Arc<Vec<Option<Arc<Disk>>>>, workers: usize) -> Queue {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(crate::coverage::DeadlineStream,bool)>(WAITING);
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..workers {
         let (rx, disks) = (rx.clone(), disks.clone());
@@ -480,13 +522,19 @@ pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Opt
             if let Ok(header) = json(&response) { let _ = write_frame(&mut stream, &header).and_then(|_| write_frame(&mut stream, &body)); }
         });
     }
+    tx
+}
+
+#[cfg(unix)]
+fn accept(listener:&std::os::unix::net::UnixListener,queues:&Queues,accounts:&Accounts)->io::Result<()> {
     for connection in listener.incoming() {
         // Queue residence is part of the same deadline. A full queue closes
         // excess sockets before reading or allocating their body.
         let connection = connection?;
-        let reader = is_reader(&connection,&readers);
+        let reader = is_one_of(&connection,&accounts.readers);
+        let queue = if is_one_of(&connection,&accounts.public) { &queues.public } else { &queues.own };
         let stream = crate::coverage::DeadlineStream::new(connection,std::time::Duration::from_secs(60));
-        match tx.try_send((stream,reader)) {
+        match queue.try_send((stream,reader)) {
             Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Err(invalid("retention workers stopped")),
         }
@@ -551,6 +599,55 @@ mod resource_tests {
         assert_eq!(worker_slots(2*gib,Some(2*gib/5)),1);
         assert_eq!(worker_slots(4*gib,Some(4*gib/5)),2);
         assert_eq!(worker_slots(32*gib,Some(128<<20)),0);
+    }
+    // Members' sites: however many visitors ask, and also when the sites program
+    // holds every place it has, a member's own reads and writes go on
+    #[cfg(target_os="linux")]
+    #[test]
+    fn a_members_writes_beside_64_visitors_never_fail() {
+        use std::sync::atomic::{AtomicBool,AtomicUsize,Ordering};
+        use std::time::{Duration,Instant};
+        let dir=tempfile::tempdir().unwrap();
+        let store=Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap());
+        let page=format!("o/{}/sites/page","ab".repeat(32));
+        store.put(&page,&vec![7;1<<20]).unwrap();
+        // one test has one account, so the two programs have a socket each here
+        let queues=Arc::new(Queues::new(Arc::new(vec![Some(Arc::new(Disk::new(store,0)))]),1));
+        let me=std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
+        let at=|name:&str,public:Vec<u32>|{
+            let socket=dir.path().join(name);
+            let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let queues=queues.clone();
+            std::thread::spawn(move||accept(&listener,&queues,&Accounts{readers:public.clone(),public}));
+            socket
+        };
+        let (own,public)=(at("own",vec![]),at("public",vec![me]));
+        let member=DirStore::remote(&dir.path().join("state"),&own,0);
+        let write=|what:&str|(0..100).map(|n|{
+            let (name,from)=(format!("o/{}/pieces/{what}{n}","cd".repeat(32)),Instant::now());
+            member.put(&name,&vec![n as u8;64<<10]).unwrap_or_else(|e|panic!("{what}, write {n}: {e}"));
+            assert_eq!(member.get(&name).unwrap_or_else(|e|panic!("{what}, read {n}: {e}")).len(),64<<10);
+            from.elapsed()
+        }).max().unwrap();
+        let alone=write("alone");
+        let (done,answered)=(AtomicBool::new(false),AtomicUsize::new(0));
+        let beside=std::thread::scope(|s|{
+            for v in 0..64 {
+                let (visitor,page,done,answered)=(DirStore::remote(&dir.path().join(format!("state{v}")),&public,0),&page,&done,&answered);
+                s.spawn(move||while !done.load(Ordering::Relaxed){if visitor.get(page).is_ok(){answered.fetch_add(1,Ordering::Relaxed);}});
+            }
+            while answered.load(Ordering::Relaxed)<64{std::thread::sleep(Duration::from_millis(1));}
+            let slowest=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||write("beside")));
+            done.store(true,Ordering::Relaxed);
+            slowest
+        }).unwrap_or_else(|e|std::panic::resume_unwind(e));
+        eprintln!("the slowest write and read: {alone:?} alone, {beside:?} beside 64 visitors, who had {} answers",answered.load(Ordering::Relaxed));
+        // connections that ask nothing keep the public worker for a minute
+        let silent:Vec<_>=(0..64).filter_map(|_|std::os::unix::net::UnixStream::connect(&public).ok()).collect();
+        let from=Instant::now();
+        write("silent");
+        assert!(from.elapsed()<Duration::from_secs(30),"a member waited for a stranger's silence");
+        drop(silent);
     }
     #[cfg(unix)]
     #[test]

@@ -25,10 +25,12 @@ crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub take
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_owner: String
 crate::shown: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
 crate::shown: impl Chunks for Shown
+crate::shown: impl Drop for Turn<'_>
 crate::shown: impl Share
 crate::shown: impl Shown
 crate::shown: impl Shown :: pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door>
 crate::shown: impl Shown :: pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown
+crate::shown: impl Turns
 crate::shown: pub async fn run(c: Config) -> Result<(), String>
 crate::shown: pub const MOST_LISTS: usize
 crate::shown: pub const MOST_SITES: usize
