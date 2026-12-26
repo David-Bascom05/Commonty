@@ -194,10 +194,20 @@ fn builds_and_their_logs(w: &World) {
     let v = seen(w);
     assert_eq!((&v["failed"]["run"], &v["failed"]["passed"]), (&json!("refused"), &json!(true)));
     assert_eq!(v["refused"], json!({ "d".repeat(40): "refused" }), "the pull request it is of can say so");
+    // the bell says what is live, and that the last build was not deployed
+    let heard = || {
+        let mut c = fresh_client();
+        let mut local = commonty_git::app::Local::new(&w.p("appgit"), "ann");
+        local.sites = Some("sites.example".into());
+        let all = commonty_git::notify::list(&mut c, &local, 100);
+        all["items"].as_array().unwrap().iter().filter(|i| i["by"] == "Site").map(|i| (i["what"].as_str().unwrap().to_string(), i["time"].as_u64().unwrap())).collect::<Vec<_>>()
+    };
+    assert_eq!(heard(), [("site not deployed".to_string(), 4_000), ("site live".to_string(), 2_000)]);
     sent("e", 5_000);
     kept("good", "e", siteapp::FILE, "success", 5_001, &[], &"a line of it\n".repeat(40_000));
     let v = seen(w);
     assert_eq!((&v["failed"], &runs(&v)[0]), (&Value::Null, &json!("good")), "a later build that worked ends it");
+    assert_eq!(heard(), [("site live".to_string(), 5_000)]);
     sent("d", 5_500);
     assert_eq!(seen(w)["refused"], json!({}), "nor one whose commit was deployed after all");
 

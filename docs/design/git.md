@@ -678,7 +678,8 @@ rulesets are no key's action.
   others' participating). A member hears of their own repositories, the
   threads they opened, commented in, reviewed or were asked to review or
   assigned to wherever they are, and @mentions of them as a word; never of
-  what they did themselves. Others' repositories are looked in once the
+  what they did themselves. A site's owner hears that it is live, and that a
+  build passed and could not be deployed. Others' repositories are looked in once the
   member wrote in them or watches them. Read up to a time kept on the device
   (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
   (releases only and so on) and email.
