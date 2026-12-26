@@ -3,6 +3,8 @@
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[test]
 fn the_release_list_is_the_fleets_github_repository() {
+    // the built file's own release source is what is checked: only read
+    commonty_app_device::signin::use_pinned();
     let repo = commonty_app_updater::updater::repo().expect("fleet.json names a GitHub release source");
     let (owner, name) = repo.split_once('/').expect("owner/repo");
     assert!(!owner.is_empty() && !name.is_empty() && !name.contains('/'), "{repo}");

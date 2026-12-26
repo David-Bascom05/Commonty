@@ -193,6 +193,12 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            // a phone's page saves what it has not (Mail's draft) on this; a
+            // desktop's is asked for it below (leaving.rs)
+            #[cfg(not(desktop))]
+            if let Some(page) = app.get_webview_window("main") {
+                let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
+            }
             let window = window.clone();
             // off the main thread: a program's request under way may
             // hold the state
@@ -204,6 +210,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     }
                     let _ = window.hide();
                 }
+                // a phone has no one to ask: the save is on disk before
+                // anything is let go
+                #[cfg(not(desktop))]
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
                 d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -252,6 +262,10 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
 
+/// The app's runs that test it. (--live-check is not one: it is the live
+/// services' own check, with the test account)
+const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
@@ -288,11 +302,16 @@ pub fn run() {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     webdata::tidy(&context.config().identifier);
     if std::env::args().any(|a| a == "--audit") {
-        let problems = smoke::audit(context.config());
+        let mut problems = smoke::audit(context.config());
+        problems.extend(smoke::shipped());
         for p in &problems {
             eprintln!("audit: {p}");
         }
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+    // every test mode, said once: no address fleet.json pins (signin.rs)
+    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+        commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
     agenttest::start();
@@ -367,8 +386,9 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
-                    // Music's covers (commonty-app-music)
-                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers, the library's and the catalogues' (commonty-app-music)
+                    // fetched here when it is not kept: not handed over once locked meanwhile
+                    else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
@@ -417,6 +437,11 @@ pub fn run() {
                         return Ok(());
                     }
                 }
+            }
+            // the emulator test's phone, likewise, before a device is opened
+            #[cfg(target_os = "android")]
+            if android::test_run() {
+                commonty_app_device::signin::refuse_pinned();
             }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
