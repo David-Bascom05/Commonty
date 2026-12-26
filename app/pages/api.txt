@@ -14,9 +14,7 @@ crate: pub mod prelude
 crate: pub trait PagesExt
 crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
 crate: pub use crate::pages::
-crate::attach: impl Kept
 crate::attach: impl PageFilesExt for Device
-crate::attach: impl Read for Kept
 crate::attach: impl commonty_app_device::sitting::OfSitting for Dropped
 crate::attach: pub const DROP_MOST: usize
 crate::attach: pub fn endings(only: &str) -> Option<(&'static str, &'static[&'static str])>

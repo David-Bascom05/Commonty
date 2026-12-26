@@ -19,6 +19,7 @@ crate: pub mod feed
 crate: pub mod files
 crate: pub mod guest_words
 crate: pub mod hooks
+crate: pub mod kept
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
@@ -500,6 +501,28 @@ crate::instance::process: pub struct Handle(*mut c_void)
 crate::instance::process: pub struct Handle(libc::pid_t)
 crate::instance::process: unsafe impl Send for Handle
 crate::instance::process: unsafe impl Sync for Handle
+crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
+crate::kept: impl Kept
+crate::kept: impl KeptFiles
+crate::kept: impl KeptFiles :: #[cfg(any(test, feature = "testing"))] pub fn give(&self, client: &mut Client) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn at(&self, path: &str) -> Option<PathBuf>
+crate::kept: impl KeptFiles :: pub fn give_now(&self, d: &Device)
+crate::kept: impl KeptFiles :: pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String>
+crate::kept: impl KeptFiles :: pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn list(&self) -> Result<Vec<PathBuf>, Error>
+crate::kept: impl KeptFiles :: pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String>
+crate::kept: impl KeptFiles :: pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String>
+crate::kept: impl KeptFiles :: pub fn store(&self, client: &mut Client) -> Result<Stored, String>
+crate::kept: impl KeptFiles :: pub fn tidy(&self)
+crate::kept: impl Read for Kept
+crate::kept: pub struct KeptFiles
+crate::kept: pub struct KeptFiles :: pub app: &'static str
+crate::kept: pub struct KeptFiles :: pub dir: PathBuf
+crate::kept: pub struct KeptFiles :: pub id: Id
+crate::kept: pub type Id = fn(&str) -> Option<&str>
+crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
+crate::kept::meanwhile: pub fn done() -> bool
+crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64

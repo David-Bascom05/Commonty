@@ -751,6 +751,8 @@ impl Team {
                     // create counts for it
                     "created" => c.value.get("nonce").and_then(|n| n.as_str()).is_some_and(|n| crate::rules::comment_id(&c.author, n) == c.key.id),
                     "deleted" => creator == Some(&c.author) || rung >= Rung::Manage,
+                    // a reaction is its own account's, by a device of it (above)
+                    f if f.starts_with(crate::rules::REACT) => f[crate::rules::REACT.len()..] == c.author,
                     _ => creator == Some(&c.author),
                 }
             }
@@ -1012,6 +1014,8 @@ impl Team {
         let mut i = i.clone();
         i.clash = i.number.is_some_and(|n| self.numbers.get(&n).is_some_and(|s| s.len() > 1));
         i.parent = tree.get(&i.id).cloned();
+        // a deleted project's issues are in none; brought back, it has them again
+        i.project = i.project.take().filter(|p| self.val(Entity::Project, p, "deleted").and_then(|v| v.as_bool()) != Some(true));
         // a milestone is its project's: none once it is deleted or the issue
         // is in another project. Read here, as the milestone may change or
         // come after the issue
@@ -1129,6 +1133,21 @@ impl Team {
             .collect()
     }
 
+    // a register each, as members are: two added at once both stay. An
+    // address that is no web page never reaches the window
+    fn resources(&self, project: &str) -> Vec<crate::model::Resource> {
+        let mut all: Vec<crate::model::Resource> = self
+            .fields(Entity::Project, project)
+            .filter_map(|(f, r)| {
+                let id = f.strip_prefix("resource:")?;
+                let x: crate::model::Resource = serde_json::from_value(r.value.clone()).ok()?;
+                crate::fields::link_ok(&x.url).then(|| crate::model::Resource { id: id.into(), ..x })
+            })
+            .collect();
+        all.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        all
+    }
+
     pub fn projects(&self) -> Vec<Project> {
         let mut out: Vec<Project> = self
             .ids(Entity::Project)
@@ -1148,6 +1167,8 @@ impl Team {
                 start: self.val(Entity::Project, &id, "start").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 description: self.text(Entity::Project, &id, "description"),
+                summary: self.text(Entity::Project, &id, "summary"),
+                resources: self.resources(&id),
                 order: self.text(Entity::Project, &id, "order"),
                 initiative: Some(self.text(Entity::Project, &id, "initiative")).filter(|s| !s.is_empty()),
                 id,
@@ -1211,6 +1232,22 @@ impl Team {
         out
     }
 
+    fn reactions(&self, comment: &str) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        for (field, r) in self.fields(Entity::Comment, comment) {
+            let Some(who) = field.strip_prefix(crate::rules::REACT) else { continue };
+            for e in crate::rules::emojis(&r.value) {
+                match out.iter_mut().find(|(o, _)| *o == e) {
+                    Some((_, all)) => all.push(who.into()),
+                    None => out.push((e, vec![who.into()])),
+                }
+            }
+        }
+        // each in its place, whoever comes and goes
+        out.sort();
+        out
+    }
+
     pub fn comments(&self, issue: &str) -> Vec<Comment> {
         let mut out: Vec<Comment> = self
             .ids(Entity::Comment)
@@ -1228,11 +1265,30 @@ impl Team {
                     at: created.at,
                     edited: text.is_some(),
                     deleted: self.val(Entity::Comment, &id, "deleted").and_then(|v| v.as_bool()) == Some(true),
+                    to: created.value.get("to").and_then(|t| t.as_str()).map(String::from),
+                    reactions: self.reactions(&id),
                     id,
                 })
             })
             .collect();
         out.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        // an answer stands under the one that began the thread; one to a
+        // comment that is not here, or round in a ring, by itself (written, it
+        // names the first already)
+        let to: HashMap<String, Option<String>> = out.iter().map(|c| (c.id.clone(), c.to.clone())).collect();
+        for c in &mut out {
+            let mut at = c.to.take();
+            for _ in 0..8 {
+                match at.as_ref().map(|a| to.get(a)) {
+                    Some(Some(Some(up))) => at = Some(up.clone()),
+                    Some(Some(None)) => {
+                        c.to = at;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
         out
     }
 

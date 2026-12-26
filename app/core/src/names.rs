@@ -16,6 +16,8 @@
 /// and `**` at the end everything below. `**` only for a folder no version
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
+    // (before the line that has all of the folder: a picture in a text is Projects')
+    ("projects", &[".commonty/projects/{hex32}/f/{hex32}"]),
     ("commonty", &[".commonty/**"]),
     ("mail", &["mail/**"]),
     ("git", &["git/**"]),

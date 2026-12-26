@@ -8,222 +8,37 @@ use crate::{Docs, PagesExt};
 use base64::Engine as _;
 use commonty_app_core::message::{mime_for, safe_file_name};
 use commonty_app_device::device::Device;
+use commonty_app_device::kept::KeptFiles;
 use commonty_app_device::sitting::Sitting;
-use commonty_storage::boxes::sync_dir;
-use commonty_storage::keys::{seal_to, DeviceKey, Key};
-use commonty_storage::Client;
+#[cfg(test)]
+use commonty_storage::{keys::Key, Client};
 use serde_json::{json, Value};
-use std::fs::File;
-use std::io::{BufReader, Error, ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// What one drop or paste may hold: it goes through the window's memory
 pub const DROP_MOST: usize = 100_000_000;
 /// The largest picture shown in the page itself; a film or a sound goes through
 /// the window's memory as a drop does
 const SHOW_MOST: u64 = 20_000_000;
-const FOLDER: &str = "files";
-const PART: &str = ".part";
-// what is sealed at once, so a file larger than memory passes
-const PIECE: usize = 1 << 20;
-const SEALED_MOST: usize = PIECE + 1024;
 
 fn say(e: impl std::fmt::Display) -> String { e.to_string() }
 
-// a piece: whether it is the last, its number, its bytes; the first holds the path
-fn write_piece(f: &mut File, seal: &Key, last: bool, n: u64, bytes: &[u8]) -> Result<(), Error> {
-    let mut plain = vec![last as u8];
-    plain.extend(n.to_le_bytes());
-    plain.extend(bytes);
-    let sealed = seal_to(seal, &plain).map_err(Error::other)?;
-    f.write_all(&(sealed.len() as u32).to_le_bytes())?;
-    f.write_all(&sealed)
-}
-
-// Keeps what `from` gives in `dir`, under the random part of `path`: whole, or not at all
-pub(crate) fn keep(dir: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String> {
-    let dir = dir.join(FOLDER);
-    let (_, id) = file_parts(path).ok_or("not a page's file")?;
-    std::fs::create_dir_all(&dir).map_err(say)?;
-    let part = dir.join(format!("{id}{PART}"));
-    let done = write_all(&part, seal, path, from).and_then(|size| {
-        std::fs::rename(&part, dir.join(id))?;
-        sync_dir(&dir).map(|()| size)
-    });
-    done.map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        match e.kind() {
-            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "this device's disk is full".to_string(),
-            _ => e.to_string(),
-        }
-    })
-}
-
-fn write_all(part: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, Error> {
-    let mut f = File::create(part)?;
-    write_piece(&mut f, seal, false, 0, path.as_bytes())?;
-    let (mut size, mut n, mut buf) = (0, 1, Vec::with_capacity(PIECE));
-    loop {
-        buf.clear();
-        (&mut *from).take(PIECE as u64).read_to_end(&mut buf)?;
-        size += buf.len() as u64;
-        let last = buf.len() < PIECE;
-        write_piece(&mut f, seal, last, n, &buf)?;
-        if last { break; }
-        n += 1;
-    }
-    f.sync_all()?;
-    Ok(size)
-}
-
-// a file kept here, read piece by piece
-struct Kept {
-    from: BufReader<File>,
-    key: Arc<dyn DeviceKey>,
-    path: String,
-    n: u64,
-    last: bool,
-    piece: Vec<u8>,
-    at: usize,
-}
-
-impl Kept {
-    fn open(file: &Path, key: Arc<dyn DeviceKey>) -> Result<Kept, Error> {
-        let mut k = Kept { from: BufReader::new(File::open(file)?), key, path: String::new(), n: 0, last: false, piece: vec![], at: 0 };
-        k.piece_in()?;
-        k.path = String::from_utf8(std::mem::take(&mut k.piece)).map_err(Error::other)?;
-        k.at = 0;
-        let of = file.file_name().and_then(|n| n.to_str());
-        if file_parts(&k.path).map(|p| p.1) != of { return Err(Error::other("another file's")); }
-        Ok(k)
-    }
-    fn piece_in(&mut self) -> Result<(), Error> {
-        let mut len = [0u8; 4];
-        self.from.read_exact(&mut len)?;
-        let len = u32::from_le_bytes(len) as usize;
-        if len > SEALED_MOST { return Err(Error::other("not a piece")); }
-        let mut sealed = vec![0u8; len];
-        self.from.read_exact(&mut sealed)?;
-        let mut plain = self.key.unseal(&sealed).map_err(Error::other)?;
-        if plain.len() < 9 || plain[1..9] != self.n.to_le_bytes() { return Err(Error::other("a piece out of its place")); }
-        self.last = plain[0] == 1;
-        plain.drain(..9);
-        (self.n, self.at, self.piece) = (self.n + 1, 0, plain);
-        Ok(())
-    }
-}
-
-impl Read for Kept {
-    fn read(&mut self, out: &mut [u8]) -> Result<usize, Error> {
-        while self.at == self.piece.len() {
-            if self.last { return Ok(0); }
-            self.piece_in()?;
-        }
-        let n = out.len().min(self.piece.len() - self.at);
-        out[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
-    }
-}
-
-fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> {
-    #[cfg(test)]
-    tests::meanwhile("before");
-    let at = file_parts(path).map(|(_, id)| dir.join(FOLDER).join(id)).filter(|p| p.is_file());
-    #[cfg(test)]
-    tests::meanwhile("after");
-    at
-}
-
-// what the folder holds: nothing only where there is none, an unreadable one is an error
-fn folder(dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    match std::fs::read_dir(dir.join(FOLDER)) {
-        Ok(files) => files.map(|f| f.map(|f| f.path())).collect(),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
-        Err(e) => Err(e),
-    }
-}
+fn kept(dir: &Path) -> KeptFiles { KeptFiles { app: "pages", dir: dir.to_path_buf(), id: |path| file_parts(path).map(|p| p.1) } }
+fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> { kept(dir).at(path) }
 
 /// The app ended while one was written, a day ago or more: no block names it
-pub(crate) fn tidy(dir: &Path) {
-    let files = match folder(dir) {
-        Ok(files) => files,
-        Err(e) => { eprintln!("pages: the files kept here cannot be listed: {e}"); return; }
-    };
-    for f in files {
-        let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
-        if old && f.extension().is_some() { let _ = std::fs::remove_file(f); }
-    }
-}
+pub(crate) fn tidy(dir: &Path) { kept(dir).tidy(); }
 
-// What is kept here goes to storage: those that are there now, each with its path, to
-// leave the folder once reads see them there. One that does not go now stays, and is
-// read from here
-type Stored = (Vec<(PathBuf, String)>, Result<(), String>);
-fn store(client: &mut Client, dir: &Path) -> Result<Stored, String> {
-    let mut given = vec![];
-    let mut failed = Ok(());
-    let files = folder(dir).map_err(say)?;
-    #[cfg(test)]
-    tests::meanwhile("listed");
-    // not those still being written
-    for file in files.into_iter().filter(|p| p.extension().is_none()) {
-        let kept = match Kept::open(&file, client.device_key()) {
-            // stored by the pass before this one, which took it out since the folder was read
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            kept => kept.map_err(say),
-        };
-        let one = kept.and_then(|k| {
-            let path = k.path.clone();
-            // in storage already, where the app ended before it left the folder
-            let there = match client.resolve(&path) {
-                Ok(_) => true,
-                Err(commonty_storage::Error::NotFound(_)) => false,
-                Err(e) => return Err(e.to_string()),
-            };
-            if !there { client.put_reader(&path, k).map_err(say)?; }
-            Ok(path)
-        });
-        match one { Ok(path) => given.push((file, path)), Err(e) => failed = Err(e) }
-    }
-    if !given.is_empty() { client.save().map_err(say)?; }
-    Ok((given, failed))
-}
-
-// Out of the folder goes only what a read that begins now finds in storage
-fn leave(d: &Device, (given, failed): Stored) -> Result<(), String> {
-    let c = d.read_copy()?;
-    for (file, _) in given.into_iter().filter(|(_, path)| c.resolve(path).is_ok()) { gone(file)?; }
-    failed
-}
-
-// two passes can both have stored one: the second finds it gone already
-fn gone(file: PathBuf) -> Result<(), String> {
-    match std::fs::remove_file(file) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(say(e)),
-        _ => Ok(()),
-    }
-}
-
-/// The same for a client that is no device's: nothing reads meanwhile
 #[cfg(test)]
-pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
-    let (given, failed) = store(client, dir)?;
-    for (file, _) in given { gone(file)?; }
-    failed
-}
+pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> { kept(dir).give(client) }
+#[cfg(test)]
+pub(crate) fn keep(dir: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String> { kept(dir).keep(seal, path, from) }
 
 fn dir_of(d: &Device) -> PathBuf { d.dir.join("pages") }
 
 /// The files kept here go to storage. The client is taken only where one waits
-pub(crate) fn give_now(d: &Device) {
-    if folder(&dir_of(d)).is_ok_and(|f| f.is_empty()) { return; }
-    // reads see what was stored once the client is back, so not before that
-    if let Some(Err(e)) = d.with_client_away(|c| store(c, &dir_of(d))).map(|r| r.and_then(|s| leave(d, s))) {
-        eprintln!("pages: a file is kept here, stored at the next sync: {e}");
-    }
-}
+pub(crate) fn give_now(d: &Device) { kept(&dir_of(d)).give_now(d); }
 
 fn give_soon(device: &Device) { device.behind("pages", |s: &Sitting| give_now(s.device())); }
 
@@ -252,40 +67,14 @@ impl PageFilesExt for Device {
             Ok::<_, String>((o.dir.clone(), o.seal))
         }).ok_or("locked")??;
         let path = file_path(page, &safe_file_name(name))?;
-        let size = keep(&dir, &seal, &path, from)?;
+        let size = kept(&dir).keep(&seal, &path, from)?;
         give_soon(self);
         Ok(json!({ "name": path, "size": size }))
     }
 
-    fn page_file(&self, path: &str) -> Result<Vec<u8>, String> {
-        let mut out = vec![];
-        if let Some(f) = kept_at(&dir_of(self), path) {
-            match Kept::open(&f, self.read_copy()?.device_key()) {
-                Ok(mut k) => return k.read_to_end(&mut out).map(|_| out).map_err(say),
-                // stored meanwhile, and gone from here: read from storage
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                // storage may have it whole; where it has not, why it is not read here
-                Err(e) => return self.get_file(path).map_err(|_| say(e)),
-            }
-        }
-        file_parts(path).ok_or("not a page's file")?;
-        self.get_file(path)
-    }
+    fn page_file(&self, path: &str) -> Result<Vec<u8>, String> { kept(&dir_of(self)).read(self, path) }
 
-    fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> {
-        file_parts(path).ok_or("not a page's file")?;
-        if let Some(f) = kept_at(&dir_of(self), path) {
-            match Kept::open(&f, self.read_copy()?.device_key()) {
-                Ok(mut k) => return std::io::copy(&mut k, to).map(|_| ()).map_err(say),
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => { let c = self.read_copy()?; let mut r = c.reader(path).map_err(|_| say(e))?; return std::io::copy(&mut r, to).map(|_| ()).map_err(say); }
-            }
-        }
-        // taken after the folder was looked in: what has left it is in this one
-        let c = self.read_copy()?;
-        let mut r = c.reader(path).map_err(say)?;
-        std::io::copy(&mut r, to).map(|_| ()).map_err(say)
-    }
+    fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> { kept(&dir_of(self)).read_to(self, path, to) }
 
     fn page_files_dropped(&self, paths: Vec<PathBuf>) {
         if let Some(s) = self.this_sitting() { s.memory(|d: &mut Dropped| d.0 = Some((paths, std::time::Instant::now()))); }
@@ -388,21 +177,12 @@ pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(n
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    type Step = Box<dyn FnOnce()>;
-    thread_local! { static MEANWHILE: RefCell<Option<(&'static str, Step)>> = const { RefCell::new(None) }; }
-    // what another thread does just before, or just after, a reader looks in the folder
-    pub(super) fn meanwhile(when: &str) {
-        let step = MEANWHILE.with(|m| m.borrow_mut().take_if(|(w, _)| *w == when));
-        if let Some((_, f)) = step { f(); }
-    }
-
     // a page with a file kept here, not stored yet
     // the device stand-in is Unix-only (commonty_app_device::testing)
     #[cfg(unix)]
     mod with_a_device {
-        use super::{super::*, *};
+        use super::super::*;
+        use commonty_app_device::kept::meanwhile;
         use commonty_app_device::testing::{alone, PIN};
 
         fn waiting(dir: &Path) -> (Device, String, String) {
@@ -429,9 +209,9 @@ mod tests {
         fn a_file_just_stored_can_be_read_while_the_client_is_out() {
             let tmp = tempfile::tempdir().unwrap();
             let (d, page, path) = waiting(tmp.path());
-            let stored = d.with_client_away(|c| { let s = store(c, &dir_of(&d)).unwrap(); reads(&d, &page, &path); s }).unwrap();
+            let stored = d.with_client_away(|c| { let s = kept(&dir_of(&d)).store(c).unwrap(); reads(&d, &page, &path); s }).unwrap();
             assert_eq!(stored.0.len(), 1);
-            leave(&d, stored).unwrap();
+            kept(&dir_of(&d)).leave(&d, stored).unwrap();
             reads(&d, &page, &path);
             assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
         }
@@ -454,15 +234,15 @@ mod tests {
     fn a_file_another_pass_took_out_is_no_error() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, page, path) = waiting(tmp.path());
-        let pass = |d: &Device| d.with_client_away(|c| store(c, &dir_of(d)).unwrap()).unwrap();
+        let pass = |d: &Device| d.with_client_away(|c| kept(&dir_of(d)).store(c).unwrap()).unwrap();
         let (first, second) = (pass(&d), pass(&d));
         let other = d.clone();
-        MEANWHILE.with(|m| *m.borrow_mut() = Some(("listed", Box::new(move || leave(&other, first).unwrap()))));
+        meanwhile::set("listed", Box::new(move || kept(&dir_of(&other)).leave(&other, first).unwrap()));
         let third = pass(&d);
-        assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was listed");
+        assert!(meanwhile::done(), "it was listed");
         assert!(third.0.is_empty());
-        leave(&d, third).unwrap();
-        leave(&d, second).unwrap();
+        kept(&dir_of(&d)).leave(&d, third).unwrap();
+        kept(&dir_of(&d)).leave(&d, second).unwrap();
         reads(&d, &page, &path);
     }
 
@@ -479,9 +259,9 @@ mod tests {
                     let tmp = tempfile::tempdir().unwrap();
                     let (d, page, path) = waiting(tmp.path());
                     let other = d.clone();
-                    MEANWHILE.with(|m| *m.borrow_mut() = Some((when, Box::new(move || { give_now(&other); assert!(folder(&dir_of(&other)).unwrap().is_empty()); }))));
+                    meanwhile::set(when, Box::new(move || { give_now(&other); assert!(kept(&dir_of(&other)).list().unwrap().is_empty()); }));
                     read(&d, &page, &path);
-                    assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was looked for");
+                    assert!(meanwhile::done(), "it was looked for");
                 }
             }
         }
