@@ -172,7 +172,8 @@ Saved views         own or the team's, favourites,        -
 Cycles              made by themselves, carried over,     -
                     dates, how each goes and who has
                     what of it
-Triage              accept, decline, duplicate, snooze    by digit keys
+Triage              accept, decline, duplicate, snooze,   -
+                    each by its digit key too
 Labels, statuses    named, limits                         a label's colour and name, a team's
                                                           own statuses
 Relations           blocks, blocked by, related,          -
@@ -399,6 +400,7 @@ links         Git links, page links, attachments (Integrations)
 - A right click on an issue, and the last symbol of its page, hold what else can
   be done to it: a copy of it opens New issue filled in as it is, its text too,
   with a closed one's status left to choose.
+- In triage `1` to `4` accept, decline, mark a duplicate and snooze.
 - A cycle's page has a line on how it goes: the cycles beside it, its days, what
   is done, under way and carried over, and each person's part, a press from
   only theirs.

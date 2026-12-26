@@ -859,8 +859,8 @@ function pressed(e, id) {
 const blockedMark = () => { const i = icon("blocked", 16); i.classList.add("pj-blocked"); return el("span", { className: "pj-blocked-mark", role: "img", ariaLabel: "Blocked", title: "Blocked by an open issue" }, i); };
 
 // what is done with an issue in Triage, in its row and on its page
-const triageButtons = (r) => [["accept", "check", "Accept"], ["decline", "x", "Decline"], ["duplicate", "copy", "Duplicate"], ["snooze", "clock", "Snooze"]]
-  .map(([does, name, label]) => el("c-iconbutton", { className: does, icon: name, label, size: "small", onclick: () => triageDo(r, does) }));
+const TRIAGE = [["accept", "check", "Accept"], ["decline", "x", "Decline"], ["duplicate", "copy", "Duplicate"], ["snooze", "clock", "Snooze"]]; // the keys 1 to 4
+const triageButtons = (r) => TRIAGE.map(([does, name, label], i) => el("c-iconbutton", { className: does, icon: name, label, keys: String(i + 1), size: "small", onclick: () => triageDo(r, does) }));
 
 function rowEl(r, depth, triage) {
   const m = meta(r.team);
@@ -1341,7 +1341,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => setByKey("Assignee"), i: () => setField(targets(), "assignee", home?.me), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
-    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), P: () => pickParent(rowOf(targets()[0])),
+    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
@@ -1444,7 +1444,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["1 2 3 4", "In triage: accept, decline, duplicate, snooze"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
@@ -1882,6 +1882,12 @@ function saveView(s, was = "") {
 // a team's open issues but this one, to pick one of
 const others = (r) => ask({ do: "list", team: r.team, scope: "active", filter: "" })
   .then((ans) => Object.values(ans.rows).filter((x) => x.id !== r.id).map((x) => ({ value: x.id, label: `${x.key} ${x.title}`, mark: statusMark(x.kind), row: x })));
+
+// 1 to 4: at the issue the keyboard is at, or the open one, where its buttons are
+function triageKey(n) {
+  if (place.kind === "issue") root.querySelector(`.pj-gone .${TRIAGE[n - 1][0]} button`)?.click();
+  else if (place.scope === "triage" && shownRows[cursor]) triageDo(rowOf(shownRows[cursor]), TRIAGE[n - 1][0]);
+}
 
 function triageDo(r, action) {
   if (action === "accept") {
