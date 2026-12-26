@@ -76,7 +76,10 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
-    "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
+    "app/passwords/src/passwords.rs": {
+        CARRIES: "delete delete_one",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+    },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
