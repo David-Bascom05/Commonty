@@ -2664,14 +2664,15 @@ fn desktop() -> Vec<Step> {
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         // every app there is, the network gone: it opens, it shows what it has,
         // and no error stands in its place. The list is the window's own, so a
-        // new app is in it (docs/design/storage.md, Kept on this device)
-        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
+        // new app is in it (docs/design/storage.md, Kept on this device). That
+        // no box answered may stand in the console: here it is so
+        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const e0 = window.__errors.length; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
           for (const app of l.built()) { document.querySelectorAll('.c-toast').forEach((t) => t.remove()); a.go(app.screen); \
             const main = () => document.querySelector('main') ?? document.body, drawn = () => main().innerText.trim().length > 0; \
             for (let i = 0; i < 30 && !drawn(); i++) await pause(100); await pause(500); \
             const wrong = [...document.querySelectorAll('c-empty')].filter((e) => e._failure).map((e) => e.textContent).concat([...document.querySelectorAll('.c-toast')].filter((t) => t.matches('.error, [role=alert]')).map((t) => t.textContent)); \
             if (!drawn()) bad.push(app.key + ' shows nothing'); if (wrong.length) bad.push(app.key + ': ' + wrong.join(' | ')); } \
-          a.go('home'); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
+          a.go('home'); await pause(300); window.__errors.push(...window.__errors.splice(e0).filter((e) => e !== 'console.error: the boxes did not answer')); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
