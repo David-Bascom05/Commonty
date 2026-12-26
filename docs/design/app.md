@@ -366,6 +366,8 @@ sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
 colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had/`, a file for each folder, and a count only falls.
+A page test (`*.test.mjs`) holds no work to the clock on the wall, which runs on
+while a busy machine does other work: `test_page_clocks.py` counts who still does.
 
 A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
 typed into to narrow it, and takes one or several. Projects' issue rows,
