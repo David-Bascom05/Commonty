@@ -80,6 +80,6 @@ wrong box would be taken for refused.
 | The app turns into a directory | the picker names people already known, or an exact match |
 
 Later: who is on and what they play (a box carrying it could see which devices
-listen to each other), introductions, a block
-hiding shared albums too, guests as friends (they have no storage for
-a list), names and pictures of friends.
+listen to each other), introductions, guests as friends (they have no storage for
+a list), names and pictures of friends. A block leaves shared albums as they are:
+one comes from a family or organisation both are in, and holds everybody's photos.
