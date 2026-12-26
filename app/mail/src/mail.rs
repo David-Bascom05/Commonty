@@ -199,6 +199,17 @@ fn ids_of(whole: &[&Entry]) -> Vec<String> {
     whole.iter().map(|e| e.id.clone()).collect()
 }
 
+// what the window is given of a file at once: its page stands still while it
+// takes an answer in
+const PIECE: usize = 3 << 20;
+
+/// The attachment being handed to a viewer, between its pieces
+#[derive(Default)]
+struct Looked(Option<(String, Arc<Vec<u8>>)>);
+impl commonty_app_device::sitting::OfSitting for Looked {
+    const APP: &'static str = "mail";
+}
+
 /// The most of a conversation shown around an open message
 const TURNS: usize = 50;
 
@@ -284,6 +295,7 @@ pub trait MailExt {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
+    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
@@ -699,6 +711,7 @@ impl MailExt for Device {
             }
             Mail::DraftLastOpen => crate::drafts::last_open(&self.dir)?,
             Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
+            Mail::Look { id, index, from } => self.look(id, *index, *from)?,
             Mail::Attach { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
@@ -985,6 +998,25 @@ impl MailExt for Device {
     /// One attachment's name and bytes, for a save dialog that takes them
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
         self.with_message(id, |raw| message::attachment(raw, index).map(|a| (a.0, a.2)).ok_or_else(|| "no such attachment".into()))
+    }
+
+    /// A piece of one attachment for the page's viewer. The message is opened
+    /// once for all of them, and the file held no longer than its last one
+    fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String> {
+        use base64::Engine;
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let which = format!("{id} {index}");
+        let held = sitting.memory(|l: &mut Looked| l.0.take()).flatten().filter(|(w, _)| *w == which);
+        let bytes = match held.filter(|_| from > 0) {
+            Some((_, b)) => b,
+            None => Arc::new(self.attachment(id, index)?.1),
+        };
+        let at = from.min(bytes.len());
+        let end = bytes.len().min(at + PIECE);
+        if end < bytes.len() {
+            sitting.memory(|l: &mut Looked| l.0 = Some((which.clone(), bytes.clone())));
+        }
+        Ok(json!({ "size": bytes.len(), "id": which, "data": base64::engine::general_purpose::STANDARD.encode(&bytes[at..end]) }))
     }
 
     /// A link of a message, as listed with it, for the system browser

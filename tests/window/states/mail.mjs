@@ -10,12 +10,15 @@ const APP = `(() => {
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
   const all = [one("1", { ...bob, read: false, conversation: talk }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" })];
-  const files = ["plan.pdf", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
+  const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
+  const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes("archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      // a dot, in two pieces
+      look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
@@ -107,6 +110,16 @@ await look({
       await see(`${heads} === "Youtrue,bobtrue"`, "a message of the conversation does not open");
       await p.run(`document.querySelector(".turn .link").click()`);
       await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "a link in an earlier message does not ask");
+      // a file with a viewer is looked at in place; one without is only saved
+      await row("2");
+      const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
+      await see(`${views} === "View"`, "the picture, and only it, does not offer View");
+      const look = `[...document.querySelectorAll(".file-chip c-button")].find((b) => b.label !== "Save").button.click()`;
+      await p.run(look);
+      await see(`document.querySelector(".looked c-preview")?.dataset.state === "done" && ${views} === "Hide"`, "an attached picture is not shown");
+      if (await p.run(`window.__mail.filter((a) => a.do === "look").map((a) => a.from).join()`) !== "0,30") found.push("a file is not read in its pieces");
+      await p.run(look);
+      if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View"`)) found.push("the picture does not close");
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);

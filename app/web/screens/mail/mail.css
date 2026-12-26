@@ -87,6 +87,7 @@
 .turn-body { display: flex; flex-direction: column; gap: 14px; padding: 6px 16px 16px 46px; }
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
+.files .looked { width: 100%; min-width: 0; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
 .file-chip .about { min-width: 0; display: flex; flex-direction: column; }

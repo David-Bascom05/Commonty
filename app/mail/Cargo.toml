@@ -15,6 +15,7 @@ commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-mail = { path = "../../core/mail/seal" }
 commonty-mail-box = { path = "../../core/mail/box" }
 commonty-storage = { path = "../../core/storage/store" }
+base64 = "0.22"
 blake3 = "1"
 getrandom = "0.2"
 hex = "0.4"

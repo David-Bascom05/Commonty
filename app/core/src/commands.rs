@@ -565,6 +565,9 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
+    /// a piece of one attachment from byte `from` on, for the page's own
+    /// viewer: `size`, `id` (which bytes these are) and `data` in base64
+    Look { id: String, index: usize, #[serde(default)] from: usize },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },

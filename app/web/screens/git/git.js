@@ -15,6 +15,7 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
+import { pieces } from "../../shared/preview/pieces.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses
@@ -1835,19 +1836,6 @@ export function appData(call, me, onChange) {
   // a write: what it touched is read again
   const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
   const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
-  // a file in the pieces the app hands it over in
-  const pieces = async (get) => {
-    const out = [];
-    for (let had = 0, size = 1, id = null; had < size;) {
-      const b = await get(had);
-      if (had && b.id !== id) throw new Error("the file changed while it was read");
-      ({ size, id } = b);
-      if (!b.data) break;
-      out.push(b.data);
-      had += (b.data.length / 4) * 3 - (b.data.endsWith("==") ? 2 : b.data.endsWith("=") ? 1 : 0);
-    }
-    return out;
-  };
   const own = (o) => o === me();
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);

@@ -13,6 +13,7 @@ crate::lists: impl SeenThrough
 crate::lists: impl<'a> Threads<'a>
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
+crate::mail: impl commonty_app_device::sitting::OfSitting for Looked
 crate::mail: pub const FILTER: &str
 crate::mail: pub const INDEX: &str
 crate::mail: pub enum Sent
@@ -32,6 +33,7 @@ crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -
 crate::mail: pub trait MailExt :: fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>
 crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
+crate::mail: pub trait MailExt :: fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
 crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>

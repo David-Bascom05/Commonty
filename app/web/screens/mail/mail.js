@@ -9,6 +9,8 @@ import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
+import { pieces } from "../../shared/preview/pieces.js";
+import { kindOf, preview } from "../../shared/preview/preview.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -569,19 +571,33 @@ function textOf(m) {
 // a message's text as an answer quotes it
 const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
 
-// a message's files
+// a message's files. One with a viewer (shared/preview) is looked at below
+// them, one at a time
 function filesOf(m) {
+  const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
+  const place = el("div", { className: "looked" });
+  const seen = m.attachments.filter((a) => !["unshown", null].includes(kindOf(a.name)));
+  const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "small", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
+  function show() {
+    for (const [a, b] of buttons) b.label = a.index === m.looked ? "Hide" : "View";
+    // drawn again: what was looked at stays
+    const now = seen.find((a) => a.index === m.looked);
+    place.replaceChildren(...(now ? [viewer(now)] : []));
+    place.hidden = !now;
+  }
+  show();
   return el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
     icon("clip"),
     // the real extension on its own: a name cannot hide it
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
+    buttons.get(a) ?? null,
     btn("Save", async () => {
       try {
         const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });
         if (done?.ok) toast(`Saved ${a.name}`);
       } catch (err) { fail(err); }
-    }))));
+    }))), place);
 }
 
 // Another message of the open one's conversation: a line that opens to its

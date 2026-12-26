@@ -432,6 +432,13 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // looked at: the same bytes, in pieces
+    let look = |index, from| bob.mail(&Mail::Look { id: bid.clone(), index, from });
+    let piece = |v: &Value| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v["data"].as_str().unwrap()).unwrap();
+    let first = look(0, 0).unwrap();
+    assert_eq!((first["size"].as_u64(), piece(&first)), (Some(300_000), std::fs::read(&saved).unwrap()));
+    assert_eq!(piece(&look(0, 299_998).unwrap()), std::fs::read(&saved).unwrap()[299_998..]);
+    assert!(look(0, 900_000).unwrap()["data"] == "" && look(2, 0).is_err());
     // by subject: "lunch" may share its second, and ties go by random id
     let copies = list(ann, MailFilter { sent: true, ..MailFilter::default() });
     let copy = copies["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap();

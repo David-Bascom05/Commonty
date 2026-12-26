@@ -115,7 +115,10 @@ appears. Replies to outside addresses are not built yet; the message says so.
   labels do; a version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
-  person picks; never opened by the app.
+  person picks; no other program is ever started with one. A file that has a
+  viewer ([previews.md](previews.md)) can be looked at in its message: only
+  when the person asks, read in the viewer's worker as every file there, and
+  held by the app no longer than its last piece or the lock.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
