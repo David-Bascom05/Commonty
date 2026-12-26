@@ -151,7 +151,7 @@
 .mu-seek:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: 4px; }
 .mu-right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--mu-muted); font-size: 13px; }
 .mu-bar c-iconbutton { position: relative; }
-.mu-bar c-iconbutton button { width: 36px; height: 36px; color: var(--mu-soft); }
+.mu-bar c-iconbutton.small button { width: 36px; height: 36px; color: var(--mu-soft); }
 .mu-bar c-iconbutton button:hover:not(:disabled) { background: none; color: var(--mu-ink); }
 /* on: amber, with a dot under it */
 .mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
@@ -251,7 +251,7 @@ button.mu-hubcover { cursor: pointer; }
   .mu-bar.open { gap: 8px 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .mu-bar.open .mu-prog { order: 1; }
   .mu-bar.open .mu-ctls { order: 2; flex: 1 1 100%; justify-content: center; gap: 8px; }
-  .mu-bar.open c-iconbutton button { width: 48px; height: 48px; }
+  .mu-bar.open c-iconbutton.small button { width: 48px; height: 48px; }
   .mu-bar.open .mu-ctls .big { width: 64px; height: 64px; border-radius: 32px; }
   .mu-bar.open .mu-right { display: flex; order: 3; flex: 1 1 100%; flex-wrap: wrap; justify-content: center; }
   .mu-card { flex-basis: 164px; }
