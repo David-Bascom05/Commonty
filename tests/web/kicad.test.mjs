@@ -194,3 +194,23 @@ test("limits are for the whole file, repeats and measuring too", () => {
   schematic(made.sheet(`(paper "User" 100000 100000)`));
   assert.ok(ms() < 15000, `${ms()} ms`);
 });
+
+test("two drawings side by side: a sharper picture of one never costs the other its own", async () => {
+  // its worker as it runs beside the page, every look at the clock a turn later
+  const answers = [], now = performance.now, pen = new Proxy({}, { get: () => () => {}, set: () => true });
+  let clock = 0;
+  Object.assign(globalThis, { self: {}, postMessage: (what) => answers.push(what), OffscreenCanvas: class { getContext() { return pen; } transferToImageBitmap() { return {}; } } });
+  performance.now = () => (clock += 30);
+  try {
+    await import("../../app/web/shared/preview/plan-worker.js");
+    const wires = (y) => made.sheet(Array.from({ length: 9000 }, (_, i) => `(wire (pts (xy ${i % 200} ${y}) (xy ${i % 200} 90)))`).join("")).toString("base64");
+    const ask = (of, no) => self.onmessage({ data: { ask: true, of, no, whole: false, off: [], ground: "#fff", view: { k: 4, x: 0, y: 0, w: 1200, h: 800, thin: 1 } } });
+    await self.onmessage({ data: { kind: "kicad_sch", name: "a.kicad_sch", old: wires(10), now: wires(20) } });
+    assert.equal(answers.shift().is, "drawing");
+    await Promise.all([ask("old", 1), ask("now", 2)]);
+    assert.deepEqual(answers.splice(0).map((a) => [a.is, a.of, a.no]).sort(), [["seen", "now", 2], ["seen", "old", 1]]);
+    // a newer look at the same side still takes the place of the one before
+    await Promise.all([ask("old", 3), ask("old", 4)]);
+    assert.deepEqual(answers.map((a) => a.no), [4]);
+  } finally { performance.now = now; for (const k of ["self", "postMessage", "OffscreenCanvas"]) delete globalThis[k]; }
+});
