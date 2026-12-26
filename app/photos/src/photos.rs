@@ -773,6 +773,10 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places" | "trashKept") {
+            // not read from storage yet on this device, or still being read: the
+            // page says so, and how far it is. Asked before the library is
+            // taken, so that one just finished is never called whole too soon
+            let reading = p.reading().map(|(done, of)| json!({ "done": done, "of": of })).or_else(|| (!p.known()).then(|| json!({})));
             let lib = p.read();
             checked(&lib, action, shown)?;
             return match what {
@@ -784,13 +788,9 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
-                    let mut answer = json!({ "token": opened(self)?.token,
+                    let answer = json!({ "token": opened(self)?.token, "reading": reading,
                         "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
                     settle(self, &lib);
-                    // not read from storage yet on this device, or still being
-                    // read: the page says so, and how far it is
-                    let reading = p.reading();
-                    answer["reading"] = json!((reading.is_some() || !p.known()).then(|| reading.map_or(json!({}), |(done, of)| json!({ "done": done, "of": of }))));
                     Ok(answer)
                 }
                 "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
