@@ -310,6 +310,11 @@ pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Re
 
 pub struct Held(Named, Zeroizing<String>);
 
+/// Whether a secret of one name is another in the two places
+pub fn differ(a: &[Held], b: &[Held]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| x.0.name == y.0.name && (x.0 != y.0 || *x.1 != *y.1)))
+}
+
 /// Read before the old name's records go (rename)
 pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String> {
     let mut out = Vec::new();
