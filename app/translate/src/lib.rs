@@ -468,7 +468,7 @@ impl Translate {
     }
 
     /// The conversation saved as text through `write`, named for `when`
-    /// ("2026-12-23 14.05", the person's own clock); only on the person's press
+    /// ("2026-12-23 14.05.09", the person's own clock); only on the person's press
     pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String> {
         if when.is_empty() || when.len() > 20 || !when.bytes().all(|b| b.is_ascii_digit() || b" .-".contains(&b)) {
             return Err("not a time".into());
