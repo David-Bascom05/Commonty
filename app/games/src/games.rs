@@ -159,15 +159,8 @@ impl Heard {
     /// This look with what an earlier one heard and this one did not ask or
     /// was not told: a status alone, a box that did not answer, or one that
     /// left the settings or backups unanswered
-    fn after(mut self, old: Heard, page: bool) -> Heard {
-        // kept worlds whose list is being fetched: those shown before stay
-        if !crate::games_worlds::to_come(&self.worlds).is_empty() {
-            for lists in ["kept", "others"] {
-                if old.worlds[lists].as_array().is_some_and(|l| !l.is_empty()) {
-                    self.worlds[lists] = old.worlds[lists].clone();
-                }
-            }
-        }
+    fn after(mut self, id: &str, old: Heard, page: bool) -> Heard {
+        crate::games_worlds::keep_shown(&mut self.worlds, &old.worlds, id);
         if page && self.error.is_none() {
             if self.settings.is_null() { self.settings = old.settings; }
             if self.backups.is_null() { self.backups = old.backups; }
@@ -725,7 +718,7 @@ impl Games {
                 st.looking.remove(&id);
                 if let Some(h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
-                    let h = h.after(old, page);
+                    let h = h.after(&id, old, page);
                     st.heard.insert(id.clone(), h);
                 }
                 // a Join is over once the server says it runs
@@ -1782,7 +1775,7 @@ impl Source for Live {
     fn store_here(&self, path: &str) -> bool {
         // the version `get` reads
         let here = |c: &commonty_storage::client::Client| {
-            let shown = c.list().into_iter().find(|l| l.path == path && !l.conflict);
+            let shown = c.list_under(path).into_iter().find(|l| l.path == path && !l.conflict);
             shown.is_none_or(|l| c.heads_of(path).iter().find(|v| v.id == l.version).is_some_and(|v| c.version_here(v)))
         };
         self.on().and_then(|d| d.with_client(|c| Ok(here(c)))).unwrap_or(true)
@@ -2309,12 +2302,26 @@ mod tests {
     #[test]
     fn settings_a_box_leaves_unanswered_stay_as_last_heard() {
         let old = || Heard { settings: json!({ "settings": { "A": "1" } }), backups: json!({ "backups": [] }), players: json!({ "players": ["ana"] }), ..Heard::default() };
-        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after(old(), true);
+        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!((now.settings, now.backups, now.players), (old().settings, old().backups, json!({ "players": [] })));
-        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after(old(), true);
+        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!(newer.settings["settings"]["A"], "2");
-        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(old(), true);
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!((silent.settings, silent.players), (old().settings, Value::Null));
+    }
+
+    // while one server's list of kept worlds is still to come, only what was
+    // shown of that server stays; what was read just now is not undone
+    #[test]
+    fn only_the_list_still_to_come_shows_as_before() {
+        let (mine, gone, third) = ("00000000000000a1", "00000000000000b2", "00000000000000c3");
+        let other = |id: &str, n: u64| json!({ "id": id, "name": id, "worlds": [{ "version": format!("1:{n}") }] });
+        let look = |kept: Value, others: Value, to_come: Value| Heard { worlds: json!({ "kept": kept, "others": others, "toCome": to_come }), ..Heard::default() };
+        let old = || look(json!(["one"]), json!([other(gone, 1), other(third, 1)]), json!([]));
+        let now = look(json!(["one", "two"]), json!([other(third, 2)]), json!([gone])).after(mine, old(), true).worlds;
+        assert_eq!((&now["kept"], &now["others"]), (&json!(["one", "two"]), &json!([other(gone, 1), other(third, 2)])));
+        let now = look(json!([]), json!([other(third, 2)]), json!([mine])).after(mine, old(), true).worlds;
+        assert_eq!((&now["kept"], &now["others"]), (&json!(["one"]), &json!([other(third, 2)])));
     }
 
     // a box that stops answering takes who is on with it, never what it said

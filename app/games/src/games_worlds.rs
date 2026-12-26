@@ -169,6 +169,21 @@ pub(crate) fn to_come(worlds: &Value) -> Vec<String> {
     worlds["toCome"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(String::from)).collect()
 }
 
+/// A server whose list is still to come keeps what an earlier look showed of
+/// it; the lists read just now stand
+pub(crate) fn keep_shown(now: &mut Value, old: &Value, id: &str) {
+    let to_come = to_come(now);
+    if to_come.iter().any(|t| t == id) && old["kept"].is_array() {
+        now["kept"] = old["kept"].clone();
+    }
+    let before = old["others"].as_array().into_iter().flatten();
+    let stay: Vec<Value> = before.filter(|o| to_come.iter().any(|t| o["id"] == t.as_str())).cloned().collect();
+    if let Some(others) = now["others"].as_array_mut().filter(|_| !stay.is_empty()) {
+        others.extend(stay);
+        others.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    }
+}
+
 fn kept_worlds(src: &dyn Source, id: &str, game: &str, mine: &[String]) -> Result<Value, String> {
     let shown = |i: &Index, live: &[String], from: &str| -> Vec<Value> {
         let mut w: Vec<&World> = i.worlds.iter().filter(|w| live.contains(&w.version)).collect();
