@@ -7331,4 +7331,19 @@ def waiting.over (w : waiting.Watch) : Result Bool := do
   let i2 ← i + i1
   ok (w.waited >= i2)
 
+/-- [commonty_storage_core::waiting::goes]:
+    Source: 'core/storage/core/src/waiting.rs', lines 42:0-44:1
+    Visibility: public -/
+def waiting.goes
+  (w : waiting.Watch) (deleted : Std.U64) (now : Std.U64) : Result Bool := do
+  let b ← waiting.over w
+  if b
+  then
+    if now >= deleted
+    then let i ← now - deleted
+         let i1 ← waiting.KEPT
+         ok (i >= i1)
+    else ok false
+  else ok false
+
 end StorageCore

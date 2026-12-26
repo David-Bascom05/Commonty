@@ -51,6 +51,8 @@ open StorageCore
 #print axioms gc.live_set_union
 #print axioms waiting.waited_le
 #print axioms waiting.over_thirty_days
+#print axioms waiting.goes_spec
+#print axioms waiting.goes_thirty_days
 #print axioms gc.bundle_fate_delete_iff
 #print axioms place.survivable_spec
 #print axioms index.sort_ids_spec

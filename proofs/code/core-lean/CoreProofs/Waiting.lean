@@ -50,6 +50,25 @@ theorem sat_add_val (x y : U64) :
   unfold waiting.over
   step*
 
+/-- Let go only when the watch is over and 30 days are past the date the deletion carries. -/
+@[step] theorem waiting.goes_spec (w : waiting.Watch) (deleted now : U64) :
+    waiting.goes w deleted now ⦃ b =>
+      b = true ↔ 2851200 ≤ w.waited.val ∧ deleted.val + 2592000 ≤ now.val ⦄ := by
+  unfold waiting.goes
+  step as ⟨ b, h ⟩
+  split
+  · split
+    · step as ⟨ i, hi ⟩
+      step as ⟨ i1, h1 ⟩
+      simp only [decide_eq_true_eq]
+      have := h.mp ‹_›
+      scalar_tac
+    · simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
+      scalar_tac
+  · simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
+    intro hc
+    exact ‹¬ _› (h.mpr hc.1)
+
 /-- A look: the true time, how far the clock is off then, and what it reads. -/
 structure ClockLook where
   time : Nat
@@ -118,6 +137,21 @@ theorem waiting.over_thirty_days (a : ClockLook) (ls : List ClockLook) (ho : InO
   intro r hr
   step as ⟨ b, hb, h ⟩
   have := hb.mp h
+  have := le_lastTime a ls ho
+  omega
+
+/-- The same for the rule the store asks, `goes`, which adds the date the deletion carries. -/
+theorem waiting.goes_thirty_days (a : ClockLook) (ls : List ClockLook) (ho : InOrder a ls)
+    (once : timesSet a ls ≤ 1) (deleted now : U64) :
+    (do let w ← waiting.first_look a.clock
+        let r ← lookAll w ls
+        waiting.goes r deleted now) ⦃ b => b = true →
+          a.time + 2592000 ≤ lastTime a ls ∧ deleted.val + 2592000 ≤ now.val ⦄ := by
+  step as ⟨ w, h0, hl ⟩
+  apply WP.spec_bind (waiting.waited_le ls a w hl ho)
+  intro r hr
+  step as ⟨ b, h ⟩
+  have := h.mp ‹b = true›
   have := le_lastTime a ls ho
   omega
 

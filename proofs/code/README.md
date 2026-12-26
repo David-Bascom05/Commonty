@@ -278,6 +278,8 @@ waiting   first_look, look        proved  a look adds what the clock says passed
           over                    proved  lets go only after 30 true days, whatever the     waiting.over_thirty_days
                                           clock says, if it was set at most once between
                                           the looks; each further time costs at most 3 days waiting.waited_le
+          goes                    proved  `over`, and 30 days past the date the deletion    waiting.goes_spec
+                                          carries                                           waiting.goes_thirty_days
 ```
 
 Changes since 6c1a8c1 (Rust at ede6d84):
