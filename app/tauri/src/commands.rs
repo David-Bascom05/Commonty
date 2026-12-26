@@ -984,7 +984,6 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
 /// Friends (docs/design/people.md): asking, answering, links and who may ask
 #[tauri::command(async)]
 pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     device.people(&action)
 })}
 
