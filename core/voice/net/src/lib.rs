@@ -316,7 +316,7 @@ impl Helper {
         let pcm = intake.take();
         let backend = self.backend.clone();
         let (text, lang) = bound("the model", tokio::task::spawn_blocking(move || {
-            let mut job = Job::Transcribe { pcm, languages, context: vocabulary };
+            let mut job = Job::Transcribe { pcm, languages, context: vocabulary, so_far: false, tell: false };
             let mut text = Vec::new();
             let mut lang = None;
             let run = backend.run(&job, &mut |e| {

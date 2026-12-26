@@ -32,7 +32,7 @@ fn worker(count: &Path, bad: u64, how: &str) -> Worker {
 }
 
 fn transcribe(n: usize) -> Job {
-    Job::Transcribe { pcm: vec![0.25; n], languages: vec![], context: vec![] }
+    Job::Transcribe { pcm: vec![0.25; n], languages: vec![], context: vec![], so_far: false, tell: false }
 }
 
 fn heard(w: &dyn Backend, n: usize) -> Result<Vec<String>, Error> {

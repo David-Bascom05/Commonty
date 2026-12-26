@@ -124,14 +124,30 @@ impl Backend for Ggml {
                 }
                 Ok(Done { usage: Usage { prompt: 0, output: words }, finish })
             }
-            (Job::Transcribe { pcm, languages, context }, Loaded::Asr(a)) => {
+            (Job::Transcribe { pcm, tell: true, .. }, Loaded::Asr(a)) => {
+                let told = a.tell(pcm).map_err(|e| match e {
+                    crate::Error::Audio => Error::TooLong,
+                    e => Error::Engine(e.to_string()),
+                })?;
+                if let Some(l) = told {
+                    let _ = out(Event::Segment { start: 0.0, end: pcm.len() as f32 / 16_000.0, text: String::new(), lang: crate::asr_lang::code_of(&l).map(String::from) });
+                }
+                Ok(Done { usage: Usage { prompt: 0, output: 0 }, finish: Finish::Stop })
+            }
+            (Job::Transcribe { pcm, languages, context, so_far, .. }, Loaded::Asr(a)) => {
                 // one pinned language that the model has is told to it; several or none, it says which
                 let language = if languages.len() == 1 { crate::asr_lang::name_of(&languages[0]) } else { None };
                 let words = context.join(", ");
                 let mut finish = Finish::Stop;
                 let mut count = 0;
-                for (start, end) in crate::asr_lang::windows(pcm) {
-                    let said = a.recognise(&pcm[start..end], &words, language).map_err(|e| match e {
+                let windows = crate::asr_lang::windows(pcm);
+                if !*so_far && windows.len() != 1 {
+                    // what an earlier part left for a sound that never came
+                    a.forget();
+                }
+                for &(start, end) in &windows {
+                    // only a sound that is one window grows into the next one asked about
+                    let said = a.recognise(&pcm[start..end], &words, language, *so_far && windows.len() == 1).map_err(|e| match e {
                         crate::Error::Audio => Error::TooLong,
                         e => Error::Engine(e.to_string()),
                     })?;

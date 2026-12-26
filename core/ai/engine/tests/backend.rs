@@ -9,7 +9,7 @@ fn spec(sha: &str, context: u32) -> LoadSpec {
 }
 
 fn transcribe(pcm: Vec<f32>) -> Job {
-    Job::Transcribe { pcm, languages: vec!["en".into()], context: vec![] }
+    Job::Transcribe { pcm, languages: vec!["en".into()], context: vec![], so_far: false, tell: false }
 }
 
 #[test]

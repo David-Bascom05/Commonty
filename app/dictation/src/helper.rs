@@ -181,7 +181,7 @@ impl Backend for Remote {
     }
     fn unload(&self) {}
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
-        let Job::Transcribe { pcm, languages, context } = job else { return Err(BackendError::Unsupported("anything but recognition")) };
+        let Job::Transcribe { pcm, languages, context, .. } = job else { return Err(BackendError::Unsupported("anything but recognition")) };
         // the transport's runtime is waited on from a thread of no runtime
         let seconds = pcm.len() as f32 / 16_000.0;
         let (text, lang) = std::thread::scope(|s| {
