@@ -50,6 +50,24 @@ impl Workspace {
                 Ok(json!({}))
             }
             "favourite" => self.favourite(a, now),
+            // how a list is shown, kept for the next time it is opened
+            "shape" => {
+                let place = s(a, "place");
+                if place.is_empty() || place.len() > 300 {
+                    return Err("no such place".into());
+                }
+                let of = a.get("shape").cloned().unwrap_or(Value::Null);
+                let word = |k: &str| Some(s(&of, k)).filter(|w| w.len() <= 200).ok_or("too long");
+                let filter = s(&of, "filter");
+                if filter.len() > 2000 {
+                    return Err("too long".into());
+                }
+                let hide = of.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| h.len() <= 40).take(20).map(String::from).collect();
+                let shape = crate::notify::Shape { layout: word("layout")?, group: word("group")?, lanes: word("lanes")?, order: word("order")?, filter, hide, more: Default::default() };
+                let at = self.personal.set_shape(&place, shape, now);
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
             "mute" => self.mute(a, now),
             "setReach" => {
                 let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;

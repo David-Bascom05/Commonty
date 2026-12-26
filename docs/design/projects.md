@@ -1053,6 +1053,12 @@ sections above:
   filtered by behind another (F): the bar itself has no words but the page's
   name and the layouts. A list that is filtered can be saved as a view from the
   line of its filters.
+- A list's layout, grouping, lanes, order, filter and hidden symbols are
+  remembered per person and place, on every device of theirs, and stored as
+  they are chosen; nothing waits for it. In the personal file:
+  `shapes: { "<place>": [at, { layout, group, lanes, order, filter, hide }] }`,
+  the later `at` wins, 500 places at most. A saved view stays as it was saved.
+  Fields of that file an app does not know are kept as they are.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive

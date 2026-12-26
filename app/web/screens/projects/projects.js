@@ -53,7 +53,7 @@ const shapes = new Map();
 // a lock: nothing the device said stays in the page (each list's shape is
 // how the person lays it out, and stays)
 export function forgetSession() {
-  home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
+  home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
   forgetWritten(); views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
@@ -76,6 +76,31 @@ function shape(p = place) {
   return shapes.get(k);
 }
 
+// How a list was last shown is remembered in the person's own file, wherever
+// it was chosen; a saved view is as it was saved. A choice made elsewhere is
+// taken when its page is next opened, never under the reader's eyes
+const kept = new Map(); // place -> [the time of what is stored, as it is stored]
+const keptBy = (p) => (["list", "mine", "project"].includes(p.kind) && !p.view ? [p.kind, p.team, p.scope, p.project, p.cycle, p.by].filter(Boolean).join(" ") : null);
+function keepShape() {
+  const by = keptBy(place);
+  if (!by || !home) return;
+  const now = JSON.stringify(shape());
+  if (!kept.has(by)) kept.set(by, [0, now]);
+  if (kept.get(by)[1] === now) return;
+  // until it is answered, no older one takes its place
+  const mine = [Infinity, now];
+  kept.set(by, mine);
+  const s = JSON.parse(now);
+  ask({ do: "shape", place: by, shape: s }).then((a) => { mine[0] = a.at; if (home?.shapes) home.shapes[by] = [a.at, s]; }, (e) => { mine[0] = 0; fail(e); });
+}
+function takeShape(p) {
+  const by = keptBy(p), [at, s] = home?.shapes?.[by] ?? [];
+  if (!s || at <= (kept.get(by)?.[0] ?? 0)) return;
+  const now = shape(p);
+  for (const [k, v] of Object.entries(s)) if (k in now && (k === "filter" || k === "lanes" || v.length || k === "hide")) now[k] = v;
+  kept.set(by, [at, JSON.stringify(now)]);
+}
+
 const meta = (team) => metas.get(team);
 const personName = (m, a) => m?.people.find((p) => p.account === a)?.name ?? a;
 const statusOf = (m, id) => m?.statuses.find((s) => s.id === id);
@@ -83,8 +108,9 @@ const statusOf = (m, id) => m?.statuses.find((s) => s.id === id);
 // ---- loading, cache first ----
 
 async function loadHome() {
-  const h = await ask({ do: "home" });
+  const h = await ask({ do: "home" }), first = !home;
   home = h;
+  if (first) takeShape(place);
   await Promise.all(h.teams.filter((t) => meta(t.id)?.version !== t.version).map(async (t) => metas.set(t.id, await ask({ do: "team", team: t.id }))));
   return h;
 }
@@ -172,6 +198,7 @@ export const screens = {
     frame: "app", service: "Projects", placeholder: "Search issues", flush: settle,
     render: (params) => {
       if (params.place) { place = params.place; selected = new Set(); cursor = 0; } // what was picked is the last page's
+      takeShape(place);
       root = el("div", { className: "pj-page" });
       // read with the first screen of Projects, not at the start (kit/late.js)
       const page = root;
@@ -194,6 +221,7 @@ export const screens = {
 function moveTo(p, saved = null) {
   const was = place;
   place = p;
+  takeShape(p);
   if (besideInbox()) inbox.seen(p.id);
   visited(p);
   selected = new Set();
@@ -217,6 +245,7 @@ const seenAt = new Map(); // the page as drawn -> where it was scrolled
 function draw() {
   if (!root) return;
   settle();
+  keepShape();
   // each layout has its own place, and comes back to it
   const page = JSON.stringify(place), at = ["list", "project", "mine"].includes(place.kind) ? `${page} ${shape().layout}` : page;
   if (root.childElementCount) seenAt.set(drawnAt, scrolled(drawnAt).map((q) => { const e = root.querySelector(q); return [q, e?.scrollLeft, e?.scrollTop]; }).filter(([, x, y]) => x || y));

@@ -82,6 +82,9 @@ pub struct Note {
     /// a status id, a comment's first words, an update's health
     pub detail: String,
     pub popup: bool,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,15 +92,21 @@ pub struct NoteState {
     pub read: bool,
     pub snoozed: Option<i64>,
     pub archived: bool,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sub {
     pub on: bool,
     /// chosen by the person, not from creating, being assigned, commenting
     /// or being mentioned
     pub manual: bool,
     pub at: i64,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +116,24 @@ pub struct Settings {
     /// a kind turned off within a team, a project or an issue
     pub off: BTreeSet<(Scope, NoteKind)>,
     pub at: i64,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
+}
+
+/// How a list was last shown to the person, at a place that is no saved view
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shape {
+    pub layout: String,
+    pub group: String,
+    pub lanes: String,
+    pub order: String,
+    pub filter: String,
+    pub hide: Vec<String>,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -131,6 +158,27 @@ impl Settings {
             return Reach::Off;
         }
         self.reach_of(k)
+    }
+}
+
+/// The most places whose shape is kept: past it the oldest go
+pub const MAX_SHAPES: usize = 500;
+
+/// Fields this app does not know, of two copies of one thing: what either has
+/// stays. Where both have one, maps are taken together key by key, a value
+/// that starts with its time (`[at, ..]`) is the later's, and else this one's
+fn both(mine: &mut serde_json::Map<String, serde_json::Value>, theirs: &serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    let at = |v: &Value| v.get(0).and_then(Value::as_i64);
+    for (k, t) in theirs {
+        match (mine.get_mut(k), t) {
+            (None, _) => {
+                mine.insert(k.clone(), t.clone());
+            }
+            (Some(Value::Object(m)), Value::Object(t)) => both(m, t),
+            (Some(m), t) if at(t) > at(m) && at(m).is_some() => *m = t.clone(),
+            _ => {}
+        }
     }
 }
 
@@ -160,12 +208,23 @@ pub struct Personal {
     /// and none once it is deleted or shared
     #[serde(default)]
     pub views: BTreeMap<String, (i64, String, Option<crate::model::View>)>,
+    /// how lists were last shown, by place: when it was chosen, and how
+    #[serde(default)]
+    pub shapes: BTreeMap<String, (i64, Shape)>,
+    /// what a newer app put here, kept as it is
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Personal {
     fn default() -> Self {
-        Personal { v: 1, subs: BTreeMap::new(), projects: BTreeMap::new(), inbox: vec![], state: BTreeMap::new(), settings: Settings::default(), timers: BTreeMap::new(), views: BTreeMap::new() }
+        Personal { v: 1, subs: BTreeMap::new(), projects: BTreeMap::new(), inbox: vec![], state: BTreeMap::new(), settings: Settings::default(), timers: BTreeMap::new(), views: BTreeMap::new(), shapes: BTreeMap::new(), more: Default::default() }
     }
+}
+
+fn choose(subs: &mut BTreeMap<String, Sub>, id: &str, on: bool, at: i64) {
+    let more = subs.remove(id).map(|s| s.more).unwrap_or_default();
+    subs.insert(id.to_string(), Sub { on, manual: true, at, more });
 }
 
 impl Personal {
@@ -176,15 +235,32 @@ impl Personal {
     /// Subscribed for creating, being assigned, commenting or being
     /// mentioned, unless they chose otherwise before
     pub fn auto_sub(&mut self, issue: &str, at: i64) {
-        self.subs.entry(issue.to_string()).or_insert(Sub { on: true, manual: false, at });
+        self.subs.entry(issue.to_string()).or_insert(Sub { on: true, manual: false, at, ..Default::default() });
     }
 
     pub fn set_sub(&mut self, issue: &str, on: bool, at: i64) {
-        self.subs.insert(issue.to_string(), Sub { on, manual: true, at });
+        choose(&mut self.subs, issue, on, at);
     }
 
     pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64) {
-        self.projects.insert(project.to_string(), Sub { on, manual: true, at });
+        choose(&mut self.projects, project, on, at);
+    }
+
+    /// How the list at a place is shown from now on; the time it took
+    pub fn set_shape(&mut self, place: &str, mut shape: Shape, now: i64) -> i64 {
+        let was = self.shapes.remove(place);
+        let at = was.as_ref().map_or(now, |w| now.max(w.0 + 1));
+        shape.more = was.map(|w| w.1.more).unwrap_or_default();
+        self.shapes.insert(place.to_string(), (at, shape));
+        self.few_shapes();
+        at
+    }
+
+    fn few_shapes(&mut self) {
+        while self.shapes.len() > MAX_SHAPES {
+            let Some(old) = self.shapes.iter().min_by_key(|(_, s)| s.0).map(|(k, _)| k.clone()) else { break };
+            self.shapes.remove(&old);
+        }
     }
 
     /// A note, when the settings let it through; kept once
@@ -275,6 +351,7 @@ impl Personal {
             e.read |= s.read;
             e.archived |= s.archived;
             e.snoozed = e.snoozed.max(s.snoozed);
+            both(&mut e.more, &s.more);
         }
         for (mine, theirs) in [(&mut self.subs, &other.subs), (&mut self.projects, &other.projects)] {
             for (id, s) in theirs {
@@ -296,6 +373,13 @@ impl Personal {
                 self.views.insert(id.clone(), v.clone());
             }
         }
+        for (place, s) in &other.shapes {
+            if self.shapes.get(place).is_none_or(|m| m.0 < s.0) {
+                self.shapes.insert(place.clone(), s.clone());
+            }
+        }
+        self.few_shapes();
+        both(&mut self.more, &other.more);
     }
 
     /// A preview note a writer's device sealed, as this person's phone
@@ -404,6 +488,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         at,
         detail,
         popup: false,
+        more: Default::default(),
     };
     let mut now_seen: HashMap<String, Was> = HashMap::with_capacity(issues.len());
     let mut newly_closed: Vec<String> = Vec::new();
@@ -527,6 +612,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
                 at: u.at,
                 detail: excerpt(&u.text),
                 popup: false,
+                more: Default::default(),
             });
         }
     }
@@ -616,7 +702,7 @@ mod tests {
     fn a_full_file_leaves_out_what_it_makes_again() {
         let mut p = Personal::default();
         for n in 0..20_000 {
-            p.subs.insert(format!("{n:032x}"), Sub { on: true, manual: n % 1000 == 0, at: n });
+            p.subs.insert(format!("{n:032x}"), Sub { on: true, manual: n % 1000 == 0, at: n, ..Default::default() });
         }
         assert!(serde_json::to_vec(&p).unwrap().len() > MAX_FILE);
         let kept = Personal::from_bytes(&p.to_bytes()).unwrap();
