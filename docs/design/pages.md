@@ -966,6 +966,9 @@ the document model in JavaScript).
   - "Saved", with the file's name, Open and Show in folder (Open alone on a
     phone, whose dialog tells no folder). What went wrong is said in the
     window, and the choice stays.
+  - A PDF's tables have their lines, the first row a light ground, and a row is
+    not parted between two pages unless it is longer than one. More than ten
+    columns are too narrow to read: there a row's cells stand behind each other.
   - A PDF's words are in Helvetica, which every reader has and which knows
     Western European letters alone. What it lacks, emoji, other scripts and
     the person's own emoji, the window draws with the system's fonts, a small
