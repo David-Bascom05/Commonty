@@ -123,7 +123,7 @@ function composer(chatId, meta) {
   const where = picker(meta, (pin) => { attach.hidden = !pin.provider; ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
-  const read = { text: "", parent: null, refused: null, timer: 0 };
+  const read = { text: "", parent: null, refused: null, done: false, timer: 0 };
   const far = el("div", { className: "ai-reading", hidden: true });
   const showFar = (of) => {
     far.hidden = of === null;
@@ -138,6 +138,8 @@ function composer(chatId, meta) {
   const parentNow = () => editing.on ? editing.parent : (chatId ? ai.opened.get(chatId)?.leaf : null) ?? null;
   const ahead = () => {
     clearTimeout(read.timer);
+    // changed while it is read: that ends at once, and what is there after a pause is read on from what stayed the same
+    if (read.text && !read.done && box.value !== read.text) stopAhead();
     read.timer = setTimeout(async () => {
       const [text, parent] = [box.value, parentNow()];
       if (!box.isConnected || writing(chatId)) return;
@@ -145,9 +147,11 @@ function composer(chatId, meta) {
       const goesOn = read.text && text.startsWith(read.text) && parent === read.parent;
       if (text.length < LONG || where.pin().provider || !readyModel() || read.refused !== null) { if (!goesOn || where.pin().provider) stopAhead(); return; }
       if (goesOn && text.length - read.text.length < LONG) return;
-      Object.assign(read, { text, parent });
+      Object.assign(read, { text, parent, done: false });
       try {
         await kept.read();
+        // changed, sent or left meanwhile
+        if (read.text !== text || !box.isConnected) return;
         await ask({ do: "read", chat: chatId ?? kept.chat, parent, text });
       } catch { showFar(null); } // sent, it is read all the same
     }, 500);
@@ -204,7 +208,13 @@ function composer(chatId, meta) {
   return {
     el: el("div", { className: "ai-foot-bar" }, refused, wrap),
     button, send,
-    far(of) { if (of.chat === (chatId ?? kept.chat) && (read.text || of.far === null)) showFar(of.far); },
+    far(of) {
+      if (of.chat !== (chatId ?? kept.chat) || !read.text) return;
+      read.done = of.far === null;
+      showFar(of.far);
+    },
+    // the page is left: what is typed is kept, and read on from there when it is back
+    leave() { clearTimeout(read.timer); if (!read.done) stopAhead(); },
     edit(r) {
       box.value = words(r);
       Object.assign(editing, { on: true, parent: r.parent ?? null });
@@ -317,6 +327,7 @@ const aiScreen = {
       comp.button();
     };
     ai.draw = redraw;
+    ai.left = () => comp?.leave();
     // the chat's own model is known before its composer is made
     const known = !chatId || ai.opened.has(chatId);
     if (known) redraw();
@@ -329,7 +340,7 @@ const aiScreen = {
     const { draw } = ai;
     Promise.all([loadState(), loadChats()]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
-  leave() { ai.draw = null; sendNow(); },
+  leave() { ai.left?.(); ai.left = ai.draw = null; sendNow(); },
 };
 
 function removeChat(id) {
