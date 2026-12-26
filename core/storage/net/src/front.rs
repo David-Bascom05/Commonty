@@ -112,6 +112,28 @@ fn last_request(head: &[u8]) -> Vec<u8> {
     out
 }
 
+// For a request to another service: the tunnel's connector sends the next one,
+// for any name, down a connection it has, and that may be a member's site.
+// One that changes protocol keeps its connection to itself
+fn only_request(head: &[u8]) -> Vec<u8> {
+    let changes = head.split(|b| *b == b'\n').any(|l| l.len() > 8 && l[..8].eq_ignore_ascii_case(b"upgrade:"));
+    if changes { head.to_vec() } else { last_request(head) }
+}
+
+// A head with one Host and no line end but CRLF: an HTTP server may end a line
+// at a bare LF and so read another Host than host_of does
+fn one_reading(head: &[u8]) -> bool {
+    let end = head.windows(4).position(|w| w == b"\r\n\r\n").map_or(head.len(), |i| i + 4);
+    let head = &head[..end];
+    let bare = head.iter().enumerate().any(|(i, b)| match b {
+        b'\n' => i == 0 || head[i - 1] != b'\r',
+        b'\r' => head.get(i + 1) != Some(&b'\n'),
+        _ => false,
+    });
+    let hosts = head.split(|b| *b == b'\n').filter(|l| l.len() > 5 && l[..5].eq_ignore_ascii_case(b"host:")).count();
+    !bare && hosts == 1
+}
+
 // Asks one box. The visitor's connection comes back when nothing was answered
 async fn ask(first: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<(), TcpStream> {
     let mut begun = vec![0u8; 16 * 1024];
@@ -190,6 +212,8 @@ pub fn host_of(head: &[u8]) -> Option<String> {
             _ => host,
         }
     };
+    // a name with the root's dot is the same name
+    let host = host.strip_suffix('.').map_or(host.clone(), String::from);
     (!host.is_empty()).then_some(host)
 }
 
@@ -262,9 +286,15 @@ async fn local(service: &FleetService, head: &[u8], client: TcpStream) -> Result
 pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
     let Ok(head) = read_head(&mut client).await else { return };
     let host = host_of(&head);
-    if let Some((sites, label)) = copies.cfg.member_sites.as_ref().and_then(|m| Some((m, site_of(host.as_deref()?, &m.domain)?))) {
+    let member = copies.cfg.member_sites.as_ref().and_then(|m| {
+        let host = host.as_deref()?;
+        // the domain itself is nobody's site, and no other service's name
+        Some((m, if host == m.domain { "" } else { site_of(host, &m.domain)? }))
+    });
+    if let Some((sites, label)) = member {
         return member_site(&copies, sites, label, transport, &head, client).await;
     }
+    let head = if copies.cfg.member_sites.is_some() { only_request(&head) } else { head };
     let Some(service) = service_for(&copies, host.as_deref()).cloned() else {
         unavailable(client).await;
         return;
@@ -333,15 +363,28 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
             }
             let name = String::from_utf8_lossy(&name).to_string();
             let member = copies.cfg.member_sites.as_ref().filter(|_| name.len() == 64);
+            let mut first = Vec::new();
             let at = if let Some(sites) = member {
                 let agreed = key(&name).and_then(|c| copies.placement(&c)).is_some_and(|p| !p.mine_only);
-                let here = copies.doors.all(&sites.doors).values().any(|d| d.copy == name && d.names(&copies.me));
-                (agreed && here).then_some(&sites.local)
+                if !agreed {
+                    return;
+                }
+                // the site the request names must be the one asked for, and
+                // the only one: the program here answers for all it holds
+                let Ok(Ok(head)) = tokio::time::timeout(BEGIN, read_head(&mut s.recv)).await else { return };
+                let doors = copies.doors.all(&sites.doors);
+                let named = host_of(&head).filter(|_| one_reading(&head));
+                let door = named.as_deref().and_then(|h| doors.get(site_of(h, &sites.domain)?));
+                first = last_request(&head);
+                door.is_some_and(|d| d.copy == name && !d.mine_only && d.names(&copies.me)).then_some(&sites.local)
             } else {
                 copies.cfg.fleet.iter().find(|f| f.name == name).filter(|f| copies.runs(&f.name)).and_then(|f| f.local.as_ref())
             };
             let Some(at) = at else { return };
-            let Ok(to) = TcpStream::connect(at).await else { return };
+            let Ok(mut to) = TcpStream::connect(at).await else { return };
+            if to.write_all(&first).await.is_err() {
+                return;
+            }
             let (tr, tw) = to.into_split();
             splice(s.recv, s.send, tr, tw).await;
         });
@@ -365,7 +408,24 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_ends_after_a_request_unless_it_changes_protocol() {
+        let git = b"GET / HTTP/1.1\r\nHost: git.example\r\n\r\nGET / HTTP/1.1\r\nHost: blog--ann.sites.example\r\n\r\n";
+        assert!(only_request(git).starts_with(b"GET / HTTP/1.1\r\nconnection: close\r\nHost: git.example\r\n"));
+        let socket = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+        assert_eq!(only_request(socket), socket);
+    }
+
+    #[test]
+    fn a_head_that_can_be_read_two_ways_is_not_taken() {
+        assert!(one_reading(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nbody\nHost: b"));
+        for head in ["GET / HTTP/1.1\nHost: b\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nX: 1\nHost: b\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\rHost: b\r\n\r\n", "GET / HTTP/1.1\r\n\r\n"] {
+            assert!(!one_reading(head.as_bytes()), "{head:?}");
+        }
+    }
+
+    #[test]
     fn the_host_is_read_from_the_head() {
+        assert_eq!(host_of(b"GET / HTTP/1.1\r\nHost: blog--ann.sites.example.\r\n\r\n").as_deref(), Some("blog--ann.sites.example"));
         assert_eq!(host_of(b"GET / HTTP/1.1\r\nHost: Git.Commonty.org\r\n\r\n").as_deref(), Some("git.commonty.org"));
         assert_eq!(host_of(b"GET / HTTP/1.1\r\nuser-agent: x\r\nhost: git-home1.commonty.org:443\r\n\r\n").as_deref(), Some("git-home1.commonty.org"));
         assert_eq!(host_of(b"GET / HTTP/1.1\r\nhost: [::1]:80\r\n\r\n").as_deref(), Some("[::1]"));

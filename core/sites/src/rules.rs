@@ -10,9 +10,12 @@ pub const MOST_HEADERS: usize = 100;
 const MOST_TEXT: usize = 2_048;
 
 /// Headers a site may not set: cookies (one could be for every site beside
-/// it), the ones that frame an answer, and those that send a browser elsewhere.
-const REFUSED: [&str; 14] = [
-    "set-cookie", "set-cookie2", "content-length", "transfer-encoding", "content-encoding", "content-range", "connection",
+/// it, and clear-site-data takes theirs away), the ones that frame an answer,
+/// those that send a browser elsewhere, and those that tell the edge alone
+/// how long to keep a file.
+const REFUSED: [&str; 17] = [
+    "cdn-cache-control", "cloudflare-cdn-cache-control",
+    "set-cookie", "set-cookie2", "clear-site-data", "content-length", "transfer-encoding", "content-encoding", "content-range", "connection",
     "keep-alive", "upgrade", "trailer", "te", "location", "alt-svc", "refresh",
 ];
 

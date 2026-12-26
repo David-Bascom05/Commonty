@@ -18,6 +18,9 @@ pub const MOST_FILE: u64 = 25 << 20;
 pub const RECENT: usize = 10;
 pub const MOST_PREVIEWS: usize = 200;
 const MOST_RECORD: usize = 64 << 20;
+/// Each chunk is a question to the box's store, so a file is not in more of
+/// them than its size gives reason for (pack.rs cuts at 4 MiB).
+const SMALL_CHUNK: u64 = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +118,7 @@ pub fn site_ok(label: &str) -> bool {
 
 fn file_ok(f: &File) -> bool {
     let whole = f.chunks.iter().try_fold(0u64, |n, c| n.checked_add(c.len));
-    f.size <= MOST_FILE && whole == Some(f.size) && id_ok(&f.etag) && f.chunks.iter().all(|c| id_ok(&c.hash) && c.len > 0)
+    f.size <= MOST_FILE && f.chunks.len() as u64 <= f.size / SMALL_CHUNK + 1 && whole == Some(f.size) && id_ok(&f.etag) && f.chunks.iter().all(|c| id_ok(&c.hash) && c.len > 0)
 }
 
 impl Record for Deployment {

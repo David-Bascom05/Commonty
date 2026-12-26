@@ -13,7 +13,7 @@ use commonty_sites_box::service;
 use commonty_sites_box::shown::Shown;
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
-use commonty_storage_net::copies::{Answer, Ask, Copies, CopiesConfig, MemberSites, Placement};
+use commonty_storage_net::copies::{copy_id, Answer, Ask, Copies, CopiesConfig, MemberSites, Placement};
 use commonty_storage_net::front;
 use commonty_storage_net::listed::Listed;
 use commonty_storage_net::wire::now;
@@ -22,6 +22,7 @@ use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -50,6 +51,7 @@ struct Home {
     doors: PathBuf,
     front: SocketAddr,
     program: tokio::task::JoinHandle<()>,
+    net: Arc<dyn Transport>,
 }
 
 impl Home {
@@ -102,8 +104,8 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         });
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let front = l.local_addr().unwrap();
-        tokio::spawn(front::listen(l, copies.clone(), Some(t)));
-        out.push(Home { store, shown, copies, doors, front, program });
+        tokio::spawn(front::listen(l, copies.clone(), Some(t.clone())));
+        out.push(Home { store, shown, copies, doors, front, program, net: t });
     }
     out
 }
@@ -237,4 +239,132 @@ async fn a_file_across_parts_arrives_whole() {
     let Body::Chunks(all_chunks) = a.body else { panic!("{}", a.status) };
     let got: usize = all_chunks.iter().map(|(c, from, to)| checked(all[0].shown.as_ref(), c, *from, *to).expect("each chunk is what the member signed").len()).sum();
     assert_eq!(got, 9 << 20);
+}
+
+/// What `to` answers a box that sends `head` as a request for the copy of
+/// `label`, past its own door.
+async fn as_a_box(from: &Home, to: &Home, label: &str, head: &str) -> String {
+    let conn = from.net.dial(&commonty_transport::NodeAddr::new(NodeKey(to.copies.me)), front::ALPN).await.unwrap();
+    let mut s = conn.open().await.unwrap();
+    let copy = hex::encode(copy_id(&public(ANN), &service(label)));
+    s.send.write_all(format!("{copy}\n{head}").as_bytes()).await.unwrap();
+    // what came, also when the other side leaves the stream open
+    let (mut out, mut some) = (Vec::new(), [0; 4096]);
+    while let Ok(Ok(n @ 1..)) = tokio::time::timeout(std::time::Duration::from_secs(2), s.recv.read(&mut some)).await {
+        out.extend(&some[..n]);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A box that may ask for one site here must not get another by naming it in
+/// the request, least of all one on My hardware only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_that_asks_for_one_site_gets_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 1).await;
+    let (hers, evil) = (&all[0], &all[1]);
+    place(&[hers], &all, SITE, 1, false);
+    place(&[hers], &all, "diary--ann", 1, true);
+    show(&[hers], 1, &make(dir.path(), ANN, SITE, "for everybody"));
+    let diary = make(dir.path(), ANN, "diary--ann", "kept at home");
+    let live = Live::of("diary--ann", 1, &Choice::default(), &[Build { id: diary.signed.id(), turn: 1, pull: None }]);
+    bring(&hers.given(ANN), &live, &live.sign(&key(ANN)), &mut |_| Ok((diary.signed.clone(), diary.bundle.clone()))).unwrap();
+    all.iter().for_each(Home::look);
+    let get = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}.sites.example\r\n\r\n");
+    assert!(as_a_box(evil, hers, SITE, &get(SITE)).await.contains("for everybody"));
+    for head in [
+        get("diary--ann"),
+        // after one it may ask, down the same stream
+        get(SITE) + &get("diary--ann"),
+        // a name the door reads and another the program does
+        "GET / HTTP/1.1\nHost: diary--ann.sites.example\r\nHost: blog--ann.sites.example\r\n\r\n".into(),
+        "GET / HTTP/1.1\r\nX: 1\nHost: diary--ann.sites.example\r\nHost: blog--ann.sites.example\r\n\r\n".into(),
+    ] {
+        assert!(!as_a_box(evil, hers, SITE, &head).await.contains("kept at home"), "{head:?}");
+    }
+}
+
+/// A name with the root's dot is the same name, and the domain itself is
+/// nobody's: neither is another service's to answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_name_under_the_domain_is_the_sites_programs() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all[0].look();
+    assert!(all[0].get("blog--ann.sites.example.", "/").await.ends_with("hello"));
+    assert!(all[0].get("sites.example", "/").await.starts_with("HTTP/1.1 404"));
+}
+
+struct Counted {
+    of: DirStore,
+    read: AtomicU64,
+}
+
+impl Counted {
+    fn count(&self, got: std::io::Result<Vec<u8>>) -> std::io::Result<Vec<u8>> {
+        got.inspect(|b| {
+            self.read.fetch_add(b.len() as u64, Ordering::Relaxed);
+        })
+    }
+}
+
+impl PieceStore for Counted {
+    commonty_storage::no_retention!();
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.of.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.count(self.of.get(name))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.count(self.of.get_range(name, offset, len))
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.of.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.of.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.of.list_page(prefix, after, limit)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.of.free()
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.of.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.of.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.of.takes_checkpoints()
+    }
+}
+
+/// A member fills their own space with records that are no records; it costs
+/// the box no more than a member's share at each look.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0) });
+    let bobs = Scoped::new(store.clone(), &public(BOB));
+    for n in 0..40 {
+        bobs.put(&format!("sites/blog--bob/live/{n:020}-{}", "a".repeat(64)), &vec![b'x'; 4 << 20]).unwrap();
+    }
+    let shown = Shown::new(store.clone(), "sites.example", vec![]);
+    let look = || {
+        store.read.store(0, Ordering::Relaxed);
+        shown.look(&members());
+        store.read.load(Ordering::Relaxed)
+    };
+    let first: Vec<u64> = (0..4).map(|_| look()).collect();
+    assert!(first[0] > 0, "they are looked at");
+    assert!(first.iter().all(|n| *n <= 72 << 20), "a look reads a member's share: {first:?}");
+    assert!(first.iter().sum::<u64>() <= 164 << 20 && look() < 1 << 20, "what was no record is not read again: {first:?}");
 }

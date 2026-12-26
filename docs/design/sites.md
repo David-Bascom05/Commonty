@@ -216,8 +216,9 @@ can lie there as well, and then both are taken out.
   routes in the page gets its page for unknown paths, never for a missing
   script. `404.html` is used when there.
 - Pages are asked for again each time (`max-age=0`, ETag from the bytes) and
-  files named by their hash are kept for good. So nothing is purged at a
-  deploy; Cloudflare's free plan allows 5 purges by host a minute for the
+  files named by their hash are kept for good, by the browser: the edge asks
+  again within the hour whatever a site says, so that a site suspended or taken
+  down is gone there too. So nothing is purged at a deploy; Cloudflare's free plan allows 5 purges by host a minute for the
   whole account.
 - Text is compressed ahead with gzip, once, at the deploy, and sent so when the
   other side reads it. Cloudflare makes other kinds from it for the visitor.
@@ -234,7 +235,8 @@ can lie there as well, and then both are taken out.
 - A box that can reach nobody goes on serving what it has.
 - In ten seconds one visitor (one home's IPv6 network counts as one) may ask a
   site 500 times and be sent 128 MB, and a site may be asked 10,000 times and
-  send 1 GB on one box (`limits.rs`). Past that the answer is 429, "try again".
+  send 1 GB on one box (`limits.rs`). What counts is what the box reads: a byte
+  of a chunk counts as the chunk. Past that the answer is 429, "try again".
   Counted in memory and written nowhere.
 
 ## Speed
@@ -277,8 +279,15 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A site's headers set a cookie for the sites beside it | refused when signed and when taken | `a_repository_sets_no_cookie_and_ends_no_header` |
 | A site's redirects used to send people elsewhere | targets are what the member wrote; a visitor's path cannot name a host | `a_redirect_leads_only_where_the_member_wrote` |
 | Phishing | reserved names (compute.md), an admin's signed takedown of a site or a file | `an_admin_suspends_a_site_or_a_file_and_nobody_else_does` |
+| Another box asks for one site and names a second, one on My hardware only | the request's own name must be the site it asked for, read one way only, one request a stream | `a_box_that_asks_for_one_site_gets_no_other` (`homes.rs`) |
+| A connection the tunnel began for another service answers for a site | on a box with sites every request ends its connection | `a_connection_ends_after_a_request_unless_it_changes_protocol` (`core/storage/net/src/front.rs`) |
+| A fault in the program strangers talk to changes or deletes members' files | the box's store lets its account read and nothing else, by the account the kernel names | `an_account_that_may_only_read_changes_nothing` (`core/storage/store/tests/protection_off.rs`), `tests/sites/whole.py` |
+| A member's own records keep the box busy: rubbish, thousands of tiny chunks | a share of each look, what was no good is left for a minute, no more chunks than a size needs | `a_member_s_rubbish_is_read_only_so_far_and_not_again` (`homes.rs`), `a_file_in_needless_many_chunks_is_no_deployment` |
+| One byte of a large file asked for again and again | the whole chunk counts | `over_http_a_byte_of_a_large_chunk_counts_as_the_chunk` |
+| A site's header clears the cookies of the sites beside it, or keeps a file at the edge for good | refused, and the edge is told an hour at most | `a_repository_sets_no_cookie_and_ends_no_header`, `the_edge_asks_again_within_the_hour_whatever_a_site_says` |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
+| A fault in the sites program reads other members' stored files, or reaches the box's network | **partly**: files are sealed on the device unless public, and it holds no key; but it may read the store, and its network is not fenced | |
 | A hostile box or door serves something else | **not stopped**: the member's devices check at random and say so; no box is taken out by itself yet (A box is not trusted) | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 | Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
 | A device taken off the account deploys | a box takes only the keys the account has now | `any_device_of_the_member_deploys_and_a_lost_one_no_longer` |

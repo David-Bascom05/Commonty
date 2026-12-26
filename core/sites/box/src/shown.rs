@@ -16,8 +16,10 @@ use commonty_storage_net::front::Door;
 use commonty_storage_net::service::signers_in;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -27,6 +29,18 @@ type Key = [u8; 32];
 /// its memory.
 pub const MOST_SITES: usize = 100;
 pub const MOST_LISTS: usize = 64 << 20;
+/// The same of all members together.
+const MOST_ALL: usize = 512 << 20;
+/// What a look reads of one member's space. The box's store answers one or two
+/// at a time and everything on the box asks it, so nobody's rubbish may keep
+/// it busy; a member with more waits for the next looks.
+const A_LOOK: u64 = 64 << 20;
+/// What one question counts for, however short its answer.
+const A_READ: u64 = 64 << 10;
+/// Looks until a record that was no good is read again.
+const AGAIN: u64 = 12;
+/// More than any placement is.
+const PLACED: u64 = 64 << 10;
 
 struct Held {
     owner: Key,
@@ -40,6 +54,28 @@ pub struct Shown {
     held: RwLock<HashMap<(String, String), Held>>,
     /// The live record taken last, by label, and whose the label is.
     last: Mutex<HashMap<String, (Key, String)>>,
+    /// Live records that were no good, by name in their member's space: what
+    /// they were judged with, and at which look.
+    bad: Mutex<HashMap<(Key, String), (u64, u64)>>,
+    looks: AtomicU64,
+}
+
+/// What is left of a member's share of a look.
+struct Share(u64);
+
+impl Share {
+    fn get(&mut self, space: &Scoped, name: &str, most: u64) -> Option<Vec<u8>> {
+        self.0 = self.0.checked_sub(A_READ)?;
+        let got = space.get_range(name, 0, most).ok()?;
+        self.0 = self.0.saturating_sub((got.len() as u64).saturating_sub(A_READ));
+        Some(got)
+    }
+}
+
+fn judged_with(keys: &[Key], all: &[String], label: &str) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    (keys, newest(all, label, "d")).hash(&mut h);
+    h.finish()
 }
 
 fn space(data: &Arc<dyn PieceStore>, owner: &Key) -> Scoped {
@@ -56,21 +92,23 @@ fn newest<'a>(all: &'a [String], label: &str, dir: &str) -> Vec<&'a String> {
 
 impl Shown {
     pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default() }
+        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0) }
     }
 
     /// Looks once at the spaces of `members` (username, storage name). A
     /// space that cannot be read now goes on being served as it was.
     pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        self.looks.fetch_add(1, Ordering::Relaxed);
         let mut doors = BTreeMap::new();
         let mut keep = HashSet::new();
         for (name, owner) in members {
             let space = space(&self.data, owner);
-            let Ok(all) = space.list(SITES) else {
+            let Ok(mut all) = space.list(SITES) else {
                 keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
                 continue;
             };
+            all.sort_unstable();
             let mut labels: Vec<&str> = all.iter().filter_map(|n| n.strip_prefix(SITES)?.split('/').next()).collect();
             labels.sort_unstable();
             labels.dedup();
@@ -82,14 +120,20 @@ impl Shown {
             }
             let signers = signers_in(&space, owner);
             let keys: Vec<Key> = signers.devices.iter().copied().chain(signers.root).collect();
-            for label in labels {
+            let mut share = Share(A_LOOK);
+            // every site's placement before any site's files: a site with much
+            // to read must not leave the next one without its door
+            let placed: Vec<Option<Placement>> = labels.iter().map(|label| {
+                newest(&all, label, "placed").into_iter().find_map(|n| {
+                    let p = Placement::from_json(&serde_json::from_slice(&share.get(&space, n, PLACED)?).ok()?)?;
+                    (p.sig_ok() && signers.accepts(&p.signer) && p.owner == *owner && p.service == service(label)).then_some(p)
+                })
+            }).collect();
+            self.bad.lock().unwrap_or_else(PoisonError::into_inner).retain(|(o, n), _| o != owner || all.binary_search(n).is_ok());
+            for (label, placed) in labels.into_iter().zip(placed) {
                 keep.insert(label.to_string());
                 self.sites.add(label, *owner, keys.clone());
-                let placed = newest(&all, label, "placed").into_iter().find_map(|n| {
-                    let p = Placement::from_json(&serde_json::from_slice(&space.get(n).ok()?).ok()?)?;
-                    (p.sig_ok() && signers.accepts(&p.signer) && p.owner == *owner && p.service == service(label)).then_some(p)
-                });
-                self.newest_live(&space, owner, label, &all, &mut last);
+                self.newest_live(&space, owner, label, (&all, judged_with(&keys, &all, label)), &mut share, &mut last);
                 if let Some(p) = placed {
                     let door = Door {
                         copy: hex::encode(copy_id(owner, &p.service)),
@@ -108,26 +152,49 @@ impl Shown {
     }
 
     // the newest record that is whole here; one still arriving waits
-    fn newest_live(&self, space: &Scoped, owner: &Key, label: &str, all: &[String], last: &mut HashMap<String, (Key, String)>) {
+    fn newest_live(&self, space: &Scoped, owner: &Key, label: &str, (all, with): (&[String], u64), share: &mut Share, last: &mut HashMap<String, (Key, String)>) {
+        let look = self.looks.load(Ordering::Relaxed);
         for name in newest(all, label, "live") {
             if last.get(label).is_some_and(|(o, n)| o == owner && n == name) {
                 return;
             }
-            let Some(signed) = space.get(name).ok().and_then(|b| Signed::from_file(&b)) else { continue };
+            let at = (*owner, name.clone());
+            let was = self.bad.lock().unwrap_or_else(PoisonError::into_inner).get(&at).copied();
+            if was.is_some_and(|(w, l)| w == with && look - l < AGAIN) {
+                continue;
+            }
+            // one not read, or not to its end, is not judged
+            let Some(file) = share.get(space, name, u64::MAX) else { continue };
+            let bad = || {
+                self.bad.lock().unwrap_or_else(PoisonError::into_inner).insert(at.clone(), (with, look));
+            };
+            let Some(signed) = Signed::from_file(&file) else {
+                bad();
+                continue;
+            };
+            let mut cut = false;
             let mut fetch = |id: &str| {
-                let file = space.get(&deployment(label, id)).ok()?;
+                let Some(file) = share.get(space, &deployment(label, id), u64::MAX) else {
+                    cut |= all.binary_search(&deployment(label, id)).is_ok();
+                    return None;
+                };
                 let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
                 let at = (label.to_string(), id.to_string());
                 let theirs: usize = held.iter().filter(|(i, h)| h.owner == *owner && **i != at).map(|(_, h)| h.len).sum();
-                if theirs + file.len() > MOST_LISTS {
-                    eprintln!("commonty-site-box: {label}: more files than a box keeps for one member");
+                let everyones: usize = held.iter().filter(|(i, _)| **i != at).map(|(_, h)| h.len).sum();
+                if theirs + file.len() > MOST_LISTS || everyones + file.len() > MOST_ALL {
+                    eprintln!("commonty-site-box: {label}: more files than a box keeps for {}", if theirs + file.len() > MOST_LISTS { "one member" } else { "all its members" });
                     return None;
                 }
                 let d = Signed::from_file(&file).filter(|d| d.id() == id)?;
                 held.insert(at, Held { owner: *owner, len: file.len() });
                 Some(d)
             };
-            match self.sites.switch(label, &signed, &mut fetch) {
+            let taken = self.sites.switch(label, &signed, &mut fetch);
+            if taken != Taken::Yes && !cut {
+                bad();
+            }
+            match taken {
                 Taken::Yes => {
                     last.insert(label.into(), (*owner, name.clone()));
                     if let Ok(live) = serde_json::from_slice::<Live>(&signed.bytes) {

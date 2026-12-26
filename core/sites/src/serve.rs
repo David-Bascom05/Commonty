@@ -18,6 +18,11 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+/// The longest the edge keeps a file without asking again, in seconds: past
+/// it a site suspended or taken down is gone there too. Browsers keep it as
+/// long as it says.
+const EDGE: u64 = 3_600;
+
 const TAKEDOWN: &[u8] = b"commonty-site-takedown-v1\0";
 
 /// An admin's word that something is not served.
@@ -87,6 +92,12 @@ fn plain(status: u16) -> Answer {
 fn set(a: &mut Answer, name: &str, value: String) {
     a.headers.retain(|(n, _)| n != name);
     a.headers.push((name.into(), value));
+}
+
+/// What `cache-control` lets the edge keep a file for, in seconds.
+fn kept_for(cache: &str) -> u64 {
+    let of = |name: &str| cache.split(',').find_map(|p| p.trim().split_once('=').filter(|(n, _)| n.trim().eq_ignore_ascii_case(name))?.1.trim().trim_matches('"').parse().ok());
+    of("s-maxage").or_else(|| of("max-age")).unwrap_or(0)
 }
 
 fn says(status: u16, what: &str) -> Answer {
@@ -251,6 +262,7 @@ impl Sites {
     fn shown(&self, host: &str) -> Option<(String, Arc<Deployment>, bool)> {
         let host = host.to_ascii_lowercase();
         let host = host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(host.as_str(), |(h, _)| h);
+        let host = host.strip_suffix('.').unwrap_or(host);
         let at = sites::parse(host.strip_suffix(&self.domain)?.strip_suffix('.')?)?;
         let label = sites::label(at.name, at.member);
         let sites = read(&self.sites);
@@ -337,6 +349,9 @@ impl Sites {
         for (n, v) in d.rules.headers(req.path) {
             set(&mut answer, &n, v);
         }
+        if answer.headers.iter().any(|(n, v)| n == "cache-control" && kept_for(v) > EDGE) {
+            set(&mut answer, "cloudflare-cdn-cache-control", format!("public, max-age={EDGE}"));
+        }
         if preview {
             set(&mut answer, "x-robots-tag", "noindex".into());
         }
@@ -357,9 +372,12 @@ pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router {
     let limited = move |req: &Request, time| {
         let answer = sites.serve(req);
         let Some((label, ..)) = sites.shown(req.host) else { return answer };
-        // the length it was given, or that of a short answer
-        let said = answer.headers.iter().find(|(n, _)| n == "content-length").and_then(|(_, v)| v.parse().ok());
-        let bytes = said.filter(|_| req.method == "GET").unwrap_or(0);
+        // what the box reads for it: a chunk is read and checked whole, also
+        // for the one byte of it someone asks for
+        let bytes = match &answer.body {
+            Body::Chunks(c) if req.method == "GET" => c.iter().map(|(c, ..)| c.len).sum(),
+            _ => 0,
+        };
         if counts.lock().unwrap_or_else(PoisonError::into_inner).take(&label, visitor(req), bytes, time) {
             return answer;
         }
