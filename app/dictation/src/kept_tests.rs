@@ -151,3 +151,81 @@ fn with_no_speech_model_here_nothing_is_recorded() {
     assert!(recorder(&d).unwrap().recording().is_none());
     d.lock(commonty_app_core::lock::Why::Asked);
 }
+
+// an engine that hears "Good morning." and, while it is at it, does `meanwhile`
+struct Hears<F>(F);
+impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Hears<F> {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "test".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, _: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish};
+        (self.0)();
+        out(Event::Segment { start: 0.0, end: 1.0, text: "Good morning.".into(), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+// a second of sound at once
+struct Second;
+impl commonty_voice_run::Capture for Second {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl commonty_voice_run::Source for Second {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
+        sink(&[0.1; 16_000]);
+        Ok(Box::new(Second))
+    }
+}
+
+struct Nowhere;
+impl host::Platform for Nowhere {
+    fn active_app(&mut self) -> Option<String> {
+        None
+    }
+    fn type_text(&mut self, _: &str, _: commonty_voice::pipeline::Mode) -> Result<(), commonty_voice::dictator::TypeError> {
+        Ok(())
+    }
+    fn paste_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+// what the shortcut's thread is given to type, when `meanwhile` happens as the engine is at it
+fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Result<String, String> {
+    use commonty_voice::dictator::Host;
+    let id = device_id(d).unwrap();
+    let engines = commonty_voice_run::Engines { ears: Arc::new(Hears(meanwhile)), brain: None, vad: None, warm: None };
+    let rec = Arc::new(Recorder::with_engines(Arc::new(Second), engines));
+    sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(rec.clone())).unwrap();
+    rec.start(Kind::Dictation, None).unwrap();
+    drop(rec);
+    host::Hosted { device: d, id: &id, platform: &mut Nowhere }.finish(None)
+}
+
+#[test]
+fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_when_turned_off() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let said = |d: &Device| d.dictation(&json!({ "do": "status" }), no_decoder).unwrap()["said"].as_u64().unwrap();
+    assert_eq!(said(&d), 0);
+    assert_eq!(given_to_type(&d, || {}).unwrap(), "Good morning.");
+    assert_eq!(said(&d), 1, "the Record page loads its list again");
+
+    let off = d.clone();
+    assert!(given_to_type(&d, move || turn(&off, false)).is_err(), "turned off meanwhile");
+    turn(&d, true);
+    let locks = d.clone();
+    assert!(given_to_type(&d, move || locks.lock(commonty_app_core::lock::Why::Asked)).is_err(), "locked meanwhile");
+}

@@ -72,6 +72,8 @@ struct Live {
     turns: u64,
     /// the last thing that went wrong with a recording started by the shortcut, with when
     notice: Option<(u64, String)>,
+    /// how often a dictation was kept in this sitting: the Record page loads its list again when it changes
+    said: u64,
 }
 
 impl OfSitting for Live {
@@ -391,6 +393,13 @@ fn live_notes(own: &Own) -> Vec<(f32, String)> {
     own.get(LIVE_NOTES).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// A dictation into history, and the Record page told of it (`Live::said`), whoever started the recording
+fn keep(device: &Device, api: &Api, record: &commonty_voice::history::Record) -> Result<(), String> {
+    api.keep_dictation(record)?;
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.said += 1));
+    Ok(())
+}
+
 /// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
 fn stop_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool) -> Result<Value, String> {
     finish_recording(device, api, id, app, as_heard, false)
@@ -412,7 +421,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     match done {
         Finished::Dictation(d) => {
             if let Some(r) = &d.record {
-                api.keep_dictation(r)?;
+                keep(device, api, r)?;
             }
             // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
             // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
@@ -428,7 +437,7 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                     let device = sitting.device();
                     let own = Own::new(device);
                     let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
-                    let _ = api.keep_dictation(&commonty_voice::history::Record { text: cleaned, ..r });
+                    let _ = keep(device, &api, &commonty_voice::history::Record { text: cleaned, ..r });
                 });
             }
             Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang }))
@@ -647,10 +656,10 @@ impl DictationExt for Device {
             Some("retry") => finish_recording(self, &api, &id, None, false, true),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone())).unwrap_or_default();
+                let (state, notice, trigger, said) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said)).unwrap_or_default();
                 // a notice is shown for a minute, then it is old news
                 let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said }))
             }
             Some("level") => {
                 let r = recorder(self)?;

@@ -1,6 +1,7 @@
 // Commonty's thin C layer over llama.h (docs/design/dictation.md,
 // Dependencies): load a model, run one chat turn greedily. Flat arguments
 // only; no sampling choices reach the caller (temperature 0, always).
+#include "shim_log.h"
 #include "llama.h"
 #include "shim_dev.h"
 #include <cstring>
@@ -20,6 +21,7 @@ struct ce_llama {
 static bool g_backends = false;
 
 ce_llama * ce_llama_open(const char * path, int n_ctx, int n_gpu_layers, int threads) {
+    ce_quiet();
     if (!g_backends) { llama_backend_init(); g_backends = true; }
     llama_model_params mp = llama_model_default_params();
     // the strongest graphics device alone, or the processor

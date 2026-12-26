@@ -185,3 +185,24 @@ fn on_the_graphics_device_the_words_are_the_same_and_the_first_answer_is_not_the
     // the first answer is not the one that pays for the programs: it is not several times the second
     assert!(first_s < second_s * 3.0 + 1.0, "the first answer took {first_s:.2} s, the second {second_s:.2} s");
 }
+
+/// What `nothing_a_person_says_or_names_reaches_the_programs_output` looks at, run by it in a process of its own
+#[test]
+#[ignore = "run by nothing_a_person_says_or_names_reaches_the_programs_output"]
+fn heard_with_a_name_to_expect() {
+    assert!(!hear(&loaded(0), &jfk(), &[], &["Zwetschgenbaum"]).is_empty());
+}
+
+// the libraries print the text a model is asked with (the vocabulary: names of people and places) unless they are told not to
+#[test]
+fn nothing_a_person_says_or_names_reaches_the_programs_output() {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "heard_with_a_name_to_expect", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).into_owned();
+    assert!(run.status.success() && said.contains("1 passed"), "{said}");
+    for private in ["Zwetschgenbaum", "country", "<|im_start|>"] {
+        assert!(!said.contains(private), "{private:?} in {said}");
+    }
+}

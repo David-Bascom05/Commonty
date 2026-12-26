@@ -1,5 +1,6 @@
 // Commonty's thin C layer over llama.cpp's audio input (mtmd): Qwen3-ASR, a speech recogniser that is a small
 // language model fed the sound's encoding. Flat arguments only; the answer is greedy and the same every time.
+#include "shim_log.h"
 #include "llama.h"
 #include "mtmd.h"
 #include "shim_dev.h"
@@ -87,6 +88,7 @@ static void set_device(const char * name) {
 // `use_gpu`: the model's layers and the audio encoder go to the best device ggml finds (when this build has one); the
 // caller opens again with 0 if that fails. `why` says what failed.
 ce_asr * ce_asr_open(const char * model_path, const char * mmproj_path, int use_gpu, int threads, char * why, size_t room) {
+    ce_quiet();
     if (!g_asr_backends) { llama_backend_init(); g_asr_backends = true; }
     llama_model_params mp = llama_model_default_params();
     // the strongest graphics device alone (the model and its audio part both on it), or the processor

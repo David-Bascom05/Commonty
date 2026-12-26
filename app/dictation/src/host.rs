@@ -61,6 +61,10 @@ impl<P: Platform> Host for Hosted<'_, P> {
     fn finish(&mut self, app: Option<&str>) -> Result<String, String> {
         let as_heard = self.platform.as_heard();
         let done = self.with_api(|a| stop_recording(self.device, a, self.id, app, as_heard))?;
+        // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
+        if self.device.this_sitting().is_none() || !on(self.device) {
+            return Err("locked".into());
+        }
         Ok(done["text"].as_str().unwrap_or("").to_string())
     }
 

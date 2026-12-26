@@ -3,6 +3,7 @@
 // whisper struct and a library update cannot silently change a layout.
 #include "whisper.h"
 #include "shim_dev.h"
+#include "shim_log.h"
 #include <cstring>
 #include <cstdlib>
 #include <new>
@@ -15,6 +16,7 @@ struct ce_whisper {
 
 // Opens a model file. Returns null on any failure.
 ce_whisper * ce_whisper_open(const char * path, int use_gpu) {
+    ce_quiet();
     whisper_context_params p = whisper_context_default_params();
     p.use_gpu = use_gpu != 0;
     if (p.use_gpu) {
@@ -85,6 +87,7 @@ struct ce_vad {
 };
 
 ce_vad * ce_vad_open(const char * path, int threads) {
+    ce_quiet();
     whisper_vad_context_params p = whisper_vad_default_context_params();
     p.use_gpu = false; // the VAD is tiny; the CPU is faster than a GPU round trip
     p.n_threads = threads > 0 ? threads : 2;

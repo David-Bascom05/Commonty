@@ -73,8 +73,9 @@ export async function stopRecording() {
   }
 }
 
-// Record: the big button, the mode, and the words as they are said
-function recordBar(redraw) {
+// Record: the big button, the mode, and the words as they are said. `more`: something was kept, by whatever started its recording
+function recordBar(redraw, more) {
+  let kept;
   let mode = modes[0].key;
   const pick = el("c-tabs", { className: "dic-modes", ariaLabel: "Mode", tabs: modes.map(({ key, label }) => ({ key, label })), active: mode, onchange: (e) => { mode = e.detail; } });
   const button = el("button", { type: "button", className: "dic-rec", ariaLabel: "Record" }, icon("mic", 34)); // the one large round button, which the kit has not
@@ -125,6 +126,8 @@ function recordBar(redraw) {
       put(problem, "text", text);
       problem.hidden = !text;
       again.hidden = !s.kept;
+      if (kept !== undefined && s.said !== kept) more();
+      kept = s.said;
     } catch { /* locked meanwhile: the page goes */ }
   };
   const bar = el("div", { className: "dic-bar" }, pick, button, time, live, problem, again, note);
@@ -274,7 +277,7 @@ export const dictation = {
       } catch (e) { fail(e); }
     };
     const recorder = el("div", {});
-    const again = () => { recorder.replaceChildren(recordBar(again)); load(); };
+    const again = () => { recorder.replaceChildren(recordBar(again, load)); load(); };
     again();
     return el("div", { className: "dic-page" }, sidebar("dictation"), el("main", { className: "dic-main" }, el("div", { className: "dic-column" },
       el("h1", { className: "dic-title", text: "Record" }), modelsCard(), recorder,

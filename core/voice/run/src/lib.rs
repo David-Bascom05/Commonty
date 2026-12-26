@@ -295,6 +295,14 @@ pub struct Recorder {
     hint: Mutex<(Vec<String>, Vec<String>)>,
 }
 
+/// The lock drops the recorder: a recording in the air ends with it. Without this the thread that listens to it would never hear that
+/// it is over, and would keep its sound and the engine after the lock.
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 impl Recorder {
     pub fn new(source: Arc<dyn Source>) -> Recorder {
         Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), hint: Mutex::new((Vec::new(), Vec::new())) }
