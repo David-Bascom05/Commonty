@@ -20,9 +20,10 @@ pub fn leaked(password: &str) -> bool {
 }
 
 /// Easy to guess, for a password somewhere else (Passwords marks those): on the
-/// list, or fewer than 10^10 guesses. The account's own must be better (`check`)
+/// list, or fewer than 10^8 guesses, where zxcvbn itself starts to call one safe;
+/// eight random characters are above it. The account's own must be better (`check`)
 pub fn easy(password: &str, about: &[&str]) -> bool {
-    leaked(password) || zxcvbn::zxcvbn(password, about).guesses() < 10_000_000_000
+    leaked(password) || zxcvbn::zxcvbn(password, about).guesses() < 100_000_000
 }
 
 #[derive(Debug, PartialEq, Eq)]
