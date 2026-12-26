@@ -186,6 +186,18 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
+    /// a new name its box has not answered yet: the name before it, which
+    /// stays the computer's on the network too until then, and is its name
+    /// again if the box refuses
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renaming: Option<String>,
+    /// why its box refused the last new name, until the next one is asked
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rename_failed: String,
+    /// a new name whose outcome the box could not say: when it is asked
+    /// again, and the order
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rename_again: Option<(u64, String)>,
 }
 
 /// What a resize replaced
@@ -241,6 +253,19 @@ pub const MOST_DONE: usize = 16;
 /// a box's failure as kept, at most this many bytes
 pub const FAILED_MAX: usize = 200;
 
+// a box's words as kept: one line, at most FAILED_MAX bytes
+fn refusal(e: &str) -> String {
+    let mut e: String = e.chars().filter(|c| !c.is_control()).collect();
+    if e.len() > FAILED_MAX {
+        let mut at = FAILED_MAX;
+        while !e.is_char_boundary(at) {
+            at -= 1;
+        }
+        e.truncate(at);
+    }
+    if e.is_empty() { "its box gave no reason".into() } else { e }
+}
+
 /// One order waiting for its box: its count, and what it says
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -248,8 +273,9 @@ pub struct Waiting {
     pub seq: u64,
     pub at: u64,
     pub order: String,
-    /// a stop a revocation made: it waits until its box takes it, however
-    /// long that is, so what was revoked never runs again unseen
+    /// a stop a revocation made, or a new name: it waits until its box takes
+    /// it, however long that is, so what was revoked never runs again unseen
+    /// and a computer is never left between two names
     #[serde(default, skip_serializing_if = "is_false")]
     pub durable: bool,
 }
@@ -295,11 +321,34 @@ pub struct Computers {
     /// admitted again (`settle_games`)
     #[serde(skip)]
     pub refused_resizes: BTreeSet<String>,
+    /// new names a box just answered for (`settle_names`)
+    #[serde(skip)]
+    renamed: Vec<Renamed>,
     /// accounts closed by their owners, by account hex: the close's place
     /// in the users log and when this controller first saw it
     #[serde(default)]
     pub closed_seen: BTreeMap<String, (u64, u64)>,
 }
+
+/// A new name its box answered: of the two, `gone` is the computer's no more
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renamed {
+    pub owner: String,
+    pub name: String,
+    pub gone: String,
+    pub box_key: String,
+    /// in Trash meanwhile: on no network by either name
+    pub trashed: bool,
+}
+
+/// Whether a box's release says it takes a computer's new name
+pub fn takes_names<'a>(capabilities: impl IntoIterator<Item = &'a String>) -> bool {
+    capabilities.into_iter().any(|c| c == "compute-rename")
+}
+
+/// how long an order whose outcome the box could not say waits before it is
+/// asked again
+const ASK_AGAIN: u64 = 300;
 
 /// A box as placement sees it
 #[derive(Clone, Debug)]
@@ -651,12 +700,18 @@ impl Computers {
         best
     }
 
-    pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
+    // whether the box takes one more order now
+    fn may_push(&mut self, box_id: u64, now: u64) -> Result<(), String> {
         let orders = self.boxes.entry(box_id.to_string()).or_default();
         orders.waiting.retain(|w| w.live(now));
         if orders.waiting.len() >= MOST_WAITING {
             return Err("that box has as many orders waiting as it takes; try again later".into());
         }
+        Ok(())
+    }
+
+    pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
+        self.may_push(box_id, now)?;
         self.push_with(box_id, box_key, order, false, now);
         Ok(())
     }
@@ -678,6 +733,54 @@ impl Computers {
         self.changed.insert(box_key.to_string());
     }
 
+    /// Whether the member has a computer or a game server by this name, or
+    /// one that may yet have it again
+    pub(crate) fn named(&self, owner: &str, name: &str) -> bool {
+        self.of(owner).any(|(_, k)| k.name == name || k.renaming.as_deref() == Some(name))
+    }
+
+    /// Another name for one of the member's computers: its host name inside
+    /// and its name on their network, `member` theirs there. Its box puts it
+    /// on, restarting one that runs; until the box answers it has both names
+    /// on the network, so whichever it is up by is reached
+    pub fn rename(&mut self, owner: &[u8; 32], member: &str, id: &str, name: &str, now: u64) -> Result<Kept, String> {
+        let owner_hex = hex::encode(owner);
+        let k = self.kept.get(id).filter(|k| k.owner == owner_hex && k.kind == KIND_COMPUTER).cloned().ok_or("no computer of yours by that id")?;
+        if k.purging {
+            return Err("that computer is being purged".into());
+        }
+        if k.trashed != 0 {
+            return Err("that computer is in Trash".into());
+        }
+        if k.unmade {
+            return Err("its box could not make it: delete it and make another".into());
+        }
+        if !label_ok(name) {
+            return Err("a name of lowercase letters, digits and -, at most 40".into());
+        }
+        if k.renaming.is_some() {
+            return Err("its box is still putting the last name on it".into());
+        }
+        if k.name == name {
+            return Ok(k);
+        }
+        if self.named(&owner_hex, name) {
+            return Err("you have a computer by that name already".into());
+        }
+        let me = label(member);
+        if me.is_empty() {
+            return Err("your name makes no network name".into());
+        }
+        let order = serde_json::json!({ "do": "rename", "id": id, "name": name,
+            "networks": [{ "network": member_network(owner), "node": format!("{name}.{me}") }] });
+        // never lost on the way: both names are held until it is answered
+        self.may_push(k.box_id, now)?;
+        self.push_with(k.box_id, &k.box_key, order, true, now);
+        let k = Kept { name: name.into(), renaming: Some(k.name), rename_failed: String::new(), ..k };
+        self.kept.insert(id.to_string(), k.clone());
+        Ok(k)
+    }
+
     /// A member's new computer on `on`, on the member's own network as
     /// `<name>.<member>`, created and started there
     pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String> {
@@ -686,7 +789,7 @@ impl Computers {
         if self.kept.contains_key(&ask.id) {
             return Err("a computer with that id is kept already".into());
         }
-        if self.of(&owner_hex).any(|(_, k)| k.name == ask.name) {
+        if self.named(&owner_hex, &ask.name) {
             return Err("you have a computer by that name already".into());
         }
         if self.of(&owner_hex).count() >= MOST_PER_MEMBER || self.kept.len() >= MOST {
@@ -738,6 +841,9 @@ impl Computers {
                 invites_seen: 0,
                 resizing: None,
                 resize_failed: false,
+                renaming: None,
+                rename_failed: String::new(),
+                rename_again: None,
             },
         );
         Ok(())
@@ -773,6 +879,23 @@ impl Computers {
             let what = v["do"].as_str().unwrap_or_default();
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
+            if what == "rename" {
+                // not known: asked again after a while, both names held
+                if d.unknown {
+                    k.rename_again = Some((0, w.order));
+                    continue;
+                }
+                let Some(before) = k.renaming.take() else { continue };
+                let gone = match &d.error {
+                    None => before,
+                    Some(e) => {
+                        k.rename_failed = refusal(e);
+                        std::mem::replace(&mut k.name, before)
+                    }
+                };
+                self.renamed.push(Renamed { owner: k.owner.clone(), name: k.name.clone(), gone, box_key: k.box_key.clone(), trashed: k.trashed != 0 });
+                continue;
+            }
             match &d.error {
                 None if what == "purge" => {
                     self.kept.remove(id);
@@ -797,15 +920,7 @@ impl Computers {
                     }
                 }
                 Some(e) => {
-                    let mut e: String = e.chars().filter(|c| !c.is_control()).collect();
-                    if e.len() > FAILED_MAX {
-                        let mut at = FAILED_MAX;
-                        while !e.is_char_boundary(at) {
-                            at -= 1;
-                        }
-                        e.truncate(at);
-                    }
-                    k.failed = if e.is_empty() { "its box gave no reason".into() } else { e };
+                    k.failed = refusal(e);
                     match what {
                         // only the box's own refusal says it was not made
                         "create" if !d.unknown => {
@@ -851,6 +966,33 @@ impl Computers {
             }
         }
         Ok(changed)
+    }
+
+    /// After a box's outcomes: the names it answered for, for the engine to
+    /// put the network right by. One it could not say is asked again, not
+    /// at once: both names are held meanwhile
+    pub fn settle_names(&mut self, now: u64) -> Vec<Renamed> {
+        for (at, _) in self.kept.values_mut().filter_map(|k| k.rename_again.as_mut()) {
+            if *at == 0 {
+                *at = now + ASK_AGAIN;
+            }
+        }
+        std::mem::take(&mut self.renamed)
+    }
+
+    /// The new names due to be asked again, each as a fresh order: a box
+    /// takes none below the last it took, so one is never kept back in its
+    /// place while later orders go out
+    fn names_again(&mut self, now: u64) {
+        let due: Vec<_> = self.kept.values_mut()
+            .filter(|k| k.rename_again.as_ref().is_some_and(|(at, _)| *at != 0 && *at <= now))
+            .filter_map(|k| Some((k.box_id, k.box_key.clone(), k.rename_again.take()?.1)))
+            .collect();
+        for (box_id, box_key, order) in due {
+            if let Ok(order) = serde_json::from_str(&order) {
+                self.push_with(box_id, &box_key, order, true, now);
+            }
+        }
     }
 
     /// The member starts, stops, restarts, rebuilds (a new system disk,
@@ -1070,6 +1212,7 @@ impl Computers {
             });
         }
         self.settle_resizes(now);
+        self.names_again(now);
         self.boxes.retain(|_, o| !o.waiting.is_empty() || o.seq != 0);
     }
 }
@@ -1109,6 +1252,65 @@ pub(crate) mod tests {
             images: vec!["nixos".into()],
             jobs: Res::default(),
         }
+    }
+
+    // a new name is the computer's at once, the one before kept beside it
+    // until its box answers: taken, refused, or not known (asked again)
+    #[test]
+    fn a_new_name_holds_both_until_its_box_answers() {
+        let (me, id) = (hex::encode([1; 32]), "0123456789abcdef");
+        let mut c = Computers::default();
+        c.create(&[1; 32], "Alice", &ask(id, "dev"), &cand(1, true, false), 100).unwrap();
+        c.create(&[1; 32], "Alice", &ask("1123456789abcdef", "other"), &cand(1, true, false), 100).unwrap();
+        for bad in ["", "Work", "a--b", "other"] {
+            assert!(c.rename(&[1; 32], "Alice", id, bad, 100).is_err(), "{bad:?}");
+        }
+        assert!(c.rename(&[2; 32], "Bob", id, "work", 100).is_err(), "not theirs");
+        assert!(c.kept[id].renaming.is_none() && c.rename(&[1; 32], "Alice", id, "dev", 100).unwrap().renaming.is_none(), "its own name changes nothing");
+        let last = |c: &Computers| c.boxes["1"].waiting.last().unwrap().clone();
+        let k = c.rename(&[1; 32], "Alice", id, "work", 100).unwrap();
+        assert_eq!((k.name.as_str(), k.renaming.as_deref()), ("work", Some("dev")));
+        assert_eq!(c.pending("1123456789abcdef", &c.kept["1123456789abcdef"]).as_deref(), Some("create"));
+        let w = last(&c);
+        let o: serde_json::Value = serde_json::from_str(&w.order).unwrap();
+        assert_eq!((o["do"].as_str(), o["networks"][0]["node"].as_str()), (Some("rename"), Some("work.alice")));
+        assert!(w.live(100 + 10 * WAIT), "never lost on the way");
+        // neither name is another's meanwhile, nor is a second one taken
+        assert!(c.create(&[1; 32], "Alice", &ask("2123456789abcdef", "dev"), &cand(1, true, false), 100).is_err());
+        assert!(c.rename(&[1; 32], "Alice", id, "third", 100).is_err());
+        // not known: asked again, later, and past an order that went out
+        // meanwhile, which its box has taken
+        assert!(c.outcomes(1, &[Done { seq: w.seq, error: Some("outcome unknown".into()), unknown: true }]).unwrap());
+        assert_eq!(c.settle_names(200), vec![]);
+        c.change(&[1; 32], id, "stop", 250).unwrap();
+        let stop = last(&c).seq;
+        c.outcomes(1, &[Done { seq: stop, error: None, unknown: false }]).unwrap();
+        c.settle_names(251);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        let asked = |c: &Computers, now| c.answer(1, stop, &hex::encode([5; 32]), 1, now, &key).unwrap().len();
+        c.forget(200 + ASK_AGAIN - 1);
+        assert_eq!(asked(&c, 200 + ASK_AGAIN - 1), 0);
+        c.forget(200 + ASK_AGAIN);
+        assert_eq!(asked(&c, 200 + ASK_AGAIN), 1);
+        let w = last(&c);
+        assert!(w.seq > stop && w.order.contains("rename") && c.kept[id].rename_again.is_none(), "{w:?}");
+        c.change(&[1; 32], id, "start", 200 + ASK_AGAIN).unwrap();
+        // taken: the old name goes
+        c.outcomes(1, &[Done { seq: w.seq, error: None, unknown: false }]).unwrap();
+        let r = c.settle_names(300);
+        assert_eq!((r[0].name.as_str(), r[0].gone.as_str(), r[0].owner == me), ("work", "dev", true));
+        assert_eq!((c.kept[id].name.as_str(), &c.kept[id].renaming), ("work", &None));
+        // refused: back to it, said apart from a computer that failed
+        c.rename(&[1; 32], "Alice", id, "third", 300).unwrap();
+        c.outcomes(1, &[Done { seq: last(&c).seq, error: Some("no place\n for it".into()), unknown: false }]).unwrap();
+        let r = c.settle_names(300);
+        assert_eq!((r[0].name.as_str(), r[0].gone.as_str()), ("work", "third"));
+        let k = &c.kept[id];
+        assert_eq!((k.name.as_str(), k.rename_failed.as_str(), k.failed.as_str(), k.running), ("work", "no place for it", "", true));
+        // kept before names could change, and one in Trash keeps its name
+        assert!(!serde_json::to_string(&c.kept["1123456789abcdef"]).unwrap().contains("rename"));
+        c.change(&[1; 32], id, "delete", 300).unwrap();
+        assert!(c.rename(&[1; 32], "Alice", id, "fourth", 300).is_err());
     }
 
     // what CI jobs placed on a box hold is no computer's to have; a box whose

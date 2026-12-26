@@ -96,12 +96,13 @@ pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
     let held = list.iter().find(|c| c["id"] == id);
     let ok = match (o["do"].as_str().unwrap_or(""), held) {
         ("purge", h) => h.is_none(),
-        ("create" | "start" | "stop" | "delete" | "restore", None) => false,
+        ("create" | "start" | "stop" | "delete" | "restore" | "rename", None) => false,
         ("create", Some(_)) => true,
         ("start", Some(c)) => c["running"] == true,
         ("stop", Some(c)) => c["running"] == false,
         ("delete", Some(c)) => !c["trashed"].is_null(),
         ("restore", Some(c)) => c["trashed"].is_null(),
+        ("rename", Some(c)) if c["name"].is_string() => c["name"] == o["name"],
         // what the status cannot show (a save, a resize, a rebuild) or a
         // verb this agent does not know: never taken as done
         (other, _) => return Judged::Unknown(format!("the status cannot show a {other:?}")),
@@ -116,7 +117,7 @@ mod tests {
     #[test]
     fn an_order_is_judged_from_the_box_and_fails_closed() {
         let status = serde_json::json!({"computers": [
-            {"id": "0123456789abcdef", "running": true, "trashed": null},
+            {"id": "0123456789abcdef", "name": "dev", "running": true, "trashed": null},
             {"id": "1123456789abcdef", "running": false, "trashed": 5},
         ]});
         let j = |o: serde_json::Value| judged(&o.to_string(), &status);
@@ -129,6 +130,9 @@ mod tests {
         assert_eq!(j(serde_json::json!({"do": "purge", "id": "2123456789abcdef"})), Judged::Held, "a purge of one the box never had");
         assert_eq!(j(serde_json::json!({"do": "purge", "id": "1123456789abcdef"})), Judged::NotHeld, "still there");
         assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "2123456789abcdef"}})), Judged::NotHeld, "never made");
+        assert_eq!(j(serde_json::json!({"do": "rename", "id": "0123456789abcdef", "name": "dev"})), Judged::Held);
+        assert_eq!(j(serde_json::json!({"do": "rename", "id": "0123456789abcdef", "name": "work"})), Judged::NotHeld, "still by its old name");
+        assert!(matches!(j(serde_json::json!({"do": "rename", "id": "1123456789abcdef", "name": "work"})), Judged::Unknown(_)), "a status with no names");
         // nothing known is never done
         assert!(matches!(j(serde_json::json!({"do": "save-now", "id": "0123456789abcdef"})), Judged::Unknown(_)));
         assert!(matches!(j(serde_json::json!({"do": "teleport", "id": "0123456789abcdef"})), Judged::Unknown(_)));

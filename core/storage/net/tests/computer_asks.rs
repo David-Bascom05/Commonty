@@ -19,6 +19,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 const BOX: NodeKey = NodeKey([1; 32]);
 const HERS: NodeKey = NodeKey([2; 32]);
 const HIS: NodeKey = NodeKey([3; 32]);
+/// another member's device that is on her network
+const GUEST: NodeKey = NodeKey([4; 32]);
 
 fn entry(name: &str, owner: &str, carrier: NodeKey, hosted: bool) -> Entry {
     Entry { name: name.into(), owner: owner.into(), carrier, role: Role::Full, hosted }
@@ -30,6 +32,11 @@ fn network(owner: &str, tag: u8, nodes: Vec<Entry>) -> Network {
 
 // the box as commonty-storage-box sets it up, and each device's transport
 fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTransport>) {
+    let [hers, his, _] = fleet_of(dir);
+    (hers, his)
+}
+
+fn fleet_of(dir: &std::path::Path) -> [Arc<mem::MemTransport>; 3] {
     // the compute service's now.sock: one line each way
     let socket = dir.join("now.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -38,7 +45,9 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
             let mut conn = tokio::io::BufReader::new(conn);
             let mut line = String::new();
             if conn.read_line(&mut line).await.is_ok() {
-                let _ = conn.get_mut().write_all(b"{\"ok\":{\"running\":true,\"cpu\":0.5}}\n").await;
+                // what it was asked, beside the answer
+                let asked: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let _ = conn.get_mut().write_all(format!("{}\n", serde_json::json!({ "ok": { "running": true, "cpu": 0.5, "asked": asked } })).as_bytes()).await;
             }
         }
     });
@@ -57,7 +66,7 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
     let router = Router::new(at_box.clone());
     net_trust.set(&router);
     router.set(vec![
-        network("alice", 10, vec![entry("phone", "alice", HERS, false), entry("dev", "alice", BOX, true)]),
+        network("alice", 10, vec![entry("phone", "alice", HERS, false), entry("guest", "carol", GUEST, false), entry("dev", "alice", BOX, true)]),
         network("bob", 11, vec![entry("phone", "bob", HIS, false), entry("dev", "bob", BOX, true)]),
     ]);
     let answering = Arc::new(ComputeNow { socket, router: router.clone() });
@@ -78,14 +87,18 @@ fn fleet(dir: &std::path::Path) -> (Arc<mem::MemTransport>, Arc<mem::MemTranspor
         roster.set(BOX, Peer { kind: PeerKind::Box, name: "box".into(), owner: String::new() });
         hub.node(key, roster, vec![])
     };
-    (device(HERS), device(HIS))
+    [device(HERS), device(HIS), device(GUEST)]
 }
 
 async fn ask(device: &Arc<mem::MemTransport>, alpn: &[u8], node: &str) -> Result<serde_json::Value, String> {
+    ask_for(device, alpn, serde_json::json!({ "node": node })).await
+}
+
+async fn ask_for(device: &Arc<mem::MemTransport>, alpn: &[u8], what: serde_json::Value) -> Result<serde_json::Value, String> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let conn = device.dial(&NodeAddr::new(BOX), alpn).await.map_err(|e| e.to_string())?;
         let mut s = conn.open().await.map_err(|e| e.to_string())?;
-        s.send.write_all(serde_json::json!({ "node": node }).to_string().as_bytes()).await.map_err(|e| e.to_string())?;
+        s.send.write_all(what.to_string().as_bytes()).await.map_err(|e| e.to_string())?;
         s.send.shutdown().await.map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
@@ -104,6 +117,34 @@ async fn the_owner_hears_of_their_computer_on_a_box_that_holds_nothing_of_theirs
     // another member's device is let in as far, and hears nothing of hers
     let got = ask(&his, compute_now::ALPN, "dev.alice").await.unwrap();
     assert_eq!(got["error"], "no computer of yours on this box");
+}
+
+#[tokio::test]
+async fn only_the_owners_own_device_changes_a_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [hers, his, guest] = fleet_of(tmp.path());
+    let change = |node: &str| serde_json::json!({ "node": node, "key": { "add": { "key": "ssh-ed25519 AAAA", "name": "Phone" } } });
+    let got = ask_for(&hers, compute_now::ALPN, change("dev.alice")).await.unwrap();
+    // handed on with her network's id, made from her account key
+    let mut handed = change("dev.alice");
+    handed["network"] = hex::encode(NetId::of("member", &[10; 32]).0).into();
+    assert_eq!(got["asked"], handed, "{got}");
+    // a plain look asks for no change, as a box before this reads it
+    let got = ask(&hers, compute_now::ALPN, "dev.alice").await.unwrap();
+    assert_eq!(got["asked"], serde_json::json!({ "node": "dev.alice" }));
+    // another member's device on her network: it hears of the computer, and changes nothing
+    assert_eq!(ask(&guest, compute_now::ALPN, "dev.alice").await.unwrap()["cpu"], 0.5);
+    let got = ask_for(&guest, compute_now::ALPN, change("dev.alice")).await.unwrap();
+    assert_eq!(got["error"], "only its owner's own devices change who it lets in");
+    let got = ask_for(&his, compute_now::ALPN, change("dev.alice")).await.unwrap();
+    assert_eq!(got["error"], "no computer of yours on this box");
+    // nor hers on another member's
+    assert!(ask_for(&hers, compute_now::ALPN, change("dev.bob")).await.unwrap()["error"].is_string());
+    // more than an ask may hold
+    let mut long = change("dev.alice");
+    long["key"]["add"]["key"] = "A".repeat(4000).into();
+    let got = ask_for(&hers, compute_now::ALPN, long).await;
+    assert!(got.as_ref().map_or(true, |v| v["error"].is_string()), "{got:?}");
 }
 
 #[tokio::test]

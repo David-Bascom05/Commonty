@@ -763,6 +763,8 @@ mod tests {
             events: vec![],
             asleep: true,
             closing_start: None,
+            key_names: Default::default(),
+            keys_due: vec![],
         }
     }
 

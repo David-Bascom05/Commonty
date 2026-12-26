@@ -183,6 +183,8 @@ in
       "compute"
       # this room is CI jobs' too: the controller counts them against it
       "compute-shared"
+      # it takes a computer's new name
+      "compute-rename"
       "compute-cpu:${toString cfg.capacity.cpuMillis}"
       "compute-memory:${toString (cfg.capacity.memory / (1024 * 1024))}"
     ];

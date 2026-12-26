@@ -126,6 +126,12 @@ crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub str
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub waiting: Vec<Waiting>
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed :: pub box_key: String
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed :: pub gone: String
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed :: pub name: String
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed :: pub owner: String
+crate::compute: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renamed :: pub trashed: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub cpu_millis: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub home_bytes: u64
@@ -160,6 +166,9 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub ours: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub owner: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub purging: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub rename_again: Option<(u64, String)>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub rename_failed: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub renaming: Option<String>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub res: Res
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resize_failed: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resizing: Option<Before>
@@ -196,8 +205,10 @@ crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: 
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
 crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize
 crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn rename(&mut self, owner: &[u8; 32], member: &str, id: &str, name: &str, now: u64) -> Result<Kept, String>
 crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
+crate::compute: impl Computers :: pub fn settle_names(&mut self, now: u64) -> Vec<Renamed>
 crate::compute: impl Default for Policy
 crate::compute: impl Kept
 crate::compute: impl Kept :: pub fn held(&self) -> Res
@@ -230,6 +241,7 @@ crate::compute: pub fn past_any_box(b: &Candidate, cap: Res) -> String
 crate::compute: pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res>
 crate::compute: pub fn shares_room<'a>(capabilities: impl IntoIterator<Item = &'a String>) -> bool
 crate::compute: pub fn size_of(capabilities: &[String]) -> Option<Res>
+crate::compute: pub fn takes_names<'a>(capabilities: impl IntoIterator<Item = &'a String>) -> bool
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Ci
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: PublicGit

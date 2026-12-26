@@ -157,6 +157,7 @@ crate::compute_now: impl ComputeNow
 crate::compute_now: impl ComputeNow :: pub async fn answer(self: Arc<Self>, conn: Conn)
 crate::compute_now: pub const ALPN: &[u8]
 crate::compute_now: pub fn may_ask(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bool
+crate::compute_now: pub fn may_change(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> Option<NetId>
 crate::compute_now: pub struct ComputeNow
 crate::compute_now: pub struct ComputeNow :: pub router: Arc<Router>
 crate::compute_now: pub struct ComputeNow :: pub socket: PathBuf

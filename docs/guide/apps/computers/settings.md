@@ -27,7 +27,9 @@ Click **Access** to choose [where a terminal opens](connect.md#in-the-app-itself
 1. Open the computer and click **Settings**.
 2. **General** shows its name, state, size, system and box, and whose hardware that is. You can also reset it or delete it here.
 3. **Size** shows its cores, memory and disks, and how much of each is in use.
-4. **Access** has the command, address and login to copy.
+4. **Access** has the command, address and login to copy, and the keys it lets in.
+
+You can also [change its name and who can sign in](name-and-keys.md).
 
 ## Another size
 

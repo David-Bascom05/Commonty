@@ -109,6 +109,9 @@ fn tell(host: &Mutex<Host>) {
     }
 }
 
+/// How often a computer is given the key changes it has still to take
+const KEYS_EVERY: Duration = Duration::from_secs(10);
+
 /// How often a computer left running is tried again at the service's start
 const RESTORE_TRIES: u32 = 30;
 
@@ -156,6 +159,16 @@ fn serve(path: &str) -> Result<String, String> {
     std::thread::spawn(move || loop {
         tell(&telling);
         std::thread::sleep(TELL_EVERY);
+    });
+    // and takes the key changes made while it was off
+    let keyed = host.clone();
+    std::thread::spawn(move || loop {
+        let due = lock(&keyed).keys_due();
+        for id in due {
+            // not up yet, mostly: the next round
+            let _ = commonty_compute_box::keys::settle(&keyed, &id);
+        }
+        std::thread::sleep(KEYS_EVERY);
     });
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
@@ -231,7 +244,7 @@ fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
             let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
             if let Ok(mut out) = conn.try_clone() {
                 let mut line = String::new();
-                if BufReader::new(conn.take(1024)).read_line(&mut line).is_ok_and(|n| n > 0) {
+                if BufReader::new(conn.take(2048)).read_line(&mut line).is_ok_and(|n| n > 0) {
                     let _ = writeln!(out, "{}", now::ask(&now, &host, &line));
                 }
             }

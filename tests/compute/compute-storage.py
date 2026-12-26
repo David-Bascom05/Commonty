@@ -66,8 +66,8 @@ with subtest("one reaches the other's SSH by its .internal name"):
         box.execute("journalctl --no-pager -u commonty-storage -u commonty-compute | tail -60 >&2")
         raise
 
-def now(node, user="root"):
-    ask = shlex.quote(json.dumps(dict(node=node)))
+def now(node, user="root", **more):
+    ask = shlex.quote(json.dumps(dict(node=node, **more)))
     run = f"echo {ask} | commonty-compute-box now {CONF}"
     if user != "root":
         run = f"echo {ask} | systemd-run --pipe --quiet -p User={user} -p SupplementaryGroups=commonty-compute-now commonty-compute-box now {CONF}"
@@ -91,6 +91,24 @@ with subtest("what a computer is doing now, for the network service only"):
     events = [e["what"] for e in v["events"]]
     assert events[0] == "created" and events[-1] == "started", v
     assert "error" in now("nothing.alice"), "a node not on this box"
+
+with subtest("a key let in while it runs opens it, and taken out opens it no more"):
+    box.succeed("ssh-keygen -q -t ed25519 -N '' -f /root/k2")
+    two = " ".join(box.succeed("cat /root/k2.pub").split()[:2])
+    box.succeed(inside(62500, A, "cat > /tmp/k2 && chmod 600 /tmp/k2", stdin="/root/k2"))
+    opens = inside(62500, A, "ssh -n -i /tmp/k2 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no "
+                   "-o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 dana@replica.blog.alice.internal whoami")
+    box.fail(opens + " | grep -qx dana")
+    v = now("replica.blog.alice", user="commonty-storage", network=net, key=dict(add=dict(key=two, name="Phone")))["ok"]
+    assert [k["name"] for k in v["keys"]][-1] == "Phone" and len(v["keys"]) == 2, v
+    box.wait_until_succeeds(opens + " | grep -qx dana", timeout=60)
+    # the file ends with a line break: a key appended by hand is its own line
+    box.succeed(inside(62501, B, "test -z \"$(tail -c1 /home/dana/.ssh/authorized_keys)\""))
+    v = now("replica.blog.alice", network=net, key=dict(remove=dict(key=two)))["ok"]
+    assert len(v["keys"]) == 1, v
+    retry(lambda _: not now("replica.blog.alice")["ok"]["leaving"], timeout_seconds=60)
+    box.fail(opens + " | grep -qx dana")
+    assert "error" in now("replica.blog.alice", network=net, key=dict(remove=dict(key=" ".join(key.split()[:2])))), "its last key"
 
 with subtest("purged from Trash, its disks and user are freed"):
     order(dict(do="delete", id=B))

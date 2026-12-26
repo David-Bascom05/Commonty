@@ -25,7 +25,7 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
             c.as_object_mut().unwrap().extend(d.as_object().unwrap().clone());
             w.push(Made { c, since: at });
         };
-        add(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 4000, "memory": 8u64 << 30, "running": true, "trashed": 0, "box": "home2", "kind": "computer", "ours": false }), disks(16, 48));
+        add(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 4000, "memory": 8u64 << 30, "running": true, "trashed": 0, "box": "home2", "kind": "computer", "ours": false, "canRename": true }), disks(16, 48));
         add(json!({ "id": "2123456789abcdef", "name": "ci", "os": "nixos", "cpuMillis": 2000, "memory": 4u64 << 30, "running": false, "trashed": 0, "box": "home3", "kind": "computer", "ours": true }), disks(8, 24));
         add(json!({ "id": "3123456789abcdef", "name": "mc", "os": "nixos", "cpuMillis": 2000, "memory": 4u64 << 30, "running": true, "trashed": 0, "box": "home3", "kind": "game-server" }), disks(8, 8));
         add(json!({ "id": "1123456789abcdef", "name": "old", "os": "nixos", "cpuMillis": 1000, "memory": 2u64 << 30, "running": false, "trashed": 1_797_000_000, "box": "home3", "kind": "computer" }), disks(8, 8));
@@ -54,7 +54,32 @@ fn raw(m: &Made) -> Value {
     } else if c["pending"].is_string() && ms > 1500 {
         c["pending"] = Value::Null;
     }
+    if c["pending"].is_null() {
+        c["renaming"] = Value::Null;
+    }
     c
+}
+
+/// the walk's own device, whose key made dev
+fn this_key() -> (String, String) {
+    let v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+    (v["key"].as_str().unwrap_or_default().to_string(), "laptop".into())
+}
+
+/// The keys dev lets in, and those it is still to let go of, as its box
+/// says them; one is on its way for a moment
+static KEYS: Mutex<Vec<(String, String, bool, Instant)>> = Mutex::new(Vec::new());
+
+fn keys(v: &mut Value) {
+    let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    if k.is_empty() {
+        let bare = this_key().0.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        k.push((bare, String::new(), true, Instant::now() - std::time::Duration::from_secs(5)));
+    }
+    k.retain(|k| k.2 || k.3.elapsed().as_millis() < 1500);
+    let one = |k: &(String, String, bool, Instant)| json!({ "key": k.0, "name": k.1, "due": k.3.elapsed().as_millis() < 1500 });
+    v["keys"] = k.iter().filter(|k| k.2).map(one).collect();
+    v["leaving"] = k.iter().filter(|k| !k.2).map(one).collect();
 }
 
 fn view(m: &Made) -> Value {
@@ -134,6 +159,11 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                     { "at": t - 9 * 86_400, "what": "created" },
                 ],
             });
+            let mut v = v;
+            // ci's box is one from before keys could be changed
+            if m.c["id"] == "0123456789abcdef" {
+                keys(&mut v);
+            }
             let mut v = commonty_app_computers::computers::now_shown(&v, &[t - 7200]);
             v["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
             Ok(v)
@@ -188,6 +218,36 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                 "running": true, "trashed": 0, "box": if a["where"] == "myHardwareOnly" { "home3" } else { "home2" }, "pending": "create" });
             w.push(Made { c, since: Instant::now() });
             Ok(view(w.last().unwrap()))
+        }
+        "rename" => {
+            if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err("you have a computer by that name already".into());
+            }
+            let m = w.iter_mut().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            m.since = Instant::now();
+            m.c["renaming"] = m.c["name"].clone();
+            m.c["name"] = action["name"].clone();
+            m.c["pending"] = json!("rename");
+            Ok(view(m))
+        }
+        "key" => {
+            let mut v = json!({});
+            keys(&mut v);
+            let change = commonty_app_computers::computers::key_change(action, || Ok(this_key()))?;
+            {
+                let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+                let key = |v: &Value| v["key"].as_str().unwrap_or_default().to_string();
+                let gone = key(if change["add"].is_null() { &change["remove"] } else { &change["add"] });
+                let had = k.iter().position(|k| k.0 == gone).map(|at| k.remove(at));
+                if change["add"].is_null() {
+                    k.push((gone, had.map(|h| h.1).unwrap_or_default(), false, Instant::now()));
+                } else {
+                    k.push((gone, change["add"]["name"].as_str().unwrap_or_default().into(), true, Instant::now()));
+                }
+            }
+            keys(&mut v);
+            let v = commonty_app_computers::computers::now_shown(&v, &[]);
+            Ok(json!({ "keys": v["keys"], "leaving": v["leaving"] }))
         }
         what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
             if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) {
