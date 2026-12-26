@@ -253,7 +253,7 @@ impl PhotosAgentExt for Device {
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match &whole {
-                            Some(r) => commonty_photos_render::edited(&original, r)?,
+                            Some(r) => crate::photos::edited_file(&item, &original, r)?,
                             None => original,
                         }
                     }

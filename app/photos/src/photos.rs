@@ -428,6 +428,15 @@ pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Ite
 /// What the edited photo is saved as: a JPEG beside its original
 pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
 
+/// It: when the photo was taken is kept, so it sorts beside the original
+pub(crate) fn edited_file(i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
+    Ok(commonty_photos_core::exif::with_taken(&commonty_photos_render::edited(original, r)?, i.taken, i.offset_minutes))
+}
+/// Android's own part of the app takes a file to be saved in one piece, in
+/// the little memory it has
+pub const MOST_ON_A_PHONE: u64 = 100 << 20;
+pub const TOO_LARGE_ON_A_PHONE: &str = "This one is too large to save on a phone. Save it on a computer.";
+
 /// How many of these photos have something blurred in their edits, saved or
 /// kept aside. One whose edits cannot be read now counts too.
 pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
@@ -446,10 +455,9 @@ pub trait PhotosExt {
     fn photos_weekly(&self);
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
-    #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
-    #[cfg(not(target_os = "android"))]
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
+    fn photos_download_name(&self, action: &Value) -> Result<String, String>;
     #[cfg(not(target_os="android"))]
     fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>;
@@ -587,7 +595,6 @@ impl PhotosExt for Device {
     /// What Download saves, and its name: the photo with its edits, or the
     /// original only where `what` says so. Edits that cannot be read or drawn
     /// now are an error, never the original instead: something may be blurred.
-    #[cfg(not(target_os = "android"))]
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
         if action["what"] == "original" { return self.photos_original(action); }
         self.photos_unlocked()?;
@@ -595,13 +602,23 @@ impl PhotosExt for Device {
         let edits = whole_edit(self, &item)?;
         let (name, original) = self.photos_original(action)?;
         match edits {
-            Some(r) => Ok((edited_name(&name), commonty_photos_render::edited(&original, &r)?)),
+            Some(r) => Ok((edited_name(&name), edited_file(&item, &original, &r)?)),
             None => Ok((name, original)),
         }
     }
 
+    /// The name alone, for the question where it goes: at once, before the
+    /// photo is read. Refused here where it is more than a phone can hand on
+    fn photos_download_name(&self, action: &Value) -> Result<String, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?.read();
+        let i = p.get(&id(action)?, self.hidden_open()).ok_or("no such photo")?;
+        if action["what"] != "original" && shown_as(i).is_some() { return Ok(edited_name(&i.name)); }
+        if cfg!(target_os = "android") && i.bytes > MOST_ON_A_PHONE { return Err(TOO_LARGE_ON_A_PHONE.into()); }
+        Ok(i.name.clone())
+    }
+
     /// A photo's original, byte for byte, and its name.
-    #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
