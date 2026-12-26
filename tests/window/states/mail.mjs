@@ -246,8 +246,33 @@ await look({
       await see(`!${there("1")} && !${there("2")} && !document.querySelector(".pick-bar").checkVisibility()`, "the picked messages are not archived");
       await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.join() === "41,40,1,2")`, "several are not archived as one");
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("2 archived"))`, "it does not say how many it archived");
+      // back before it is saved
+      await p.run(`window.__held = "markAll"`);
       await undo();
+      await see(`${there("1")} && ${there("2")}`, "Undo waits for the save");
+      await p.run("window.__held = null; window.__answer()");
+      await pause();
       await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
+      // a mark and a label show at once, and one that is not saved is put back
+      if (width >= 1000) {
+        await row("2");
+        await see(shows("A subject that", "2"), "message 2 does not open");
+        const unread = `document.querySelector('.msg[data-id="2"]')?.classList.contains("unread")`, tagged = `[...document.querySelectorAll(".tags .chip")].some((c) => c.textContent.includes("bills"))`;
+        await p.run(`window.__held = "markAll"`);
+        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+        await press("Mark unread");
+        await see(unread, "Mark unread waits for the save");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`!${unread}`, "a mark that is not saved stands");
+        await p.run(`window.__held = "label"`);
+        await press("Label");
+        await p.run(`(() => { const f = document.querySelector(".label-field"); f.value = "bills"; f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        await see(tagged, "a label waits for the save");
+        await p.run(`window.__held = null; window.__answer("the disk is full")`);
+        await see(`!${tagged}`, "a label that is not saved stands");
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
+        await mail();
+      }
       // by the keyboard: along the list, archived and back, a reply, and no key
       // of a reply's own text taken for one
       if (width >= 720) {
