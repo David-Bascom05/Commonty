@@ -167,6 +167,9 @@ struct Telling {
     at_it: bool,
 }
 
+/// An address being served: dropping the second part stops it
+pub type Served = (std::net::SocketAddr, Box<dyn Send>);
+
 /// The device: a handle, so what runs beside it (a service's own thread,
 /// hooks.rs) keeps it while it needs it
 #[derive(Clone)]
@@ -194,6 +197,8 @@ pub struct Parts {
     pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
     // one change to what is published at a time (buckets.rs)
     pub(crate) publishing: Mutex<()>,
+    pub(crate) git_address: Mutex<Option<Served>>,
+    pub(crate) keys: Mutex<Option<std::sync::Arc<commonty_accounts_limited::store::Store>>>,
     pub pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -546,6 +551,8 @@ impl Device {
             users: Mutex::new(None),
             s3: Mutex::new(None),
             publishing: Mutex::new(()),
+            git_address: Mutex::new(None),
+            keys: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             offering: Mutex::new(None),
@@ -1746,6 +1753,9 @@ impl Device {
         self.privnet.stop();
         // the S3 address answers no one while locked (buckets.rs)
         self.s3.lock().unwrap_or_else(|p| p.into_inner()).take();
+        // and the git address (app/git keys.rs)
+        self.git_address.lock().unwrap_or_else(|p| p.into_inner()).take();
+        self.keys.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.net.stop_transport(epoch);
     }
 
@@ -1903,6 +1913,11 @@ impl Device {
     /// Unlocked now, without waiting for the client (out on a sync, or a
     /// save writing to disk): what reads from this device's own copies ask
     /// first. The sitting as `session` reads it, never held up
+    /// Where git over HTTP is served this sitting; a lock empties it
+    pub fn git_address(&self) -> std::sync::MutexGuard<'_, Option<Served>> {
+        self.git_address.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub fn unlocked_here(&self) -> Result<(), String> {
         if self.session().is_none() {
             return Err("locked".into());

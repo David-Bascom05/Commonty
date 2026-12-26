@@ -2,3 +2,109 @@
 
 body.frame-app { height: auto; min-height: 100vh; overflow: visible; }
 body.frame-app #view { overflow: visible; }
+
+/* the front page */
+.site-front .hero { background: var(--bar-navy, var(--navy)); color: #fff; padding: 40px 24px 60px; } /* on navy, light and dark alike */
+.site-front .hero > * { max-width: 760px; margin-inline: auto; }
+.site-front .hero h1 { font-size: clamp(var(--t-xl), 5vw, calc(var(--t-xl) * 1.6)); line-height: 1.08; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+.site-front .hero p { margin: 12px auto 22px; font-size: var(--t-md); color: var(--head-ink); }
+.site-front .find { display: flex; gap: var(--s2); }
+.site-front .find c-search { flex: 1; width: auto; min-width: 0; }
+.site-front .find c-search .box { height: 50px; border-color: transparent; }
+.site-front .find c-button > button { height: 50px; }
+.front-body { max-width: 1168px; margin: -28px auto 0; padding: 0 24px 56px; }
+.site-front h2 { font-size: var(--t-lg); font-weight: 700; }
+.ways { display: grid; grid-template-columns: 1.35fr 1fr 1fr; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.ways section { min-width: 0; padding: 20px 22px; }
+.ways section + section { border-left: 1px solid var(--line-soft); }
+.ways p { margin: 6px 0 14px; color: var(--ink-2); }
+.chosen { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px; margin-top: 36px; }
+.chosen > .card { grid-column: 1 / -1; }
+.chosen .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.chosen .all { font-weight: 600; color: var(--link); }
+.few { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+.few article { min-width: 0; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
+.few article:nth-child(odd) { border-right: 1px solid var(--line-soft); }
+.few article:last-child, .few article:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+.few article p { margin: 4px 0 8px; color: var(--ink-2); overflow-wrap: anywhere; }
+.few .rname { font-weight: 700; color: var(--link); overflow-wrap: anywhere; }
+.few .meta { display: flex; gap: 16px; font-size: var(--t-sm); color: var(--ink-2); }
+.git .topics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chosen .topics { margin: 12px 0 28px; }
+.git .topics .glabel { height: 28px; border-radius: 14px; padding: 0 12px; font-size: var(--t-sm); max-width: 100%; }
+.people { margin-top: 8px; }
+.person { display: flex; align-items: center; gap: 10px; min-height: 46px; border-top: 1px solid var(--line-soft); color: var(--ink); }
+.person:first-child { border-top: 0; }
+.person b { color: var(--link); overflow: hidden; text-overflow: ellipsis; }
+.person span:last-child { margin-left: auto; font-size: var(--t-sm); color: var(--ink-2); white-space: nowrap; }
+
+/* a command with its copy button */
+.cmd { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.cmd code { flex: 1; min-width: 0; font: 500 var(--t-sm)/1.5 var(--mono); padding: 5px 0; overflow-wrap: anywhere; }
+
+/* beside a repository's code */
+.about .row, .clone-pop .row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* the same clone address stands beside the code already */
+@media (min-width: 861px) { .with-about .tools .pop-wrap:has(> .clone-pop) { display: none; } }
+
+/* the way into the app */
+.git .card.pad { display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; }
+.git .card.pad .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.in-app { max-width: 560px; }
+.in-app p { margin: 0; color: var(--ink-2); }
+.in-app ol { margin: 14px 0 0; padding-left: 22px; }
+.c-popup.need a { text-decoration: none; }
+.in-app li { margin: 6px 0; }
+.git .card.say { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.git .changes { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+.git .changes h2 { font-size: var(--t-md); font-weight: 700; }
+.git .muted { margin: 0; color: var(--ink-2); }
+.git .brow.tag .end a { padding: 8px 6px; font-weight: 600; color: var(--link); }
+
+/* who wrote each line */
+.blame { overflow: hidden; }
+.blame .run { display: grid; grid-template-columns: 260px minmax(0, 1fr); border-top: 1px solid var(--line-soft); }
+.blame .run:first-child { border-top: 0; }
+.blame .why { min-width: 0; padding: 3px 14px; font-size: var(--t-sm); background: var(--bar); border-right: 1px solid var(--line-soft); }
+.blame .why > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blame .why a { color: var(--link); }
+.blame .why span { color: var(--ink-2); }
+.blame .lines { overflow-x: auto; }
+.blame .line { display: flex; font: 500 var(--t-sm)/1.6 var(--mono); min-width: max-content; }
+.blame .n { width: 52px; flex-shrink: 0; padding-right: 14px; text-align: right; color: var(--ink-4); user-select: none; }
+.blame .t { white-space: pre; padding-right: 16px; }
+
+@media (max-width: 860px) {
+  .ways, .chosen, .few { grid-template-columns: minmax(0, 1fr); }
+  .ways section + section { border-left: 0; border-top: 1px solid var(--line-soft); }
+  .few article:nth-child(odd) { border-right: 0; }
+  .few article:nth-last-child(2):nth-child(odd) { border-bottom: 1px solid var(--line-soft); }
+  .site-front .hero { padding: 28px 16px 52px; }
+  .front-body { padding: 0 16px 40px; }
+  .blame .run { grid-template-columns: minmax(0, 1fr); }
+  .blame .why { border-right: 0; }
+}
+
+/* dark: the kit's tokens again, for a visitor whose device asks for it.
+   Navy and green are words in one place and ground in another, so the
+   grounds are named apart */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bar-navy: #0B1624; --fill: #2A7D5A; --fill-2: #22684B; /* dark: the header's navy, and a button's green under white words */
+    --navy: #DCE8F5; --navy-2: #B5D0EE; --green: #7FD1AA; --green-dark: #A5E2C5; /* dark: words and links */
+    --ground: #0E141B; --paper: #161E27; --panel: #1C2631; --bar: #1A232D; --picked: #1E3148; /* dark: grounds */
+    --ink: #E4E9EE; --ink-2: #B4BEC8; --ink-3: #A3AEB9; --ink-4: #93A0AC; --ink-5: #8794A1; --ink-off: #6C7884; /* dark: words, strong to faint */
+    --line: #2B3744; --line-soft: #25303C; --edge: #3B4959; /* dark: lines */
+    --wait-bg: #3A2D14; --wait-ink: #F0CE8C; --danger: #F0A093; --ok-bg: #173528; --ok-ink: #9FDCBD; --warn-bg: #42211A; --warn-ink: #F3B7A4; --grey-bg: #27323E; --grey-ink: #B4BEC8; /* dark: notices */
+    --link: #8FBDEE; --add-bg: #173528; --add-ink: #B9E8D0; --del-bg: #3D1F1B; --del-ink: #F3C2B8; --del: #F0A093; --mark: #6A5312; /* dark: code and diffs */
+  }
+  c-header, c-header.searching .mid { background: var(--bar-navy); }
+  .gbtn.primary, .site-front c-button > button { background: var(--fill); border-color: var(--fill); }
+  .gbtn.primary:hover, .site-front c-button > button:hover { background: var(--fill-2); border-color: var(--fill-2); }
+  .c-toast:not(.error) { background: var(--bar-navy); }
+  .git .avatar { background: var(--bg, var(--fill)); }
+  .git-search .check[aria-checked="true"] .box { background: var(--fill); border-color: var(--fill); }
+  .git .st-merged, .git .tevent.merged .icon { color: #C6A0E6; } /* dark: the purple of merged, as git.css has its own */
+}
