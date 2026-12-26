@@ -9,6 +9,7 @@ mod mic;
 mod selftest;
 pub mod models;
 pub mod talk;
+mod unsaid;
 pub mod voice;
 
 use commonty_app_device::device::Device;
