@@ -105,6 +105,7 @@ export function sitePage(p, host, main, show) {
     return card("Make a site from this repository",
       note(plan.framework ? `${plan.framework} found. These settings fit most ${plan.framework} sites.` : "No known framework was found. Say what to run, if anything."),
       form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
+      note("Builds run only on your own boxes, so that nobody else can change the files before they are published."),
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
 
@@ -156,7 +157,7 @@ export function sitePage(p, host, main, show) {
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
-        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box is free" }) : null)),
+        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box of yours is free" }) : null)),
       el("span", { className: "end" }, link(show.actions, { className: "gbtn", text: "See the run" }))) : null, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
         : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,

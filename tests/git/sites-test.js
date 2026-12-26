@@ -73,6 +73,7 @@ try {
   await press("c-toggle button", "My hardware only");
   await press(".danger-zone button", "Take down");
   await press(".c-popup-foot button", "Take down");
+  is(work.textContent.includes("Builds run only on your own boxes"), true, "and where it is built is said");
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
 

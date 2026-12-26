@@ -1446,7 +1446,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
   may go anywhere (`runs: any-box`) is a public one. A job with a secret or
-  an environment goes only to the owner's own boxes; one with an OIDC token,
+  an environment, or the build of the repository's site (sites.md), goes only to
+  the owner's own boxes; one with an OIDC token,
   or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the

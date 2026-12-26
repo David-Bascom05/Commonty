@@ -64,6 +64,12 @@ Rules that follow:
   fetch it: the app opens it on the member's device (Previews only for
   members).
 
+- A site is built only on the owner's own boxes, also when its repository is
+  public and its other jobs go to any box: another's box could change the files
+  before the device signs them, and nothing would show it. The page says so when
+  a site is set up. What a job on any other box leaves for the site is refused,
+  and the end of its log says why.
+
 ## Previews only for members
 
 **Open** beside a deployment on the Site tab shows it in the member's own
@@ -179,6 +185,8 @@ does.
   keeps nothing: after a restart it reads the same again. It serves a label
   only for the account whose username is in it, what one of that account's
   devices signed, at most 100 sites and 64 MiB of file lists a member.
+- Of one member's names it asks at most 16,384 a look, and passes over what no
+  site of theirs has. What is served goes on being served past that.
 - **The front door** asks its own program when this box agreed to hold the site
   and is still named, else the boxes that do, over the transport. One that is
   not reached in 2 seconds, or does not begin its answer in 8, is passed over
@@ -280,9 +288,11 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A site's redirects used to send people elsewhere | targets are what the member wrote; a visitor's path cannot name a host | `a_redirect_leads_only_where_the_member_wrote` |
 | Phishing | reserved names (compute.md), an admin's signed takedown of a site or a file | `an_admin_suspends_a_site_or_a_file_and_nobody_else_does` |
 | Another box asks for one site and names a second, one on My hardware only | the request's own name must be the site it asked for, read one way only, one request a stream | `a_box_that_asks_for_one_site_gets_no_other` (`homes.rs`) |
-| A connection the tunnel began for another service answers for a site | on a box with sites every request ends its connection | `a_connection_ends_after_a_request_unless_it_changes_protocol` (`core/storage/net/src/front.rs`) |
+| A connection the tunnel began for another service answers for a site | on a box with sites every request ends its connection | `a_connection_ends_after_a_request_whatever_it_asks_to_change_to` (`core/storage/net/src/front.rs`) |
 | A fault in the program strangers talk to changes or deletes members' files | the box's store lets its account read and nothing else, by the account the kernel names | `an_account_that_may_only_read_changes_nothing` (`core/storage/store/tests/protection_off.rs`), `tests/sites/whole.py` |
 | A member's own records keep the box busy: rubbish, thousands of tiny chunks | a share of each look, what was no good is left for a minute, no more chunks than a size needs | `a_member_s_rubbish_is_read_only_so_far_and_not_again` (`homes.rs`), `a_file_in_needless_many_chunks_is_no_deployment` |
+| A member's thousands of names under `sites/` keep the box's store busy | so many a look, and what is no site's is passed over | `a_member_s_junk_names_are_listed_only_so_far` (`homes.rs`) |
+| A box that builds the site changes its files before they are signed | built only on the owner's own boxes, and refused from any other | `a_public_linux_job_goes_to_any_box_and_the_rest_home` (`app/git/src/ci.rs`), `sites_in_storage` |
 | One byte of a large file asked for again and again | the whole chunk counts | `over_http_a_byte_of_a_large_chunk_counts_as_the_chunk` |
 | A site's header clears the cookies of the sites beside it, or keeps a file at the edge for good | refused, and the edge is told an hour at most | `a_repository_sets_no_cookie_and_ends_no_header`, `the_edge_asks_again_within_the_hour_whatever_a_site_says` |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |

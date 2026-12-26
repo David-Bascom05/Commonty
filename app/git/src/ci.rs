@@ -518,7 +518,7 @@ impl Ci<'_> {
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut refused = None;
         if let Some(spec) = p.spec.as_ref().filter(|_| passed) {
-            let (said, why) = self.deploy_site(spec, kept_artifacts);
+            let (said, why) = self.deploy_site(spec, kept_artifacts, true);
             masked.extend_from_slice(said.as_bytes());
             refused = why;
         }
@@ -642,9 +642,11 @@ impl Ci<'_> {
 
     /// The files a passed job left for the repository's site, kept as a
     /// deployment (docs/design/sites.md). What came of it, for the end of the
-    /// run's log, and why it was not deployed: that fails no run
-    fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8]) -> (String, Option<String>) {
-        let Some(built) = built_for_site(spec) else { return Default::default() };
+    /// run's log, and why it was not deployed: that fails no run. `at_home`: it
+    /// ran on a box of the owner's own
+    fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8], at_home: bool) -> (String, Option<String>) {
+        let Some(mut built) = built_for_site(spec) else { return Default::default() };
+        built.at_home = at_home;
         self.git_ahead(&spec.repo, false);
         let kept = self.git_change(|c| {
             if commonty_git::sites::now(c, &spec.repo)?.is_none() {
@@ -725,7 +727,7 @@ fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git
         ("pull_request", Some(n)) => Some(n.try_into().ok()?),
         _ => return None,
     };
-    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now() };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false };
     (!spec.fork).then_some(built)
 }
 
@@ -900,6 +902,8 @@ fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
     spec.public && spec.runs == "any-box" && spec.secrets == "none" && !spec.oidc && spec.environment.is_none()
         // only the owner's own box runs a job's virtual machines
         && !spec.kvm
+        // nor makes the files the member's device signs as their site
+        && spec.workflow != commonty_git::siteapp::FILE
         // a box building from the public repository has no earlier job's files
         && spec.resolved.as_ref().is_none_or(|r| r.artifacts.is_none())
         && builtin().iter().any(|i| Some(&i.name) == spec.image.as_ref() && i.os == Os::Linux)
@@ -1223,7 +1227,7 @@ impl Ci<'_> {
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut refused = None;
         if passed {
-            let (said, why) = self.deploy_site(&p.spec, &artifacts);
+            let (said, why) = self.deploy_site(&p.spec, &artifacts, false);
             log.extend_from_slice(said.as_bytes());
             refused = why;
         }
@@ -1343,6 +1347,10 @@ mod sender_tests {
         let mut vm = spec(&["ubuntu-24.04"]);
         vm.kvm = true;
         assert!(!goes_public(&vm) && goes_home(&vm));
+        // nor the build of the repository's site
+        let mut site = spec(&["ubuntu-24.04"]);
+        site.workflow = commonty_git::siteapp::FILE.into();
+        assert!(!goes_public(&site) && goes_home(&site));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
         // one that names an environment is never a public box's: it goes home,
