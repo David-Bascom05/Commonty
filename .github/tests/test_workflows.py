@@ -90,6 +90,12 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(text.count(line), 1)
                 text = text.replace(line, "")
                 self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-crates-"] * 2)
+            if path.name == "os.yml":
+                # the engine job, out of the other cache kept.yml saves on main
+                engine, line = jobs(text)["engine"], "extra-substituters = file://$RUNNER_TEMP/kept?trusted=true"
+                self.assertEqual((text.count(line), engine.count(line)), (1, 1))
+                self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", engine), ["nix-kept-"] * 2)
+                text = text.replace(line, "")
             self.assertNotRegex(text, r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
         users = {(p.name, n) for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
         self.assertEqual(users, {("os.yml", "checks")})
