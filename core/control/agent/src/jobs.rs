@@ -170,6 +170,12 @@ fn unfollow(config: &Config, runs: &std::collections::BTreeSet<String>, before: 
     }
 }
 
+/// Whether one of them ended and was not told of yet (private.rs)
+pub fn ended(journal_path: &Path, told: &mut std::collections::BTreeSet<String>) -> bool {
+    let running: Vec<_> = followed(journal_path).into_iter().map(|(a, _)| a).collect();
+    private::ended(&running, told, &mut super::Installed(EXECUTOR.into()))
+}
+
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
