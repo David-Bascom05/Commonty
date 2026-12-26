@@ -1061,6 +1061,18 @@ in
         cat log
         mv log $out
       '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window =
+    pkgs.runCommand "docs-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/docs.mjs ${../app/web} ${../docs/guide} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # a tooltip in a real Chromium: only of what is cut off, never the system's
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window =
