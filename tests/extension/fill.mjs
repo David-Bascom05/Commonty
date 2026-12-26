@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { real, realPage, site as siteOf } from "./real.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -85,7 +86,8 @@ const PAGES = {
 let serverPort;
 const served = (q, a) => {
   if (q.url === "/away") return void a.writeHead(302, { location: "https://evil.test/" }).end();
-  const body = PAGES[new URL(q.url, "https://x").pathname];
+  const { pathname } = new URL(q.url, "https://x");
+  const body = realPage(q.headers.host ?? "", pathname) ?? PAGES[pathname];
   a.writeHead(body ? 200 : 404, { "content-type": "text/html" });
   a.end((body ?? "").replaceAll(":PORT", ""));
 };
@@ -1579,6 +1581,163 @@ test("a_lying_page_gets_no_passkey", async () => {
 
 // everything the extension has stored after all of the above, by the
 // browser's own word and in the files of its profile: settings, no more
+// ---- pages shaped like the ones people meet (real.mjs) ----
+const made = [];
+for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
+  const n = siteOf(r), user = r.email ? `${n}@mail.test` : `${n}.moreno`;
+  const did = {}; made.push([n, r.name, did]);
+  const step = async (k, f) => { try { await f(); did[k] = "yes"; } catch (e) { did[k] = "NO"; did.why ??= `${k}: ${String(e.message).split("\n")[0].slice(0, 150)}`; } };
+  await say("unlock"); // a page's counts begin anew
+  const host = r.kind === "code" ? "library.test" : `${n}.test`, path = r.kind === "code" ? `/${n}` : "/";
+  const go = async (to = `https://${host}`) => {
+    const p = await visit(path, to);
+    const at = async (sel) => {
+      if (sel.startsWith("R.")) return (await p.evaluateHandle(`R.${sel.slice(2)}`)).asElement();
+      const l = (r.frame ? p.frameLocator(r.frame) : p).locator(sel);
+      await l.waitFor({ state: "visible", timeout: 4000 });
+      return l;
+    };
+    if (r.open) await (await at(r.open)).click();
+    const press = async (sel) => { await (await at(sel)).click({ timeout: 4000 }); await wait(300); };
+    const write = async (sel, v) => { await press(sel); await p.keyboard.press("Control+A"); await p.keyboard.type(v); await wait(50); };
+    const next = async () => { if (r.next) { await press(r.next); await wait(500); } };
+    const send = async () => { if (r.go === "Enter") { await (await at(r.p)).press("Enter"); } else await press(r.go); };
+    const got = () => until(async () => {
+      for (const f of p.frames()) {
+        const o = await f.evaluate(() => window.got ?? (location.pathname === "/done" ? Object.fromEntries(new URLSearchParams(location.search)) : null)).catch(() => null);
+        if (o) return o;
+      }
+    }, "sent to the page");
+    const value = async (sel) => (await at(sel)).inputValue();
+    const traps = async () => { for (const f of p.frames()) assert.deepEqual(await f.evaluate(() => [...document.querySelectorAll("[data-trap]")].filter((e) => e.value).map((e) => e.name)).catch(() => []), [], "a field that is none of ours was filled"); };
+    return { p, at, press, write, next, send, got, value, traps };
+  };
+  const choose = async (g, sel, who) => {
+    await g.press(sel);
+    const m = await menuUp(g.p); await wait(300);
+    if (who) assert.deepEqual(await m.locator(".row .name").allTextContents(), who, "offered");
+    await m.locator(".row").first().click({ timeout: 4000 });
+    await until(() => g.value(sel), `${sel} filled`);
+  };
+  const fields = Object.entries(r.more ?? {});
+  const ask = async (g, words, press) => {
+    const m = await barUp(g.p);
+    assert.equal(await m.locator("h1").textContent(), words);
+    const asked = await m.locator("input").evaluateAll((l) => l.map((i) => i.value));
+    seen = [];
+    await m.locator(press).click({ timeout: 4000 });
+    await until(() => kept().length, "kept");
+    return asked;
+  };
+  const nowhere = async (sel, open = go) => {
+    for (const [k, to] of [["other site", `https://${n}-evil.test`], ["http", `http://${host}`]]) await step(k, async () => {
+      seen = [];
+      const g = await open(to);
+      if (sel) await g.press(sel);
+      const m = await wait(400).then(() => menuOf(g.p));
+      assert.ok(!m || await m.locator(".row .name").count() === 0, "offered here");
+      assert.ok(!seen.some((l) => /^(fill|code) /.test(l)), "asked for here");
+      await g.p.close();
+    });
+  };
+  const seed = async (g) => { await g.p.goto(`https://${host}/seed`); await wait(300); await g.p.click("#u"); await g.p.keyboard.type(user); await g.p.click("#p"); await g.p.keyboard.type("made-up-1"); await g.p.click("#go"); await ask(g, "Save this login?", ".go"); };
+
+  if (r.kind === "login") {
+    const enter = async (g, password) => { await g.write(r.u, user); await g.next(); await g.write(r.p, password); if (r.eye) await g.press(r.eye); await g.send(); };
+    await step("saved", async () => {
+      const g = await go(); await enter(g, "made-up-1");
+      assert.equal((await ask(g, "Save this login?", ".go"))[1], user, "the user name in the question");
+      assert.ok(kept()[0].startsWith(`keep https://${host} ${user} made-up-1 `), kept()[0]);
+      await g.p.close();
+    });
+    if (did.saved !== "yes") { const p = await visit("/none"); await seed({ p }); await p.close(); }
+    await step("filled", async () => {
+      const g = await go();
+      await choose(g, r.u, [host]);
+      did.offered = "yes";
+      assert.equal(await g.value(r.u), user);
+      await g.traps();
+      if (r.next) { await g.next(); if (!r.unseen || !await g.value(r.p)) await choose(g, r.p, [host]); }
+      await until(async () => await g.value(r.p) === "made-up-1", "the password");
+      await g.traps();
+      await g.send();
+      const o = await g.got();
+      assert.deepEqual([o.username ?? o.email, o.password], [user, "made-up-1"], "what the page got");
+      if (r.unseen) assert.equal(o.early, "", "filled before it was in sight");
+      await noBar(g.p);
+      await g.p.close();
+    });
+    did.offered ??= "NO";
+    await step("updated", async () => {
+      const g = await go(); await enter(g, "made-up-2");
+      await ask(g, "Save the new password?", ".go");
+      assert.match(kept()[0], new RegExp(`^keep https://${host} ${user.replace(".", "\\.")} made-up-2 .*Some`));
+      await g.p.close();
+    });
+    await nowhere(r.u);
+  } else if (r.kind === "signup") {
+    await step("made", async () => {
+      const g = await go();
+      for (const [sel, v] of fields) await g.write(sel, v);
+      if (r.u) await g.write(r.u, user);
+      await choose(g, r.p);
+      const password = await g.value(r.p);
+      assert.match(password, /^[!-~]{20}$/);
+      if (r.html.includes('id="q"')) assert.equal(await g.value("#q"), password, "the second one");
+      await g.send();
+      assert.equal((await g.got()).password, password);
+      did.sent = password;
+      const asked = await ask(g, "Save this login?", ".go");
+      did.saved = "yes";
+      if (r.u) assert.equal(asked[1], user);
+      assert.ok(kept()[0].includes(` ${password} `));
+      await g.p.close();
+    });
+    did.saved ??= "NO"; delete did.sent;
+  } else if (r.kind === "change") {
+    const p = await visit("/none"); await seed({ p }); await p.close();
+    await step("filled", async () => {
+      const g = await go();
+      await choose(g, "#o", [host]);
+      did.offered = "yes";
+      assert.deepEqual([await g.value("#o"), await g.value(r.p), await g.value("#q")], ["made-up-1", "", ""]);
+      await choose(g, r.p); did.made = "yes";
+      const password = await g.value(r.p);
+      assert.equal(await g.value("#q"), password);
+      await g.send();
+      const o = await g.got();
+      assert.deepEqual([o.old, o.password, o.again], ["made-up-1", password, password]);
+      await ask(g, "Save the new password?", ".go");
+      assert.ok(kept()[0].includes(` ${password} `)); did.updated = "yes";
+      await g.p.close();
+    });
+    await nowhere("#o");
+  } else if (r.kind === "code") {
+    await step("filled", async () => {
+      const g = await go();
+      await choose(g, r.p, ["Library, Ana"]);
+      did.offered = "yes";
+      await wait(300); await g.send();
+      assert.equal((await g.got()).code, "287082");
+      await g.p.close();
+    });
+    await nowhere(r.p);
+  } else {
+    // a login kept for the frame's own site: not offered inside another's page
+    const p = await visit("/none"); await p.goto(`https://${n}-accounts.test/box`); await wait(300);
+    await p.click("#u"); await p.keyboard.type(user); await p.click("#p"); await p.keyboard.type("made-up-1"); await p.click("#go"); await ask({ p }, "Save this login?", ".go"); await p.close();
+    seen = [];
+    const g = await go(); await g.press(r.u); await noMenu(g.p);
+    assert.ok(!seen.some((l) => /^(fits|fill)/.test(l)), "the app was not asked");
+    did["other site"] = "yes";
+  }
+  assert.ok(!did.why, did.why);
+});
+test("a real page: the table", async () => {
+  const cols = ["saved", "offered", "filled", "updated", "made", "other site", "http"];
+  return `\n     ${["", ...cols].join(" | ")}\n${made.map(([n, name, d]) => `     ${n} ${name} | ${cols.map((c) => d[c] ?? "-").join(" | ")}${d.why ? ` | ${d.why}` : ""}`).join("\n")}`;
+});
+
 test("what is stored", async () => {
   await freshCounts();
   await setSignIn(true);
