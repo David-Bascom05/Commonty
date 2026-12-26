@@ -170,6 +170,38 @@ fn code_search_finds_words_and_phrases() {
     assert_eq!(all.code("owner:bob parse", 1, &open).total, 0);
 }
 
+// what a viewer reads beside a file: plain files of one commit, whatever the
+// branch says since, and never the way a link points
+#[cfg(unix)]
+#[test]
+fn files_of_one_commit_and_no_links() {
+    let (t, _) = made();
+    let d = t.path();
+    std::os::unix::fs::symlink("../README.md", d.join("docs/link.md")).unwrap();
+    std::os::unix::fs::symlink("docs", d.join("way")).unwrap();
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "Links"]);
+    let r = Repo::open(d).unwrap();
+    let files = r.beside(None, "main").unwrap();
+    write(d, "README.md", b"later");
+    git(d, &["commit", "-q", "-am", "Later"]);
+    let get = |p: &str| files.get(p, 1000).unwrap();
+    assert_eq!(files.commit, git(d, &["rev-parse", "HEAD^"]));
+    assert_eq!(get("README.md").as_deref(), Some(&b"# Demo\n\nA small repository.\n"[..]));
+    assert!(get("docs/notes.txt").is_some());
+    for none in ["docs/link.md", "way/notes.txt", "way", "docs", "", "none.md", "README.md/x"] {
+        assert!(get(none).is_none(), "{none}");
+    }
+    // a folder's plain files by name, and none of a link to it
+    assert_eq!(get("docs/").as_deref(), Some(&b"notes.txt"[..]));
+    for none in ["way/", "README.md/", "none/"] {
+        assert!(get(none).is_none(), "{none}");
+    }
+    assert!(files.get("../", 1000).is_err());
+    assert!(files.get("../README.md", 1000).is_err());
+    assert!(files.get("README.md", 5).unwrap().is_none());
+}
+
 #[test]
 fn languages_are_of_the_code_and_contributors_of_the_history() {
     let (t, _) = made();
@@ -222,4 +254,18 @@ fn a_merge_counts_for_no_one_and_a_person_is_one_address() {
     assert_eq!(who, vec![("Ann".to_string(), 3), ("Bea".to_string(), 1)]);
     let said = serde_json::to_string(&repo.about(None, "main").unwrap()).unwrap();
     assert!(!said.contains("example.com"), "{said}");
+}
+
+// While a copy is being made a folder's list can be missing: the paths of the
+// others are given, and that some are not
+#[test]
+fn paths_known_so_far_say_when_more_are_coming() {
+    let (t, _) = made();
+    let whole = |r: &Repo| r.paths_here(None, "main").unwrap();
+    let all: Vec<String> = ["README.md", "docs/notes.txt", "logo.bin", "src/lib.rs"].map(String::from).to_vec();
+    assert_eq!(whole(&Repo::open(t.path()).unwrap()), (all.clone(), false));
+    let docs = git(t.path(), &["rev-parse", "HEAD:docs"]);
+    std::fs::remove_file(t.path().join(".git/objects").join(&docs[..2]).join(&docs[2..])).unwrap();
+    let here: Vec<String> = all.into_iter().filter(|p| !p.starts_with("docs/")).collect();
+    assert_eq!(whole(&Repo::open(t.path()).unwrap()), (here, true));
 }

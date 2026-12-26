@@ -15,6 +15,7 @@ commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-mail = { path = "../../core/mail/seal" }
 commonty-mail-box = { path = "../../core/mail/box" }
 commonty-storage = { path = "../../core/storage/store" }
+base64 = "0.22"
 blake3 = "1"
 getrandom = "0.2"
 hex = "0.4"
@@ -24,6 +25,8 @@ serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
+# the texts kept for the search (texts.rs), as storage compresses its files
+zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 # the message size the mail Worker and the sealed format take

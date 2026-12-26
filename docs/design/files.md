@@ -201,3 +201,17 @@ waits while it is in Trash.
 |---|---|---|
 | two devices star at once and one star is lost | each star is its own file | by its form |
 | a rename or a move loses it | the change that moves the file moves its star after | `a_star_stays_with_what_it_is_on` |
+
+## Copies and versions
+
+- A copy points at the same content: nothing is read or sent again
+  (`copy_all` in storage's `drive.rs`). It is a file of its own from then on.
+- Ctrl+C and Ctrl+V copy in Files, between folders, until a lock.
+- Details list a file's versions, also those from before it was renamed. One
+  put back becomes the newest; the others stay.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
+| some of the files are copied and not the rest | one commit or none | the same |
+| another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |

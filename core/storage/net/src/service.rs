@@ -1241,6 +1241,7 @@ impl Repairer {
                 break;
             }
             part.stripes = 0;
+            self.back(&frames.said.take(), t);
             refused += part.lease_refused;
             r.add(&part);
             behind.pieces = behind.pieces.saturating_sub(part.rebuilt);
@@ -1252,6 +1253,20 @@ impl Repairer {
             // time in this round
             if part.throttled > 0 || refused >= 8 || now() >= frames.until {
                 break;
+            }
+        }
+    }
+
+    // A box thought gone that has just shown a piece it holds is back: nothing
+    // more is begun on its silence, each piece asking it the same again, and
+    // the next round asks it for its room and disks whether or not their time
+    // has come
+    fn back(&self, said: &[(u64, bool)], t: u64) {
+        for (place, _) in said.iter().filter(|(p, holds)| *holds && self.silence(*p, t) > 0) {
+            self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).note(*place, Asked::Answered, t);
+            let boxes = self.listed.as_ref().map(|l| l.boxes()).unwrap_or_default();
+            if let Some(b) = boxes.iter().find(|b| disk_of(place_id(&b.key), *place).is_some()) {
+                self.peers.again(&b.key);
             }
         }
     }

@@ -4,7 +4,7 @@
 //! covers exactly what an export paints.
 use commonty_photos_core::raw;
 use commonty_photos_core::recipe::{Rect, Recipe};
-use commonty_photos_render::{edited, layer, make, paint_words, picture, sample};
+use commonty_photos_render::{edited, layer, make, paint_words, picture, sample, sheet, SHEET_ACROSS, SHEET_CELL, SHEET_MOST};
 
 fn size(j: &[u8]) -> (u32, u32) {
     let i = image::load_from_memory(j).unwrap();
@@ -75,4 +75,26 @@ fn the_editors_layer_covers_what_an_export_paints() {
     assert!(painted > 0);
     // no words, no layer
     assert_eq!(layer("", 0.0, 0.0, 20.0).unwrap().width, 0);
+}
+
+#[test]
+fn a_sheet_holds_each_tile_in_its_place_and_leaves_a_missing_one_grey() {
+    let flat = |c: [u8; 3]| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(256, 256, image::Rgb(c)).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    };
+    let mut tiles: Vec<Option<Vec<u8>>> = (0..SHEET_ACROSS as u8 + 2).map(|k| Some(flat([k * 25, 0, 200]))).collect();
+    tiles[3] = None;
+    tiles[4] = Some(b"not a picture".to_vec());
+    let s = image::load_from_memory(&sheet(&tiles).unwrap()).unwrap().into_rgb8();
+    assert_eq!((s.width(), s.height()), (SHEET_ACROSS * SHEET_CELL, 2 * SHEET_CELL));
+    for i in 0..tiles.len() as u32 {
+        let p = s.get_pixel(i % SHEET_ACROSS * SHEET_CELL + SHEET_CELL / 2, i / SHEET_ACROSS * SHEET_CELL + SHEET_CELL / 2).0;
+        let want = if i == 3 || i == 4 { [225, 228, 226] } else { [i as u8 * 25, 0, 200] };
+        assert!(p.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 8), "{i}: {p:?}, not {want:?}");
+    }
+    // never more than its most, whatever is asked
+    assert!(sheet(&[]).is_err());
+    assert!(sheet(&vec![None; SHEET_MOST + 1]).is_err());
 }
