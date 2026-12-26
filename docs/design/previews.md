@@ -76,7 +76,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | AVIF | not shown (see Threats), and offered to be saved, as every file here that has no text and can't be drawn | none |
 | SVG | the same, sharp at every scale | the same |
 | STEP, on Linux | faces with their colours, edges, and the assembly as a list to show or hide parts of | before and after, and one picture with what came and went |
-| .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
+| .fg, ForgeCAD's language | its solid, on Linux, as a STEP file's; and its text in colour, its parameters, the files it names as links | before and after, and one picture with what came and went; and its lines, as every text's |
 | KiCad: .kicad_sch, .kicad_pcb, .kicad_sym, .kicad_mod | in KiCad's colours: a sheet with its frame and the sheets under it as links; a board's layers, each to show or hide, zones, pads with their nets, vias, holes; a library's symbols by name; a footprint. Letters are our own strokes, set as KiCad sets its own | before and after side by side; one over the other, what stayed grey, by whole item (a part, a track, a symbol) |
 | CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
@@ -96,7 +96,7 @@ An SVG is still drawn by the browser on the page's own thread, as no worker
 can draw one: a stop comes between two slices, of at most 25 000 elements, not
 inside one.
 
-## STEP
+## STEP and .fg
 
 A STEP file says how its surfaces run, not where its triangles are. ForgeCAD
 (David's) works those out, in a program of its own beside the app, on Linux:
@@ -112,13 +112,25 @@ them opens a file or a connection, starts a program, signals the app or makes
 memory that can be run. Where that can't be had it reads nothing, and the
 picture isn't there: there is no weaker way.
 
+A `.fg` file is a program that makes a part, and may read others: a part it
+places, a STEP file, a font. What it names is read by Git, not by the program:
+its strings are looked through for names, theirs in turn, and each is a plain
+file of the same repository at the same commit, 300 of them at most and 64 MiB
+together. They go over with the document, and ForgeCAD finds them in a tree in
+memory: `forgecad.patch` makes that its only file system, and is all that is
+changed of it. What it then builds is written as STEP, in the same program, and
+read as any other STEP file. A document that doesn't build says why in
+ForgeCAD's words, with its line. A drawing, a schematic or a board has no
+solid, and is shown as its code alone; the code of the others is there while
+the solid is made.
+
 Elsewhere than on Linux, and where it can't be drawn, one line says why, with
 the text under it.
 
 `build.sh` is the one place that fetches, tries and builds it; every job that
 makes the app for Linux calls it (.github/tests/test_shapes.py), and it fails on a
 machine that can't shut the program in.
-ForgeCAD's ten crates come from one commit of its public repository
+ForgeCAD's crates, 37 of them, come from one commit of its public repository
 (`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output).
 They are not in the workspace, so only who builds that program needs them. Were
 the repository no longer public, the build says so.
@@ -154,9 +166,12 @@ and `tests/window/previews.mjs` (a real browser).
 | a file that takes its reader over | the reader is given bytes and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
 | an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
 | a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
-| a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together | why a file can't be shown is never in the file's own words |
+| a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together (but for why a .fg isn't built, below) | why a file can't be shown is never in the file's own words |
 | a STEP file that takes its reader over | the program that reads it has shut itself in before it reads: no file, network, other program or process | it can do nothing else (each tried from inside, core/shapes/program/tests/contained.rs) |
 | a STEP file that never ends, or fills the memory | 20 s, 60 s of processor time, 3 GiB, one file at a time, 64 MiB in and out | its memory and its time end; one that goes on is ended (core/shapes/tests/contract.rs) |
+| a .fg file that names files it should not see | Git reads what it names, never the program: a plain file, by a path inside the repository, at the same commit; a link is none | roots, links and too many steps up are none (core/shapes/tests/contract.rs, core/git/view/tests/view.rs, app/git/src/e2e_git.rs); a path that leads out is refused by the program too (contained.rs) |
+| .fg files that name each other without end, or very many | each read once; 300 files, 3 000 names, 64 MiB | files that name the next for ever are refused (core/shapes/tests/contract.rs) |
+| why a .fg isn't built, in words made of the file's own | 400 characters without control characters, set as text only | cut and cleaned (core/shapes/tests/contract.rs) |
 | what that program writes, once taken over | read as a hostile file is, every number checked | what it can't be is refused; spoiled bytes are drawn or refused (tests/web/shapes.test.mjs) |
 | its source changed under us | fetched by its commit, which git and Nix check | the build stops |
 | a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |

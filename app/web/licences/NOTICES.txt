@@ -18,18 +18,36 @@ Unicode's emoji list and the English search words for it from its CLDR
   page can have. Sources: https://www.unicode.org/Public/emoji and
   https://github.com/unicode-org/cldr
 
-On Linux, 3D pictures of STEP files are made by commonty-shapes, which has
+On Linux, 3D pictures of STEP and .fg files are made by commonty-shapes, which has
 parts of ForgeCAD built into it:
 
 ForgeCAD (David Bascom), under the Mozilla Public License 2.0
-  (MPL-2.0.txt): ten of its crates, unchanged, at commit
+  (MPL-2.0.txt): its language and what that is made of, at commit
   d0277cc43ef77bf4dd52d11368c38d38cdf0a236. Source:
   https://github.com/David-Bascom05/ForgeCAD
+  One change, that its files are read from memory: core/shapes/forgecad.patch
+  in Commonty's source, under the same licence.
+  Its tables of materials, tools and makers' limits are restated from what
+  those publish, each with its source; none of them is a maker's own profile.
   Its sines, logarithms and the like follow FreeBSD's msun (fdlibm):
   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
   Developed at SunPro, a Sun Microsystems, Inc. business. Permission to use,
   copy, modify, and distribute this software is freely granted, provided
   that this notice is preserved.
+
+Within it, for words cut into a part: Open Sans (Steve Matteson), under the
+  Apache License 2.0 (Apache-2.0.txt), and Source Sans 3, Copyright
+  2010-2024 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source',
+  under the SIL Open Font License 1.1 (OFL-1.1.txt). Sources:
+  https://github.com/googlefonts/opensans and
+  https://github.com/adobe-fonts/source-sans
+
+Within it too, the Hershey fonts:
+  - The Hershey Fonts were originally created by Dr. A. V. Hershey while
+    working at the U. S. National Bureau of Standards.
+  - The format of the Font data in this distribution was originally created
+    by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica, MA
+    01821 (mit-eddie!ci-dandelion!hurt).
 
 On Linux, playing videos goes through GStreamer and its plugins. The .deb
 and .rpm packages ask the system for them. The AppImage carries its own

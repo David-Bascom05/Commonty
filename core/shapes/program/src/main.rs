@@ -1,6 +1,8 @@
-//! `commonty-shapes`: a STEP, IGES or Parasolid file on standard input, its
-//! parts as triangles on standard output (`wire`). Shut in before it reads a
+//! `commonty-shapes`: a STEP, IGES or Parasolid file on standard input, or
+//! with `fg` a ForgeCAD document and the files it names (`fg`), its parts as
+//! triangles on standard output (`wire`). Shut in before it reads a
 //! byte (`shut`); ended by whoever started it when it takes too long.
+mod fg;
 mod paint;
 mod shut;
 mod wire;
@@ -18,15 +20,28 @@ fn main() -> ExitCode {
         eprintln!("shapes: this computer can't contain it: {e}");
         return ExitCode::from(3);
     }
+    let what = std::env::args().nth(1);
     #[cfg(feature = "probe")]
-    if let Some(what) = std::env::args().nth(1) { return probe(&what); }
+    if let Some(what) = what.as_deref().filter(|w| *w != "fg") { return probe(what); }
     let mut text = Vec::new();
     if std::io::stdin().lock().take(MOST as u64 + 1).read_to_end(&mut text).is_err() || text.len() > MOST { return ExitCode::from(4); }
+    let mut said = fg::Said::default();
+    if what.as_deref() == Some("fg") {
+        (text, said) = match fg::step(text) {
+            Ok(made) => made,
+            Err(why) => {
+                // the document's own fault, in ForgeCAD's words: the page shows them as text
+                let said: String = why.chars().map(|c| if c.is_control() { ' ' } else { c }).take(400).collect();
+                return if std::io::stdout().lock().write_all(said.as_bytes()).is_ok() { ExitCode::from(8) } else { ExitCode::from(7) };
+            }
+        };
+        if text.len() > MOST { return ExitCode::from(6); }
+    }
     let limits = forge_step::part21::Limits { max_bytes: MOST, max_values: 32 << 20, max_instances: 8 << 20, ..Default::default() };
     let Ok(read) = forge_step::read::import_drawn(&text, &limits) else { return ExitCode::from(5) };
     let colours = paint::colours(&text, &limits);
     drop(text);
-    match wire::written(read, &colours) {
+    match wire::written(read, &colours, &said) {
         Ok(out) if out.len() > MOST => ExitCode::from(6),
         Ok(out) if std::io::stdout().lock().write_all(&out).is_ok() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(7),

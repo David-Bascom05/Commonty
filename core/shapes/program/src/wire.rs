@@ -7,6 +7,7 @@
 //!   u32 placed: u32 part, 12 x f64 (three axes, then where, in mm), u32 names, a text each
 //!   u32 parts of the file there is no picture of
 //! app/web/shared/preview/read/shapes.js reads it, and believes none of it.
+use crate::fg::Said;
 use crate::paint::{bytes, Colours};
 use forge_step::read::{Imported, Solid};
 use forge_topo::Name;
@@ -44,7 +45,7 @@ fn painted(s: &Solid, triangles: &[u32], colours: &Colours) -> (Vec<[u8; 3]>, Ve
     (all, each)
 }
 
-pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
+pub fn written(read: Imported, colours: &Colours, said: &Said) -> Result<Vec<u8>, TooMuch> {
     let mut out = b"CSHP\x01\0\0\0".to_vec();
     let (mut at, mut each) = (BTreeMap::new(), Vec::new());
     let mut left = read.refusals.len();
@@ -55,8 +56,9 @@ pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
     number(&mut out, each.len())?;
     for (s, m) in &each {
         text(&mut out, &s.name)?;
-        out.push(u8::from(s.colour.is_some()));
-        out.extend(bytes(s.colour.unwrap_or_default()));
+        let colour = s.colour.map(bytes).or_else(|| said.colours.get(&s.name).copied());
+        out.push(u8::from(colour.is_some()));
+        out.extend(colour.unwrap_or_default());
         number(&mut out, m.positions.len())?;
         for p in &m.positions { for v in [p.x, p.y, p.z] { out.extend((v as f32).to_le_bytes()); } }
         number(&mut out, m.triangles.len())?;
@@ -76,7 +78,7 @@ pub fn written(read: Imported, colours: &Colours) -> Result<Vec<u8>, TooMuch> {
         if placed.len() >= PLACED || drawn > TRIANGLES { return Err(TooMuch); }
         let (f, c) = (&o.frame, |v: forge_math::Vec3| [v.x, v.y, v.z]);
         let [x, y, z] = [c(f.x().into()), c(f.y().into()), c(f.z().into())];
-        placed.push((part, [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], f.origin.x, f.origin.y, f.origin.z], o.instance_path.iter().take(DEEP).map(String::as_str).collect()));
+        placed.push((part, [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], f.origin.x, f.origin.y, f.origin.z], o.instance_path.iter().take(DEEP).map(|n| said.uses.get(n).unwrap_or(n).as_str()).collect()));
     }
     for (s, _) in &each {
         if used.contains(&s.entity) { continue; }

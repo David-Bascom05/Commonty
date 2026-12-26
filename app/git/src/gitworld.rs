@@ -109,7 +109,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_shapes(|file| commonty_shapes::shapes(file, || true))
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_shapes(|path, file, beside| commonty_shapes::shapes(path, file, beside, || true))
     }
 
     pub fn storage(&self) -> PathBuf {

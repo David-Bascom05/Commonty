@@ -68,10 +68,10 @@ pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces> {
     std::sync::Arc::new(InSitting(device.clone(), device.this_sitting()))
 }
 
-/// What draws a STEP file's shapes for this sitting: ended by a lock
-pub fn shapes(device: &Device) -> impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static {
+/// What draws a file's shapes for this sitting: ended by a lock
+pub fn shapes(device: &Device) -> impl Fn(&str, Vec<u8>, commonty_git::app::Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static {
     let sitting = device.this_sitting();
-    move |file| commonty_shapes::shapes(file, || sitting.as_ref().is_some_and(|s| s.now()))
+    move |path, file, beside| commonty_shapes::shapes(path, file, beside, || sitting.as_ref().is_some_and(|s| s.now()))
 }
 
 #[cfg(test)]

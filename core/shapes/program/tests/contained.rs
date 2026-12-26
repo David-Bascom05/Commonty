@@ -25,8 +25,58 @@ fn an_assembly_is_drawn() {
     assert_eq!(&o.stdout[o.stdout.len() - 4..], [0; 4], "every part is drawn");
 }
 
+fn bundle(all: &[(&str, &str)]) -> Vec<u8> {
+    let mut b = (all.len() as u32).to_le_bytes().to_vec();
+    for (path, text) in all { for part in [path, text] { b.extend((part.len() as u32).to_le_bytes()); b.extend(part.as_bytes()); } }
+    b
+}
+const PLATE: &str = "properties(material: \"1008 cold rolled\")\nshared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n";
+const TWO: &str = "assembly\nbase = part(\"parts/plate.fg\", ground: true)\nlid = part(\"parts/plate.fg\", with: {t: 2}, at: pose(at: (0, 0, 20)))\n";
+
+#[test]
+fn a_document_is_built_and_drawn() {
+    let o = run(&["fg"], &bundle(&[("parts/plate.fg", PLATE)]));
+    assert!(o.status.success(), "{:?}: {}", o.status, String::from_utf8_lossy(&o.stdout));
+    assert_eq!(&o.stdout[..12], b"CSHP\x01\0\0\0\x01\0\0\0");
+    // an assembly and the part it names, twice: each by its name
+    let o = run(&["fg"], &bundle(&[("two.fg", TWO), ("parts/plate.fg", PLATE)]));
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{:?}: {said}", o.status);
+    for name in ["base", "lid"] { assert!(said.contains(name), "{name}"); }
+    // and that part of its material's colour, once
+    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\x8c\x8f\x93"));
+    // without that part it is said, and nothing is looked for elsewhere
+    assert_eq!(run(&["fg"], &bundle(&[("two.fg", TWO)])).status.code(), Some(8));
+    // one that doesn't build says where
+    let o = run(&["fg"], &bundle(&[("bad.fg", "a = 1\nb = nothing_of_this_name(3)\n")]));
+    assert_eq!(o.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("Line 2: "), "{}", String::from_utf8_lossy(&o.stdout));
+    // files it was not handed are not there, wherever they are said to be
+    for path in ["../other.fg", "/etc/passwd", ""] { assert_eq!(run(&["fg"], &bundle(&[(path, PLATE)])).status.code(), Some(8), "{path}"); }
+}
+
 // whatever is done to a file: an answer, or one of the ends its caller has
 // words for, and never a call it may not make
+#[test]
+fn a_spoiled_document_ends_plainly() {
+    let mut seed = 11u64;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    for i in 0..200 {
+        let mut b = if i % 2 == 0 { PLATE } else { TWO }.as_bytes().to_vec();
+        for _ in 0..=next(4) {
+            let at = next(b.len());
+            match next(3) {
+                0 => b[at] = b' ' + next(95) as u8,
+                1 => { let to = (at + next(20)).min(b.len()); b.drain(at..to); if b.is_empty() { b.push(b' '); } }
+                _ => { let to = (at + next(60)).min(b.len()); let part = b[at..to].to_vec(); let there = next(b.len()); b.splice(there..there, part); }
+            }
+        }
+        let text = String::from_utf8(b).unwrap();
+        let end = run(&["fg"], &bundle(&[("two.fg", &text), ("parts/plate.fg", PLATE)])).status;
+        assert!(matches!(end.code(), Some(0 | 5 | 6 | 8)), "{i}: {end:?} {:?}\n{text}", end.signal());
+    }
+}
+
 #[test]
 fn a_spoiled_file_ends_plainly() {
     let mut seed = 7u64;

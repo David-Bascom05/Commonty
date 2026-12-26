@@ -50,7 +50,12 @@ class Preview extends HTMLElement {
     open.add(this);
     const far = [...open].filter((p) => p.away).sort((a, b) => a.away - b.away);
     while (open.size > OPEN && far.length) far.shift().close();
-    import("./open.js").then((m) => { if (open.has(this)) { this.leave = m.open(this, this.of); this.style.minHeight = ""; } })
+    Promise.all([import("./open.js"), this.of.as?.()]).then(([m, as]) => {
+      if (!open.has(this)) return;
+      // no solid to it after all: as it is shown without one
+      if (as) { this.replaceChildren(as); this.leave = () => { /* it leaves by itself */ }; } else this.leave = m.open(this, this.of);
+      this.style.minHeight = "";
+    })
       .catch((e) => { console.error("preview:", e); if (!this.over) this.replaceChildren(...[this.of.plain?.()].filter(Boolean)); });
   }
   close() {
@@ -93,23 +98,43 @@ function one(key, of) {
   return p;
 }
 
+// A ForgeCAD document's solid is made by the app, as a STEP file's is, with its
+// code a press away. `as()` answers what is shown instead where there is none:
+// for a drawing, a board and their like, known by its start
+const START = 1 << 16;
+function instead(bytes, plain) {
+  return async () => {
+    const [{ solid }, got] = await Promise.all([import("./read/fg.js"), bytes().catch(() => null)]);
+    const first = [got].flat()[0] ?? "";
+    const start = typeof first === "string" ? Uint8Array.from(atob(first.slice(0, START)), (c) => c.charCodeAt(0)) : new Uint8Array(first).subarray(0, START);
+    return solid(start) ? null : plain();
+  };
+}
+
 // `id` says which bytes these are (a hash); `bytes()` answers an ArrayBuffer,
 // or base64 as a string; `plain()` makes the element shown for its text, and
 // `text` says there is one; `link(path)` the address of another file beside it,
 // where there is one; `shapes()` answers what a file's solids look like, drawn
 // by the app (core/shapes), where the app can. null: no viewer for this
 export function preview({ id, name, size, text, bytes, shapes, plain, link }) {
-  const kind = kindOf(name), made = kind === "step";
-  if (!kind || (made && !shapes)) return null;
-  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link });
+  const kind = kindOf(name), step = kind === "step";
+  if (!kind || (step && !shapes)) return null;
+  if (kind === "fg" && shapes) {
+    const code = () => preview({ id, name, size, text, bytes, plain, link });
+    return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code) });
+  }
+  return one(`${id} ${name}`, { kind, name, size, text, made: step, file: bytes, now: step ? shapes : bytes, plain, link });
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where
 // there was none, `shapes` the same as `preview`'s, { old, now }, `from` its
 // name before where that was another
 export function changed({ id, name, from, text, old, now, shapes, plain }) {
-  const kind = kindOf(name), made = kind === "step";
-  if (made && !shapes) return null;
-  // a change of code is its lines, as every text's
-  return kind && kind !== "fg" && (old || now) ? one(`${id} ${name}`, { kind, name, text, change: true, path: from && from !== name ? `${from} → ${name}` : name, made, file: now ?? old, old: made ? old && shapes.old : old, now: made ? now && shapes.now : now, plain }) : null;
+  const kind = kindOf(name), fg = kind === "fg", made = kind === "step" || fg;
+  if (!kind || !(old || now) || (made && !shapes)) return null;
+  const path = from && from !== name ? `${from} → ${name}` : name;
+  if (!made) return one(`${id} ${name}`, { kind, name, text, change: true, path, file: now ?? old, old, now, plain });
+  // which of the two has no shapes
+  const before = () => shapes.old().catch((e) => { throw new Error(now ? `Before the change: ${e.message ?? e}` : `${e.message ?? e}`); });
+  return one(`${id} ${name}`, { kind: "step", name, text: fg ? "Code" : text, change: true, path, made, file: now ?? old, old: old && before, now: now && shapes.now, plain, as: fg ? instead(now ?? old, plain) : null });
 }
