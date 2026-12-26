@@ -147,7 +147,17 @@ crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>
 crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
 crate::pages_md: pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)>
+crate::pages_pdf: #[derive(Default)] pub struct Signs(BTreeMap<(String, bool), Sign>)
+crate::pages_pdf: impl Signs
+crate::pages_pdf: impl Signs :: pub fn put(&mut self, what: &str, bold: bool, jpeg: Vec<u8>)
+crate::pages_pdf: impl With<'_>
 crate::pages_pdf: pub const MAX_PAGES: usize
-crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
+crate::pages_pdf: pub const MAX_SIGNS: usize
+crate::pages_pdf: pub const OWN: u32
+crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8>
+crate::pages_pdf: pub fn signs(title: &str, blocks: &[Value], own: &[(String, String)]) -> Vec<(String, bool)>
+crate::pages_pdf: pub struct With<'a>
+crate::pages_pdf: pub struct With<'a> :: pub own: &'a[(String, String)]
+crate::pages_pdf: pub struct With<'a> :: pub signs: &'a Signs
 crate::prelude: pub use crate::PagesExt
 crate::prelude: pub use crate::attach::PageFilesExt
