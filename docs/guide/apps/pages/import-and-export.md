@@ -7,14 +7,15 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 
 1. Click **Import** under your private pages, or in a page's menu.
 2. Choose one:
-   - **Markdown**: one `.md` or text file.
-   - **A folder**: a folder of Markdown or HTML files, such as from Obsidian, Logseq or an unzipped Notion export.
-   - **Evernote**: an `.enex` file.
+   - **Markdown file**: one `.md` or text file.
+   - **Folder**: a folder of Markdown or HTML files, such as from Obsidian, Logseq or an unzipped Notion export.
+   - **Evernote export**: an `.enex` file.
 
 ## Save a page
 
 1. Open it and open its menu (the button in the corner).
-2. Beside **Export**, choose **PDF**, **HTML** or **Markdown**.
+2. Choose **Export**, then **PDF**, **HTML** or **Markdown**, and click **Export**.
+3. Choose where to save it.
 
 ## If something goes wrong
 

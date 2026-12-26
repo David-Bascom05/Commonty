@@ -19,7 +19,18 @@ impl<T> Zoomed<T> {
 
     /// This photo's, made now if it is not here; it is the one shown from now
     /// on. Asked for while it is being made, the same one is waited for.
-    pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String> {
+    /// `still` says whether it may be shown, and is asked once it is here:
+    /// what forbids it (Hidden closing) may have come, and cleared, before
+    /// this began. Forbidden after that, `clear` finds it here.
+    pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>, still: impl FnOnce() -> bool) -> Result<Arc<T>, String> {
+        let t = self.one(id, make)?;
+        if still() { return Ok(t); }
+        self.leave(id);
+        Err("no longer shown".into())
+    }
+
+    // held already, or made by one of those asking
+    fn one(&self, id: &Id, make: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String> {
         let gate = {
             let mut at = self.at();
             // the last one's memory goes before this one's is taken
@@ -75,27 +86,51 @@ impl<T> Zoomed<T> {
 #[cfg(test)]
 mod tests {
     use super::Zoomed;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
-    // how many are being made now, the most there ever were, and all of them
+    // Decodes that end only when told to: how many have begun, and how many
+    // may end. Nothing here goes by the clock: a wait ends with what it waits
+    // for, and one that never comes fails the test instead of hanging it
+    const NEVER: Duration = Duration::from_secs(60);
     #[derive(Default)]
-    struct Makes { now: AtomicUsize, most: AtomicUsize, all: AtomicUsize }
+    struct Makes { n: Mutex<(usize, usize)>, moved: Condvar }
     impl Makes {
+        fn until(&self, what: &str, ready: impl Fn(&(usize, usize)) -> bool) {
+            let (n, out) = self.moved.wait_timeout_while(self.n.lock().unwrap(), NEVER, |n| !ready(n)).unwrap();
+            drop(n);
+            assert!(!out.timed_out(), "never came: {what}");
+        }
         fn one(&self) -> Result<u32, String> {
-            self.most.fetch_max(self.now.fetch_add(1, SeqCst) + 1, SeqCst);
-            self.all.fetch_add(1, SeqCst);
-            std::thread::sleep(Duration::from_millis(100));
-            self.now.fetch_sub(1, SeqCst);
+            let mine = { let mut n = self.n.lock().unwrap(); n.0 += 1; n.0 };
+            self.moved.notify_all();
+            self.until("the word to end", |n| n.1 >= mine);
             Ok(7)
         }
+        fn begun(&self, many: usize) { self.until("a decode's beginning", |n| n.0 >= many); }
+        fn end(&self, many: usize) { self.n.lock().unwrap().1 = many; self.moved.notify_all(); }
+        fn all(&self) -> usize { self.n.lock().unwrap().0 }
     }
+
+    // `many` have asked for this one and not been answered yet
+    fn asked<T>(z: &Zoomed<T>, id: u8, many: usize) {
+        let start = std::time::Instant::now();
+        while z.at().making.get(&[id; 32]).map_or(0, |g| Arc::strong_count(g) - 1) < many {
+            assert!(start.elapsed() < NEVER, "never came: {many} asking at once");
+            std::thread::yield_now();
+        }
+    }
+    fn yes() -> bool { true }
 
     #[test]
     fn zoomed_and_picking_a_colour_at_once_decode_the_photo_once() {
         let (z, m) = (Zoomed::default(), Makes::default());
-        std::thread::scope(|s| for _ in 0..3 { s.spawn(|| assert_eq!(*z.of(&[1; 32], || m.one()).unwrap(), 7)); });
-        assert_eq!(m.all.load(SeqCst), 1, "decoded more than once");
+        std::thread::scope(|s| {
+            for _ in 0..3 { s.spawn(|| assert_eq!(*z.of(&[1; 32], || m.one(), yes).unwrap(), 7)); }
+            asked(&z, 1, 3);
+            m.end(9);
+        });
+        assert_eq!(m.all(), 1, "decoded more than once");
         assert!(z.at().making.is_empty(), "a gate left behind");
         assert!(z.held(&[1; 32]).is_some() && z.held(&[2; 32]).is_none());
         z.leave(&[2; 32]);
@@ -108,22 +143,63 @@ mod tests {
     fn left_and_opened_again_before_it_is_there_is_one_decode_still() {
         let (z, m) = (Zoomed::default(), Makes::default());
         std::thread::scope(|s| {
-            s.spawn(|| { let _ = z.of(&[1; 32], || m.one()); });
-            std::thread::sleep(Duration::from_millis(30));
+            s.spawn(|| { let _ = z.of(&[1; 32], || m.one(), yes); });
+            m.begun(1);
             z.leave(&[1; 32]);
-            assert_eq!(*z.of(&[1; 32], || m.one()).unwrap(), 7);
+            s.spawn(|| assert_eq!(*z.of(&[1; 32], || m.one(), yes).unwrap(), 7));
+            asked(&z, 1, 2);
+            m.end(9);
         });
-        assert_eq!(m.most.load(SeqCst), 1, "two at a time");
-        // left and not opened again: not kept
+        assert_eq!(m.all(), 1, "decoded more than once");
+        assert!(z.held(&[1; 32]).is_some());
+        // one that failed is tried again
+        assert!(z.of(&[4; 32], || Err("no box".into()), yes).is_err());
+        assert_eq!(*z.of(&[4; 32], || m.one(), yes).unwrap(), 7);
+    }
+
+    #[test]
+    fn left_while_it_is_made_it_is_not_kept() {
+        let (z, m) = (Zoomed::default(), Makes::default());
+        // everything let go, and nobody comes back
         std::thread::scope(|s| {
+            s.spawn(|| assert!(z.of(&[3; 32], || m.one(), yes).is_err()));
+            m.begun(1);
             z.clear();
-            s.spawn(|| assert!(z.of(&[3; 32], || m.one()).is_err()));
-            std::thread::sleep(Duration::from_millis(30));
-            z.clear();
+            m.end(1);
         });
         assert!(z.held(&[3; 32]).is_none());
-        // one that failed is tried again
-        assert!(z.of(&[4; 32], || Err("no box".into())).is_err());
-        assert_eq!(*z.of(&[4; 32], || m.one()).unwrap(), 7);
+        // left, opened again and left again: neither keeps it, nor begins another
+        std::thread::scope(|s| {
+            s.spawn(|| assert!(z.of(&[3; 32], || m.one(), yes).is_err()));
+            m.begun(2);
+            z.leave(&[3; 32]);
+            s.spawn(|| assert!(z.of(&[3; 32], || m.one(), yes).is_err()));
+            asked(&z, 3, 2);
+            z.leave(&[3; 32]);
+            m.end(2);
+        });
+        assert!(z.held(&[3; 32]).is_none() && m.all() == 2);
+        // another photo shown meanwhile, there first: it stays, alone
+        std::thread::scope(|s| {
+            s.spawn(|| assert!(z.of(&[3; 32], || m.one(), yes).is_err()));
+            m.begun(3);
+            assert_eq!(*z.of(&[5; 32], || Ok(8), yes).unwrap(), 8);
+            m.end(3);
+        });
+        assert!(z.held(&[3; 32]).is_none() && z.held(&[5; 32]).is_some());
+        assert!(z.at().making.is_empty(), "a gate left behind");
+    }
+
+    #[test]
+    fn forbidden_before_it_began_it_is_not_kept() {
+        let z = Zoomed::default();
+        z.clear();
+        assert!(z.of(&[1; 32], || Ok(7), || false).is_err());
+        assert!(z.held(&[1; 32]).is_none());
+        // asked only once it is here, so that a clear after the answer finds it
+        assert!(z.of(&[1; 32], || Ok(7), || z.held(&[1; 32]).is_some()).is_ok());
+        // here already, and forbidden now
+        assert!(z.of(&[1; 32], || Ok(7), || false).is_err());
+        assert!(z.held(&[1; 32]).is_none());
     }
 }
