@@ -190,6 +190,12 @@ scheduled command whole, against the stand-in Workers, and with a missing piece,
 an altered one, an old catalog, a wrong key and a silent box.
 `app/device/src/e2e_homes.rs` runs the app's test on the real path.
 
+Files that come back are not yet apps that work. In
+`app/tauri/src/e2e_every_device_lost.rs` a person has something of every kind in
+Files, Photos, Pages, Passwords, Mail, Projects, Git and Music, loses every
+device, and signs in on a new one with the recovery key: each app must show
+what it showed before, by content. What it leaves out is said there.
+
 ## How it is built
 
 - Our own thin layer, in Rust. Nothing existing fits: the systems that encrypt
