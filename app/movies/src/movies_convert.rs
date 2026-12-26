@@ -272,7 +272,7 @@ impl MoviesConvertExt for Device {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let got = async {
                 let conn = tokio::time::timeout(Duration::from_secs(10), t.dial(&addr, order::ALPN)).await
-                    .map_err(|_| std::io::Error::other("the box did not answer"))??;
+                    .map_err(|_| std::io::Error::other(commonty_app_device::away::no_answer("the box did not answer")))??;
                 let mut s = conn.open().await?;
                 // the keys wait for the Worker's word on the box
                 gone.await.map_err(|_| std::io::Error::other("that box is not one of yours now"))?;

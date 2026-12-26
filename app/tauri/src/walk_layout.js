@@ -8,6 +8,9 @@
 // was next cleaned, made a step's 8 ms 50 to 90, whichever step that was
 const range = document.createRange();
 window.__layoutCheck = (scope = document.body) => {
+  // Monty's shove, if one is under way: where it ends, for the page
+  // (monty/corner.css) and for himself (monty.css)
+  for (const a of document.getAnimations()) if (/^(corner-|m-(bar|up)(-scene)?$)/.test(a.animationName ?? "")) a.finish();
   // the stricter look at popups is Projects' alone for now: other apps' have
   // not been put to it yet
   const strict = !!document.querySelector(".pj-page");
@@ -116,6 +119,32 @@ window.__layoutCheck = (scope = document.body) => {
     if (!shown(e) || e.closest("template")) continue;
     const r = e.getBoundingClientRect();
     if (r.width && r.height) add(e, e, box(r), holder(e) || document.documentElement);
+  }
+
+  // Monty in his corner (monty/corner.css): always in his place, and nothing
+  // to read or press under him that cannot be scrolled clear of him. What
+  // lies over him (a dialog, a film) has the corner to itself
+  const his = document.querySelector("html.monty-out #monty .m-btn");
+  if (his && shown(his)) {
+    const m = box(his.getBoundingClientRect());
+    if (Math.abs(vw - m.r - 20) > 1 || Math.abs(window.innerHeight - m.b - 20) > 1) out.add(`Monty is not in his place: ${Math.round(vw - m.r)},${Math.round(window.innerHeight - m.b)} from the corner`);
+    const under = (node, e, r, from) => {
+      const x = meet(meet(r, view(from).vis), m);
+      if (x.r - x.l <= 2 || x.b - x.t <= 2) return;
+      const top = document.elementFromPoint((x.l + x.r) / 2, (x.t + x.b) / 2);
+      if (top && !his.contains(top) && !top.closest("#monty")) return;
+      let left = 0;
+      for (let up = from; up && up !== document.documentElement; up = holder(up)) if (scrolls(css(up).overflowY)) left += up.scrollHeight - up.clientHeight - up.scrollTop;
+      if (r.b - left > m.t + 2) out.add(`under Monty: ${say(node)}`);
+    };
+    for (const it of items) if (it.node.nodeType === 3 && !it.e.closest("#monty")) {
+      const range = document.createRange();
+      range.selectNodeContents(it.node);
+      for (const r of range.getClientRects()) under(it.node, it.e, box(r), it.e);
+    }
+    for (const e of document.body.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, summary, video[controls], [role=button], [role=menuitem], [role=slider], [role=tab], [contenteditable=true]")) {
+      if (!e.closest("#monty") && shown(e) && e.checkVisibility()) under(e, e, box(e.getBoundingClientRect()), holder(e));
+    }
   }
 
   // two things on top of each other, neither inside the other
@@ -241,27 +270,23 @@ window.__layoutCheck = (scope = document.body) => {
     if (it.node.nodeType === 3 && /^(null|undefined|NaN|\[object Object\])$/.test(it.node.data.trim())) out.add(`a stray word: ${say(it.node)}`);
   }
 
-  // Settings: one section after another, with nothing between them, keeps
-  // the standard gap (--sect-gap), however the sections are grouped
+  // Settings: one section under another, with nothing between them, keeps the
+  // standard gap (--sect-gap), however the sections are grouped. Under is what
+  // is seen: sections can lie in two columns, so each is measured from the
+  // lowest one above it that is over any of its width
   const settings = document.querySelector(".settings");
   if (settings && shown(settings)) {
     const want = parseFloat(css(settings).getPropertyValue("--sect-gap"));
-    const sects = [...settings.querySelectorAll(".sect")].filter((e) => shown(e) && e.getBoundingClientRect().height);
-    for (let i = 0; i + 1 < sects.length; i++) {
-      const a = sects[i], b = sects[i + 1];
-      if (a.contains(b)) continue;
-      // anything with a size between the two in the page's order
-      const walk = document.createTreeWalker(settings, NodeFilter.SHOW_ELEMENT);
-      walk.currentNode = a;
-      let between = false;
-      for (let n = walk.nextNode(); n && n !== b; n = walk.nextNode()) {
-        if (a.contains(n) || n.contains(b)) continue;
-        if (shown(n) && n.getBoundingClientRect().height) { between = true; break; }
-      }
-      if (between) continue;
-      // side by side, as a pair of columns
-      if (b.getBoundingClientRect().top < a.getBoundingClientRect().bottom) continue;
-      const gap = b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+    const over = (r, q) => r.left < q.right - 1 && r.right > q.left + 1;
+    const all = [...settings.querySelectorAll("*")].map((e) => [e, e.getBoundingClientRect()]).filter(([e, r]) => r.height && shown(e));
+    const sects = all.filter(([e]) => e.matches(".sect"));
+    for (const [b, q] of sects) {
+      const above = sects.filter(([a, r]) => a !== b && !a.contains(b) && !b.contains(a) && over(r, q) && r.bottom <= q.top + 1);
+      if (!above.length) continue;
+      const [a, r] = above.reduce((x, y) => (y[1].bottom > x[1].bottom ? y : x));
+      // anything with a size seen between the two
+      if (all.some(([n, m]) => !a.contains(n) && !b.contains(n) && !n.contains(a) && !n.contains(b) && over(m, q) && m.bottom > r.bottom + 1 && m.top < q.top - 1)) continue;
+      const gap = q.top - r.bottom;
       if (Math.abs(gap - want) > 1) out.add(`sections ${Math.round(gap)}px apart, not ${want}: ${say(a.querySelector("h2") || a)} and ${say(b.querySelector("h2") || b)}`);
     }
   }

@@ -27,7 +27,7 @@ class Empty extends Kit {
     this.append(...[(wrong || this.opt("icon")) && !quiet ? icon(wrong ? "warn" : this.opt("icon")) : null, el("b", { text: this.opt("title", wrong ? "This could not be shown" : "Nothing here") }),
       wrong ? this.said = el("p", { className: "said" }, wrong.text ?? String(wrong)) : this.opt("line") ? el("p", { text: this.opt("line") }) : null, this._action].filter(Boolean));
     // (one taken away meanwhile, as by a lock, is not kept after it)
-    if (wrong) import("./failure.js").then((m) => { if (this._failure === wrong && this.isConnected) this.said.append(m.copyDetails(m.keep(m.failure(wrong)))); });
+    if (wrong) import("./failure.js").then((m) => { if (this._failure !== wrong || !this.isConnected) return; const f = m.keep(m.failure(wrong)); this.said.replaceChildren(f.text, ...(this._action ? [m.copyDetails(f)] : m.beside(f))); });
   }
 }
 prop(Empty, "icon", "title", "line", "action", "quiet", "failure");

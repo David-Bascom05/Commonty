@@ -21,6 +21,7 @@ commonty-storage = { path = "../../storage/store" }
 commonty-held = { path = "../../held" }
 commonty-storage-core = { path = "../../storage/core" }
 commonty-accounts-keys = { path = "../../accounts/keys" }
+commonty-accounts = { path = "../../accounts/client" }
 # the Commonty app's agent: the commands reach it, the app answers through serve.rs
 commonty-agent = { path = "../../../app/agent" }
 blake3 = "1"
@@ -38,7 +39,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
-commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-worker = { path = "../../accounts/worker" }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

@@ -208,7 +208,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgShared", "__w.click('.org-tab c-choice .opt', 'Shared')", "=document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Shared')"),
     ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ourfamily').querySelector('.act').click(), 400)",
      "=document.querySelector('.org-mark.family') && [...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Shared')"),
-    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-pair c-choice"),
+    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-tab c-choice"),
     // a person new to the family starts as a member of everything
     ("OrgFamilyAdd", "__w.click('c-button button', 'Add a person')",
      "=[...document.querySelectorAll('.org-flow .org-set .opt.on')].filter((o) => !o.closest('c-choice').hidden).map((o) => o.querySelector('input').value).join() === 'everything,member'"),
@@ -249,7 +249,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
     "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
-    "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
+    "=document.querySelectorAll('.org-tab c-row').length >= 4 && [...document.querySelectorAll('.org-tab > section')].every((x) => x.getBoundingClientRect().width <= 390)",
 )];
 
 #[cfg(test)]

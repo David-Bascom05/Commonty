@@ -36,6 +36,7 @@ import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
@@ -44,32 +45,78 @@ import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
-import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
+import { failure, failures, forget as forgetErrors, keep, keepWhile, past, places, recent, tells } from "./kit/failure.js";
 import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
+import { opens } from "./monty/corner.js";
 import { cornerState } from "./kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
 // by the names of its fields and never what was in them, and from where. Each
 // is among the recent errors, also one its screen has nothing to say about
-export function invoke(name, args) {
+export function invoke(name, args) { return ask(name, args, pressed(name, args)); }
+function ask(name, args, tried) {
   const from = new Error(), mine = locks;
   return window.__TAURI__.core.invoke(name, args).catch((e) => {
     if (String(e) === "locked") foundLocked();
     // asked before a lock and answered after it: it may name what is locked now
     if (mine !== locks) throw failure("locked");
     const { action } = args ?? {}, act = typeof action?.do === "string" ? ` ${action.do}` : "";
-    const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(1) });
+    const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(2), tried });
     if (isOpen() && f.text !== "locked") keep(f);
     throw f;
   });
+}
+// What a person did that asked this, looked at while it is being told of:
+// what Try again does. A button that goes with something typed is pressed
+// again, so that is read as it is now and what follows happens too; else the
+// same thing is asked again, of what was picked then and not of what is now
+const DOES = ["click", "submit", "change", "keydown", "drop", "pick", "sort", "go"];
+function pressed(name, args) {
+  const e = window.event;
+  if (!e || !DOES.includes(e.type)) return undefined;
+  const on = current, tried = { on };
+  if (e.type === "click") tried.button = e.target.closest?.("button, a, [role=button]");
+  // Enter in a field, or a form sent
+  if (e.type === "submit") tried.form = e.target;
+  if (e.type === "keydown" && e.key === "Enter" && e.target.matches?.("input, textarea")) tried.enter = e.target;
+  // nothing a sign-in was given is held
+  if (isOpen()) tried.same = () => ask(name, args, tried).then(() => { if (current === on) reread(); }, fail);
+  return tried;
+}
+// something typed, that a page drawn again would lose
+const typed = () => Boolean(document.querySelector(".c-veil, #view [contenteditable]"))
+  || [...document.querySelectorAll("#view input, #view textarea")].some((i) => !["checkbox", "radio", "search", "range"].includes(i.type) && i.value !== i.defaultValue);
+function reread() {
+  if (typed()) return;
+  const at = $("view").scrollTop;
+  go(current.name, current.params);
+  $("view").scrollTop = at;
+}
+function again(f, inPage) {
+  const t = f.tried;
+  // a page that did not load
+  if (!t) return inPage && current?.screen.frame === "app" && !typed() ? reread : null;
+  if (t.on !== current) return null;
+  const { button, form, enter, same } = t;
+  const there = () => (!same || typed()) && [button, form, enter].find((x) => x?.isConnected && !x.disabled);
+  if (!same && !there()) return null;
+  return () => {
+    const x = there();
+    if (!x) same?.();
+    else if (x === button) x.click();
+    else if (x === form) x.requestSubmit();
+    else x.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
 }
 // someone is let in: signed in, unlocked, and the device has its screen lock
 export const isOpen = () => Boolean(status?.unlocked && status.setUp && !status.needsLock);
 // a dialog is the person's: what comes late opens none over the lock screen
 onlyWhile(isOpen);
+// nor is an error kept there, whoever shows it and however late
+keepWhile(isOpen);
 // what an error says of the app, and its text without what a person wrote:
 // from the app itself, which answers once unlocked
 let build = {};
@@ -82,7 +129,7 @@ async function explain(text) {
 // what nothing on the page caught is looked at again there too
 window.addEventListener("unhandledrejection", (e) => { if (isOpen() && String(e.reason) !== "locked") keep(failure(e.reason)); });
 window.addEventListener("error", (e) => { if (isOpen() && e.error) keep(failure(e.error)); });
-tells(() => ({ version: status?.version, system: navigator.platform, ...build, screen: current?.name }), explain);
+tells(() => ({ version: status?.version, system: navigator.platform, ...build, screen: current?.name }), explain, again);
 // the app locked by itself: the lock screen at the first answer that says so.
 // Asked at most once a second, should the status say otherwise
 let looked = 0;
@@ -108,7 +155,7 @@ const screens = {
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
-  mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
+  mail: mail.mail, compose: mail.compose,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
@@ -128,6 +175,7 @@ const screens = {
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...mailSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
@@ -172,6 +220,7 @@ export function go(name, params = {}) {
   renderBanner();
   renderOffline();
   const view = $("view");
+  opens(screen.service ?? name);
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");

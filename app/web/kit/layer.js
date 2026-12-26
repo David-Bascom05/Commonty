@@ -17,9 +17,9 @@ const EDGE = 8;
 const stack = [];
 
 // `panel` beside `anchor` (an element, or a point { x, y }): below it or
-// above, whichever holds it. Two reads, then writes
+// above, whichever holds it, and scrolled to where it was. Reads, then writes
 export function place(panel, anchor, { side = "bottom", align = "start", gap = 6 } = {}) {
-  const s = panel.style;
+  const s = panel.style, at = panel.scrollTop;
   s.left = s.top = "0";
   s.maxHeight = "";
   const a = anchor.getBoundingClientRect?.() ?? { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y, width: 0 };
@@ -28,12 +28,15 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const top = Math.max(0, p.top) + EDGE, end = innerHeight - EDGE;
   const below = end - a.bottom - gap, above = a.top - gap - top;
   const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
-  const h = Math.min(p.height, Math.max(under ? below : above, 80));
-  const x = align === "end" ? a.right - p.width : align === "center" ? a.left + (a.width - p.width) / 2 : a.left;
-  const y = under ? a.bottom + gap : a.top - gap - h;
-  s.left = `${Math.max(EDGE, Math.min(x, innerWidth - EDGE - p.width)) - p.left}px`;
-  s.top = `${Math.max(top, Math.min(y, end - h)) - p.top}px`;
+  const h = Math.min(p.height, Math.max(under ? below : above, 80), end - top);
+  // cut short, it has a scroll bar, and may be wider for it
   if (h < p.height) s.maxHeight = `${h}px`;
+  const w = h < p.height ? panel.getBoundingClientRect().width : p.width;
+  const x = align === "end" ? a.right - w : align === "center" ? a.left + (a.width - w) / 2 : a.left;
+  const y = under ? a.bottom + gap : a.top - gap - h;
+  s.left = `${Math.max(EDGE, Math.min(x, innerWidth - EDGE - w)) - p.left}px`;
+  s.top = `${Math.max(top, Math.min(y, end - h)) - p.top}px`;
+  if (at) panel.scrollTop = at;
 }
 
 // where a floating panel goes: inside the popup or dialog its anchor is in,
@@ -74,7 +77,11 @@ function onMove(e) {
 // lost focus
 function onBlur() { for (const l of [...stack].reverse()) l.close(false); }
 // panels that went with their screen, or whose anchor did
-function prune() { for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false); }
+function prune() {
+  // the page drawn anew: the same thing on it, where its opener can find it
+  for (const l of stack) if (l.anchor && !l.anchor.isConnected) l.anchor = l.find?.() ?? l.anchor;
+  for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false);
+}
 
 function listen(on) {
   const f = on ? "addEventListener" : "removeEventListener";
@@ -88,22 +95,32 @@ function listen(on) {
 }
 
 // open `panel`; answers its close(giveFocusBack = true)
-export function open(panel, { anchor = null, at = null, tabCloses = false, onclose = null, ...opts }) {
+export function open(panel, { anchor = null, at = null, tabCloses = false, find = null, onclose = null, ...opts }) {
   const back = document.activeElement;
   // its screen went while it was on its way (a lock)
   if (!at && anchor?.isConnected === false) { if (onclose) queueMicrotask(onclose); return () => {}; }
   panel.classList.add("c-layer");
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
+  // put right when what is in it comes later, or grows
+  // in the next frame: placed inside the observer it changes the size told of
+  let next = 0;
+  const grown = new ResizeObserver(() => {
+    cancelAnimationFrame(next);
+    next = requestAnimationFrame(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
+  });
   place(panel, at ?? anchor, opts);
+  grown.observe(panel);
   if (!stack.length) listen(true);
-  const l = { panel, anchor: at ? null : anchor, opts, tabCloses, close(giveBack = true) {
+  const l = { panel, anchor: at ? null : anchor, find, opts, tabCloses, close(giveBack = true) {
     const i = stack.indexOf(l);
     if (i < 0) return;
     // what was opened from this one goes first
     for (const over of stack.slice(i + 1).reverse()) over.close(false);
     stack.splice(i, 1);
     if (!stack.length) listen(false);
+    grown.disconnect();
+    cancelAnimationFrame(next);
     panel.remove();
     if (giveBack && back?.isConnected) back.focus({ preventScroll: true });
     onclose?.();

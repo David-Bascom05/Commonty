@@ -39,6 +39,15 @@ struct State {
     // before it ended, or an old record could land over a newer one
     late: Mutex<usize>,
     ended: std::sync::Condvar,
+    // the calls under way that nobody bounds: a sync's, or bytes; and when
+    // the box last said anything. A box at work is slow, and not gone
+    working: std::sync::atomic::AtomicUsize,
+    heard: Mutex<Option<Instant>>,
+}
+
+/// A box that does not answer: its words have the kind (away.rs)
+fn gone(kind: io::ErrorKind, words: impl std::fmt::Display) -> io::Error {
+    io::Error::new(kind, crate::away::no_answer(words))
 }
 
 /// Background work that has the device's client gives way: while someone
@@ -153,7 +162,13 @@ struct Pass {
     giving: Option<Arc<Giving>>,
     over: std::sync::atomic::AtomicBool,
     // the boxes that did not answer in time
-    silent: Mutex<Vec<usize>>,
+    silent: Mutex<Vec<Silent>>,
+}
+
+struct Silent {
+    state: usize,
+    // gone, and not at work on what this device asked before
+    gone: bool,
 }
 
 // a Pass, taken along to another thread
@@ -293,18 +308,21 @@ impl Reach {
 
     fn ask<T: Send + 'static>(&self, writes: bool, within: Option<Duration>, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
         if self.is_away() {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+            return Err(gone(io::ErrorKind::NotConnected, "the box is away"));
         }
         let Some(pass) = GIVING.with(|g| g.borrow().clone()) else {
             if writes {
                 let late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
                 drop(self.s.ended.wait_while(late, |n| *n > 0).unwrap_or_else(|e| e.into_inner()));
             }
-            return self.s.timed(|| f(self.inner.as_ref()));
+            return self.s.at_work(|| f(self.inner.as_ref()));
         };
         let me = Arc::as_ptr(&self.s) as usize;
-        if pass.silent.lock().unwrap_or_else(|e| e.into_inner()).contains(&me) {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box did not answer in time"));
+        if let Some(s) = pass.silent.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.state == me) {
+            return Err(match s.gone {
+                true => gone(io::ErrorKind::NotConnected, "the box did not answer in time"),
+                false => io::Error::new(io::ErrorKind::NotConnected, "the box is still at work on what it was asked before"),
+            });
         }
         let within = within.filter(|_| pass.giving.is_none());
         // a write left earlier is still on its way: this one goes after it
@@ -316,19 +334,25 @@ impl Reach {
                     return pass.left();
                 }
                 if pass.giving.is_none() && began.elapsed() >= PROMPT {
-                    pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(me);
+                    pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(Silent { state: me, gone: false });
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "the box has not taken an earlier write yet"));
                 }
                 late = self.s.ended.wait_timeout(late, LOOK).unwrap_or_else(|e| e.into_inner()).0;
             }
         }
         let (inner, s) = (self.inner.clone(), self.s.clone());
-        let call = move || s.timed(|| f(inner.as_ref()));
+        let bounded = within.is_some();
+        let call = move || if bounded { s.timed(|| f(inner.as_ref())) } else { s.at_work(|| f(inner.as_ref())) };
+        let began = Instant::now();
         let r = pass.call(writes.then(|| self.s.clone()), within, call);
-        if within.is_some() && r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
-            pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(me);
+        match r {
+            Err(e) if bounded && e.kind() == io::ErrorKind::TimedOut => {
+                let quiet = !self.s.is_working(began);
+                pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(Silent { state: me, gone: quiet });
+                Err(if quiet { gone(e.kind(), e) } else { e })
+            }
+            r => r?,
         }
-        r?
     }
 
     /// One try now, away or not: any failure counts as away, but a box's own
@@ -365,10 +389,32 @@ impl State {
         let began = Instant::now();
         let r = f();
         self.spend(began, &r);
-        self.noted(r, true)
+        self.noted(r, true).map_err(|e| if unanswered(&e) { gone(e.kind(), e) } else { e })
+    }
+
+    // a call as long as it takes: the box is at work meanwhile
+    fn at_work<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        use std::sync::atomic::Ordering::SeqCst;
+        struct Ends<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for Ends<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, SeqCst);
+            }
+        }
+        self.working.fetch_add(1, SeqCst);
+        let _ends = Ends(&self.working);
+        self.timed(f)
+    }
+
+    // at work on another call, or it said something since `began`
+    fn is_working(&self, began: Instant) -> bool {
+        self.working.load(std::sync::atomic::Ordering::SeqCst) > 0 || self.heard.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t >= began)
     }
 
     fn noted<T>(&self, r: io::Result<T>, answered_only: bool) -> io::Result<T> {
+        if r.as_ref().map_or_else(|e| !unanswered(e) && !commonty_storage::boxes::not_asked(e), |_| true) {
+            *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         let mut s = self.state();
         match &r {
             Ok(_) => *s = (None, 0),
@@ -399,11 +445,11 @@ impl PieceStore for Reach {
         // a copy only for a call that may be left
         if GIVING.with(|g| g.borrow().is_none()) {
             if self.is_away() {
-                return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+                return Err(gone(io::ErrorKind::NotConnected, "the box is away"));
             }
             let late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
             drop(self.s.ended.wait_while(late, |n| *n > 0).unwrap_or_else(|e| e.into_inner()));
-            return self.s.timed(|| self.inner.put(name, bytes));
+            return self.s.at_work(|| self.inner.put(name, bytes));
         }
         let (name, bytes) = (name.to_string(), bytes.to_vec());
         self.write(move |s| s.put(&name, &bytes))
@@ -1886,6 +1932,47 @@ mod reach_tests {
         r.reset();
         assert!(r.get("a").is_ok());
         assert!(!r.is_away());
+    }
+
+    // the kind the page says "No connection" for (away.rs)
+    #[test]
+    fn only_a_box_that_does_not_answer_is_no_connection() {
+        let none = |e: io::Error| crate::away::is(&e.to_string());
+        for kind in [io::ErrorKind::TimedOut, io::ErrorKind::ConnectionRefused, io::ErrorKind::HostUnreachable] {
+            let (_, r) = fake(Some(kind));
+            assert!(none(r.get("a").unwrap_err()), "{kind:?}");
+            assert!(none(r.get("a").unwrap_err()) && none(r.put("a", b"x").unwrap_err()), "away: {kind:?}");
+        }
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied, io::ErrorKind::WouldBlock] {
+            assert!(!none(fake(Some(kind)).1.get("a").unwrap_err()), "{kind:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_box_at_work_on_a_sync_is_not_no_connection() {
+        let none = |e: io::Error| crate::away::is(&e.to_string());
+        let slow = Arc::new(crate::testing::Slow::default());
+        let r = Arc::new(Reach::new(slow.clone()));
+        slow.hold();
+        // nothing else under way: a person's question it does not answer
+        promptly(|| {
+            assert!(none(r.free().unwrap_err()));
+            assert!(none(r.free().unwrap_err()), "nor the next");
+        });
+        // a sync's write is under way
+        let sync = {
+            let r = r.clone();
+            std::thread::spawn(move || r.put("index/1", b"x"))
+        };
+        until("the sync's write is on its way", || slow.waiting() == 2);
+        promptly(|| {
+            assert!(!none(r.free().unwrap_err()));
+            assert!(!none(r.free().unwrap_err()), "nor the next");
+        });
+        slow.release();
+        sync.join().unwrap().unwrap();
+        assert!(promptly(|| r.free()).is_ok());
     }
 
     #[test]

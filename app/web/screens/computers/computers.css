@@ -58,7 +58,7 @@
 .cp-trash summary .mono { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--grey-bg); }
 
 /* the New computer popup */
-.cp-pop { width: min(640px, 100%); }
+.c-popup.cp-pop { --wide: 640px; }
 .cp-new { display: flex; flex-direction: column; gap: 18px; }
 .cp-field { display: flex; flex-direction: column; gap: 7px; }
 .cp-pop .lab { font-size: 13px; font-weight: 600; color: var(--ink-2); }
@@ -125,12 +125,9 @@
 .cp-activity .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cp-activity time { color: var(--ink-4); font-size: 12.5px; flex: none; }
 
-/* Computers' settings and one computer's, in Settings' own two columns
-   (settings.css): sections side by side where two fit (kit c-sections does
+/* Computers' settings and one computer's, on the kit's settings page: sections side by side where two fit (kit c-sections does
    the same once it is there) */
 .cp-one-set { flex: 1; display: flex; min-width: 0; }
-.cp-set > .side h1 { font-size: var(--t-lg); font-weight: 700; letter-spacing: -.01em; margin: 0 0 var(--s4); padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cp-set > .side .cp-back { margin: 0 0 var(--s4) 12px; }
 .cp-sects { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(min(max(440px, 50% - 16px), 100%), 1fr)); gap: var(--sect-gap) 32px !important; align-items: start; }
 .cp-sects > .cp-wide, .cp-sects > .empty { grid-column: 1 / -1; }
 .cp-set .cp-quiet { margin: 0 0 var(--s3); }
@@ -150,4 +147,4 @@
 .cp-part > b { font-size: var(--t-lg); font-weight: 600; }
 .cp-made { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
 .cp-set .cp-made .cp-quiet { margin: 0; }
-@media (max-width: 720px) { .cp-set > .side .cp-back { display: none; } .cp-set > .side h1 { font-size: var(--t-lg); padding: 0; } .cp-pad, .cp-starts, .cp-meters, .cp-parts { padding: 18px 16px; } .cp-made { padding: 14px 16px; } }
+@media (max-width: 720px) { .cp-pad, .cp-starts, .cp-meters, .cp-parts { padding: 18px 16px; } .cp-made { padding: 14px 16px; } }

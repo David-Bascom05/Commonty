@@ -68,6 +68,8 @@ function sorted(list) {
 export const files = {
   frame: "app",
   service: "Files",
+  // only where this computer can show the folder
+  get settings() { return status.filesFolder ? "filesSettings" : ""; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),

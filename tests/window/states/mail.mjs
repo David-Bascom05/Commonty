@@ -33,7 +33,7 @@ await look({
     ["list", "mail", {}, "", { full: [["About the boiler", true]], empty: [["Inbox is empty", true]], refused: [["Inbox is empty", false], [why, true], ["Try again", true]], waiting: [["Inbox is empty", false]] }],
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
-    ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
+    ["addresses", "mailSettings", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
   also: async (p, mode) => {

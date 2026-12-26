@@ -80,6 +80,26 @@
 html, body { margin: 0; height: 100%; }
 body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground); -webkit-font-smoothing: antialiased; }
 [hidden] { display: none !important; }
+
+/* a page's scroll bar, with a mouse: its track ends --c-bar-end above the
+   page's own end, clear of Monty (monty.js), and moves there. Only a bar drawn
+   here can end early, so all are, whether he is there or not: no page is ever
+   a bar's width wider or narrower for him. A finger's bars, and
+   those of the website, stay the system's. The app's engine moves the bar only
+   for an inherited value: it goes no further than what is straight in the
+   page, or everything in it would be styled again in each frame. The shadow
+   shows nothing; it has the bar's old place drawn over */
+@property --c-bar-end { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.c-bar-ends { transition: --c-bar-end .25s ease; box-shadow: inset 0 calc(var(--c-bar-end) * -1) 0 -2000px transparent; }
+.c-bar-ends > * { --c-bar-end: 0px; }
+@media (hover: hover) and (pointer: fine) {
+  html:not(.web) ::-webkit-scrollbar { width: 12px; height: 12px; }
+  html:not(.web) ::-webkit-scrollbar-track:vertical { margin-bottom: var(--c-bar-end); }
+  html:not(.web) ::-webkit-scrollbar-thumb { background: var(--ink-off); background-clip: content-box; border: 3px solid transparent; border-radius: 6px; min-height: 32px; min-width: 32px; }
+  html:not(.web) ::-webkit-scrollbar-thumb:is(:hover, :active) { background-color: var(--ink-4); }
+  html:not(.web) ::-webkit-scrollbar-corner { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .c-bar-ends { transition: none; } }
 ::selection { background: var(--picked); color: var(--navy); }
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
@@ -113,6 +133,7 @@ button { font: inherit; color: inherit; }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }
 .i-turn-left { --i: url(icons/turn-left.svg); } .i-turn-right { --i: url(icons/turn-right.svg); } .i-flip { --i: url(icons/flip.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); } .i-dropper { --i: url(icons/dropper.svg); }
+.i-calendar { --i: url(icons/calendar.svg); } .i-flag { --i: url(icons/flag.svg); } .i-cycle { --i: url(icons/cycle.svg); } .i-estimate { --i: url(icons/estimate.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }
 .i-phone { --i: url(icons/phone.svg); } .i-camera { --i: url(icons/camera.svg); } .i-key { --i: url(icons/key.svg); } .i-password { --i: url(icons/password.svg); }
 .i-recovery { --i: url(icons/recovery.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
@@ -239,6 +260,7 @@ c-sidenav button[aria-selected="true"] { background: var(--picked); color: var(-
 c-sidenav button .icon { color: var(--ink-4); }
 c-sidenav button[aria-selected="true"] .icon { color: var(--green); }
 c-sidenav .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-sidenav .note { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: 500; color: var(--ink-4); }
 c-sidenav .i-back { display: none; transform: rotate(180deg); }
 
 /* c-row */
@@ -459,18 +481,22 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 
 /* popup (popup.js): the page below the header dimmed and blurred */
 .i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); }
-.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--s6);
+.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
-.c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;
+/* as wide as --wide, wider for what would not fit, up to 960px: ::before holds
+   that width open, and the box is no wider than what is in it needs */
+.c-popup { --wide: 600px; width: min-content; max-width: min(960px, 100%); max-height: 100%; box-sizing: border-box; display: flex; flex-direction: column;
   background: var(--paper); color: var(--ink); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); }
-.c-popup.small { width: min(440px, 100%); }
+.c-popup::before { content: ""; flex: none; width: var(--wide); max-width: 100%; }
+.c-popup.small { --wide: 440px; }
+.c-popup-head, .c-popup-foot { flex: none; }
 .c-popup-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 20px 24px 0; }
-.c-popup-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
-.c-popup-x { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); cursor: pointer; }
+.c-popup-head h2 { min-width: 0; overflow-wrap: anywhere; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.c-popup-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); cursor: pointer; }
 .c-popup-x:hover { background: var(--line-soft); color: var(--ink); }
-.c-popup-body { padding: 18px 24px; overflow: auto; }
-.c-popup-text { margin: 0; color: var(--ink-3); }
-.c-popup-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
+.c-popup-body { padding: 18px 24px; overflow: auto; overflow-wrap: break-word; }
+.c-popup-text { margin: 0; overflow-wrap: anywhere; color: var(--ink-3); }
+.c-popup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
 .c-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: var(--r-sm);
   font: 600 14px var(--sans); cursor: pointer; background: var(--navy); color: #fff; }
 .c-btn.primary { background: var(--green); }
@@ -486,4 +512,17 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 @media (prefers-reduced-motion: reduce) { .c-spin { animation: none; border-right-color: currentColor; opacity: .6; } }
 .c-btn[aria-busy=true]:disabled { opacity: .8; }
 @media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }
+
+/* a page of sections (kit/sections.js): floats, so each column runs down by
+   itself and a section that grows moves only what is under it */
+c-sections { display: flow-root; margin-bottom: calc(var(--sect-gap, var(--s6)) * -1); }
+c-sections > * { margin-bottom: var(--sect-gap, var(--s6)); }
+c-sections > :not(section) { display: block; clear: both; }
+c-sections > section { clear: both; }
+c-sections > .half { float: left; clear: left; width: calc(50% - 16px); }
+c-sections > .half.right { float: right; clear: right; }
+/* headings side by side on one line, where one of them has buttons */
+c-sections:has(> .half > .sect-head) > .half > h2:first-child { min-height: 38px; display: flex; align-items: center; }
+/* fields that fill a wide page side by side, each as wide as a field is */
+.c-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }
 .i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); }

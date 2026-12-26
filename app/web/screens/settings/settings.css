@@ -1,17 +1,6 @@
-/* Settings: a column of sections on the left, the picked one's rows on the
-   right; on a phone the column is a list that opens each section. Each change
-   on a page of its own */
+/* Settings: what lies in its sections (the page itself is kit/settings.js);
+   each change on a page of its own */
 
-.settings { flex: 1; display: flex; }
-.settings > .side { width: 248px; flex-shrink: 0; padding: 28px 12px; border-right: 1px solid var(--line); }
-.settings > .side c-sidenav { position: sticky; top: 28px; }
-.settings > .page { flex: 1; min-width: 0; padding: 40px 56px; display: flex; flex-direction: column; gap: 28px; }
-.settings .page-title { display: none; }
-/* the gap between sections: the tab's own, and the same between sections
-   grouped inside one of its parts */
-.settings { --sect-gap: 36px; }
-.settings .tab { display: flex; flex-direction: column; gap: var(--sect-gap); }
-.settings :not(.tab, .org-pair) > .sect + .sect { margin-top: var(--sect-gap); }
 .me-line { display: flex; align-items: center; gap: 16px; }
 .me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
 .me-line .names { display: flex; flex-direction: column; gap: 2px; }
@@ -38,12 +27,6 @@
 .flow form { display: contents; }
 
 @media (max-width: 720px) {
-  .settings { flex-direction: column; }
-  .settings > .side { width: auto; padding: 16px; border-right: 0; }
-  .settings > .page { padding: 20px 16px; gap: 20px; }
-  .settings.open > .side, .settings:not(.open) > .page { display: none; }
-  .settings .page-title { display: block; font-size: 22px; font-weight: 700; color: var(--navy); }
-  .settings { --sect-gap: 28px; }
   .flow { padding: 20px 16px; }
   .flow .card-in { padding: 24px 20px; }
 }
@@ -69,10 +52,11 @@
 .licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
 
 /* Network: the networks side by side, a forward's fields on one line */
-.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:is(c-sections > *) { margin-bottom: var(--s4); }
 .link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
 .sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }

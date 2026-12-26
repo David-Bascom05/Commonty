@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -13,7 +13,7 @@ import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
-import { mineOn, catalog } from "../../apps.js";
+import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
@@ -63,7 +63,7 @@ function account() {
     row.onaction = () => go("password");
     ways.push(row);
   }
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     el("div", { className: "me-line" },
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
@@ -248,7 +248,7 @@ function admin() {
   };
   drawInvites();
   draw();
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     section("Invites", el("div", { className: "card" }, f, problem, open)),
     section("Members", members),
     fleetBoxes());
@@ -377,7 +377,7 @@ function hardware() {
   };
   draw();
   drawJoined();
-  return el("div", { className: "tab" }, section("Your boxes", boxes,
+  return el("c-sections", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
@@ -403,7 +403,7 @@ function storageTab() {
   const used = el("span", { className: "used" });
   const fill = el("div", { className: "fill" });
   const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
-  const usage = el("section", { className: "card storage", hidden: true },
+  const usage = el("section", { className: "card storage wide", hidden: true },
     el("div", { className: "storage-head" }, el("h2", { text: "Used" }), used), meter);
   invoke("storage_usage").then((u) => {
     used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
@@ -424,7 +424,7 @@ function storageTab() {
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
     const missing = u?.missing || notOnBoxes?.length || notOnBoxesUnknown;
-    uploads.update({ meta: u?.error ?? "",
+    uploads.update({ meta: u?.error ? String(failure(u.error)) : "",
       badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : missing ? "Not complete" : "Up to date",
       badgeTone: u?.error || missing ? "amber" : u?.waiting ? "grey" : "green" });
   };
@@ -473,7 +473,7 @@ function storageTab() {
     badge: "Kept here", badgeTone: "amber",
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
-  return el("div", { className: "tab storage-tab" }, usage,
+  return el("c-sections", { className: "tab storage-tab" }, usage,
     section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
 }
 
@@ -489,7 +489,7 @@ function device() {
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
   const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
     options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
@@ -582,7 +582,7 @@ function developer() {
     left.hidden = !st.left.length;
     left.text = `Already taken by another program: ${st.left.join(", ")}`;
     // the remembered programs could not be read: said over what shows
-    const why = st.error ? el("div", { className: "empty", text: st.error }) : null;
+    const why = st.error ? says(el("div", { className: "empty" }), st.error) : null;
     if (!st.programs.length) {
       list.replaceChildren(why ?? el("div", { className: "empty", text: st.reading ? "Reading the remembered programs…" : "No program has used Commonty yet" }));
       return;
@@ -625,7 +625,7 @@ function developer() {
       toast(`Saved ${path}: commonty stick --claim ${path}`);
     } catch (e) { fail(e); }
   };
-  return el("div", { className: "tab developer" },
+  return el("c-sections", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
     services,
     section("Install sticks", rows(ticket)),
@@ -638,6 +638,21 @@ window.addEventListener("commonty-agent", () => { if (here() === "settings" && d
 
 let unshare = null;
 const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Settings";
+
+// what a search looks for in each tab: its rows and headings by their titles,
+// and what else they may be called (kit/settings.js)
+const FIND = {
+  account: () => ["Devices", "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
+  apps: () => built().map((a) => a.name),
+  admin: () => [["Invites", "email people"], "Members", ["Box records", "key"], "Boxes in the fleet"],
+  storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
+  hardware: () => ["Your boxes", ["In the fleet", "boxes"]],
+  monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
+  device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
+    ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
+  network: () => ["Networks", ["Forwards", "port localhost"], ["Join through the system", "vpn"]],
+  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services", ["Claim ticket for an install stick", "box"]],
+};
 
 export const settings = {
   frame: "app",
@@ -669,15 +684,9 @@ export const settings = {
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
-    bar.addEventListener("change", (e) => {
-      go("settings", { tab: e.detail });
-      if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
-    });
     const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
-    return el("div", { className: `settings${opened ? " open" : ""}` },
-      el("nav", { className: "side" }, bar),
-      el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
+    return el("c-settings", { className: "settings", sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
+      onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },
   sub: (p) => p.tab !== undefined,
   leave() { unshare?.(); unshare = null; },

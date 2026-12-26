@@ -8,7 +8,7 @@ import { popup } from "./kit/popup.js";
 
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;
-const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], ["addresses"], ["files"], ["file", { name: `${MARK}.pdf` }], ["buckets"],
+const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], ["mailSettings"], ["files"], ["file", { name: `${MARK}.pdf` }], ["buckets"],
   ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer", "music", "projects"].map((tab) => ["settings", { tab }]),
   ["addDevice"], ["addPasskey"], ["addKey"], ["password"], ["changePin"], ["addBox"], ["closeAccount"], ["bugReport"],
   ...["/", "/new", "/notifications", "/ann", "/ann/plans", "/search?q=x"].map((to) => ["git", { to }]),
@@ -46,6 +46,58 @@ async function open([name, params]) {
   for (const i of document.querySelectorAll("#view input, #view textarea")) if (!["checkbox", "radio", "file", "range"].includes(i.type)) { i.value = MARK; i.dispatchEvent(new Event("input", { bubbles: true })); }
 }
 
+// nobody answers: one plain line on every screen, what the app said of it only
+// in the copy, and Try again does the same once more
+async function nobody() {
+  // all that was asked of Mail by this name: a draft left open earlier may save itself meanwhile
+  const asked = (what) => (window.engine.asked ?? []).filter((q) => q.name === "mail" && q.args.action.do === what).map((q) => q.args.action);
+  const raw = `the box of ${MARK} did not answer`, body = () => document.body.innerText;
+  window.engine.away = true;
+  let lines = 0;
+  for (const screen of SCREENS) {
+    at = `nobody answers, ${screen[0]} ${screen[1]?.tab ?? screen[1]?.to ?? ""}`;
+    await open(screen);
+    await settle();
+    if (body().includes("did not answer") || body().includes("\u2063")) bad.add(`${at}: what the app said is shown`);
+    if (body().includes("No connection")) lines++;
+  }
+  if (lines < 10) bad.add(`No connection is on ${lines} screens`);
+  // the same thing again, of what was picked then
+  await open(["home"]);
+  document.querySelector(".c-toasts").replaceChildren();
+  const b = document.createElement("button");
+  document.getElementById("view").append(b);
+  let picked = "one";
+  b.onclick = () => invoke("mail", { action: { do: "delete", id: picked } }).catch((e) => toast(`Not deleted: ${e}`, "error"));
+  const retry = () => document.querySelector(".c-toast:last-child .c-again");
+  b.click(); await settle();
+  if (document.querySelector(".c-toast .words")?.textContent !== "No connection") bad.add(`said: ${document.querySelector(".c-toast .words")?.textContent}`);
+  picked = "two"; window.engine.asked = [];
+  retry()?.click(); await settle();
+  if (asked("delete").map((a) => a.id).join() !== "one") bad.add(`tried again: ${JSON.stringify(window.engine.asked)}`);
+  // with something typed: it stays, and is read as it is now
+  const i = document.createElement("input");
+  document.getElementById("view").append(i);
+  i.value = "typed";
+  b.onclick = () => invoke("mail", { action: { do: "send", text: i.value } }).catch((e) => toast(e, "error"));
+  b.click(); await settle();
+  i.value = "typed more";
+  retry()?.click(); await settle();
+  if (asked("send").map((a) => a.text).join() !== "typed,typed more" || !i.isConnected) bad.add(`tried again with what is typed: ${JSON.stringify(window.engine.asked)}`);
+  // what nobody pressed is not tried again from a toast
+  await invoke("mail", { action: { do: "list" } }).catch((e) => toast(e, "error"));
+  if (retry()) bad.add("Try again for what nobody asked");
+  const f = recent()[0], n = copied.length;
+  const press = document.querySelector(".c-toast:last-child .c-copy");
+  mine = true; press.click(); mine = false;
+  // its tick is there once it is copied
+  for (let k = 0; k < 100 && !press.classList.contains("done"); k++) await settle();
+  if (f.kind !== "connection" || f.raw !== raw || !copied[n]?.startsWith("the box of … did not answer")) bad.add(`copied when nobody answered: ${copied[n]}`);
+  copied.length = n;
+  window.engine.away = false;
+  forget();
+}
+
 async function run() {
   await settle();
   for (const screen of SCREENS) {
@@ -81,6 +133,7 @@ async function run() {
   window.engine.answers = {};
   at = "";
   await settle();
+  await nobody();
   for (const t of copied) {
     if (t.includes(MARK)) bad.add(`copied: ${t}`);
     if (!t.includes("could not open …") || !t.includes("Raised at: app/device/src/files.rs:12") || !/^App: 0\.14\.0 abc1234$/m.test(t) || !t.includes("System: NixOS")) bad.add(`copied without what it is: ${t}`);
@@ -125,6 +178,12 @@ async function run() {
     await toast(`Moved ${SAYS}`);
     popup({ title: "Rename", body: SAYS });
     await settle();
+    // a notice hands its error over a moment after it is shown (kit/notice.js):
+    // one from just before is handed over only now
+    const notice = Object.assign(document.createElement("c-notice"), { failure: `This draft is not saved yet (${SAYS})` });
+    document.body.append(notice);
+    await settle(); await settle();
+    notice.remove();
     if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
     if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);
     Object.assign(status, was);

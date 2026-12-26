@@ -438,6 +438,21 @@ in
         mv log $out
       '';
 
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker =
+    pkgs.runCommand "kit-picker"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./kit/picker.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log || { cat log; exit 1; }
+        mv log $out
+      '';
+
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
   app-errors =
@@ -484,6 +499,38 @@ in
       }
       ''
         bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
+  # a page's scroll bar in the app's own engine: moved, it is drawn once and the
+  # page is not styled again (tests/kit/bar-end.sh)
+  bar-end =
+    pkgs.runCommand "bar-end"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/bar-end.sh} ${./kit} ${../app/web} | tee $out
       '';
 
   # the scripts no build step already lints
@@ -1041,10 +1088,20 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        cp ${../app/web/monty/place.js} place.js
-        cp ${../app/web/monty/place.test.mjs} place.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs
         touch $out
+      '';
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window =
+    pkgs.runCommand "popups-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/popups.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
       '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
@@ -1123,6 +1180,20 @@ in
       }
       ''
         HOME=$TMPDIR node ${./window}/tips.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window =
+    pkgs.runCommand "widths-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        # Chromium ends where it finds no font for a field of the system's
+        export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+        HOME=$TMPDIR node ${./window}/widths.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';

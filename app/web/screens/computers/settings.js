@@ -1,5 +1,5 @@
 // Computers' settings, and one computer's: the sections on the left, the
-// picked one's rows on the right, as Settings has them (settings.css). What
+// picked one's rows on the right, on the kit's settings page. What
 // neither the controller nor a box can change yet is shown, with no button
 "use strict";
 
@@ -21,17 +21,12 @@ const button = (label, onclick, variant = "secondary") => el("c-button", { label
 const size = (c) => `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`;
 
 // the page both are: `up` where Back goes, `tabs` [{ key, label, icon, body }]
-function shell({ screen, params, title, of = "", up, upLabel, tabs }) {
-  const active = tabs.find((t) => t.key === params.tab) ?? tabs[0];
-  const bar = el("c-sidenav", { tabs, active: active.key, label: title });
-  bar.addEventListener("change", (e) => {
-    go(screen, { ...params, tab: e.detail });
-    document.querySelector(".cp-set c-sidenav")?.focusActive();
-  });
-  const back = el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: upLabel, onclick: up });
-  return el("div", { className: `settings cp-set${params.tab ? " open" : ""}` },
-    el("nav", { className: "side" }, back, el("h1", { text: title, title }), bar),
-    el("div", { className: "page" }, el("h2", { className: "page-title", text: of ? `${of} · ${active.label}` : active.label }), active.body()));
+function shell({ screen, params, title, up, upLabel, tabs }) {
+  const { tab, ...rest } = params;
+  const active = tabs.find((t) => t.key === tab) ?? tabs[0];
+  return el("c-settings", { className: "cp-set", sections: tabs, active: active.key, open: Boolean(tab), label: title, back: upLabel, body: active.body(),
+    onpick: (e) => go(screen, { ...params, tab: e.detail }),
+    onback: (e) => (e.detail === "list" ? go(screen, rest) : up()) });
 }
 const sections = (...kids) => el("div", { className: "tab cp-sects" }, ...kids);
 
@@ -216,7 +211,7 @@ export const computerSettings = {
     const draw = () => {
       const c = known.find((x) => x.id === p.id);
       if (!c) { go("computers"); return; }
-      root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, of: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
+      root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
         { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
     };

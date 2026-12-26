@@ -281,7 +281,10 @@ crate::face: #[derive(Clone, Debug)] pub struct Face :: pub tucked_at: Option<u6
 crate::face: impl Ctx
 crate::face: impl Face
 crate::face: impl Face :: pub fn birthday_due(&mut self, birthday: Option<(u8, u8)>, c: &Clock) -> bool
+crate::face: impl Face :: pub fn kept(&self) -> serde_json::Value
 crate::face: impl Face :: pub fn new(seed: u64) -> Face
+crate::face: impl Face :: pub fn restore(&mut self, kept: &serde_json::Value, now_s: u64)
+crate::face: impl Face :: pub fn shown(&mut self)
 crate::face: impl Face :: pub fn sleepy(c: &Clock) -> bool
 crate::face: impl Face :: pub fn tick(&mut self, c: &Clock, x: &Ctx) -> Option<FaceEvent>
 crate::face: impl Face :: pub fn tuck(&mut self, c: &Clock)

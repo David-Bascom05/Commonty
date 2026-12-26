@@ -327,7 +327,7 @@ c-repohead .forked a { color: var(--link); }
 .git .new-branch .check { display: flex; align-items: center; gap: 8px; }
 
 /* settings */
-.git .settings-main { display: grid; grid-template-columns: 210px minmax(0, 760px); align-content: start; align-items: start; gap: 28px; padding-top: 28px; }
+.git .settings-main { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-content: start; align-items: start; gap: 28px; padding-top: 28px; }
 .git .settings-main > .saving { grid-column: 1 / -1; }
 .git .settings-side { display: flex; flex-direction: column; gap: 2px; }
 .git .settings-side a { padding: 8px 10px; border-radius: var(--r-sm); color: var(--ink-2); font-weight: 500; }
@@ -337,7 +337,7 @@ c-repohead .forked a { color: var(--link); }
 .git .settings-page h1 { font-size: var(--t-lg); }
 .git .setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 .git .setting:first-child { border-top: 0; }
-.git .setting h3 { flex: 1; min-width: 160px; margin: 0; font-size: var(--t-sm); }
+.git .setting h3 { flex: 0 1 360px; min-width: 160px; margin: 0; font-size: var(--t-sm); }
 .git .setting .saved { color: var(--green); font-size: var(--t-sm); }
 .git .setting .saved.unsaved { color: var(--danger); }
 .git .setting .said:not(:empty) { width: 100%; }
@@ -388,7 +388,7 @@ c-repohead .forked a { color: var(--link); }
 .git .st-open { color: var(--green); } .git .st-merged { color: #7A4E9C; } .git .st-closed { color: var(--ink-3); }
 .git .glabel { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border-radius: 11px; background: var(--picked); color: var(--navy); font-size: 12px; font-weight: 600; }
 .git .glabel .x { display: inline-flex; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
-.git .talk-form { display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; max-width: 880px; }
+.git .talk-form { display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; }
 .git .talk-form h1 { font-size: 22px; font-weight: 700; }
 .git textarea { padding: 12px 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px/1.5 var(--sans); color: var(--ink); outline-color: var(--amber); resize: vertical; }
 .git .talk-form .compare { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }

@@ -11,7 +11,8 @@ const APP = `(() => {
   const id = (m, i) => m.toString(16).padStart(32, "0") + i.toString(16).padStart(32, "0");
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
-  const answers = { session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] } };
+  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", w: 4000, h: 3000, media: 0, duration: 0 }] };
+  const answers = { sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
@@ -44,6 +45,52 @@ const go = (p, name, params) => p.run(`window.__went = import("./app.js").then((
 // what lies on the glass once it is what it should be, or after some seconds
 const seenOnce = async (p, ok) => { let seen; for (let i = 0; i < 20; i++) { await p.rest(); seen = await p.run(SEEN); if (ok(seen)) break; } return seen; };
 const site = await serve(web), b = await browser(chromium);
+// A video turned by the app is fitted to its place on a shared album's page:
+// that place takes its height from the window alone. Were it to follow what
+// lies in it, each would set the other's size without end, and a video would
+// keep its size in a window made smaller
+{
+  const p = await page(b, { width: 1000, height: 700, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoShared", { album: "a1" });
+  await p.until("document.querySelector('.ph-sq')", "the shared album");
+  await p.run("document.querySelector('.ph-sq').click()");
+  await p.until("document.querySelector('.ph-shared-stage')", "its photo");
+  const highs = await p.run(`[100, 700, 1500].map((h) => {
+    const stage = document.querySelector(".ph-shared-stage"), v = Object.assign(document.createElement("video"), { style: "max-width: none; max-height: none; width: 200px; height: " + h + "px" });
+    stage.replaceChildren(v);
+    return Math.round(stage.getBoundingClientRect().height);
+  })`);
+  hold(highs[0] > 200 && highs.every((h) => h === highs[0]), `a shared video's place is as high as the window lets it be: ${highs}`);
+  // turned before its size is known, it takes no room; then it is fitted at once
+  const turned = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
+    const stage = document.querySelector(".ph-shared-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+    const v = Object.assign(new Image(1280, 720), { videoWidth: 0, videoHeight: 0 });
+    stage.replaceChildren(v);
+    fitTurned(stage, v, 270);
+    const before = at();
+    Object.assign(v, { videoWidth: 1280, videoHeight: 720 });
+    v.dispatchEvent(new Event("resize"));
+    const b = stage.getBoundingClientRect(), after = at();
+    return { before, after, fits: after[0] > 100 && after[1] <= b.width && after[0] <= b.height };
+  })`);
+  // read ahead, its size is known: the page never scrolls while it is measured
+  const known = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
+    const stage = document.querySelector(".ph-shared-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
+    const v = Object.assign(new Image(1280, 720), { videoWidth: 1280, videoHeight: 720 });
+    stage.replaceChildren(v);
+    v.style.transform = "rotate(270deg)";
+    stage.getBoundingClientRect = () => { spilled.push(page.scrollHeight - page.clientHeight); return box.call(stage); };
+    fitTurned(stage, v, 270);
+    await new Promise((r) => setTimeout(r, 200));
+    return spilled;
+  })`);
+  hold(known.length > 0 && known.every((x) => x <= 0), `the page does not scroll while a turned video is measured: ${known}`);
+  hold(turned.before.every((x) => x === 0), `a turned video takes no room before its size is known: ${turned.before}`);
+  hold(turned.fits, `a turned video is fitted once its size is known: ${turned.after}`);
+  await p.close();
+}
 for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [1000, 700]]) {
   const p = await page(b, { width, height, coarse: width < 500, script: APP });
   await p.open(site.url);
@@ -65,6 +112,38 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     const after = await seenOnce(p, other);
     hold(other(after), `${where}: scrolled, ${after.n} photos on the glass`);
   }
+  await p.close();
+}
+// the grid is as wide with a few photos as with many: with a bar that came and
+// went, its rows were laid out for a width that they themselves then changed
+{
+  const p = await page(b, { width: 1000, height: 700, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photos", { view: "timeline" });
+  await p.until("document.querySelectorAll('.ph-tile').length > 3", "the grid");
+  const wide = "(() => { const s = document.querySelector('.ph-scroll'), z = document.querySelector('.ph-sizer'); const all = s.clientWidth; z.style.display = 'none'; const few = s.clientWidth; z.style.display = ''; return [all, few]; })()";
+  const [all, few] = await p.run(wide);
+  hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
+  await p.close();
+}
+// the last album scrolls clear of Monty's corner: the page is as high as what
+// is on it, never squeezed into the window with its cards over its own end
+for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoAlbums", {});
+  await p.until("document.querySelector('#view .ph-albums')", "the albums");
+  const [end, clear] = await p.run(`(() => {
+    document.documentElement.classList.add("monty-out");
+    const grid = [...document.querySelectorAll(".ph-albums")].pop();
+    grid.replaceChildren(...Array.from({ length: 9 }, (_, i) => { const c = document.createElement("button"); c.className = "ph-album"; c.innerHTML = '<span class="ph-cover"></span><span class="name">Album ' + i + "</span>"; return c; }));
+    const view = document.querySelector("#view");
+    view.scrollTop = view.scrollHeight;
+    return [grid.getBoundingClientRect().bottom, innerHeight - 84];
+  })()`);
+  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, Monty begins at ${clear}`);
   await p.close();
 }
 await b.close();

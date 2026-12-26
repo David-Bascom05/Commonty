@@ -42,3 +42,34 @@ test("an app that cannot say its words leaves the message out", async () => {
   assert.match(copied.at(-1), /^\(The message is left out/);
   assert.ok(!copied.at(-1).includes("Zanzibar"));
 });
+
+test("nobody answered is one plain line, also in more words, and what was said is only for the copy", () => {
+  const away = "\u2063\u2060\u2063";
+  for (const said of ["the users service did not answer: it took too long", "the box is away", "its box did not answer"]) {
+    const f = failure(said + away), more = failure(`Could not save: ${f}`), whole = failure(`Could not save: ${said}${away}`);
+    assert.deepEqual([f.text, f.kind, f.raw], ["No connection", "connection", said]);
+    assert.deepEqual([more.text, more.raw, more.id], ["No connection", `Could not save: ${said}`, f.id]);
+    assert.deepEqual([whole.text, whole.raw], ["No connection", `Could not save: ${said}`]);
+    assert.equal(says(el("p"), f).textContent, "No connection");
+  }
+});
+
+test("the words alone make no such error, nor does a box at work on a sync", () => {
+  for (const said of ["the box is still at work on what it was asked before", "the box has not taken an earlier write yet", "the boxes did not answer within 15 seconds", "refused: wrong PIN", "locked"]) {
+    const f = failure(said);
+    assert.deepEqual([f.text, f.kind, f.raw], [said, undefined, undefined]);
+  }
+});
+
+test("Try again is there only for it, and only when the app can", () => {
+  let tried = 0;
+  const retry = (n) => n.querySelector(".c-again");
+  tells(() => ({}), null, (f) => (f.tried ? () => { tried++; } : null));
+  const f = failure("the box is away\u2063\u2060\u2063", { tried: {} });
+  const b = retry(says(el("p"), f));
+  assert.equal(b.textContent, "Try again");
+  b.click();
+  assert.equal(tried, 1);
+  assert.equal(retry(says(el("p"), failure("no room", { tried: {} }))), null);
+  assert.equal(retry(says(el("p"), failure("the other box is away\u2063\u2060\u2063"))), null);
+});
