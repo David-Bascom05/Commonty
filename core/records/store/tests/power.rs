@@ -839,5 +839,5 @@ fn a_count_sent_and_then_a_recovery() {
 /// What the other wrote had arrived and was shown, and was not yet on the disk
 #[test]
 fn what_arrived_as_the_power_went_is_not_shown_alone() {
-    short(&[Step::Write, Step::Write, Step::OtherWrite, Step::Recover, Step::OtherSync, Step::Sync]);
+    short(true, &[Step::Write, Step::Write, Step::OtherWrite, Step::Recover, Step::OtherSync, Step::Sync]);
 }
