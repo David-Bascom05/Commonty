@@ -446,7 +446,6 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 None => crate::walk_files::files(&args["action"]),
             }
         }
-        "open_pdf" => crate::walk_pdf::open(),
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
