@@ -92,6 +92,9 @@ class Shared(unittest.TestCase):
         yml = changes.APP_YML
         walk = self.app({yml: ("run: ./check-native-ui.sh", "run: ./check-native-ui.sh all")})
         self.assertEqual((walk["walk"], walk["linux"], walk["platforms"], walk["android"]), (set(units.SECONDS), [], [], False))
+        # the app they walk is built in a job of its own
+        built = self.app({yml: ("commonty-app commonty-cli git-remote-commonty", "commonty-app  commonty-cli git-remote-commonty")})
+        self.assertEqual((built["walk"], built["linux"], built["platforms"], built["android"]), (set(units.SECONDS), [], [], False))
         mac = self.app({yml: ("commonty-app --smoke", "commonty-app --smoke x")})
         self.assertEqual((mac["walk"], mac["linux"], mac["platforms"][0]["units"].split()), (set(), [], changes.DESKTOP))
         android = self.app({yml: ("--target aarch64-linux-android --lib", "--target aarch64-linux-android --lib -v")})

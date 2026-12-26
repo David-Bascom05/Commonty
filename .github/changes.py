@@ -234,7 +234,7 @@ def asked(base, head):
 
 
 APP_YML, WALK_RS = ".github/workflows/app.yml", "app/tauri/src/walk.rs"
-APP_JOBS = {"linux", "walk", "platforms", "platforms-lint", "android"}
+APP_JOBS = {"linux", "walk-build", "walk", "platforms", "platforms-lint", "android"}
 
 
 def jobs_changed(base, head):
@@ -298,7 +298,7 @@ def units_of(base, head):
     desktop = list(DESKTOP) if whole & {"platforms", "platforms-lint"} else desktop_units(plan)
     if "linux" in whole:
         plan = {**plan, "units": all_of["units"], "audits": []}
-    if "walk" in whole:
+    if whole & {"walk-build", "walk"}:
         plan = {**plan, "sections": all_of["sections"], "walk": True}
     return {**plan, "desktop": desktop, "files": files, "jobs": whole}
 
