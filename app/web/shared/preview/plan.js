@@ -7,6 +7,7 @@ import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/iconbutton.js";
 import { hand } from "./hand.js";
+import { side } from "./side.js";
 
 const WHOLE = 3_000_000; // pixels of the picture of all of it
 const SPARE = 0.25; // of the window more on each side, to move into
@@ -14,23 +15,13 @@ const LONGEST = 20_000; // ms a picture may take
 const STALE = 160; // ms after which a newer look goes before one asked for
 
 adopt("preview-plan", `
-.pv-plan { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .pv-plan .pv-pic { height: clamp(300px, calc(100vh - 330px), 900px); }
 .pv.change .pv-plan .pv-pic { height: clamp(300px, 56vh, 640px); }
 .pv-plan canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; } .pv-plan canvas.held { cursor: grabbing; } .pv-plan canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-plan .pv-pic { position: relative; overflow: hidden; }
 .pv-plan.dark .pv-names span { color: #c6d2df; } .pv-plan.dark .pv-names span + span { border-color: #33455a; }
-.pv-list { width: 216px; max-height: clamp(300px, calc(100vh - 330px), 900px); overflow: auto; border-left: 1px solid var(--line); background: var(--paper); font-size: var(--t-sm); }
-.pv.change .pv-list { max-height: clamp(300px, 56vh, 640px); }
-.pv-list[hidden] { display: none; }
-.pv-list > * { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 30px; padding: 4px 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; overflow-wrap: anywhere; }
-.pv-list > *:hover { background: var(--panel); } .pv-list > *:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.pv-list i { flex: none; width: 14px; height: 14px; border-radius: 3px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
-.pv-list [aria-pressed=false] { color: var(--ink-4); } .pv-list [aria-pressed=false] i { background: none; box-shadow: inset 0 0 0 1px var(--ink-4); }
 @media (max-width: 640px) {
-  .pv-plan { grid-template-columns: minmax(0, 1fr); }
   .pv-plan .pv-pic, .pv.change .pv-plan .pv-pic { height: min(62vh, 460px); }
-  .pv-list, .pv.change .pv-list { width: auto; max-height: 240px; border-left: 0; border-top: 1px solid var(--line); } .pv-list > * { min-height: 44px; }
 }
 `);
 
@@ -39,7 +30,8 @@ const long = (v) => (v >= 100 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, "
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   const canvas = el("canvas", { tabIndex: 0, role: "img" }), pen = canvas.getContext("2d", { alpha: false });
   const names = el("div", { className: "pv-names", hidden: true }, el("span", { text: "Before" }), el("span", { text: "After" }));
-  const stage = el("div", { className: "pv-pic" }, canvas, names), list = el("nav", { className: "pv-list" }), box = el("div", { className: "pv-plan" }, stage, list);
+  const stage = el("div", { className: "pv-pic" }, canvas, names), by = side(stage), { list, root: box } = by;
+  box.classList.add("pv-plan");
   const keys = el("span", { className: "pv-keys", hidden: true }, el("span", { className: "pv-key", text: "Added" }), el("span", { className: "pv-key gone", text: "Removed" }));
   // the pictures there are of each, `whole` and `near`: { picture, view }
   const seen = {}, off = new Set(), waits = new Map();
@@ -168,11 +160,6 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   }
   const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} mm`);
   const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
-  // not when the drawing is told its size: the list changes that size
-  const narrow = window.matchMedia("(max-width: 640px)"), fits = () => { if (about) open_(!narrow.matches); };
-  narrow.addEventListener("change", fits);
-  let toggle = null;
-  const open_ = (yes) => { list.hidden = !yes || !list.childElementCount; if (toggle) toggle.pressed = !list.hidden; };
 
   return {
     asks: true,
@@ -182,13 +169,13 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       box.classList.toggle("dark", about.ground === "#001023");
       const some = lists(), { old: a, now: b } = about, said = [a, b].filter(Boolean).map(measure).filter(Boolean), left = (b ?? a).left;
       size.textContent = [said.length === 2 && said[0] !== said[1] ? said.join(" → ") : said.at(-1), left ? `${left} ${left === 1 ? "item" : "items"} not shown` : ""].filter(Boolean).join(", ");
-      toggle = some ? el("c-iconbutton", { icon: "menu", label: list.ariaLabel, size: "small", pressed: true, onclick: () => { open_(list.hidden); } }) : null;
+      
       tools.replaceChildren(...[keys,
         el("c-iconbutton", { icon: "minus", label: "Farther", size: "small", onclick: () => closer(0.8, place()[0] / 2, place()[1] / 2) }),
         el("c-iconbutton", { icon: "plus", label: "Closer", size: "small", onclick: () => closer(1.25, place()[0] / 2, place()[1] / 2) }),
-        el("c-iconbutton", { icon: "full", label: "Fit", size: "small", onclick: fit }), toggle].filter(Boolean));
+        el("c-iconbutton", { icon: "full", label: "Fit", size: "small", onclick: fit }), some ? by.button(list.ariaLabel) : null].filter(Boolean));
       body.replaceChildren(box);
-      fits();
+      by.fits();
       looks.observe(stage);
       root.view = { camera: () => at, fit, closer, to, get still() { return !asked && !waits.size; } };
       offer(a && b ? [["beside", "Side by side"], ["over", "Overlay"]] : [["now", of.change ? (b ? "After" : "Before") : { kicad_sch: "Schematic", kicad_pcb: "Board", kicad_mod: "Footprint", kicad_sym: "Symbols" }[of.kind] ?? "Drawing"]]);
@@ -209,13 +196,12 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       cancelAnimationFrame(asked);
       clearTimeout(told);
       looks.disconnect();
-      narrow.removeEventListener("change", fits);
       for (const w of waits.values()) clearTimeout(w.late);
       waits.clear();
       for (const s of Object.values(seen)) for (const p of Object.values(s)) p?.picture.close();
       for (const k of Object.keys(seen)) delete seen[k];
       canvas.width = canvas.height = 0;
-      list.replaceChildren();
+      by.leave();
       about = null;
     },
   };

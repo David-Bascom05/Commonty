@@ -18,7 +18,7 @@ pub fn site() -> String {
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device));
+    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device)).with_shapes(shapes(device));
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;
@@ -67,6 +67,12 @@ impl Pieces for InSitting {
 /// memory for this sitting
 pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces> {
     std::sync::Arc::new(InSitting(device.clone(), device.this_sitting()))
+}
+
+/// What draws a STEP file's shapes for this sitting: ended by a lock
+pub fn shapes(device: &Device) -> impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static {
+    let sitting = device.this_sitting();
+    move |file| commonty_shapes::shapes(file, || sitting.as_ref().is_some_and(|s| s.now()))
 }
 
 #[cfg(test)]

@@ -90,6 +90,7 @@ members = [
     "core/updates/core",
     "core/updates/provenance",
     "core/power",
+    "core/shapes",
     "app/core",
     "app/keystore",
     "app/authn",
