@@ -126,6 +126,39 @@ fn a_rename_and_a_trash_made_apart_are_both_kept() {
     }
 }
 
+// The person's choices, changed on two devices before either hears of the
+// other's, and on one that has not looked since: every choice is kept
+#[test]
+fn choices_made_apart_are_all_kept() {
+    let mut w = world();
+    let choose = |w: &mut World, d: usize, change: &dyn Fn(&mut commonty_movies_store::Prefs)| {
+        let (b, m) = &mut w.devices[d];
+        let mut p = m.prefs().clone();
+        change(&mut p);
+        m.set_prefs(&commonty_movies_store::Mine(b), p).unwrap();
+    };
+    choose(&mut w, 0, &|p| p.volume = 80);
+    w.sync();
+    choose(&mut w, 0, &|p| p.volume = 30);
+    choose(&mut w, 1, &|p| p.language = "fr".into());
+    w.sync();
+    for d in 0..2 {
+        w.look(d);
+        let p = w.devices[d].1.prefs();
+        assert_eq!((p.volume, p.language.as_str()), (30, "fr"), "{d}");
+    }
+    // the other device's is in this one's storage, and not looked at yet
+    choose(&mut w, 0, &|p| p.muted = true);
+    w.sync();
+    choose(&mut w, 1, &|p| p.size = "large".into());
+    w.sync();
+    for d in 0..2 {
+        w.look(d);
+        let p = w.devices[d].1.prefs();
+        assert_eq!((p.volume, p.language.as_str(), p.muted, p.size.as_str()), (30, "fr", true, "large"), "{d}");
+    }
+}
+
 // a device whose copy of the record is old changes it: what it did not touch
 // is not put back
 #[test]
