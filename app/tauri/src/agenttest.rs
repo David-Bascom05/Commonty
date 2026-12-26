@@ -540,7 +540,7 @@ impl T {
     // last: the page is gone for good
     fn covered_with_a_page_that_hangs(&self) {
         self.unlock_in_the_window();
-        self.eval("setTimeout(() => { for (;;); });");
+        self.eval("window.old = true; setTimeout(() => { for (;;); });");
         std::thread::sleep(Duration::from_millis(300));
         // the computer locks: hidden at once, not after the page's time to
         // hand over, and seen at no moment until the app starts again
@@ -556,12 +556,20 @@ impl T {
             std::thread::sleep(Duration::from_millis(20));
         }
         if self.device().sitting().is_some() { fail("still unlocked with a page that hangs".into()); }
-        self.wait("the app starts again when its page hangs", 60, || RESTARTS.load(Ordering::SeqCst));
+        // the watch over the page (webprocess.rs) may end it and load it again
+        // about when the app starts again: whichever comes first
+        self.wait("the app or its page starts again when the page hangs", 60, || RESTARTS.load(Ordering::SeqCst) || self.seen());
         crate::background::show(&self.app);
         self.wait("the window is open", 10, || self.app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)));
         std::thread::sleep(Duration::from_secs(1));
-        if self.seen() { fail("the old screen is seen when the window is shown".into()); }
-        mark("a page that hangs: covered until the app starts again");
+        let seen = self.seen();
+        if seen {
+            let shown = self.page("document.body.className + (window.old ? ', the old page' : '')");
+            if shown != "frame-locked" { fail(format!("after a page that hangs the window shows {shown}")); }
+        }
+        let again = RESTARTS.load(Ordering::SeqCst);
+        mark(&format!("a page that hangs: covered until {}", if !again { "it is loaded again" } else if seen { "the app starts again, its page loaded again too" } else { "the app starts again" }));
+        if !again { return; }
         // the window was open, and is again in that start alone
         let dir = &self.device().dir;
         if crate::cover::again::was_open(dir, commonty_app_device::device::now()) != Some(true) { fail("the window would not come back open".into()); }
