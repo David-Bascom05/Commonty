@@ -183,7 +183,9 @@ struct Stream {
 
 impl Stream {
     fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
-        let cap = (AHEAD_MS as usize * out.rate as usize / 1000).div_ceil(CHUNK).max(1);
+        // one chunk more is being played and one is held by the decoder until
+        // there is room: they are of the three seconds too
+        let cap = (AHEAD_MS as usize * out.rate as usize / 1000 / CHUNK).saturating_sub(2).max(1);
         let (tx, rx) = sync_channel(cap);
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
