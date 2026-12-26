@@ -3128,9 +3128,6 @@ fn verdict(value: &Value) {
         println!("walk: {} screens, no errors", steps.len());
         crate::testexit::end(0);
     }
-    if NO_VIDEO.load(Ordering::SeqCst) {
-        bad.insert(0, "WALK_VIDEO or WALK_VIDEO_HEVC names no file that can be read, so no video could play (app/check-native-ui.sh makes both)".into());
-    }
     for b in &bad {
         eprintln!("walk: {b}");
     }
@@ -3435,8 +3432,8 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     }
 }
 
-// a step asked for the walk's video, and no file was named for it
-static NO_VIDEO: AtomicBool = AtomicBool::new(false);
+// said once: a step asked for the walk's video, and no file was named for it
+static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 
 /// Part of the walk's video ("/walk/m/<id>", or a shared album's), the file WALK_VIDEO names (the
 /// app check makes one with ffmpeg): its opening seconds at once, as from
@@ -3458,7 +3455,10 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
         .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
-        .as_ref().ok_or_else(|| { NO_VIDEO.store(true, Ordering::SeqCst); "no video in this walk" })?;
+        .as_ref().ok_or_else(|| {
+            NO_VIDEO.call_once(|| eprintln!("walk: WALK_VIDEO or WALK_VIDEO_HEVC names no file that can be read, so no video can play (app/check-native-ui.sh makes both)"));
+            "no video in this walk"
+        })?;
     let total = file.len() as u64;
     if start >= total { return Err("past the video's end".into()); }
     let len = len.min(commonty_photos_store::library::MOST_READ).min(total - start);
