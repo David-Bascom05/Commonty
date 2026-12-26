@@ -376,3 +376,30 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     assert!(cleared.load(Ordering::Acquire));
     assert!(p.status().track.is_none());
 }
+
+#[test]
+fn volume_goes_there_without_a_click_and_stays() {
+    let whole = to_f32(&tone(R, 2, 88_200, 440.0, 0.5));
+    let mut lib = Lib::default();
+    let file = wav(R, 2, &tone(R, 2, 88_200, 440.0, 0.5));
+    let a = lib.add_entry(entry("a", &file), file, None);
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &[a.clone()]).unwrap(), 0).unwrap();
+    assert_eq!(clock.take(4410), whole[..8820], "full volume leaves the samples as they are");
+    p.set_volume(0.25);
+    let got = clock.take(8820);
+    let want = &whole[8820..];
+    // each frame's part of the sample moves by no more than the ramp's step
+    let parts: Vec<f32> = got.iter().zip(want).filter(|(_, w)| w.abs() > 0.1).map(|(g, w)| g / w).collect();
+    assert!(parts.windows(2).all(|w| w[1] <= w[0] + 1e-4 && w[0] - w[1] < 0.05), "a step is heard");
+    assert!(got[8820..].iter().zip(&want[8820..]).all(|(g, w)| (g - w * 0.25).abs() < 1e-4));
+    // the next queue is as loud; none at all is silence
+    p.set_volume(0.0);
+    p.pause();
+    p.set_volume(0.0);
+    p.set_queue(LockedQueue::build(&lib, &[a]).unwrap(), 0).unwrap();
+    assert!(clock.take(4410).iter().all(|s| *s == 0.0));
+    p.set_volume(f32::NAN);
+    clock.take(4410);
+    assert_ne!(clock.take(441)[200], 0.0);
+}

@@ -255,6 +255,7 @@ function readShelves(kept) {
 }
 
 function load() {
+  if (volume !== 100) tellVolume().catch(() => {}); // the slider says it again; under Recent errors
   ask({ do: "open" }).then((l) => {
     base = `${scheme}${l.token}/`;
     lib = l;
@@ -1312,6 +1313,37 @@ function keepPlaying(button) {
 }
 const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
 let seeking = false;
+// a symbol of the bar with its name; `pressed` true or false: one that stays on, shown by its colour and a dot
+function sym(label, name, className, disabled, onclick, pressed = null) {
+  const b = round(label, name, onclick, className, disabled);
+  if (pressed !== null) b.pressed = pressed;
+  return b;
+}
+// how loud, of 100, as this device has it; `before`: where it was when it was silenced
+const LOUD = "commonty.music.volume";
+const kept = () => { try { const v = Number(localStorage.getItem(LOUD) ?? 100); return v >= 0 && v <= 100 ? Math.round(v) : 100; } catch { return 100; } };
+let volume = kept(), before = volume || 100;
+const tellVolume = () => ask({ do: "control", op: "volume", to: volume });
+function setVolume(to) {
+  if (to) before = to;
+  volume = to;
+  try { localStorage.setItem(LOUD, String(to)); } catch { /* this run only */ }
+  tellVolume().catch(fail);
+  const at = page?.querySelector(".mu-loud"), mute = at?.querySelector("c-iconbutton");
+  if (!at) return;
+  const slider = at.querySelector("c-slider");
+  if (slider.value !== to) slider.value = to;
+  if (mute.icon !== (to ? "sound" : "mute")) at.replaceChild(muteButton(), mute);
+}
+const muteButton = () => sym(volume ? "Mute" : "Unmute", volume ? "sound" : "mute", "mu-mute", false, () => { const held = page.querySelector(".mu-mute")?.contains(document.activeElement); setVolume(volume ? 0 : before); if (held) page.querySelector(".mu-mute")?.focus(); });
+const loud = () => el("div", { className: "mu-loud" }, muteButton(), el("c-slider", { bare: true, label: "Volume", value: volume, format: (v) => `${v}%`, oninput: (e) => setVolume(e.detail) }));
+// the open player on the whole screen; the same press or Esc leaves it
+function fullScreen() {
+  if (document.fullscreenElement) return document.exitFullscreen().catch(fail);
+  if (!open) openPlayer(true);
+  return document.documentElement.requestFullscreen().catch(fail);
+}
+document.addEventListener("fullscreenchange", () => { if (page?.isConnected) drawBar(); });
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
@@ -1326,11 +1358,11 @@ function drawBar() {
   bar.classList.toggle("open", open);
   page.classList.toggle("opened", open);
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
+  const full = Boolean(document.fullscreenElement);
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title and the cover lead
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, open ? s?.order?.slice(s.at + 1, s.at + 6) : 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, open ? s?.order?.slice(s.at + 1, s.at + 6) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
   if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
-    const btn = (label, name, onclick) => round(label, name, onclick, "", !on);
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
     const t1 = el("span", { text: "" });
     const t2 = el("span", { text: "" });
@@ -1341,8 +1373,8 @@ function drawBar() {
     const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(cur.title, art_);
     barBits = { big, t1, t2, seek, playing: null, art: art_, pic };
     // a button in hand by the keyboard is so in the new bar too
-    const named = (b) => b.ariaLabel || b.textContent;
-    const held = bar.contains(document.activeElement) && document.activeElement.matches("button") ? [document.activeElement.className.split(" on")[0], named(document.activeElement)] : null;
+    const named = (b) => b.ariaLabel || b.textContent, kind = (b) => (b.closest("c-iconbutton") ?? b).className;
+    const held = bar.contains(document.activeElement) && document.activeElement.matches("button, input") ? [kind(document.activeElement), named(document.activeElement)] : null;
     bar.replaceChildren(
       el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: open ? "Close the player" : "Open the player", ariaExpanded: String(open), onclick: () => openPlayer(!open) }) : null,
         at && pic ? el("button", { type: "button", className: "mu-tocover", ariaLabel: `Open ${at.name}`, onclick: () => show(at.to) }, pic) : pic,
@@ -1350,19 +1382,22 @@ function drawBar() {
         el("span", {}, el("b", {}, at && cur ? lead({ name: cur.title, to: at.to }, "title") : cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing")), el("small", {}, by?.name ? lead(by, "by") : cur ? cur.artist || "Unknown artist" : ""), of ? lead(of, "of") : null,
           from ? el("small", { className: "mu-from-line" }, "Playing from ", lead(from, "from")) : null)),
       el("div", { className: "mu-mid" },
-        el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
+        el("div", { className: "mu-ctls" }, 
+          sym("Shuffle", "shuffle", "mu-order", !on || !(s?.queue?.length > 1), () => control("shuffle", { on: !status?.shuffle }), Boolean(s?.shuffle)),
+          sym("Previous", "previous", "mu-ctl2", !on, () => control("previous")), big, sym("Next", "next", "mu-ctl2", !on, () => control("next")),
+          sym({ one: "Repeat one", all: "Repeat all" }[s?.repeat] ?? "Repeat", s?.repeat === "one" ? "repeat-one" : "repeat", "mu-order", !on || !s?.queue?.length,
+            () => control("repeat", { mode: { off: "all", all: "one" }[status?.repeat ?? "off"] ?? "off" }), on && Boolean(s.repeat) && s.repeat !== "off")),
         el("div", { className: "mu-prog" }, t1, seek, t2)),
       el("div", { className: "mu-right" },
-        el("button", { type: "button", className: `mu-tab mu-order${s?.shuffle ? " on" : ""}`, ariaPressed: String(Boolean(s?.shuffle)), text: "Shuffle", disabled: !on || !(s?.queue?.length > 1), onclick: () => control("shuffle", { on: !status?.shuffle }) }),
-        el("button", { type: "button", className: `mu-tab mu-order${on && s.repeat && s.repeat !== "off" ? " on" : ""}`, text: s?.repeat === "one" ? "Repeat one" : s?.repeat === "all" ? "Repeat all" : "Repeat", disabled: !on || !s?.queue?.length,
-          onclick: () => control("repeat", { mode: { off: "all", all: "one" }[status?.repeat ?? "off"] ?? "off" }) }),
-        el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => togglePanel("lyrics") }),
-        el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s?.queue?.length, onclick: () => togglePanel("queue") }),
-        el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
+        sym("Lyrics", "lyrics", "mu-tab", !cur?.lyrics, () => togglePanel("lyrics"), panel === "lyrics"),
+        sym("Queue", "queue", "mu-tab", !on || !s?.queue?.length, () => togglePanel("queue"), panel === "queue"),
+        sym(castTo ? `Plays on ${castTo}` : "Where it plays", "speaker", "mu-out", false, (e) => speakerMenu(e.currentTarget), castTo ? true : null),
+        castTo ? el("span", { className: "mu-castto", text: castTo }) : loud(),
+        sym(full ? "Leave full screen" : "Full screen", "full", "mu-full", !on, fullScreen, full)),
       ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
     if (held) {
-      const alike = [...bar.querySelectorAll("button")].filter((b) => b.className.split(" on")[0] === held[0]);
-      (alike.find((b) => named(b) === held[1]) ?? (alike.length === 1 ? alike[0] : null))?.focus();
+      const alike = [...bar.querySelectorAll("button, input")].filter((b) => kind(b) === held[0]);
+      (alike.find((b) => named(b) === held[1]) ?? (alike.length === 1 ? alike[0] : alike.find((b) => named(b).split(" ")[0] === held[1].split(" ")[0])))?.focus(); // Repeat, by its new name
     }
     drawPanel();
     around.show(page.querySelector(".mu-hub"), open ? { cur, by, of, from, at } : null);
@@ -1431,6 +1466,7 @@ document.addEventListener("pointerdown", (e) => {
 }, true);
 document.addEventListener("keydown", (e) => {
   if (keyed(e)) return e.preventDefault();
+  if (e.key === "Escape" && document.fullscreenElement && page?.isConnected) return document.exitFullscreen().catch(fail);
   if (e.key === "Escape" && !panel && open && page?.isConnected) return openPlayer(false);
   if (e.key !== "Escape" || !panel || !page?.isConnected) return;
   panel = null;
