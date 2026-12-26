@@ -105,10 +105,6 @@ pub struct Device {
     pub chinese: Script,
     pub hotkey: String,
     pub command_hotkey: String,
-    /// Let the member's other devices use this one: off until the person turns it on.
-    pub helper: bool,
-    /// Whether what this device hears may go to another of the member's when it has no speech model itself; none: not asked yet
-    pub others: Option<bool>,
     /// the microphone's name; none: the system's own
     pub microphone: Option<String>,
 }
@@ -120,8 +116,6 @@ impl Device {
             chinese: Script::Simplified,
             hotkey: if mac { "Fn".into() } else { "Ctrl+Alt+Space".into() },
             command_hotkey: if mac { "Fn+Shift".into() } else { "Ctrl+Alt+Shift+Space".into() },
-            helper: false,
-            others: None,
             microphone: None,
         }
     }
@@ -161,11 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn no_device_helps_or_sends_before_the_person_says_so() {
-        for mac in [true, false] {
-            let d = Device::defaults(mac);
-            assert_eq!((d.helper, d.others), (false, None));
-        }
+    fn a_macs_shortcut_is_its_fn_key() {
         assert_eq!(Device::defaults(true).hotkey, "Fn");
     }
 }

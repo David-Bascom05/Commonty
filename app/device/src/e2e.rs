@@ -235,22 +235,14 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // the tablet is stolen: the phone revokes it (asked again)
     let tablet_key = tablet.test_device_key();
     assert!(phone.status().account.unwrap().ways.iter().any(|w| w.key == tablet_key));
-    let k = commonty_accounts::users::hex32(&tablet_key).unwrap();
-    phone.fresh_state().unwrap();
-    assert!(phone.net.own().has(&k), "one of ann's own devices until then");
     let asked = phone.manage(&Manage::Revoke { key: tablet_key.clone(), pin: pin() }).unwrap();
     // from another approved device it waits a day at the users service, shown
     // on every device; the recovery key decides it at once
     assert!(!asked.done && asked.pending.is_some(), "{asked:?}");
+    let k = commonty_accounts::users::hex32(&tablet_key).unwrap();
     let st = service.lock().unwrap().state().clone();
     let ann_i = commonty_accounts_core::signin::find(&st.signin, &st.account_named("ann").unwrap()).unwrap();
     assert!(commonty_accounts_core::signin::listed(&st.signin.accounts[ann_i].ways, &k), "still listed while it waits");
-    // no app of the phone's serves it or asks it anything, before and after the log is read again
-    for _ in 0..2 {
-        assert!(!phone.net.own().has(&k) && phone.net.own_dial(&k).is_none(), "neither served nor asked");
-        assert!(!phone.net.own().hex().contains(&tablet_key));
-        phone.fresh_state().unwrap();
-    }
     assert!(commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &st.account_named("ann").unwrap(), &k), "it still speaks: no device silences another");
     let waiting = phone.status().account.unwrap().removals;
     assert_eq!((waiting.len(), waiting[0].key.as_str(), waiting[0].by_me), (1, tablet_key.as_str(), true));

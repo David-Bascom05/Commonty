@@ -7,7 +7,6 @@ crate: pub mod commands
 crate: pub mod dictate
 crate: pub mod dictator
 crate: pub mod field
-crate: pub mod helper
 crate: pub mod history
 crate: pub mod keys
 crate: pub mod library
@@ -141,47 +140,6 @@ crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: p
 crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: pub microphone: bool
 crate::field: pub fn is_password(input_type: u32) -> bool
 crate::field: pub fn of(input_type: u32, ime_options: u32) -> Field
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub at: u64
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub device: String
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub models: Vec<String>
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub reach: String
-crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub speed: f32
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Ask { languages: Vec<String>, vocabulary: Vec<String>, model: String, clean_up: bool }
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Audio { pcm: String }
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: End
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Final { text: String, lang: Option<String> }
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Partial { text: String }
-crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Refused { why: String }
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Battery
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Busy
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: NotMine
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Off
-crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: TooMuch
-crate::helper: #[derive(Default)] pub struct Intake
-crate::helper: impl Drop for Intake
-crate::helper: impl Helper
-crate::helper: impl Helper :: pub fn path(&self) -> Option<String>
-crate::helper: impl Intake
-crate::helper: impl Intake :: pub fn push(&mut self, bytes: &[u8]) -> Result<(), Refusal>
-crate::helper: impl Intake :: pub fn take(&mut self) -> Vec<f32>
-crate::helper: pub const ALPN: &str
-crate::helper: pub const DIR: &str
-crate::helper: pub const FRESH: u64
-crate::helper: pub const LOW_BATTERY: u8
-crate::helper: pub const MOST_FRAME: usize
-crate::helper: pub const MOST_SECONDS: usize
-crate::helper: pub fn admit(peer: &str, account_devices: &[String], battery: Option<u8>, charging: bool, own_dictation: bool) -> Result<(), Refusal>
-crate::helper: pub fn decode_pcm(bytes: &[u8]) -> Vec<f32>
-crate::helper: pub fn encode_pcm(samples: &[f32]) -> Vec<u8>
-crate::helper: pub fn helped<T, E>(helper: impl FnOnce() -> Result<T, E>, local: impl FnOnce() -> Result<T, E>) -> (Result<T, E>, bool)
-crate::helper: pub fn order<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Vec<&'a Helper>
-crate::helper: pub fn pick<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Option<&'a Helper>
-crate::helper: pub fn read_frame(bytes: &[u8]) -> Option<Frame>
-crate::helper: pub fn serves(phone: bool, switch: bool) -> bool
-crate::helper: pub fn should_ask(have_model: bool, local_speed: Option<f32>, member_chose: bool) -> bool
 crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention
 crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Day
 crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Forever
@@ -418,11 +376,9 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub chinese: Script
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub command_hotkey: String
-crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub helper: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub hotkey: String
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub microphone: Option<String>
-crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub others: Option<bool>
 crate::settings: impl Account
 crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
 crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>

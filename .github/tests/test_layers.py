@@ -77,8 +77,6 @@ THREADS = {
     # the lock itself ends them
     "core/voice/run/src/worker.rs": (2, "no: one reads the engine process's answers and ends when that process does, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (2, "no: one loads the clean-up model inside the engine's process and ends when it is in; one hears the words so far while a dictation is spoken, and ends when the recording does (a lock drops the recorder, and a pass in flight is zeroed and thrown away); the process is ended with the recorder"),
-    "app/dictation/src/helper.rs": (1, "the transport's runtime ends it: a request of an own device is served on it, and the lock closes the transport (`stop_transport`)"),
-    "core/voice/net/src/lib.rs": (3, "the transport's runtime ends them: a connection and its recognition run on the transport, and a lock closes it; what was heard is zeroed after each answer; the device is asked on its own thread and given three seconds"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
@@ -130,7 +128,6 @@ KEEPS = {
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
-    "core/voice/net/src/lib.rs": (["HOOK", "IN_FLIGHT"], "no: the names of the waits in flight and when they began, for a dump when one does not end; and a test's own hook; nothing of a member's"),
     "core/voice/typewin/src/imp.rs": (["HOOKED"], "no: the chord's key code, a flag and a sender: Windows calls the hook with nothing of ours"),
     "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),

@@ -1633,11 +1633,8 @@ fn desktop() -> Vec<Step> {
         // page and one the shortcut started, what was said found again, a text
         // opened and changed, and Dictation in Settings with its way back
         s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=document.querySelectorAll('.dic-model').length === 1 && document.querySelector('.dic-model .dic-name').textContent.startsWith('Qwen3-ASR 0.6B · 1.0 GB') && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
-        // no speech model here: asked once whether another device may hear, nothing recorded before that, and it is named
-        s("DictationAsksOthers", "document.querySelector('.dic-rec').click()", "=document.querySelector('.c-popup')?.textContent.includes('Let Kitchen PC hear you?') && !document.querySelector('.dic-rec.live')"),
-        s("DictationOthersAllowed", "__w.click('.c-popup .c-btn', 'Allow')", "=!document.querySelector('.c-popup') && !!document.querySelector('.dic-rec.live')"),
-        s("DictationHeardBy", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && !document.querySelector('.dic-by').hidden && document.querySelector('.dic-by').textContent === 'Heard by Kitchen PC'"),
-        s("DictationHeardByRow", "document.querySelector('.dic-row c-iconbutton button[aria-label=Delete]').click()", "=document.querySelectorAll('.dic-row').length === 2"),
+        // no speech model here: said before anything is recorded
+        s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
         s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=!document.querySelector('.dic-models').children.length"),
         s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
         s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),

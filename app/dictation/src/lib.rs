@@ -22,7 +22,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-mod helper;
 #[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
@@ -60,8 +59,6 @@ struct Live {
     /// the shortcut's thread runs
     #[cfg(not(target_os = "android"))]
     hotkey: bool,
-    /// seconds of audio this computer recognised per second of work, as last measured serving a helper request
-    speed: Option<f32>,
     /// open portal connections: dropped with the sitting, which ends what waits on them
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     closers: Vec<Box<dyn std::any::Any + Send>>,
@@ -72,8 +69,6 @@ struct Live {
     /// how often the app was turned on or off in this sitting (`shortcut`)
     #[cfg(not(target_os = "android"))]
     turns: u64,
-    /// the other device the last recording went to, by name, and when
-    heard_by: Option<(String, u64)>,
     /// the last thing that went wrong with a recording started by the shortcut, with when
     notice: Option<(u64, String)>,
 }
@@ -250,6 +245,15 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
     device.this_sitting().ok_or_else(|| "locked".to_string())
 }
 
+/// Nothing is recorded that nothing here could recognise: said before the person speaks, not after
+fn can_hear(device: &Device) -> Result<(), String> {
+    let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
+    if models::files(Role::Ears).iter().all(|w| store.path(&w.file).is_some()) {
+        return Ok(());
+    }
+    Err("Dictation needs its speech model first: download it on the Record page".into())
+}
+
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
 /// was turned off makes none again
 fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
@@ -264,8 +268,6 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
                 // the models run in a process of their own, which is ended and started again if it stops answering
                 r.supervise(&models_dir(&d), worker_command());
-                // another of the member's devices recognises a dictation this one cannot (no speech model here)
-                r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
             })
             .clone())
@@ -402,7 +404,6 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     let title = format!("Meeting {}", commonty_voice::history::year_month(now()).1);
     let own = Own::new(device);
     let notes = live_notes(&own);
-    let _ = sitting(device)?.memory(|l: &mut Live| l.heard_by = None);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &new_id(id), title: &title, now: now(), notes: &notes };
     let rec = recorder(device)?;
     let done = if retry { rec.retry(&models_dir(device), &ctx)? } else { rec.stop(&models_dir(device), &ctx)? };
@@ -429,19 +430,13 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                     let _ = api.keep_dictation(&commonty_voice::history::Record { text: cleaned, ..r });
                 });
             }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "heardBy": heard_by(device) }))
+            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang }))
         }
         Finished::Meeting(m) => {
             let e = api.keep_meeting(&m)?;
             Ok(json!({ "text": e.text, "entry": e.id }))
         }
     }
-}
-
-/// The other device the last recording went to, as the window is told
-fn heard_by(device: &Device) -> Value {
-    let by = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.heard_by.clone())).flatten();
-    by.map_or(Value::Null, |(name, at)| json!({ "name": name, "at": at }))
 }
 
 /// Transcribes a recording in the member's files: claimed first so two
@@ -548,10 +543,8 @@ impl hooks::Service for Dictation {
     }
 }
 
-/// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: helping the
-/// member's other devices, and the shortcut
+/// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: the shortcut
 fn begin(device: &Device) {
-    helper::begin(device);
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     {
         x11::start_hotkey(device);
@@ -563,9 +556,8 @@ fn begin(device: &Device) {
     shortcut(device, windows::run);
 }
 
-/// Turned off: no helper, no shortcut, a recording under way thrown away with its audio, and the models let go
+/// Turned off: no shortcut, a recording under way thrown away with its audio, and the models let go
 fn end(device: &Device) {
-    helper::end(device);
     let Ok(s) = sitting(device) else { return };
     let held = s.memory(|l: &mut Live| {
         l.pause.store(true, Ordering::Relaxed);
@@ -589,7 +581,6 @@ pub fn decode_with(decode: Decode) {
 
 /// Dictation, told what the device does (commonty_app_device::hooks).
 pub fn register() {
-    helper::register_protocol();
     hooks::register(APP, &Dictation);
 }
 
@@ -621,10 +612,7 @@ impl DictationExt for Device {
             Some("download") => model_download(self, action["role"].as_str().and_then(role_of).ok_or("which model")?),
             Some("start") => {
                 let kind = if action["mode"] == "meeting" { Kind::Meeting } else { Kind::Dictation };
-                // nothing is recorded for another device before the person said yes to that, once
-                if let (Kind::Dictation, Some(name)) = (kind, helper::unasked(self)) {
-                    return Ok(json!({ "recording": false, "askOthers": name }));
-                }
+                can_hear(self)?;
                 let _ = own.remove(LIVE_NOTES);
                 let (_, settings, vocab) = api.current();
                 let rec = recorder(self)?;
@@ -634,17 +622,6 @@ impl DictationExt for Device {
                 Ok(json!({ "recording": true }))
             }
             Some("stop") => stop_recording(self, &api, &id, None, false),
-            // whether another of the member's devices may hear what this one cannot recognise
-            Some("others") => {
-                let d = commonty_voice::settings::Device { others: Some(action["on"].as_bool().ok_or("yes or no")?), ..api.current().1 };
-                api.run(&json!({ "do": "setDevice", "device": d }))
-            }
-            Some("setDevice") => {
-                let done = api.run(action)?;
-                // helping may have been turned on or off: the member's other devices are told
-                self.behind(APP, |sitting| helper::publish(sitting.device()));
-                Ok(done)
-            }
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
                 let s = sitting(self)?;
@@ -672,11 +649,11 @@ impl DictationExt for Device {
                 let (state, notice, trigger) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone())).unwrap_or_default();
                 // a notice is shown for a minute, then it is old news
                 let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "heardBy": heard_by(self) }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger }))
             }
             Some("level") => {
                 let r = recorder(self)?;
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard(), "heardBy": heard_by(self) }))
+                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard() }))
             }
             _ => api.run(action),
         }

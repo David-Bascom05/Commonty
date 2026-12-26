@@ -23,9 +23,6 @@ fn keep_everything(d: &Device) {
     own.put(&commonty_voice::claims::claim_path("f1"), b"{}").unwrap();
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     own.put(&wayland::token_path(&id), b"token").unwrap();
-    // this computer helps the member's other devices
-    let helper = commonty_voice::helper::Helper { device: "ab12".into(), reach: String::new(), models: vec![], speed: 1.0, at: 1 };
-    own.put(&helper.path().unwrap(), b"{}").unwrap();
 }
 
 #[test]
@@ -99,51 +96,11 @@ fn hold(sitting: &Sitting) {
 }
 
 #[test]
-fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
-    use commonty_transport::{mem::Hub, Kind as Node, NodeKey, Peer, Roster, Transport};
+fn turned_off_there_is_no_shortcut_and_every_request_is_refused() {
     register();
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
-    let mine = d.with_client(|c| Ok(c.device_key().public())).unwrap();
-    let record = format!("{}{}", commonty_voice::helper::DIR, hex::encode(mine));
-    let recorded = || Own::new(&d).get(&record).is_some();
-
-    // the other device, one of the person's own, and what it is told when it asks
-    let phone = NodeKey([1; 32]);
-    let all: Arc<dyn Fn() -> Vec<[u8; 32]> + Send + Sync> = Arc::new(|| vec![[1; 32]]);
-    d.net.own().set(d.net.own().asked(), &[9; 32], vec![phone.0], all);
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let boxes = Roster::new();
-    for k in [phone, NodeKey(mine)] {
-        boxes.set(k, Peer { kind: Node::Device, name: "d".into(), owner: String::new() });
-    }
-    let hub = Hub::new();
-    let alpn = commonty_voice::helper::ALPN.as_bytes().to_vec();
-    let here = { let _in = rt.enter(); hub.node(NodeKey(mine), boxes.clone(), vec![alpn.clone()]) };
-    let there = { let _in = rt.enter(); hub.node(phone, boxes, vec![]) };
-    let ask = || {
-        rt.block_on(async {
-            let r = commonty_voice_net::Request { languages: vec![], vocabulary: vec![], model: String::new(), pcm: &[0.1; 1600], wait: None };
-            // straight to the handler, as one held from before it was turned off
-            let serve = async { helper::take(&d, here.accept().await.unwrap()) };
-            let addr = here.addr();
-            let ((), answer) = tokio::join!(serve, commonty_voice_net::ask(there.as_ref(), &addr, r));
-            answer.map(drop).map_err(|e| format!("{e:?}"))
-        })
-    };
-
-    // on, and helping asked for: it offers itself, and holds the shortcut
-    helper::offer(&d, true);
-    assert!(!recorded() && ask().unwrap_err().contains("Off"), "helping is off until the person turns it on");
-    let settings = d.dictation(&json!({ "do": "state" }), no_decoder).unwrap()["device"].clone();
-    let mut helping = settings;
-    helping["helper"] = json!(true);
-    d.dictation(&json!({ "do": "setDevice", "device": helping }), no_decoder).unwrap();
-    // (what setDevice itself publishes finds no model here, so it is told until it stays)
-    until("no helper record", || { helper::offer(&d, true); recorded() });
-    // no speech model is here, so it fails past the refusals: it was let in
-    assert!(!ask().unwrap_err().contains("Refused"));
     // the shortcut `after_unlock` holds where there is a display, and one that needs none
     until("begun", || d.this_sitting().is_some());
     let _ = sitting(&d).unwrap().memory(|l: &mut Live| l.hotkey = false);
@@ -154,11 +111,6 @@ fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
     recorder(&d).unwrap();
     turn(&d, false);
     until("the shortcut is still held", || HELD.load(Ordering::SeqCst) == 0);
-    until("still a helper by its record", || !recorded());
-    helper::offer(&d, true);
-    assert!(!recorded(), "and none is written while it is off");
-    let refused = ask().unwrap_err();
-    assert!(refused.contains("Off"), "{refused}");
     until("the recorder is still held", || sitting(&d).unwrap().memory(|l: &mut Live| l.recorder.is_none()) == Some(true));
     assert_eq!(recorder(&d).err().unwrap(), OFF, "and none is made again");
     for action in ["state", "start", "models", "level", "stop"] {
@@ -172,7 +124,7 @@ fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
     hooks::after_unlock(&d);
     shortcut(&d, hold);
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!((HELD.load(Ordering::SeqCst), recorded()), (0, false));
+    assert_eq!(HELD.load(Ordering::SeqCst), 0);
 
     // on again: it answers, and the shortcut can be held
     turn(&d, true);
@@ -187,33 +139,15 @@ fn turned_off_there_is_no_helper_no_shortcut_and_every_request_is_refused() {
 }
 
 #[test]
-fn nothing_is_sent_to_another_device_before_the_person_said_yes_once() {
+fn with_no_speech_model_here_nothing_is_recorded() {
     register();
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
-    let ask = |action: Value| d.dictation(&action, no_decoder);
-    let start = json!({ "do": "start", "mode": "dictate" });
-    let key = [1; 32];
-    let trust = |keys: Vec<[u8; 32]>| {
-        let now = keys.clone();
-        d.net.own().set(d.net.own().asked(), &[9; 32], keys, Arc::new(move || now.clone()));
-    };
-    // a device that says it helps, and is not one of the person's (any more)
-    let sha = commonty_voice::models::wanted(Role::Ears).file.sha256;
-    let record = commonty_voice::helper::Helper { device: hex::encode(key), reach: String::new(), models: vec![sha.clone()], speed: 9.0, at: now() };
-    Own::new(&d).put(&record.path().unwrap(), &serde_json::to_vec(&record).unwrap()).unwrap();
-    assert_eq!(helper::unasked(&d), None);
-    trust(vec![key]);
-    // the window asks, and nothing is recorded meanwhile
-    assert!(ask(start.clone()).unwrap()["askOthers"].is_string());
-    assert_eq!(recorder(&d).unwrap().recording().map(|_| ()), None);
-    let send = || helper::ask(&d, &[0.1; 1600], vec![], vec![], &sha).unwrap_err();
-    assert!(send().contains("may hear"), "not asked yet: not sent");
-    ask(json!({ "do": "others", "on": false })).unwrap();
-    assert!(send().contains("may hear") && helper::unasked(&d).is_none(), "a no is a no, and asked once");
-    ask(json!({ "do": "others", "on": true })).unwrap();
-    assert!(!send().contains("may hear") && helper::unasked(&d).is_none());
-    assert_eq!(ask(json!({ "do": "state" })).unwrap()["device"]["others"], true);
+    for mode in ["dictate", "meeting"] {
+        let said = d.dictation(&json!({ "do": "start", "mode": mode }), no_decoder).unwrap_err();
+        assert!(said.contains("speech model"), "{said}");
+    }
+    assert!(recorder(&d).unwrap().recording().is_none());
     d.lock(commonty_app_core::lock::Why::Asked);
 }

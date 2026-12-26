@@ -1123,16 +1123,6 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-voice-net" = rec {
-      packageId = "commonty-voice-net";
-      build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-voice-net";
-      };
-
-      # Debug support which might change between releases.
-      # File a bug if you depend on any for non-debug work!
-      debug = internal.debugCrate { inherit packageId; };
-    };
     "commonty-voice-portal" = rec {
       packageId = "commonty-voice-portal";
       build = internal.buildRustCrateWithFeatures {
@@ -6775,20 +6765,12 @@ rec {
             packageId = "commonty-app-device";
           }
           {
-            name = "commonty-transport";
-            packageId = "commonty-transport";
-          }
-          {
             name = "commonty-voice";
             packageId = "commonty-voice";
           }
           {
             name = "commonty-voice-mic";
             packageId = "commonty-voice-mic";
-          }
-          {
-            name = "commonty-voice-net";
-            packageId = "commonty-voice-net";
           }
           {
             name = "commonty-voice-portal";
@@ -6822,11 +6804,6 @@ rec {
             name = "serde_json";
             packageId = "serde_json";
           }
-          {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "rt" "time" "macros" ];
-          }
         ];
         devDependencies = [
           {
@@ -6841,11 +6818,6 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
-          }
-          {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "rt-multi-thread" ];
           }
         ];
 
@@ -11851,52 +11823,6 @@ rec {
           {
             name = "cpal";
             packageId = "cpal";
-          }
-        ];
-
-      };
-      "commonty-voice-net" = rec {
-        crateName = "commonty-voice-net";
-        version = "0.1.0";
-        edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/net; };
-        libName = "commonty_voice_net";
-        dependencies = [
-          {
-            name = "base64";
-            packageId = "base64 0.22.1";
-          }
-          {
-            name = "commonty-ai-runtime";
-            packageId = "commonty-ai-runtime";
-          }
-          {
-            name = "commonty-transport";
-            packageId = "commonty-transport";
-          }
-          {
-            name = "commonty-voice";
-            packageId = "commonty-voice";
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-          }
-          {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "rt-multi-thread" "macros" "time" "io-util" ];
-          }
-          {
-            name = "zeroize";
-            packageId = "zeroize";
-          }
-        ];
-        devDependencies = [
-          {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "rt-multi-thread" "macros" "time" "io-util" "sync" ];
           }
         ];
 

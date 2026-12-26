@@ -1699,10 +1699,8 @@ dependencies = [
  "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
- "commonty-transport",
  "commonty-voice",
  "commonty-voice-mic",
- "commonty-voice-net",
  "commonty-voice-portal",
  "commonty-voice-run",
  "commonty-voice-typemac",
@@ -1711,7 +1709,6 @@ dependencies = [
  "hex",
  "serde_json",
  "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -3089,19 +3086,6 @@ version = "0.1.0"
 dependencies = [
  "commonty-voice",
  "cpal",
-]
-
-[[package]]
-name = "commonty-voice-net"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "commonty-ai-runtime",
- "commonty-transport",
- "commonty-voice",
- "serde_json",
- "tokio",
- "zeroize",
 ]
 
 [[package]]

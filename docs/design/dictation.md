@@ -652,6 +652,8 @@ Synced through storage, in the member's own space (What is kept, and where).
 
 ## Offloading to the member's own devices
 
+Not in the app yet: until it is, a device without the speech model records nothing and says so.
+
 - A device can be a helper: Dictation settings, "Help my other devices"
   (off until the person turns it on; never on a phone). A helper
   says it is one with a small sealed record, `.commonty/dictation/helpers/<device>` in the member's saves,
@@ -877,18 +879,6 @@ looped in the same test, the guard refused its answers, and the text was typed a
 
 Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: the engine is built for the processor only; see Speech engine), the Android input method.
 
-## Waiting on a helper, and what may stop it
-
-- Every wait in the helper path has a limit, and one that does not end says where it is stuck (the waits in flight, each
-  thread's state, the rigs' state). An asker reaches a helper in 8 s or finishes alone; a helper has 20 s and four more
-  per second of audio to answer; a helper that goes quiet mid-way is given up.
-- What a helper must ask its own device (who may use it, the switch, the power) is asked on a thread of its own and given
-  three seconds: a device that is busy with a lock of its own makes the helper say it is busy, and never stops the
-  transport's two threads (which every other connection of the app also runs on).
-- A test that waits on something it must release (a closure that blocks until the test lets go) releases it when the test ends,
-  however it ends: a runtime waits for its blocking threads when it is dropped, so a failed test would hang instead of failing.
-  Tests do not share timings through globals.
-
 ## Speed, first use and what it costs (measured)
 
 Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a computer with a GPU (Vulkan, see Speech engine) or more cores is faster, and nothing below needs the models to be anything but what they are.
@@ -1065,15 +1055,13 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   Qwen3-ASR or Whisper, chat), and Silero voice activity. Tested on the CPU.
   `build.rs` builds it with CMake for Linux, Windows (MSVC and MinGW) and the
   Macs; Metal is off, so a Mac uses its processor. An Android build has no engine
-  and lists no models: the phone says so, and asks a helper computer.
+  and lists no models: the phone says so.
 - `core/voice/mic` (cpal), `core/voice/run` (the recorder: the microphone
-  closed before recognition, the audio zeroed after), `core/voice/net` (a
-  helper computer and the device that asks it, on `commonty/ai/1`, over the
-  transport), `core/voice/typex` (typing
+  closed before recognition, the audio zeroed after), `core/voice/typex` (typing
   by XTest and the hotkey by `XGrabKey` on X11, tested in a private Xvfb).
 - `core/voice`: `api` (every call the window may make), `dictate`,
   `recording` (what to transcribe, transcripts, subtitle files),
-  `helper`, `models` (the built-in set, pinned by commit and hash),
+  `models` (the built-in set, pinned by commit and hash),
   `typing` (what may be typed, once for every platform).
 - The app (`app/dictation`, `app/web/screens/dictation`): Record, Meetings, Notes, the model download, its settings (its own page, from the person
   menu), the hotkey on X11 sessions, Transcribe in the Files viewer, automatic transcription
@@ -1101,26 +1089,15 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   and nothing is written. A dictation on a device with no speech model is
   recognised by one of the member's own devices, and typed as heard.
 - Turned off in Settings, Apps, here or on another device, Dictation does
-  nothing by itself and answers nobody: `hooks::Service::switched` ends the
-  helper and removes its record, lets go of the shortcut, throws away a
-  recording under way, pauses a download, and closes a connection being
-  served; an unlock with it off begins none of them, and every call and request
-  is refused. Turned on, it begins again at once. (`app/dictation/src/kept_tests.rs`)
+  nothing by itself: `hooks::Service::switched` lets go of the shortcut, throws
+  away a recording under way and pauses a download; an unlock with it off begins
+  none of them, and every call is refused. Turned on, it begins again at once. (`app/dictation/src/kept_tests.rs`)
 
 - Android: the rule for what a field allows (`core/voice/field`: a password
   field of any kind has no microphone, and a field that asks for no personalised
   learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
 
-- The helper record (`.commonty/dictation/helpers/<device>`: key, speech model hash, measured
-  speed), written when helping is on and the model is here, removed otherwise; a
-  device asks the fastest fresh helper holding the model first (`helper::order`), the
-  next when one refuses or is gone, and finishes alone with none left.
-
-- The helper path's tests bound every wait and, when one does not end, print the waits in
-  flight, the threads and the rigs' state; they can be run with injected delays
-  (`COMMONTY_JITTER_US`, `COMMONTY_JITTER_SEED`) to look for a race.
-
-Not yet: the little floating window (a second window: the app's audit allows
+Not yet: words while the person speaks, helping between a member's own devices, the little floating window (a second window: the app's audit allows
 one; David to decide), Android's input method and recognition service in the
 APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
 nothing of it could be built or run here), GPU runs.

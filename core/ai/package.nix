@@ -21,12 +21,11 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" "commonty-voice-portal" "commonty-voice-typewin" "commonty-voice-typemac" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-typex" "commonty-voice-portal" "commonty-voice-typewin" "commonty-voice-typemac" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
-        commonty-voice-net = crate ../voice/net [ ../voice/net/tests ];
         commonty-voice-typewin = crate ../voice/typewin [ ];
         commonty-voice-typemac = crate ../voice/typemac [ ];
         commonty-voice-portal = crate ../voice/portal [ ../voice/portal/tests ];
@@ -68,7 +67,6 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
   { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
-  { name = "voice-net"; path = (rust.tested members.commonty-voice-net).test; }
   # typing into a real X11 window: a private Xvfb, xev, and the X libraries found at run time
   {
     name = "voice-typex";
