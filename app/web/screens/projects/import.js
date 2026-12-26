@@ -105,7 +105,8 @@ function mapping(p, s) {
       x.moveTo({ kind: "list", team: p.team, scope: "" });
     } catch (e) { s.busy = ""; fail(e); x.redraw(p); }
   };
-  return el("div", { className: "pj-tile" }, el("h3", {}, `Found${f.file ? ` in ${f.file}` : ""}`, el("span", { className: "pj-found", text: `${f.issues} issue${f.issues === 1 ? "" : "s"}${f.skipped.length ? `, ${f.skipped.length} left out` : ""}` })),
+  return el("div", { className: "pj-tile" }, el("h3", {}, `Found${f.file ? ` in ${f.file}` : ""}`, el("span", { className: "pj-found", text: `${f.issues} issue${f.issues === 1 ? "" : "s"}${f.left ? `, ${f.left} without a title left out` : ""}` })),
+    f.more ? el("c-notice", { tone: "warn", text: `An import holds ${f.issues.toLocaleString()} issues: the newest are here, the older ones are not` }) : null,
     f.sample.length ? el("ul", { className: "pj-sample" }, ...f.sample.slice(0, 5).map((q) => el("li", { text: `${q.key ? `${q.key} ` : ""}${q.title}` }))) : null,
     el("div", { className: "pj-map" },
       ...(f.format === "csv" ? part("Columns", f.columns, targets, map.columns) : []),
