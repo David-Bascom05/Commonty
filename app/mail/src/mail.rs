@@ -560,6 +560,10 @@ impl MailExt for Device {
                 };
                 let mark = |index: &mut Index| {
                     let e = index.get_mut(id).ok_or("no such message")?;
+                    // the filter would learn the member's own words as spam
+                    if e.sent && *spam == Some(true) {
+                        return Err("a message you sent is no spam".into());
+                    }
                     if let Some(r) = read {
                         e.read = *r;
                     }
