@@ -57,7 +57,8 @@ is named with a slash after it.
 - Delete answers with what brings it all back, folders too: Undo hands it in
   again as it is; a move does too. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
-- Only the person's own files, for now; not those in a shared space.
+- Only the person's own files; in a shared space files are added (Shared
+  spaces, below), not yet moved or deleted.
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -225,3 +226,41 @@ waits while it is in Trash.
 | a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
 | some of the files are copied and not the rest | one commit or none | the same |
 | another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
+
+## Shared spaces
+
+"Share with" gives a space a copy of a file or folder as it is now; uploads
+and drops go into the space that is open. Only where the person may
+write. Each file goes through the uploads' queue, is sealed on this device
+(shared-content.md), and is sent behind the window; one that cannot be sent now
+goes with the space's next round, also after a restart.
+
+- "Share with" asks first: the space, and who can read each file or folder
+  there. A folder that is there already has its own readers.
+- The page sends the space it shows with every file it adds. Another one is
+  open by then: nothing is added.
+- The question also says who can change what is given and who can only open
+  it. In the space, Details lists the same under Who has it. Someone who was
+  given a file without being in the space is told of nobody else.
+- Take back deletes from the space what this person put there, by the signed
+  author of each file, and only the very file that was shown. What others added
+  stays. What someone opened or saved before, they may keep. Cut off, it is
+  kept sealed on this device (`shared/taken`), shown as gone, and goes with a
+  later round.
+- Nothing new is stored in a space: a file given or taken back is the same
+  edit of its list as in app 0.14. That version shows a given file and opens
+  it, and no longer shows one that was taken back. It offers neither itself.
+- One the space refuses keeps its row, with why, to try again or let go. It
+  holds up no other, and is tried once more in the next sitting.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a file there is written over | a taken name becomes "name (2)"; one taken meanwhile is kept beside by the space | `files_given_to_a_shared_space_arrive_whole_and_over_nothing` (`app/org`) |
+| more is given than was picked | exactly the picked files are read, one by one, by the names the person sees; an app's file has none | the same; `an_apps_own_names_are_not_the_persons` |
+| one new folder gets two places in the space, and later files of it none | what this device is still sending into the folder counts; where two devices did it, a file is refused with why, not kept unsent | the same (the refusal by its form) |
+| a file goes into another space than the one shown | the page names it, the device refuses any other | `files_go_into_the_space_the_page_names_or_nowhere` (`uploads.rs`); `files-test.js` |
+| one click gives files to people the person did not think of | the readers are asked of the space's record and shown first | the first; `files-test.js` |
+| somebody else's file is deleted with one's own | only files whose signed author is this person, looked at again as each goes | `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back` (`app/org`); `files-test.js` |
+| a newer file of the name goes in place of the one shown | its size and time are compared too | the same |
+| taking back is lost when the network goes | it is kept until the space has it | the same |
+| a refused file counts as given | its row says why until the person answers | `a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other` (`app/org`) |

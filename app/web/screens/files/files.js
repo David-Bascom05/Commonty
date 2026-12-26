@@ -86,12 +86,15 @@ export const files = {
     const mine = !key && view !== "apps";
     // made, renamed and moved only where the device stores it
     const arranges = () => mine && Boolean(store.list()?.arranges);
+    // files are added to what is open: one's own, or a space one may add to
+    const adds = !key || currentSpace()?.adds === true;
     // two in Trash may have one name
     // a photo may be called as one of the person's own files is
     const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let history = null; // { of, list }: the versions of the one picked
+    let holders = null; // { of, list, all }: who has the one picked, in a shared space
     let naming = null; // { name, fresh }: a name typed in its row
     let moving = null; // { list, at }: picking where to
     let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
@@ -133,11 +136,11 @@ export const files = {
       }
       const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
-      if (mine) {
+      if (mine || key) {
         const there = new Map(all.map((t) => [t.name, t]));
         const pre = folder ? `${folder}/` : "";
         for (const u of store.uploads()?.items ?? []) {
-          if (!u.name.startsWith(pre)) continue;
+          if (!u.name.startsWith(pre) || (u.space ?? null) !== (key || null)) continue;
           const cut = u.name.indexOf("/", pre.length), name = cut < 0 ? u.name : u.name.slice(0, cut);
           const had = there.get(name);
           if (had) { if (cut < 0) had.up = u; continue; }
@@ -214,6 +217,32 @@ export const files = {
       for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
       mark();
     };
+    // others read it from then on: asked first, with who they are
+    const share = async (l, s) => {
+      const { confirmPopup } = await import("../../kit/popup.js");
+      const p = confirmPopup({ title: `Share ${l.length === 1 ? base(l[0].name) : l.length} with ${s.title}?`, text: "…", yes: "Share", danger: false, onyes: () => store.share(l, s.id) });
+      const say = p.el.querySelector(".c-popup-text"), yes = p.el.querySelector(".c-btn.primary");
+      yes.disabled = true;
+      store.readers(l, s.id).then(({ to }) => {
+        const by = new Map();
+        const lines = (t) => { const only = t.readers.filter((n) => !t.change.includes(n)); return [t.change.length ? `Can open and change: ${t.change.join(", ")}` : "", only.length ? `Can only open: ${only.join(", ")}` : ""].filter(Boolean); };
+        for (const t of to) { const who = lines(t).join("\n"); by.set(who, [...(by.get(who) ?? []), t]); }
+        say.replaceChildren(...[...by.values()].flatMap((some) => [el("b", { className: "fs-who", text: some.map((t) => t.name).join(", ") }), ...lines(some[0]).map((text) => el("span", { className: "fs-who", text }))]),
+          el("span", { className: "fs-who", text: "You can take it back. Who opened it may keep a copy." }));
+        yes.disabled = false; yes.focus();
+      }, (e) => { p.close(); fail(e); });
+    };
+    // out of the space again: what this person put there, and that alone
+    const takeBack = (l) => {
+      const s = currentSpace();
+      store.who(l, s.id).then(async ({ mine: files, others }) => {
+        if (!files.length) { fail("Only who added it can take it back"); return; }
+        const { confirmPopup } = await import("../../kit/popup.js");
+        confirmPopup({ title: `Take ${l.length === 1 ? base(l[0].name) : l.length} back from ${s.title}?`, yes: "Take back", danger: true,
+          text: [l.some((t) => t.folder) ? `${files.length} ${files.length === 1 ? "file" : "files"}.` : "", "It is deleted there for everyone, for good. Who opened it may keep a copy.", others ? "What others added stays." : ""].filter(Boolean).join(" "),
+          onyes: () => { picked.clear(); store.takeBack(files, s.id); } });
+      }).catch(fail);
+    };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
@@ -221,9 +250,12 @@ export const files = {
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
+        ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
+      ...(key && l.every((t) => !t.up && !t.fresh) ? [l.length === 1 ? { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } } : null,
+        ...(adds ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
       e.preventDefault();
@@ -443,8 +475,8 @@ export const files = {
     };
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = key ? null : store.uploads(), d = u?.down, cut = store.cutOff();
-      const as = JSON.stringify([u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
+      const u = store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
+      const as = JSON.stringify([u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -465,6 +497,7 @@ export const files = {
         u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
+          : u?.giving ? line(icon("upload", 16), el("b", { text: "Sending" }))
           : u && cut ? line(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen)) : null,
         d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? notSaved(d) : null,
@@ -473,9 +506,9 @@ export const files = {
       coming.replaceChildren(...lines);
     };
     // from a list that is not theirs to put things in (Recent, a search, the apps' folders), into My files
-    const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.upload({ do: "pick", to: view === "mine" ? folder : "", folders }); };
+    const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.add({ do: "pick", to: view === "mine" ? folder : "", folders }); };
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: Boolean(key), onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !adds, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       // New stands everywhere: without it the entries under it would move away from the mouse
@@ -530,9 +563,17 @@ export const files = {
         if (history?.of === of) show();
         else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (past.isConnected) show(); }, () => { if (history === asked) history = null; }); }
       }
+      // who has what stands in a shared space, and what they may do
+      const has = el("section", { className: "fs-past" });
+      if (key && !t.up && !t.fresh) {
+        const of = `${key} ${t.namespace ?? ""} ${t.name} ${t.time} ${t.size}`;
+        const show = () => { if (holders?.of === of && holders.list) has.replaceChildren(el("h3", { text: "Who has it" }), ...holders.list.map((p) => el("div", { className: "fact" }, el("span", { className: "grow", text: p.name }), el("small", { text: p.change ? "Can open and change" : "Can only open" }))), holders.all ? "" : el("small", { text: "Others in the space may have it too" })); };
+        if (holders?.of === of) show();
+        else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (has.isConnected) show(); }, () => { if (holders === asked) holders = null; }); }
+      }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       pane.replaceChildren(head(called(t.name, view), close),
-        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(t.app === "photos" && t.id ? "Taken" : t.id ? "Added" : view === "trash" ? "Deleted" : "Changed", t.time ? moment(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))), past);
+        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(t.app === "photos" && t.id ? "Taken" : t.id ? "Added" : view === "trash" ? "Deleted" : "Changed", t.time ? moment(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : key ? currentSpace().title : "My files"))), past, has);
     };
     // a press that began on something ends on it: what is drawn meanwhile
     // waits for the pointer to go up
@@ -648,9 +689,9 @@ export const files = {
     const unwatch = store.watch((sent) => { if (naming) return; if (sent === "list") behind = true; if (sent) drawSent(); else draw(); });
     // files dropped on the window go into the folder that is open
     const dropped = ({ detail }) => {
-      page.classList.toggle("over", detail === true && !key);
-      if (detail !== "dropped" || key) return;
-      store.upload({ do: "dropped", to: view === "mine" ? folder : "" });
+      page.classList.toggle("over", detail === true && adds);
+      if (detail !== "dropped" || !adds) return;
+      store.add({ do: "dropped", to: view === "mine" ? folder : "" });
       if (view !== "mine") go("files");
     };
     addEventListener("commonty-drop", dropped);
@@ -702,7 +743,7 @@ export const files = {
     draw();
     store.read();
     readNamed();
-    if (!key) store.look();
+    store.look();
     if (view === "trash") store.readTrash();
     return page;
   },

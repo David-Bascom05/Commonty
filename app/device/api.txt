@@ -19,6 +19,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
+crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod kept
@@ -426,22 +427,26 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Delete { names: Vec<Stri
 crate::files: #[derive(Deserialize)] pub enum Action :: Download { names: Vec<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadRetry {}
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadStop {}
-crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String, space: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
-crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool }
+crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool, space: Option<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gone>, folders: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Readers { names: Vec<String>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Restore { name: String, version: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
+crate::files: #[derive(Deserialize)] pub enum Action :: Share { names: Vec<String>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Star { names: Vec<String>, on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
+crate::files: #[derive(Deserialize)] pub enum Action :: TakeBack { files: Vec<crate::given::Given>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Versions { name: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Who { names: Vec<String>, space: String }
 crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
@@ -452,6 +457,14 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub name: String
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub size: u64
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub thing: String
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub time: u64
+crate::given: impl Device
+crate::given: impl Device :: pub fn space_who(&self, names: &[String], record: &str) -> Result<Value, String>
+crate::given: impl Device :: pub fn take_back(&self, files: &[Given], record: &str) -> Result<Value, String>
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
@@ -776,6 +789,7 @@ crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
 crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
+crate::shared: impl Device :: pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<(String, Vec<(String, bool)>)>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
 crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
@@ -784,7 +798,9 @@ crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace,
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Drop for PendingFile
+crate::shared: impl Going
 crate::shared: impl Speaker for Way
+crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const ORGANISATIONS: bool
 crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
@@ -927,6 +943,8 @@ crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: i
 crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>
 crate::uploads: #[derive(Clone)] pub enum Source
 crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
+crate::uploads: #[derive(Clone)] pub enum Source :: Kept(String)
+crate::uploads: #[derive(Clone)] pub enum Source :: Own(String)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Cut
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How
@@ -935,18 +953,20 @@ crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub en
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Version
 crate::uploads: impl AsRef<[u8]> for ArcBytes
 crate::uploads: impl Device
-crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &str) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn share(&self, names: &[String], space: &str) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn share_readers(&self, names: &[String], space: &str) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_answer(&self, id: Option<u64>, how: How) -> Result<Value, String>
-crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_dropped(&self, paths: Vec<PathBuf>)
 crate::uploads: impl Device :: pub fn upload_pause(&self, on: bool) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_retry(&self, id: u64) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String>
-crate::uploads: impl Device :: pub fn upload_take_dropped(&self, to: &str) -> Result<Value, String>
+crate::uploads: impl Device :: pub fn upload_take_dropped(&self, to: &str, space: Option<&str>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn uploads(&self) -> Result<Value, String>
 crate::uploads: impl Drop for Queue
 crate::uploads: impl From<String> for Not
 crate::uploads: impl OfSitting for Queue
 crate::uploads: impl Queue
-crate::uploads: impl Read for Counted<'_>
 crate::uploads: impl Taken
+crate::uploads: impl<R: Read> Read for Counted<'_, R>

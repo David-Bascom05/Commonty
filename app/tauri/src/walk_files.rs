@@ -43,6 +43,8 @@ pub fn files(action: &Value) -> Result<Value, String> {
             _ => Err("Only in your own files".into()),
         };
     }
+    if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
+    if act == "share" { return Ok(uploads("uploads")); }
     if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }

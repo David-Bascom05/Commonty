@@ -43,9 +43,17 @@ pub enum Action {
     /// what is on its way in (uploads.rs)
     Uploads {},
     /// files or folders the person picks in the system's dialog, into `to`
-    Pick { to: String, folders: bool },
+    Pick { to: String, folders: bool, space: Option<String> },
     /// what the person dropped on the window, into `to`
-    Dropped { to: String },
+    Dropped { to: String, space: Option<String> },
+    /// who could read them once given to a shared space
+    Readers { names: Vec<String>, space: String },
+    /// who has what stands in a shared space, and what they may do
+    Who { names: Vec<String>, space: String },
+    /// what one gave to it, gone from there
+    TakeBack { files: Vec<crate::given::Given>, space: String },
+    /// a copy given to a shared space
+    Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
     Retry { id: u64 },
@@ -428,7 +436,11 @@ impl Device {
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
             Action::Uploads {} => return self.uploads(),
-            Action::Dropped { to } => return self.upload_take_dropped(to),
+            Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
+            Action::Readers { names, space } => return self.share_readers(names, space),
+            Action::Share { names, space } => return self.share(names, space),
+            Action::Who { names, space } => return self.space_who(names, space),
+            Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
@@ -440,9 +452,9 @@ impl Device {
             _ => {}
         }
         let settings = self.settings();
-        if settings.space.is_some() {
+        if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [] })),
+                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [] })),
                 _ => Err("Only in your own files".into()),
             };
         }
@@ -622,7 +634,7 @@ mod tests {
         for f in ["mail/a.txt", "In/up.txt", "state"] { std::fs::write(from.join(f), "up").unwrap(); }
         for to in ["", "In", "photos", "mail"] {
             for how in [crate::uploads::How::Both, crate::uploads::How::Version, crate::uploads::How::Skip] {
-                d.upload(["mail", "In", "state"].map(|n| from.join(n)).to_vec(), to).unwrap();
+                d.upload(["mail", "In", "state"].map(|n| from.join(n)).to_vec(), to, None).unwrap();
                 quiet();
                 d.upload_answer(None, how).unwrap();
                 quiet();

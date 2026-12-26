@@ -61,7 +61,7 @@ const doing = {
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
-  status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
+  status: () => ({ setUp: true, unlocked: true, organisations: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
   files: async ({ action }) => {
     if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
@@ -71,6 +71,7 @@ const answers = {
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
   },
+  org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }] } : null),
   set_setting: ({ name, value }) => ({ [name]: value }),
   movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
   music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
@@ -142,7 +143,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Download,Star,Make a copy,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -632,6 +633,88 @@ tests["a search that finds nothing offers the apps' folders, and New is on every
     go("files", { view: "search", query: "zzz" }); await until("nothing at all", () => document.querySelector(".fs-none b")?.textContent === "Nothing found");
     check("nothing more to offer", !document.querySelector(".fs-none c-button"));
   } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
+};
+
+tests["sharing asks first, with who reads it"] = async () => {
+  await fresh(["In/a.txt", "b.txt"]);
+  let tell;
+  device.more.readers = () => new Promise((d) => { tell = d; });
+  device.more.share = () => ({ active: false, count: 0, done: 0, items: [] });
+  const begin = async () => {
+    device.asked = [];
+    click("In"); click("b.txt", { ctrlKey: true });
+    row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => [...document.querySelectorAll(".c-menu button")].find((b) => b.textContent === "Share with ourfamily");
+    await until("the menu", entry); entry().click();
+    await until("the question", () => document.querySelector(".c-popup") && tell);
+  };
+  const yes = () => document.querySelector(".c-popup .c-btn.primary"), text = () => document.querySelector(".c-popup").textContent;
+  await begin();
+  yes().click(); await frame();
+  check("nothing is given before it is known who reads it", yes().disabled && !device.asked.some((a) => a.do === "share"));
+  tell({ to: [{ name: "In", readers: ["sam", "ann"], change: ["sam", "ann"] }, { name: "b.txt", readers: ["sam", "ann", "ravi"], change: ["sam"] }] });
+  await until("the readers", () => !yes().disabled);
+  check("the space, each name, who, and what they may do", text().includes("ourfamily") && all(".c-popup .fs-who").map((w) => w.textContent).join("|") === "In|Can open and change: sam, ann|b.txt|Can open and change: sam|Can only open: ann, ravi|You can take it back. Who opened it may keep a copy.", text());
+  document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
+  check("not given when it is let be", !device.asked.some((a) => a.do === "share") && !document.querySelector(".c-popup"));
+  tell = null;
+  await begin(); tell({ to: [{ name: "In", readers: ["sam"], change: ["sam"] }] });
+  await until("the readers", () => !yes().disabled); yes().click();
+  await until("given", () => device.asked.some((a) => a.do === "share"));
+  check("what was picked, to that space", JSON.stringify(device.asked.at(-1)) === '{"do":"share","names":["In/","b.txt"],"space":"b1"}', device.asked.at(-1));
+  await until("closed", () => !document.querySelector(".c-popup"));
+};
+
+tests["a space's file says who has it, and only what one gave is taken back"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, thing = "7".repeat(64);
+  let there = [{ namespace: thing, name: "lake/a.txt", size: 5, time: now }, { namespace: thing, name: "lake/b.txt", size: 6, time: now }, { namespace: thing, name: "plan.txt", size: 7, time: now }];
+  const gave = [{ thing, name: "lake/a.txt", size: 5, time: now }];
+  doing.list = () => ({ things: there, folders: [] });
+  let whose = { mine: gave, others: 1 };
+  device.more.who = () => ({ people: [{ name: "sam", change: true }, { name: "ravi", change: false }], all: true, ...whose });
+  device.more.takeBack = ({ files: l }) => { there = there.filter((t) => !l.some((f) => f.name === t.name)); return {}; };
+  const press = async (id, label) => {
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => all(".c-menu button").find((b) => b.textContent === label);
+    await until(label, entry); entry().click();
+  };
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => names().join() === "lake,plan.txt");
+    click("lake"); await press("lake", "Who has it");
+    await until("who has it", () => document.querySelector(".fs-pane")?.textContent.includes("ravi"));
+    const said = all(".fs-pane .fs-past .fact").map((f) => f.textContent).join("|");
+    check("each with what they may do", said === "samCan open and change|raviCan only open", said);
+    files.look({ details: false });
+    device.asked = []; await press("lake", "Take back"); await until("the question", () => document.querySelector(".c-popup"));
+    const text = document.querySelector(".c-popup").textContent;
+    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "deleted there for everyone, for good", "What others added stays."].every((s) => text.includes(s)), text);
+    check("asked before it is done", !device.asked.some((a) => a.do === "takeBack"), device.asked);
+    document.querySelector(".c-popup .c-btn.danger").click(); await until("asked", () => device.asked.some((a) => a.do === "takeBack"));
+    check("exactly one's own", JSON.stringify(device.asked.find((a) => a.do === "takeBack").files) === JSON.stringify(gave), device.asked);
+    go("files", { folder: "lake" }); await until("the other's stays", () => names().join() === "lake/b.txt");
+    // nothing of one's own in it: told, and nothing is asked for
+    whose = { mine: [], others: 1 }; device.asked = [];
+    click("lake/b.txt"); await press("lake/b.txt", "Take back");
+    await until("told", () => document.body.textContent.includes("Only who added it can take it back"));
+    check("nothing asked", !device.asked.some((a) => a.do === "takeBack") && !document.querySelector(".c-popup"), device.asked);
+  } finally { doing.list = list; delete device.more.who; delete device.more.takeBack; await pickSpace(null); go("files"); }
+};
+
+tests["what is added in a shared space names that space, and its rows are that space's"] = async () => {
+  const { pickSpace } = await import("/space.js");
+  const store = await import("/screens/files/store.js");
+  await fresh(["a.txt"]);
+  device.asked = []; device.more.pick = () => ({ active: false, count: 0, done: 0, items: [] });
+  store.add({ do: "pick", to: "", folders: false });
+  await until("picked", () => device.asked.some((a) => a.do === "pick"));
+  check("one's own", device.asked.at(-1).space === null, device.asked.at(-1));
+  await pickSpace("b1");
+  store.add({ do: "pick", to: "", folders: false });
+  await until("picked there", () => device.asked.filter((a) => a.do === "pick").length === 2);
+  check("that space", device.asked.at(-1).space === "b1", device.asked.at(-1));
+  await pickSpace(null);
 };
 
 // in the grid there are no columns to press

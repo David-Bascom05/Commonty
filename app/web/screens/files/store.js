@@ -209,20 +209,31 @@ function change(a, wire, meant) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
-  const active = u.active || u.down?.active;
-  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  const active = u.active || u.giving || u.down?.active;
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
   cut = u.cut ?? (u.active ? null : cut);
   held();
-  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
+  if (came && (performance.now() - readAt > 1000 || !(u.active || u.giving))) { readAt = performance.now(); read(true); }
   tell("sent");
   if (!active || looking) return;
   looking = true;
   setTimeout(() => { looking = false; if (sending) look(); }, 400);
 }
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
+// into the space that is open: the device refuses if it is another by then
+export const add = (action) => upload({ ...action, space: spaceKey() || null });
 export function upload(action) { return ask(action).then(sent, fail); }
 
+export const readers = (list, space) => ask({ do: "readers", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
+export const who = (list, space) => ask({ do: "who", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
+// what one gave to a space is gone from it, and from what is shown at once
+export function takeBack(files, space) {
+  const gone = new Set(files.map((f) => `${f.thing} ${f.name}`)), l = seen.get(space);
+  if (l) { seen.set(space, { ...l, things: l.things.filter((t) => !gone.has(`${t.namespace} ${t.name}`)) }); tell(); }
+  return ask({ do: "takeBack", files, space }).then(() => read(), (e) => { fail(e); read(); });
+}
+export const share = (list, space) => upload({ do: "share", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
