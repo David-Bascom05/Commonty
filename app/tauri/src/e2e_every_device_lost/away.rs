@@ -98,7 +98,7 @@ pub(super) fn plays(part: &str, at: &Path) {
     match part {
         "home-1" => fill(&d, &fleet, at),
         "laptop-off" => {
-            unsent(&d);
+            unsent(&d, at);
             // put away as a lid is closed
             d.lock(Why::Asked);
             return;
@@ -163,7 +163,7 @@ fn each(apps: &[&dyn Fn()]) {
 }
 
 /// Offline, in every app: some of it to what `later` changes too
-fn unsent(d: &Arc<Device>) {
+fn unsent(d: &Arc<Device>, at: &Path) {
     let t = things(d);
     each(&[
         &|| {
@@ -203,6 +203,14 @@ fn unsent(d: &Arc<Device>) {
             d.mail(&Mail::DraftSave { id: "1".repeat(32), text, on: None, now: true }).unwrap();
             let inbox = mail(d, json!({ "do": "list", "filter": {} }));
             mail(d, json!({ "do": "label", "ids": [named(&inbox["entries"], "subject", "Order")["id"]], "label": "Laptop", "on": true }));
+        },
+        &|| {
+            // its files are read from the copy here
+            git(d, json!({ "do": "blob", "repo": "garden", "path": "src/plan.txt" }));
+            let ask = |a: Value| d.git(commonty_app_git::git::action(a).unwrap()).unwrap_or_else(|e| json!({ "error": e }));
+            let was = ask(json!({ "do": "issue", "repo": "garden", "number": 1 }));
+            let made = ask(json!({ "do": "newIssue", "repo": "garden", "title": "Seen on the laptop", "body": "no network" }));
+            std::fs::write(at.join("git-offline.json"), json!([was, made]).to_string()).unwrap();
         },
     ]);
 }
@@ -256,8 +264,8 @@ fn later(d: &Arc<Device>) {
 }
 
 /// What the laptop shows once it is back, and what the other device then does
-fn back() -> &'static (Value, Value) {
-    static BACK: OnceLock<Result<(Value, Value), String>> = OnceLock::new();
+fn back() -> &'static (Value, Value, Value) {
+    static BACK: OnceLock<Result<(Value, Value, Value), String>> = OnceLock::new();
     once(&BACK, || {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path().to_path_buf();
@@ -283,13 +291,13 @@ globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a
         let world = world.join();
         parts.unwrap_or_else(|e| std::panic::resume_unwind(e));
         world.unwrap_or_else(|e| std::panic::resume_unwind(e));
-        (read(&at, "laptop-back.json"), read(&at, "home-end.json"))
+        (read(&at, "laptop-back.json"), read(&at, "home-end.json"), read(&at, "git-offline.json"))
     })
 }
 
 #[test]
 fn both_devices_show_the_same_again() {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     let (mut laptop, mut home) = (laptop.clone(), home.clone());
     // the page last looked at is each device's own
     [&mut laptop, &mut home].into_iter().for_each(|all| { all["Pages"]["open"].as_object_mut().unwrap().remove("last"); });
@@ -300,7 +308,7 @@ fn both_devices_show_the_same_again() {
 
 // each app shows what `kept` says, on both devices
 fn shows(app: &str, kept: &[&str]) {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     for (whose, all) in [("the laptop", laptop), ("the other device", home)] {
         let text = all[app].to_string();
         let gone: Vec<_> = kept.iter().filter(|k| !text.contains(**k)).collect();
@@ -312,7 +320,7 @@ fn shows(app: &str, kept: &[&str]) {
 /// one is beside it (a file, a password) or gave way
 #[test]
 fn nothing_old_takes_the_place_of_something_newer() {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     for all in [laptop, home] {
         assert_eq!(all["Files"]["notes.txt"], hash(b"ann's notes, 200 days later"));
         assert_eq!(all["Files"]["empty"], hash(b"not empty any more"));
@@ -345,3 +353,13 @@ fn mail_keeps_both() { shows("Mail", &["Laptop's draft", "never sent", "Laptop"]
 fn music_keeps_both() { shows("Music", &["Laptop's list", "Evening"]) }
 #[test]
 fn git_keeps_both() { shows("Git", &["Seen later"]) }
+/// With no network an issue is read from the device's copy, as the files are,
+/// and one made is there and goes out later
+#[test]
+fn issues_are_read_and_made_offline() {
+    let (laptop, home, offline) = back();
+    assert!(offline.as_array().unwrap().iter().all(|a| a["error"].is_null()), "offline: {offline}");
+    for all in [laptop, home] {
+        assert!(all["Git"].to_string().contains("Seen on the laptop"), "the issue is not in the repository");
+    }
+}
