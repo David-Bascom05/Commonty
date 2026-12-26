@@ -5,20 +5,7 @@
 .pages-screen > .side { width: 272px; flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
 .pages-screen .pgroup + .pgroup { margin-top: 18px; }
 .pages-screen .pghead { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
-.pages-screen .pt { display: flex; align-items: center; border-radius: var(--r-sm); }
-.pages-screen .pt:hover,
-.pages-screen .pt.on { background: var(--panel); }
-.pages-screen .pt.on .ptname { color: var(--navy); font-weight: 600; }
-.pages-screen .pt .twist { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 28px; padding: 0; border: 0; background: none; color: var(--ink-4); cursor: pointer; }
-.pages-screen .pt .twist .icon { transform: rotate(180deg); }
-.pages-screen .pt .twist[hidden] { display: block; visibility: hidden; }
-.pages-screen .pt[aria-expanded="true"] .twist .icon { transform: rotate(-90deg); }
-.pages-screen .ptname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px 0 calc(var(--depth) * 14px + 2px); border: 0; background: none; font: 14px var(--sans); color: var(--ink-2); text-align: left; cursor: pointer; }
-.pages-screen .ptname .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pages-screen .ptadd { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; opacity: 0; }
-.pages-screen .pt:hover .ptadd,
-.pages-screen .pt:focus-within .ptadd,
-.pages-screen .ptadd.shown { opacity: 1; }
+.pages-screen .ptadd { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; }
 .pages-screen .ptadd:hover { background: var(--edge); color: var(--navy); }
 .pages-screen .none { display: block; padding: 4px 12px; font-size: 13px; color: var(--ink-4); }
 .pages-screen .pcol { flex: 1; min-width: 0; }
@@ -274,7 +261,6 @@
 .pages-pop .ppicktile { padding: 0; border: 0; background: var(--panel); aspect-ratio: 1; cursor: pointer; }
 .pages-screen .ppicktile img,
 .pages-pop .ppicktile img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.pages-screen .pt.over { background: var(--picked, var(--panel)); outline: 2px solid var(--navy); outline-offset: -2px; }
 .pages-screen .psaid { margin: 18px 4px 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: 12px; color: var(--ink-3); }
 .pages-screen .psaid summary { cursor: pointer; color: var(--danger, var(--ink-2)); }
 .pages-screen .psaid p { margin: 6px 0 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
