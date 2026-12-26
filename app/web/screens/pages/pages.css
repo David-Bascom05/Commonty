@@ -148,7 +148,7 @@
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
 @media (max-width: 1100px) {
-  .pages-screen > .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); height: auto; box-shadow: var(--shadow-card); }
+  .pages-screen > .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); height: auto; align-self: stretch; box-shadow: var(--shadow-card); }
 }
 @media (max-width: 720px) {
   .pages-screen > .cpanel { width: 100%; border-left: 0; }
@@ -310,7 +310,7 @@
 .pages-screen .pbeside .ptitle { font-size: var(--t-xl); }
 /* (the window got narrow meanwhile: the row alone) */
 @media (max-width: 1000px) { .pages-screen .pbeside { position: static; align-self: stretch; flex: 1; max-width: none; height: auto; overflow: visible; border-left: 0; } .pages-screen:has(> .pbeside) > :not(.pbeside) { display: none; } }
-@media (max-width: 1100px) { .pages-screen > .phist { position: sticky; top: 0; width: 280px; height: calc(100vh - var(--header)); padding-bottom: 20px; box-shadow: none; } }
+@media (max-width: 1100px) { .pages-screen > .phist { position: sticky; top: 0; align-self: flex-start; width: 280px; height: calc(100vh - var(--header)); padding-bottom: 20px; box-shadow: none; } }
 /* a phone: the bar under the page, which stays in sight over it */
 @media (max-width: 720px) {
   .pages-screen > .phist { position: fixed; top: auto; bottom: 0; width: 100%; height: max(45vh, 260px); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); box-shadow: var(--shadow-card); }
