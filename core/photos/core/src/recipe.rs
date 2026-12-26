@@ -25,11 +25,52 @@ pub struct Recipe {
     pub warmth: f32,
     #[serde(default)]
     pub saturation: f32,
+    // versions before it leave it out of an entry they write
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<Filter>,
     // a video's kept part, in milliseconds
     #[serde(default)]
     pub trim: Option<(u32, u32)>,
     #[serde(default)]
     pub markup: Vec<Mark>,
+}
+
+/// One of `FILTERS`, over the adjustments. A name this version does not know
+/// (a later one's) reads, and shows the photo without it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    pub name: String,
+    // 0 to 1
+    pub strength: f32,
+}
+
+/// A step of a filter: the CSS filter function of that name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look { Brightness, Contrast, Saturate, Sepia, Grayscale }
+
+/// Each filter's steps at its full strength, in their order. The editor's are
+/// the same (app/web/screens/photos/filters.js; tests/web holds them to it).
+pub const FILTERS: [(&str, &[(Look, f32)]); 9] = [
+    ("Vivid", &[(Look::Contrast, 1.12), (Look::Saturate, 1.45)]),
+    ("Bright", &[(Look::Brightness, 1.14), (Look::Saturate, 1.08)]),
+    ("Warm", &[(Look::Brightness, 1.03), (Look::Saturate, 1.2), (Look::Sepia, 0.28)]),
+    ("Soft", &[(Look::Brightness, 1.07), (Look::Contrast, 0.86), (Look::Saturate, 0.92)]),
+    ("Faded", &[(Look::Brightness, 1.1), (Look::Contrast, 0.78), (Look::Saturate, 0.72)]),
+    ("Vintage", &[(Look::Brightness, 1.05), (Look::Contrast, 0.92), (Look::Saturate, 0.9), (Look::Sepia, 0.42)]),
+    ("Sepia", &[(Look::Sepia, 0.9)]),
+    ("Mono", &[(Look::Grayscale, 1.0)]),
+    ("Noir", &[(Look::Brightness, 0.95), (Look::Grayscale, 1.0), (Look::Contrast, 1.45)]),
+];
+
+impl Filter {
+    /// Its steps at its strength.
+    pub fn looks(&self) -> Vec<(Look, f32)> {
+        let all = FILTERS.iter().find(|(n, _)| *n == self.name).map_or(&[][..], |(_, l)| l);
+        all.iter().map(|&(l, full)| {
+            let none = if matches!(l, Look::Sepia | Look::Grayscale) { 0.0 } else { 1.0 };
+            (l, none + (full - none) * self.strength)
+        }).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +172,9 @@ impl Recipe {
         for v in [self.brightness, self.contrast, self.warmth, self.saturation] {
             if !v.is_finite() || v.abs() > 1.0 { return bad("adjustment"); }
         }
+        if let Some(f) = &self.filter {
+            if !unit(f.strength) || !FILTERS.iter().any(|(n, _)| *n == f.name) { return bad("filter"); }
+        }
         if let Some(r) = self.crop {
             if ![r.x, r.y, r.w, r.h].into_iter().all(unit) || r.w <= 0.0 || r.h <= 0.0 || r.x + r.w > 1.0001 || r.y + r.h > 1.0001 {
                 return bad("crop");
@@ -213,6 +257,23 @@ mod tests {
         assert!(points.windows(2).all(|p| (p[1].x - p[0].x).abs() < *width / 1.4));
         assert_eq!((points[0].x, points[points.len() - 1].x), (0.25, 0.75));
         assert!(points.chunks(2).all(|p| (p[0].y - p[1].y).abs() > 0.79));
+    }
+
+    #[test]
+    fn a_filter_goes_by_its_strength_and_only_a_known_one_is_saved() {
+        let with = |name: &str, strength| Recipe { filter: Some(Filter { name: name.into(), strength }), ..Default::default() };
+        for (name, all) in FILTERS {
+            with(name, 0.5).check().unwrap();
+            assert!(!with(name, 0.5).is_empty());
+            assert_eq!(with(name, 1.0).filter.unwrap().looks(), all);
+            assert!(with(name, 0.0).filter.unwrap().looks().iter().all(|(l, v)| *v == if matches!(l, Look::Sepia | Look::Grayscale) { 0.0 } else { 1.0 }));
+        }
+        for bad in [with("Mono", 1.1), with("Mono", f32::NAN), with("url(x)", 1.0)] { assert!(bad.check().is_err()); }
+        // a later version's is read, and does nothing
+        let later: Recipe = serde_json::from_str(r#"{"filter":{"name":"Later","strength":1.0,"more":2}}"#).unwrap();
+        assert!(later.filter.unwrap().looks().is_empty());
+        // without one the entry is written as before
+        assert!(!serde_json::to_string(&Recipe::default()).unwrap().contains("filter"));
     }
 
     #[test]

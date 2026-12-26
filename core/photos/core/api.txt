@@ -213,6 +213,12 @@ crate::raw: pub fn is_raw(kind: crate::kept::Kind) -> bool
 crate::raw: pub fn preview(file: &[u8]) -> Option<&[u8]>
 crate::raw: pub fn previews(head: &[u8], total: u64) -> Vec<Span>
 crate::raw: pub fn sample(jpeg: &[u8], orientation: u16, taken: &str) -> Vec<u8>
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Brightness
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Contrast
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Grayscale
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Saturate
+crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Sepia
 crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Point
 crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Point :: pub x: f32
 crate::recipe: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Point :: pub y: f32
@@ -225,6 +231,7 @@ crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub brightness: f32
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub contrast: f32
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub crop: Option<Rect>
+crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub filter: Option<Filter>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub flip: bool
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub markup: Vec<Mark>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub saturation: f32
@@ -239,6 +246,11 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Filter
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Filter :: pub name: String
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Filter :: pub strength: f32
+crate::recipe: impl Filter
+crate::recipe: impl Filter :: pub fn looks(&self) -> Vec<(Look, f32)>
 crate::recipe: impl Mark
 crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
 crate::recipe: impl Mark :: pub fn opacity(&self) -> Option<f32>
@@ -249,6 +261,7 @@ crate::recipe: impl Recipe :: pub fn blurs(&self) -> bool
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
 crate::recipe: impl Recipe :: pub fn solid(mut self) -> Self
+crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub album: Option<String>

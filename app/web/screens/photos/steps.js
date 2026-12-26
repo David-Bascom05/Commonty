@@ -3,7 +3,7 @@
 "use strict";
 
 // no edit at all, and Reset
-export const plain = () => ({ turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, trim: null, markup: [] });
+export const plain = () => ({ turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, filter: null, trim: null, markup: [] });
 // (a mark turned away and back is off by the last bits of its sums: the same)
 const said = (r) => JSON.stringify({ ...plain(), ...r }, (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v));
 export const same = (a, b) => said(a) === said(b);
