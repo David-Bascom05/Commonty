@@ -354,6 +354,8 @@ async function main(web, chromium, pictures) {
     const LIST = `<div data-css="position:fixed;inset:60px 0 0 0;display:flex;background:#fff"><div class="items" id="list"><div data-css="height:2000px;flex:none"></div><button id="it" data-css="flex:none;align-self:flex-end;width:90px;height:40px">Save</button></div></div>`;
     // a PDF's page thumbnails, the last one at the grid's end
     const PAGES = `<div data-css="position:fixed;inset:60px 0 0 0;background:#fff"><div class="pdfv"><div class="pdfv-sheet" id="list"><div class="pdfv-grid">${Array.from({ length: 24 }, (_, i) => `<button class="pdfv-small"${i === 23 ? " id='it'" : ""}><span class="pdfv-paper"></span><span>${i + 1}</span></button>`).join("")}</div></div></div></div>`;
+    // Photos' albums, a page longer than the window
+    const ALBUMS = `<div id="list" data-css="position:fixed;inset:60px 0 0 0;display:flex;flex-direction:column;overflow:auto;background:#fff"><div class="ph-page"><nav class="ph-nav"></nav><main class="ph-main"><section class="ph-section"><div class="ph-albums">${Array.from({ length: 24 }, (_, i) => `<button class="ph-album"${i === 23 ? " id='it'" : ""}><span class="ph-cover"></span><span class="name">Album ${i + 1}</span></button>`).join("")}</div></section></main></div></div>`;
     const place = async (q) => { const r = await box(q, "#monty .m-btn"); return await q.run(`innerWidth - ${r.right} === 20 && innerHeight - ${r.bottom} === 20`); };
     const clear = async (q, what) => {
       await q.rest();
@@ -453,6 +455,13 @@ async function main(web, chromium, pictures) {
     await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
     hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the pages scroll");
     await clear(p, "the last page of a PDF");
+    for (const [w, h] of [[1000, 700], [800, 600], [480, 800]]) {
+      await p.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      await put(p, ALBUMS);
+      await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+      hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the albums scroll");
+      await clear(p, `the last album at ${w}x${h}`);
+    }
     await p.close();
 
     // a finger
