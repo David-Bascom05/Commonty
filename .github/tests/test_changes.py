@@ -212,6 +212,42 @@ class Asked(Case):
         asked = {t["check"] for t in json.loads(self.plan("vm", ["flake.lock"])["vm"])}
         self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - {*changes.LONG, changes.IMAGE})
 
+    def test_a_moved_pin_starts_the_vm_tests_that_read_it(self):
+        """A plain source's pin (flake.nix, flake.lock) counts by the Nix files that name it"""
+        def read(f):
+            with open(os.path.join(changes.ROOT, f)) as t:
+                return t.read()
+
+        real, there = changes.git, {f: read(f) for f in ("flake.nix", "flake.lock")}
+
+        def asked(name, also=lambda f, text: text):
+            pin = json.loads(there["flake.lock"])["nodes"][name]["locked"]["rev"]
+
+            def git(*args):
+                if args[0] == "ls-tree":
+                    return real("ls-files")
+                commit, _, f = args[-1].partition(":")
+                if args[0] != "show" or commit not in (BASE, NOW):
+                    return real(*args)
+                text = there.get(f) or read(f)
+                return text if commit == BASE else also(f, text.replace(pin, "0" * 40) if f in there else text)
+
+            with mock.patch.object(changes, "git", git), mock.patch.object(changes, "gh", lambda path, key: []), \
+                    mock.patch.object(changes, "between", lambda a, b: ["flake.nix", "flake.lock"]):
+                return {t["check"] for t in json.loads(changes.vm(BASE, NOW)["vm"])}
+
+        self.assertEqual(asked("controller"), set())
+        folders = changes.tests()
+        self.assertEqual({folders[t] for t in asked("released")}, {"storage", "network", "control"})
+        # another input, or anything else of the flake's: all
+        self.assertGreater(len(asked("nixpkgs")), 40)
+        self.assertGreater(len(asked("controller", lambda f, text: text + "\n# more\n" if f == "flake.nix" else text)), 40)
+        # tests/default.nix itself gives none to a VM test
+        shared, _, own = re.sub(r"(?m)#.*$", "", read("tests/default.nix")).partition("\nin\n{\n")
+        self.assertNotRegex(shared, r"inputs\.(controller|released)")
+        readers = [d for d in re.split(r"(?m)^  (?=[\w-]+ =)", own) if re.search(r"inputs\.(controller|released)|\(inputs\) released", d)]
+        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back"])
+
     def test_a_screen_starts_no_vm_test(self):
         for f in ("app/web/screens/music/music.js", "app/music/src/music.rs", "core/music/core/src/archive.rs", "core/photos/render/src/edit.rs",
                   "tests/web/photos_editor.test.mjs", "tests/kit/icon-lines.sh", "tests/no-addresses.sh"):
