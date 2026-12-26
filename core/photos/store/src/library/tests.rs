@@ -947,3 +947,53 @@ fn a_note_after_a_copy_that_was_let_go_is_still_written() {
     assert!(one.disk.get(SINCE).is_none_or(|s| s == b"[]"), "noted alone still: the whole was taken for an older one");
     assert!(device(dir.path()).lib.get(&a).unwrap().hidden);
 }
+
+// Trash emptied moves other photos' tiles to other packs before the change is
+// in place: a tile asked for then comes, and is not blank
+#[test]
+fn a_tile_that_moves_with_a_change_under_way_comes_all_the_same() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    let tile = one.image(&b, Size::Grid, &a, false).unwrap();
+    let month = month_of(one.get(&a, false).unwrap());
+    let lib = crate::Shared::new(one);
+    let ((moved, has_moved), (go, let_go)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    std::thread::scope(|s| {
+        let (lib, b, tile) = (&lib, &b, &tile);
+        s.spawn(move || {
+            let mut change = lib.write();
+            change.write_packs(b, Size::Grid, month, Vec::new(), 7, vec![(a, tile.clone())]).unwrap();
+            moved.send(()).unwrap();
+            let _ = let_go.recv();
+        });
+        has_moved.recv().unwrap();
+        assert!(lib.read().image(b, Size::Grid, &a, false).is_err(), "the tile never moved");
+        let asked = s.spawn(move || lib.image(b, Size::Grid, &a, false));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(go);
+        assert_eq!(&asked.join().unwrap().unwrap(), tile);
+        // one not there at all is said to be so, with nothing under way
+        assert!(lib.image(b, Size::Grid, &[9; 32], false).is_err());
+    });
+}
+
+// a video without a picture has no tile: asked for during a long change, it is
+// said so at once, and takes no place from the tiles that are there
+#[test]
+fn a_photo_without_a_tile_waits_for_no_change() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    one.packs.at.remove(&at_key(Size::Grid, &a));
+    let lib = crate::Shared::new(one);
+    let (said, hears) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let change = lib.write();
+        let (lib, b) = (&lib, &b);
+        s.spawn(move || said.send(lib.image(b, Size::Grid, &a, false)));
+        let answer = hears.recv_timeout(std::time::Duration::from_secs(10));
+        drop(change);
+        assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
+    });
+}

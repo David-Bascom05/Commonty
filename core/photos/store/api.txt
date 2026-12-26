@@ -264,6 +264,7 @@ crate::shared: impl DerefMut for Change<'_>
 crate::shared: impl Drop for Change<'_>
 crate::shared: impl Read<'_>
 crate::shared: impl Shared
+crate::shared: impl Shared :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>

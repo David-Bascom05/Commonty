@@ -1134,6 +1134,9 @@ impl Photos {
         self.save()
     }
 
+    // whether a pack is known for this very tile (none ever is for a whole picture)
+    pub(crate) fn packed(&self, size: Size, id: &[u8; 32]) -> bool { self.packs.at.contains_key(&at_key(size, id)) }
+
     /// Whether the grid has a picture for this entry: none for what this
     /// device cannot draw (a video, HEIC, a file too large to read whole).
     pub fn has_tile(&self, id: &[u8; 32]) -> bool { self.packs.at.contains_key(&at_key(Size::Grid, id)) }
