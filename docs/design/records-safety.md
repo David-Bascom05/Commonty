@@ -305,7 +305,9 @@ or show two devices two different ends of the list, if it is the first box.
 Rests on *Crypto*. Code: `ready`, `read_chain`. Today: tested in the simulator (lost
 batches, wiped boxes) and with a box that answers anything (`liars.rs`); a first box
 put back from an older copy (`hunt.rs`): its list stands, and each change of who may
-write that only a device has is made again after it. **Was false**: 25, 28.
+write that only a device or another box has is made again after it. Another box's list
+is written over only once it says nothing more (`deletes.rs`); one that only a removed
+device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
 **Known and open**: where a checkpoint had settled under the part of the list the box
 lost, a device that joined meanwhile cannot take it, and does not read what is under it.
 
@@ -433,6 +435,8 @@ Each was red before its mend.
 | 34 | A5 | Its list of who may write lost, a device took its old log for one never sent, and deleted the journal |
 | 35 | D4 | The older checkpoint went before every page of the new one was read back |
 | 36 | D4 | Dropped twice under one name in one second, only the later copy was kept by the box |
+| 37 | E1, G2 | Where the first box was new, another box's list was written over, though only it said who had joined |
+| 38 | E1 | The other boxes heard of a change of who may write only at the device's next sync |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

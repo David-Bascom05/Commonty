@@ -117,6 +117,9 @@ pub struct Store {
     /// past every batch of each writer that a box was seen to hold, signed by
     /// it, whether this app can read it or not
     pub(crate) signed_to: BTreeMap<LogId, u64>,
+    /// changes of who may write that another box than the first told of, and
+    /// the list here lacks
+    lacking: Vec<Change>,
     /// a sync is under way: what it fetched is not yet all stood on
     pub(crate) syncing: bool,
     /// held while the store is open: one program writes a journal
@@ -242,7 +245,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         store.finish_switch()?;
@@ -601,6 +604,7 @@ impl Syncing<'_> {
         // who may write is one list: it is added to on the first box alone, so
         // that no two boxes ever take different links under one number
         let first = kept.first().filter(|(i, _)| *i == 0).map(|(_, b)| *b);
+        let told = self.chain.length;
         self.closing = first.is_some();
         let able: Vec<&dyn PieceStore> = kept.into_iter().map(|(_, b)| b).collect();
         if able.is_empty() {
@@ -629,6 +633,12 @@ impl Syncing<'_> {
             if let Some(first) = first {
                 if self.chain.access.cut(&self.replica.log).is_none() {
                     self.admit(first)?;
+                }
+                for change in std::mem::take(&mut self.lacking) {
+                    // where another change got there first: at the next sync
+                    if !self.chain.says(&change) {
+                        self.append(first, change)?;
+                    }
                 }
             }
             let before = self.chain.length;
@@ -685,6 +695,15 @@ impl Syncing<'_> {
         if let Some(first) = first {
             self.set_aside(first, now)?;
         }
+        // the other boxes hear of it now, not at the next sync: there may be
+        // none, and the first box may be the one that is lost
+        if self.chain.length != told {
+            for b in able.iter().skip(1) {
+                if let Err(e) = self.heal_links(*b, false, first.is_some()) {
+                    failed = failed.or(Some(e));
+                }
+            }
+        }
         // a link taken since the pull may name a writer whose batches others
         // stand on: fetch them now, or this device could not write
         if self.chain.length != links {
@@ -736,7 +755,8 @@ impl Syncing<'_> {
                     if first {
                         return self.follow_first(b, number);
                     }
-                    if !settled {
+                    // the last word of someone let in or removed may be there
+                    if !settled || self.told_elsewhere(b, number as u64)? {
                         return Ok(());
                     }
                 }
@@ -746,6 +766,33 @@ impl Syncing<'_> {
             self.put_once(b, &name, &sealed)?;
         }
         Ok(())
+    }
+
+    /// Whether the list on a box that is not the first says, from link `at`
+    /// on, what the one here does not. What a listed device said of it is
+    /// noted, to be said again on the first box; for what only removed ones
+    /// said, or what cannot be read, the box's list just stays as it is
+    fn told_elsewhere(&mut self, b: &dyn PieceStore, at: u64) -> Result<bool, Error> {
+        let mut pending = Vec::new();
+        let mut more = false;
+        for number in at.. {
+            let name = self.keys.link_name(number);
+            let Some(bytes) = self.away(|| get(b, &name))? else { break };
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { return Ok(true) };
+            let standing = (self.accepts)(&signer);
+            if standing == Standing::Never {
+                break;
+            }
+            let Some(link) = crate::chain::Link::decode(&plain) else { return Ok(true) };
+            if !self.chain.says(&link.change) {
+                more = true;
+                pending.push(link.change);
+            }
+            if standing == Standing::Now {
+                self.lacking.append(&mut pending);
+            }
+        }
+        Ok(more)
     }
 
     /// Puts what another device may put at the same moment
@@ -791,11 +838,7 @@ impl Syncing<'_> {
                 self.replica.replace_access(access);
                 return Ok(());
             };
-            let done = match &change {
-                Change::Admit { log, .. } => ahead.signers.contains_key(log),
-                Change::Remove { log, .. } | Change::SetAside { log, .. } => ahead.access.cut(log).is_some(),
-            };
-            if done {
+            if ahead.says(&change) {
                 continue;
             }
             let plain = ahead.next(change.clone()).encode();

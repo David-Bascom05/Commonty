@@ -502,7 +502,7 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
     fn hand(from: &Device, to: &mut Device) {
         let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
         batches.iter().for_each(|(l, n, b)| {
-                let _ = to.receive(*l, *n, b));
+                let _ = to.receive(*l, *n, b);
             });
     }
     let mut firsts = std::collections::BTreeSet::new();
@@ -539,7 +539,7 @@ fn two_checkpoints_agreed_apart_settle_as_one() {
             let said: Vec<_> = [&a, &b, &c].iter().flat_map(|d| d.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect::<Vec<_>>()).collect();
             for d in [&mut a, &mut b, &mut c] {
                 said.iter().for_each(|(l, n, b)| {
-                let _ = d.receive(*l, *n, b));
+                let _ = d.receive(*l, *n, b);
             });
             }
             for d in [&mut a, &mut b, &mut c] {

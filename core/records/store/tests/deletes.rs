@@ -173,3 +173,36 @@ fn an_older_checkpoint_stays_until_every_page_of_the_new_one_is_read_back() {
     sync(&mut c, &[&place], days(1));
     assert_eq!(c.list(&T, 1000).len(), 303);
 }
+
+/// The first box is a new one, and a device joins on it while the second, which
+/// holds all, is away. Nobody else is left to say who had joined: the second
+/// box's list is not written over before that is on the first
+#[test]
+fn another_boxes_list_is_not_written_over_while_it_says_more() {
+    let d = tempfile::TempDir::new().unwrap();
+    let (first, second) = (Place::default(), Place::default());
+    let boxes: [&dyn PieceStore; 2] = [&first, &second];
+    for (who, text) in [(11, "a"), (12, "b")] {
+        let mut db = open(&d.path().join(text), who);
+        add(&mut db, text);
+        sync(&mut db, &boxes, days(1));
+    }
+    let first = Place::default();
+    let boxes: [&dyn PieceStore; 2] = [&first, &second];
+    let mut c = open(&d.path().join("c"), 13);
+    add(&mut c, "c");
+    sync(&mut c, &boxes[..1], days(1));
+    for _ in 0..3 {
+        sync(&mut c, &boxes, days(1));
+    }
+    let shown = |db: &Db| {
+        let mut all: Vec<_> = db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+        all.sort();
+        all.join(" ")
+    };
+    assert_eq!(shown(&c), "a b c");
+    // both boxes tell one list by now
+    let mut e = open(&d.path().join("e"), 14);
+    sync(&mut e, &boxes, days(1));
+    assert_eq!(shown(&e), "a b c");
+}
