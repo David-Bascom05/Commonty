@@ -20,7 +20,7 @@ export function sections({ counts = {}, folders = [], shared = [], weak = 0, lea
   const out = KINDS.map((k) => ({ ...k, count: counts[k.key] ?? 0 }));
   for (const f of folders) out.push({ key: `folder:${f.id}`, label: f.name, icon: "folder", count: f.count ?? 0, group: "Folders" });
   for (const f of shared) out.push({ key: `shared:${f.id}`, label: f.name, icon: "person", count: f.count ?? 0, group: "Shared folders" });
-  if (weak > 0) out.push({ key: "weak", label: leaks ? "Weak, reused, leaked" : "Weak or reused", icon: "warn", count: weak });
+  if (weak > 0) out.push({ key: "weak", label: leaks ? "Need changing" : "Weak or reused", icon: "warn", count: weak });
   if (trash > 0) out.push({ key: "trash", label: "Trash", icon: "trash", count: trash });
   if (links !== null) out.push({ key: "links", label: "Shared links", icon: "upload", count: links, group: "Share" });
   return out;

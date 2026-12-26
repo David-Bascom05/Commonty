@@ -431,6 +431,16 @@ Commonty decides; Bitwarden displays.
   the same dialog as Files: to people, a team, a family or an
   organisation, at Read (view) or Write (edit). Guests cannot be chosen.
   Sharing with someone new asks the PIN again (accounts.md, Signing in).
+- As built (`app/passwords`, `folders.rs`): a folder is a shared space of the
+  record's kind `kind-4`, made in an organisation or a family. In it `name` is
+  the folder's name and `items/<id>.json` an entry. "New shared folder" is
+  offered by itself where the users service, everybody's app and the boxes say
+  they know the kind (accounts.md, The access record). What was last read is
+  kept on the device sealed to its key, and goes with the grant or when
+  Passwords is turned off. An entry changed by two people at once is kept twice,
+  the second named "(changed at the same time)". Not yet: a team chosen in the
+  screen, files attached to an entry in a folder, the list of what somebody
+  taken off could see, and a leaving member's own copies.
 - The folder's items live in its namespace, whose keys go only to those
   the grant reaches, through MLS (accounts.md, Keys follow grants). That
   is where other people's keys come in, and only from their signed account

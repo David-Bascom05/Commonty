@@ -24,6 +24,8 @@ static MORE: AtomicBool = AtomicBool::new(false);
 
 // a vault of fifty entries and a shared link, as a person has after a while: the walk asks for it
 static FIFTY: AtomicBool = AtomicBool::new(false);
+// the shared folders of that vault, as the walk makes and fills one
+static SHARED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 /// Fifty entries (38 logins, 5 cards, 5 notes, 2 identities) in two folders, and one in Trash
 fn fifty() -> Value {
@@ -58,7 +60,7 @@ fn fifty() -> Value {
         add(4, name, None, false, json!({ "identity": { "firstName": "Ana", "lastName": "Example", "city": "Town" } }));
     }
     add(1, "Old forum", None, true, json!({ "login": { "username": "old", "password": "made-up", "totp": null, "uris": [] } }));
-    json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }], "shared": [], "revision": 1 })
+    json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }], "shared": SHARED.lock().map(|s| s.clone()).unwrap_or_default(), "revision": 1 })
 }
 
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
@@ -130,6 +132,18 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         // one of them in a leak, where the walk turned that on: nobody is asked
         "leaks" => Ok(json!({ "leaked": ["50000000-0000-4000-8000-000000000000"], "more": false, "failed": null })),
         "checks" => Ok(commonty_app_passwords::checks::of(&passwords(&json!({ "do": "items" }))?)),
+        // one can be made in the family; two people see it, and a third can be added
+        "sharedPlaces" => Ok(if FIFTY.load(Ordering::SeqCst) { json!([{ "id": "k1", "title": "Example family" }]) } else { json!([]) }),
+        "sharedNew" => {
+            SHARED.lock().map_err(|e| e.to_string())?.push(json!({ "id": "s1", "name": action["name"], "account": "k1", "accountName": "Example family", "write": true, "items": [] }));
+            Ok(json!({ "id": "s1", "name": action["name"] }))
+        }
+        "sharedMove" => {
+            let item = fifty()["items"].as_array().and_then(|l| l.iter().find(|i| i["id"] == action["id"]).cloned()).ok_or("no such item")?;
+            SHARED.lock().map_err(|e| e.to_string())?.iter_mut().for_each(|f| if let Some(l) = f["items"].as_array_mut() { l.push(item.clone()) });
+            Ok(item)
+        }
+        "sharedPeople" => Ok(json!({ "me": "ana", "canManage": true, "members": [{ "key": "a", "username": "ana", "me": true, "rung": "write", "invited": false }, { "key": "b", "username": "ben", "rung": "read", "invited": true, "canRemove": true }], "others": [{ "key": "c", "username": "cleo" }] })),
         "fifty" => {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
             Ok(json!({}))
