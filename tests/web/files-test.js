@@ -285,6 +285,16 @@ const tests = {
     check("what it is, and how large", /, 11 B$/.test(document.querySelector(".fv-other span:last-child").textContent), document.querySelector(".fv-stage").innerHTML.slice(0, 600));
     document.querySelector(".fv-bar [aria-label=Back]").click();
     check("back to what was found", names().join() === "Lake house/steps.bin" && document.querySelector("c-header .search input").value === "steps", names());
+    // from an open file too, letter by letter, in the field as it then is
+    const { go } = await import("/app.js");
+    const now = () => document.querySelector("c-header .search input");
+    go("file", { name: "lake.txt" });
+    now().focus();
+    for (const c of "steps ") { const f = now(); f.setRangeText(c, f.value.length, f.value.length, "end"); f.dispatchEvent(new Event("input", { bubbles: true })); check(`"${c}" typed over an open file`, here() === "files" && document.activeElement === now() && now().selectionStart === now().value.length, now().value); }
+    check("found from an open file", now().value === "steps " && names().join() === "Lake house/steps.bin", names());
+    go("file", { name: "lake.txt" }); go("home");
+    now().value = "x"; now().dispatchEvent(new Event("input", { bubbles: true }));
+    check("a file that was left hears no more", here() === "home", here());
     said["a letter typed over 10000 files, ms"] = Math.round(worst);
     check(`the page hangs at a letter: ${Math.round(worst)} ms`, worst < 2000); // this is for a hang alone
   },

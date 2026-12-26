@@ -31,9 +31,11 @@ export const file = {
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
     const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
     let stop = null, turn = 0;
-    this.leave = () => { turn++; stop?.(); stop = null; };
+    const end = () => { turn++; stop?.(); stop = null; };
+    const letGo = new AbortController();
+    this.leave = () => { end(); letGo.abort(); };
     const show = () => {
-      this.leave();
+      end();
       const t = among[at], mine = turn;
       title.textContent = title.title = base(t.name);
       count.textContent = among.length > 1 ? `${at + 1} of ${among.length}` : "";
@@ -48,10 +50,26 @@ export const file = {
       // drawn into a box of its own: one that comes late is in no page
       const box = el("div", { className: "fv-box" });
       stage.replaceChildren(box);
-      view().then((f) => f(box, t, cannot)).then((end) => { if (mine === turn) stop = end; else end?.(); }, cannot);
+      view().then((f) => f(box, t, cannot)).then((over) => { if (mine === turn) stop = over; else over?.(); }, cannot);
     };
     const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); remove([t]); up(); };
     this.up = up;
+    // a letter in the search: the list of what is found, and the field, made
+    // anew with the screen, goes on where it was. Not within a word an input
+    // method is still writing
+    const header = document.querySelector("c-header");
+    const search = (e) => {
+      const was = e.target, q = was.value.trim();
+      if (!q || e.isComposing || !was.matches("input[type=search]")) return;
+      const text = was.value, at = was.selectionStart, open = header.classList.contains("searching");
+      go("files", { view: "search", query: q });
+      header.classList.toggle("searching", open);
+      const field = header.querySelector("input[type=search]");
+      field.value = text;
+      field.focus();
+      field.setSelectionRange(at, at);
+    };
+    for (const kind of ["input", "compositionend"]) header.addEventListener(kind, search, { signal: letGo.signal });
     const page = el("div", { className: "fv", onkeydown: (e) => {
       if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape") up();
       else if (e.key === "Delete" && mayDrop) drop();
