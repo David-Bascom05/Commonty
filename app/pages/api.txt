@@ -127,7 +127,7 @@ crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8], faults: Option<&Faults>) -> Result<(), String>
 crate::pages_boxes: pub fn restored(b: &Boxes) -> Result<Pages, String>
-crate::pages_boxes: pub fn restored_in(dir: &Path, device: [u8; 32], unseal: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>) -> Result<Pages, String>
+crate::pages_boxes: pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path

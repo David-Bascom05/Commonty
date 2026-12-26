@@ -5,7 +5,7 @@
 //! (commonty-app-pages) and the tests with two real clients share it
 use crate::pages::{Chain, Objects, Pages, JOURNAL, STATE};
 use commonty_storage::boxes::{sync_dir, Faults};
-use commonty_storage::keys::{seal_to, Key};
+use commonty_storage::keys::{seal_to, DeviceKey, Key};
 use commonty_storage::{kept, Client};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,16 +39,16 @@ const ASIDE: &str = ".unread";
 /// this device's own objects are read from the boxes before anything is
 /// written. An error: nothing could be read or set aside now
 pub fn restored(b: &Boxes) -> Result<Pages, String> {
-    restored_in(b.dir, b.device(), &|s| b.client.device_key().unseal(s).map_err(|e| e.to_string()))
+    restored_in(b.dir, b.client.device_key().as_ref())
 }
 
 /// The same, of any folder this device sealed
-pub fn restored_in(dir: &Path, device: [u8; 32], unseal: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>) -> Result<Pages, String> {
+pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String> {
     let not_now = |e: std::io::Error| format!("what Pages kept on this device cannot be read now: {e}");
-    let open = |f: &Option<Vec<u8>>| f.as_ref().map(|f| unseal(f)).transpose().map_err(|_| "it does not open".to_string());
+    let open = |f: &Option<Vec<u8>>| f.as_ref().map(|f| key.unseal(f)).transpose().map_err(|_| "it does not open".to_string());
     let mut said = None;
     for next in [Some(JOURNAL), Some(STATE), None] {
-        let mut pages = Pages::new(device);
+        let mut pages = Pages::new(key.public());
         let state = kept::read(&dir.join(STATE)).map_err(not_now)?;
         let journal = kept::read(&dir.join(JOURNAL)).map_err(not_now)?;
         let why = match open(&state).and_then(|s| pages.restore_from(s, open(&journal)?)) {

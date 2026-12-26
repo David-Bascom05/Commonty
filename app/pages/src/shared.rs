@@ -82,6 +82,7 @@ impl Places {
 struct Space<'a> {
     dir: &'a Path,
     key: &'a dyn DeviceKey,
+    // the objects there, and those that wait here
     names: &'a BTreeSet<String>,
     got: Option<Read>,
 }
@@ -89,10 +90,18 @@ struct Space<'a> {
 fn out_dir(dir: &Path) -> PathBuf { dir.join("out") }
 fn out_name(path: &str) -> String { path.replace('/', "_") }
 
+// the files of a folder; one that is not there has none, and one that cannot be read is an error
+fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let list = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        list => list,
+    };
+    list.and_then(|l| l.map(|f| f.map(|f| f.path())).collect()).map_err(|e| format!("what Pages kept on this device cannot be read now: {e}"))
+}
+
 // what waits to be written: the objects' names
-fn waiting(dir: &Path) -> BTreeSet<String> {
-    let Ok(list) = std::fs::read_dir(out_dir(dir)) else { return BTreeSet::new() };
-    list.flatten().map(|f| f.file_name().to_string_lossy().replace('_', "/")).filter(|p| parse_object(p).is_some()).collect()
+fn waiting(dir: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(files(&out_dir(dir))?.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().replace('_', "/")).filter(|p| parse_object(p).is_some()).collect())
 }
 
 fn read_out(dir: &Path, key: &dyn DeviceKey, path: &str) -> Result<Vec<u8>, String> {
@@ -104,7 +113,7 @@ impl Objects for Space<'_> {
     fn list(&self, prefix: &str) -> Vec<String> {
         match &self.got {
             Some(got) => got.keys().filter(|p| p.starts_with(prefix)).cloned().collect(),
-            None => self.names.iter().cloned().chain(waiting(self.dir)).filter(|p| p.starts_with(prefix)).collect::<BTreeSet<_>>().into_iter().collect(),
+            None => self.names.iter().filter(|p| p.starts_with(prefix)).cloned().collect(),
         }
     }
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -138,16 +147,17 @@ fn key_of(d: &Device) -> Result<Arc<dyn DeviceKey>, String> { d.with_client(|c| 
 const PLACE: &str = "place";
 const OTHER: &str = "other";
 
-fn read_sealed(path: &Path, key: &dyn DeviceKey) -> Option<Value> {
-    let sealed = kept::read(path).ok()??;
-    serde_json::from_slice(&key.unseal(&sealed).ok()?).ok()
+fn read_sealed(path: &Path, key: &dyn DeviceKey) -> Result<Option<Value>, String> {
+    let say = |e: &dyn std::fmt::Display| format!("what Pages kept on this device cannot be read now: {e}");
+    let Some(sealed) = kept::read(path).map_err(|e| say(&e))? else { return Ok(None) };
+    serde_json::from_slice(&key.unseal(&sealed).map_err(|e| say(&e))?).map(Some).map_err(|e| say(&e))
 }
 
 fn open_place(d: &Device, ns: Namespace, may: bool, key: &dyn DeviceKey) -> Result<Place, String> {
     let dir = root(d).join(&ns.thing);
     let (device, seal): ([u8; 32], Key) = (key.public(), key.seal_public());
     let new = !dir.exists();
-    let pages = if new { Pages::new(device) } else { restored_in(&dir, device, &|s| key.unseal(s).map_err(|e| e.to_string()))? };
+    let pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
     keep_place(&dir, &seal, &ns, may)?;
     Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false, left: false })
 }
@@ -162,11 +172,16 @@ fn load(d: &Device, s: &Sitting) -> Result<(), String> {
     if s.memory(|p: &mut Places| p.loaded).ok_or("locked")? { return Ok(()); }
     let mut found = Vec::new();
     let mut other = BTreeSet::new();
-    if let Ok(list) = std::fs::read_dir(root(d)) {
+    let list = files(&root(d))?;
+    if !list.is_empty() {
         let key = key_of(d)?;
-        if let Some(v) = read_sealed(&root(d).join(OTHER), key.as_ref()) { other = serde_json::from_value(v).unwrap_or_default(); }
-        for f in list.flatten().filter(|f| f.path().is_dir()) {
-            let Some(v) = read_sealed(&f.path().join(PLACE), key.as_ref()) else { continue };
+        // (only spares opening them once more)
+        match read_sealed(&root(d).join(OTHER), key.as_ref()) {
+            Ok(v) => other = v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
+            Err(e) => eprintln!("pages: {e}"),
+        }
+        for f in list.iter().filter(|f| f.is_dir()) {
+            let Some(v) = read_sealed(&f.join(PLACE), key.as_ref())? else { continue };
             let (Some(record), Some(thing)) = (v["record"].as_str(), v["thing"].as_str()) else { continue };
             let ns = Namespace { record: record.into(), service: "files".into(), thing: thing.into() };
             match open_place(d, ns, v["may"] == true, key.as_ref()) {
@@ -299,10 +314,11 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
         let unsent = s.memory(|p: &mut Places| {
             let Some(x) = p.all.get_mut(at) else { return Ok(()) };
             let (Some(names), true) = (&x.names, may && !x.open.pages.behind()) else { return Ok(()) };
-            x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names, got: None }).map(|_| ())
+            let names = names.iter().cloned().chain(waiting(&dir)?).collect();
+            x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names: &names, got: None }).map(|_| ())
         }).ok_or("locked")?;
         unsent?;
-        let out = if may { waiting(&dir) } else { BTreeSet::new() };
+        let out = if may { waiting(&dir)? } else { BTreeSet::new() };
         let done = d.with_shared(ns.clone(), !out.is_empty(), |c| {
             let there: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).collect();
             let mut any = false;
@@ -390,7 +406,7 @@ pub(crate) fn sync(s: &Sitting) {
     if let Err(e) = load(d, s) { eprintln!("pages: {e}"); return; }
     let old = |t: Option<Instant>| t.is_none_or(|t| t.elapsed() > LOOK_AGAIN);
     let Some((due, search)) = s.memory(|p: &mut Places| {
-        let due: Vec<String> = p.all.iter().filter(|(_, x)| !x.left && (old(x.looked) || !x.planned && (x.open.pages.unsent() || !waiting(&x.open.dir).is_empty()))).map(|(t, _)| t.clone()).collect();
+        let due: Vec<String> = p.all.iter().filter(|(_, x)| !x.left && (old(x.looked) || !x.planned && (x.open.pages.unsent() || waiting(&x.open.dir).map_or(true, |w| !w.is_empty())))).map(|(t, _)| t.clone()).collect();
         (due, old(p.searched))
     }) else { return };
     let mut came = false;
@@ -420,7 +436,7 @@ pub(crate) fn changed(d: &Device, ns: &Namespace) -> Option<Result<(), String>> 
 }
 
 /// Every space's pages, now, and those not known yet
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn all(d: &Device) -> Result<(), String> {
     let s = d.this_sitting().ok_or("locked")?;
     load(d, &s)?;
