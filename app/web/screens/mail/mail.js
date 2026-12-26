@@ -791,7 +791,7 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(list.some((e) => e.spam) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes())),
-    screen.labelMany = withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
+    screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
     act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
 }
 // the labels there are, ticked where all the selected have them, and a new one
