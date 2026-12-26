@@ -103,6 +103,59 @@ The words that are spoken are handed to the phone's text-to-speech app, which
 is another app. It is asked for offline voices, but what it does with the text
 is its own.
 
-## Not settled
+## The files, and how a person gets them
 
-- Where the files are downloaded from.
+Nothing of the models ships in the app: only their list, with sizes and sha256
+(`core/translate/pack/pack.json`), and their licences (Settings, Licences,
+Translator). They come from this repository's release `translate-models-1`,
+once, 1.2 GB:
+
+| File | Bytes | Made from | Licence |
+| --- | --- | --- | --- |
+| `translate.gguf` | 1,013,058,656 | Hy-MT2-1.8B by Tencent, reduced to 4 bits | Apache-2.0 |
+| `listen-encoder.onnx` | 155,278,641 | X-ASR zh-en 480 ms | Apache-2.0 |
+| `listen-decoder.onnx` | 11,309,084 | the same | Apache-2.0 |
+| `listen-joiner.onnx` | 2,581,422 | the same | Apache-2.0 |
+| `listen-tokens.txt` | 58,806 | the same | Apache-2.0 |
+
+This is also the smallest set: English and Mandarin is the one pair there is,
+both ways, and it needs all five. The listener's four alone (169 MB) would
+write down what is said and translate nothing. The voice is the phone's own,
+and nothing is downloaded for it here.
+
+Until they are there the screen has no Start. It says "Translation files:
+1.2 GB to download.", with Use mobile data (off), Download and Choose folder.
+While it downloads: how much of the 1.2 GB is here, a bar, Cancel. Cut off, it
+says how much is left, and Resume.
+
+## Trying the engine alone
+
+`core/translate/examples/hear.rs` plays a recording to the engine at the speed
+it was spoken and prints what a person would read, and when. On a phone it
+needs no app, and writes only in the folder it is put in. It has no voice: that
+is tried in the app.
+
+```sh
+nix build .#checks.x86_64-linux.translate-android -o tr-translate
+nix build .#checks.x86_64-linux.translate-listen -o tr-listen
+tc=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$tc/aarch64-linux-android28-clang \
+  cargo build --release -p commonty-translate --example hear --target aarch64-linux-android
+gh release download translate-models-1 -R David-Bascom05/Commonty -D tr-models -p '*.onnx' -p '*.txt' -p '*.gguf'
+ffmpeg -i <a recording of someone talking> -ac 1 -ar 16000 -f s16le talk.raw
+
+D=/data/local/tmp/tr
+adb shell mkdir -p $D/models
+adb push target/aarch64-linux-android/release/examples/hear talk.raw \
+  tr-translate/arm64-v8a/libcommonty_translate.so tr-listen/arm64-v8a/libcommonty_listen.so $D/
+adb push tr-models/. $D/models/
+adb shell chmod 755 $D/hear
+adb shell "cd $D && LD_LIBRARY_PATH=$D ./hear models talk.raw en"   # Mandarin spoken, English read
+adb shell "cd $D && LD_LIBRARY_PATH=$D ./hear models talk.raw zh"   # the other way
+adb shell rm -r $D
+```
+
+`|` parts the words that are final from those that may still change. `heard`
+and `means` must come while the recording still plays, before "the sound is
+over"; "final after" is the delay from the first sound of the new words. It
+needs 1,930 MB of free memory, as the app does, and says so when there is less.
