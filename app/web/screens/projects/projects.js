@@ -163,7 +163,7 @@ function sayBroken(main) {
 
 // ---- the screen ----
 
-const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, has: () => home?.links ?? {} };
+const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, face: (name) => face(name), open: () => (besideInbox() ? place.id : null), has: () => home?.links ?? {} };
 inbox.init(kit);
 links.init({ ...kit, go, openSite });
 
@@ -194,6 +194,7 @@ export const screens = {
 function moveTo(p, saved = null) {
   const was = place;
   place = p;
+  if (besideInbox()) inbox.seen(p.id);
   visited(p);
   selected = new Set();
   cursor = 0;
@@ -203,9 +204,13 @@ function moveTo(p, saved = null) {
   if (saved) behindPage(saved); else refresh();
 }
 
+// an issue opened from the inbox stands beside it, and is read on through it
+const besideInbox = () => place.kind === "issue" && place.from?.kind === "inbox";
+const trailNow = () => (besideInbox() ? inbox.issues() : trail);
+
 // what scrolls in the page: drawn again at the same place, it stays where it was
 // (only what the page has: looking for one that is not there goes through every card)
-const scrolled = (at) => [".pj-nav", ".pj-main", ...(at.endsWith(" board") ? [".pj-board"] : at.endsWith("}") ? [".pj-tl-scroll"] : [])];
+const scrolled = (at) => [".pj-nav", ".pj-main", ...(at.includes('"from":{"kind":"inbox"}') ? [".pj-split-open"] : []), ...(at.endsWith(" board") ? [".pj-board"] : at.endsWith("}") ? [".pj-tl-scroll"] : [])];
 let drawnAt = "";
 const ISSUE_PAGE = "{\"kind\":\"issue\"";
 const seenAt = new Map(); // the page as drawn -> where it was scrolled
@@ -219,12 +224,13 @@ function draw() {
   if (!drawnAt.startsWith(page) && place.kind !== "issue" && !drawnAt.startsWith(ISSUE_PAGE)) seenAt.clear();
   const were = scrolled(at).map((q) => seenAt.get(at)?.find((s) => s[0] === q) ?? [q, 0, 0]);
   drawnAt = at;
-  const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0;
+  const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0, noted = root.querySelector(".pj-inbox")?.scrollTop ?? 0;
   shownRows = []; // a page with no list has none for the keys to act on
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
   else if (!home.teams.length) main.append(firstTeam());
+  else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
   else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, behind: behindPage, undo: () => undoLast(),
@@ -232,7 +238,7 @@ function draw() {
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
   else if (place.kind === "cycles") main.append(drawCycles());
-  else if (place.kind === "inbox") main.append(inbox.drawInbox());
+  else if (place.kind === "inbox") main.append(inbox.split());
   else if (place.kind === "notify") main.append(inbox.drawSettings());
   else if (place.kind === "settings") main.append(settings.page(place, { title: [backTo(), el("h1", { className: "pj-title", text: "Settings" })], names: home.teams, mine: inbox.settingsBody, moveTo,
     issueForm: (m, was, save, remove) => { metas.set(m.id, m); createIssue({ ...was, team: m.id }, { name: was?.name, save, remove: was && remove }); } }));
@@ -246,6 +252,7 @@ function draw() {
   }
   held = null;
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
+  if (noted) root.querySelector(".pj-inbox")?.scrollTo(0, noted);
   showPicked(pickedPanel(), down);
   liftToast();
 }
@@ -381,7 +388,7 @@ function issueMenu(e) {
 }
 
 function navItem(label, p, { count, ic, sub } = {}) {
-  const on = placeKey(p) === placeKey(place) || (place.kind === "issue" && false);
+  const on = placeKey(p) === placeKey(besideInbox() ? place.from : place);
   return el("button", { type: "button", className: `pj-nav-item${sub ? " sub" : ""}${on ? " on" : ""}`, ariaCurrent: on ? "page" : undefined,
     onclick: () => moveTo(p) },
   ic ? icon(ic, 16) : null, el("span", { className: "label", text: label }), count ? el("span", { className: "count", text: String(count) }) : null);
@@ -1087,7 +1094,8 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
     p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),
-    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
+    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
+    ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
   if (!act) return;
   e.preventDefault();
@@ -1107,14 +1115,16 @@ function step(d) {
 
 // down or up: a row in a list, an issue on an issue's page
 function onward(d) {
+  if (place.kind === "inbox") { const [first] = inbox.issues(); if (first) openIssue(first); return; }
   if (place.kind !== "issue") { step(d); return; }
   const id = beside(d);
   if (id) moveTo({ ...place, id });
+  if (besideInbox()) root.querySelector(".pj-note-row.on")?.scrollIntoView({ block: "nearest" });
 }
 
 function beside(d) {
-  const at = trail.indexOf(place.id);
-  return at < 0 ? undefined : trail[at + d];
+  const list = trailNow(), at = list.indexOf(place.id);
+  return at < 0 ? undefined : list[at + d];
 }
 
 function back() {
@@ -1144,7 +1154,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1633,11 +1643,11 @@ function drawIssue() {
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
-  const at = trail.indexOf(place.id);
+  const list = trailNow(), at = list.indexOf(place.id);
   const to = (d, label, key) => el("c-iconbutton", { icon: "down", className: d < 0 ? "before" : "", label: `${label} (${key})`, size: "small", disabled: !beside(d), onclick: () => onward(d) });
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
-    at >= 0 && trail.length > 1 ? el("span", { className: "pj-walk", role: "group", ariaLabel: "Issues of the list" }, to(-1, "Previous issue", "K"), to(1, "Next issue", "J"), el("span", { className: "n", text: `${at + 1} of ${trail.length}` })) : null,
+    at >= 0 && list.length > 1 ? el("span", { className: "pj-walk", role: "group", ariaLabel: "Issues of the list" }, to(-1, "Previous issue", "K"), to(1, "Next issue", "J"), el("span", { className: "n", text: `${at + 1} of ${list.length}` })) : null,
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
@@ -2048,6 +2058,7 @@ function find(text, first) {
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),
     groups: [
+      { name: "Inbox", items: besideInbox() ? [c("Read or unread", () => inbox.does("unread"), "U"), c("Snooze", () => inbox.does("snooze"), "H"), c("Archive", () => inbox.does("archive"), "Backspace")] : [] },
       { name: ids.length > 1 ? `${ids.length} issues` : shownRow(ids[0])?.key ?? "Issue", items: these },
       { name: "Recent", items: recent.filter((x) => (x.id ?? x.project) !== (place.id ?? place.project)).map((x) => {
         const r = x.kind === "issue" && rowOf(x.id), p = x.project && meta(x.team)?.projects.find((y) => y.id === x.project);

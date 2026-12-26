@@ -1053,6 +1053,10 @@ sections above:
   filtered by behind another (F): the bar itself has no words but the page's
   name and the layouts. A list that is filtered can be saved as a view from the
   line of its filters.
+- The inbox stands beside the issue opened from it (a window under 1000px and
+  a phone show one at a time). J and K go on through its issues, each once; one
+  that is opened is read. U, H and Backspace mark unread, snooze and archive
+  all that is said of the open issue, and the next opens; archiving has Undo.
 - Descriptions, comments, updates and a new issue's text are written in the
   editor every app shares (app.md, The editor): "/" commands, headings,
   checklists, tables, and an address is a link by itself. What is stored stays

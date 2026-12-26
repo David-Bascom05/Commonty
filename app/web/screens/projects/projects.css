@@ -369,16 +369,38 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 
 /* the inbox (Notifications): a list like any other, one row a note */
 .pj-grow { flex: 1; }
-.pj-inbox .pj-row { grid-template-columns: 34px 78px minmax(0, 1fr) minmax(160px, auto) 90px auto; }
-.pj-note-row .dot { color: var(--navy-2); font-size: 10px; }
+/* the inbox, and the issue open beside it */
+.pj-split { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); height: 100%; }
+.pj-split > * { min-width: 0; overflow: auto; }
+.pj-split > .pj-inbox { border-right: 1px solid var(--line); }
+.pj-split-open > c-empty { height: 100%; box-sizing: border-box; border: 0; } .pj-split-open .pj-subs .pj-syms { display: none; }
+.pj-inbox > .pj-bar { padding: var(--s3) var(--s4); gap: var(--s2); } .pj-inbox > .pj-list { padding-bottom: 0; }
+.pj-note-row { position: relative; display: grid; grid-template: "dot face title time" "dot face line time" / 8px 24px minmax(0, 1fr) auto; column-gap: var(--s2); align-items: center; padding: var(--s2) var(--s4) var(--s2) var(--s2); border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); cursor: pointer; }
+.pj-note-row:hover { background: var(--bar); } .pj-note-row.on { background: var(--picked); }
+.pj-note-row > .dot { grid-area: dot; width: 8px; height: 8px; border-radius: 50%; } .pj-note-row.unread > .dot { background: var(--navy-2); }
+.pj-note-row > :nth-child(2) { grid-area: face; justify-self: center; }
+.pj-note-row > .title { grid-area: title; display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.pj-note-row .key { flex: none; font: 12px var(--mono); color: var(--ink-4); }
+.pj-note-row .ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .pj-note-row.unread .ttl { font-weight: 700; color: var(--ink); }
-.pj-note-row .title { display: flex; align-items: baseline; gap: var(--s2); }
-.pj-note-row .ttl { overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
-.pj-note-row .said { overflow: hidden; text-overflow: ellipsis; color: var(--ink-5); font-size: 13px; }
-.pj-note-row .what { font-size: 13px; color: var(--ink-4); }
-.pj-note-row .what strong { color: var(--ink-3); font-weight: 600; }
-.pj-note-row .acts { opacity: 0; }
-.pj-note-row:hover .acts, .pj-note-row:focus-within .acts { opacity: 1; }
+.pj-note-row > .line { grid-area: line; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-4); font-size: 13px; }
+.pj-note-row .what strong { color: var(--ink-3); font-weight: 600; } .pj-note-row .said::before { content: ": "; }
+.pj-note-row > time { grid-area: time; align-self: start; padding-top: 2px; color: var(--ink-4); font-size: 12px; }
+.pj-note-row > .acts { position: absolute; right: var(--s2); top: 50%; transform: translateY(-50%); display: flex; opacity: 0; border-radius: var(--r-sm); background: var(--bar); }
+.pj-note-row:hover > .acts, .pj-note-row:focus-within > .acts { opacity: 1; }
+@media (pointer: coarse) { .pj-note-row { grid-template: "dot face title time" "dot face line time" "dot face acts acts" / 8px 24px minmax(0, 1fr) auto; } .pj-note-row > .acts { grid-area: acts; position: static; transform: none; justify-content: flex-end; opacity: 1; background: none; } }
+@media (max-width: 1000px) {
+  .pj-split { display: block; height: auto; } .pj-split > * { overflow: visible; }
+  .pj-split > .pj-inbox { border: 0; }
+  .pj-split.open > .pj-inbox, .pj-split:not(.open) > .pj-split-open { display: none; }
+}
+@media (min-width: 1001px) { .pj-split-open .back-link { display: none; } .pj-split-open .pj-issue-cols { grid-template-columns: minmax(0, 1fr) 240px; } }
+/* beside the inbox a smaller window has no column for the properties: a few lines over the text, as on a phone */
+@media (min-width: 1001px) and (max-width: 1399px) {
+  .pj-split-open .pj-issue-cols { grid-template-columns: minmax(0, 1fr); }
+  .pj-split-open .pj-props { position: static; order: -1; flex-flow: row wrap; gap: 0 var(--s1); padding: var(--s2); }
+  .pj-split-open .pj-props > .pj-prop:not(.sym) { flex: 1 0 100%; }
+}
 .pj-due-row.late .what { color: var(--danger); font-weight: 600; }
 
 /* notification settings: two quiet boxes side by side */
@@ -403,13 +425,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-links { display: flex; flex-direction: column; }
 
 @media (max-width: 1100px) {
-  .pj-inbox .pj-row { grid-template-columns: 34px 78px minmax(0, 1fr) minmax(0, 220px) auto; }
 }
 
 @media (max-width: 720px) {
   .pj-nav .pj-team-you { display: none; }
-  .pj-inbox .pj-row { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 40%); }
-  .pj-inbox .pj-row .key { display: none; }
   .pj-notify-cols { grid-template-columns: 1fr; padding: var(--s3); }
 }
 
