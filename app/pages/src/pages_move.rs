@@ -109,9 +109,12 @@ impl Pages {
         let d = self.page_doc(page)?;
         let (all, lent) = (d.blocks(), own::pictures(d));
         let mut blocks = real.iter().map(|b| all.iter().find(|x| x.id == *b).cloned().ok_or("no such block")).collect::<Result<Vec<_>, _>>()?;
-        let least = blocks.iter().map(|b| depth(b).unwrap_or(0)).min().unwrap_or(0);
+        // (the outermost of them stand in nothing, also one that stood deeper than those after it)
+        let mut least = DEEPEST;
         for b in &mut blocks {
-            let n = depth(b).unwrap_or(0) - least;
+            let was = depth(b).unwrap_or(0);
+            least = least.min(was);
+            let n = was - least;
             b.props.insert("depth".into(), json!(n));
             b.props.remove("column");
         }
