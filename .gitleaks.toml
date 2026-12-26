@@ -53,3 +53,10 @@ paths = ['''^app/photos/tests/data/used/0\.1[23]/(log\.json|data/users-log\.json
 [[allowlists]]
 description = "users logs a test's own service held (app/device/tests/data/releases): public keys, hashes and signatures"
 paths = ['''^app/device/tests/data/releases/0\.[0-9]+/(log\.json|data/users-log\.jsonl)$''']
+
+[[allowlists]]
+description = "the browser extension's public key in its manifest, which gives it its id (docs/design/extension.md); the private half was not kept"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^app/extension/manifest\.json$''']
+regexes = ['''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu9GATsWE4ZrSiJuqpLnxigq5yNoJiMCebo[+]YeZGVcsdqg71FMmicNbZNcG4GgeHTJA9MjGVpYA2Qtq6pnj7wKY3RWZ6qLsm/tRRtAdjmBm[+]eyf7/83Ss4sR2O1s1KfPlsdF3x[+]rrDqZDFIReLZRNE98GJJ[+]Gaz2qh99Hpyn7pAFLsf81adua1PCIvZKVS8cawUf9ItpxHV9E5AuVjh/IrKKtPwYsKJsc05rDEF226e8cPhyPuewPfFcoSIwnG70HVMU8[+]pHUA61hpjV60qMsOO/ODypqtaaPhtBvV3F6CKRoBmJA3hEznusrOY51S7aLO2hiKMV/gkBqnPjdSFsmHQIDAQAB''']
