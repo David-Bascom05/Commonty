@@ -7844,6 +7844,18 @@ rec {
         crateName = "commonty-buckets";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-s3";
+            path = "src/bin/commonty-s3.rs";
+            requiredFeatures = [ ];
+          }
+          {
+            name = "commonty-s3-box";
+            path = "src/bin/commonty-s3-box.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets; };
         libName = "commonty_buckets";
         dependencies = [
@@ -7895,7 +7907,13 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt-multi-thread" "net" ];
+            features = [ "rt-multi-thread" "net" "fs" "io-util" "sync" "macros" ];
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
         devDependencies = [

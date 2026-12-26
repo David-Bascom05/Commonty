@@ -607,6 +607,17 @@ in
     assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
     assert !(box.systemd.services ? commonty-buckets-tunnel);
     assert reached.systemd.services ? commonty-buckets-tunnel;
+    let
+      # the build cache (os/services/build-cache): off unless the facts ask
+      cache = storageOf { } { buildCache = { }; } none;
+      tunnelled = storageOf { } { buildCache = { }; } (builtins.toFile "box.yaml" "cache-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n");
+      held = cache.systemd.services.commonty-cache.serviceConfig;
+    in
+    assert !(storageOf service { } none).commonty.buildCache.enable;
+    assert held.User == "commonty-cache" && held.StateDirectoryMode == "0700";
+    assert pkgs.lib.hasSuffix "serve /var/lib/commonty-cache 7496 ci-cache 500000000000" held.ExecStart;
+    assert !(cache.systemd.services ? commonty-cache-tunnel);
+    assert tunnelled.systemd.services ? commonty-cache-tunnel;
     pkgs.writeText "buckets-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by

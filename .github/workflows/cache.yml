@@ -1,0 +1,43 @@
+# Puts what CI reads into our own cache (docs/design/build-cache.md): the
+# crates tests/prebuilt.json pins, once a week and by hand after they change. Only main
+# has the key, a secret of the cache-write environment, and nothing waits for
+# this: a failure leaves CI on the release's copies. Off until the variable
+# COMMONTY_CACHE names the cache.
+name: cache
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache
+  cancel-in-progress: false
+
+jobs:
+  fill:
+    if: github.ref == 'refs/heads/main' && vars.COMMONTY_CACHE != ''
+    runs-on: ubuntu-24.04
+    environment: cache-write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - name: commonty-s3, of this very commit
+        run: cargo build --release --locked -p commonty-buckets --bin commonty-s3
+      - name: The pinned parts, into the cache
+        env:
+          AWS_ENDPOINT_URL: ${{ vars.COMMONTY_CACHE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.COMMONTY_CACHE_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.COMMONTY_CACHE_KEY_SECRET }}
+        run: |
+          export PATH=$PWD/target/release:$PATH
+          bash tests/prebuilt.sh cache tests/prebuilt.json "$RUNNER_TEMP/parts"

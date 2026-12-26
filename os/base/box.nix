@@ -73,6 +73,7 @@
         ../services/mail
         ../services/git
         ../services/buckets
+        ../services/build-cache
         ../services/control
         ../services/ci
         ../services/compute
@@ -102,6 +103,7 @@
             commonty.git.enable = gits;
             # serving public buckets, once its facts name sites (docs/design/buckets.md)
             commonty.buckets = lib.mkIf (facts ? buckets) ({ enable = true; } // (facts.buckets or { }));
+            commonty.buildCache = lib.mkIf (facts ? buildCache) ({ enable = true; } // (facts.buildCache or { }));
             # converting its owners' videos (docs/design/movies.md, Playing)
             commonty.movies.enable = stores && (facts.movies or true);
             commonty.control = lib.mkIf controls {
