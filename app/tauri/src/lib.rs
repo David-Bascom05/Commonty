@@ -351,7 +351,7 @@ pub fn run() {
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
-                return responder.respond(walk_pdf::scheme(request.uri().path()));
+                return walk_pdf::scheme(request.uri().path().to_string(), responder);
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
@@ -524,9 +524,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || {
-                handle.state::<Device>().lock(Why::SystemLocked)
-            }));
+            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -565,7 +563,7 @@ pub fn run() {
                             let device = handle.state::<Device>();
                             if device.is_unlocked() {
                                 if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
-                                    device.lock(why);
+                                    leaving::lock(&handle, why);
                                 }
                             } else {
                                 off = Default::default();

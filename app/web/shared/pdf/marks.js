@@ -2,13 +2,15 @@
 // taken off while the person marks, each step undone. Nothing is written
 // before Save, and Save leaves the person here.
 //
-//   pdfMarks(root, pages, { ask, onSaved, onDone })
-//     ->  { load(box, page, size), unload(page), lay(), open(), holds(), leave(), close() }
+//   pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer })
+//     ->  { load(box, page, size), unload(page), lay(), open(tool, mark), use(tool), tell(comment), holds(), leave(then), close() }
 //
 // - ask(action): the viewer's way to the `pdf` command
 // - load, unload: a page comes near and goes; lay: the pages are others now
 // - onSaved(session): the PDF saved is another session, its pages the same
 // - onDone: the person goes back to reading
+// - onAnswer(mark): the person who reads a comment wants to answer it: `open` with a tool and the mark. None: they cannot
+// - tell(comment): the comment that is looked for, with its page and place, shown as such; none: no more
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
@@ -26,29 +28,38 @@ const MOVED = 4;           // the window's pixels a pointer goes before it draws
 const SIGN = 20;           // a note's sign on the page, in points
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
-const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }, { key: "text", label: "Text" }, { key: "stamp", label: "Stamp" }, { key: "sign", label: "Signature" }];
-const NAMES = { highlight: "Highlight", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
+// what the person can put on a page: its place in the viewer's bar is the viewer's
+export const TOOLS = [{ key: "highlight", label: "Highlight", icon: "highlight" }, { key: "underline", label: "Underline", icon: "underline" }, { key: "strike", label: "Strike out", icon: "strike" }, { key: "note", label: "Note", icon: "comment" },
+  { key: "draw", label: "Draw", icon: "pen" }, { key: "stamp", label: "Stamp", icon: "stamp" }, { key: "text", label: "Text", icon: "text" }, { key: "sign", label: "Signature", icon: "sign" }];
+const NAMES = { highlight: "Highlight", underline: "Underline", strike: "Struck out", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
 const STAMPS = ["Approved", "Paid", "Draft", "Confidential", "Void"];
 const PRESSES = [{ key: 14, label: "Small" }, { key: 24, label: "Normal" }, { key: 40, label: "Large" }];
 const today = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const PENS = [{ key: 90, label: "Small" }, { key: 140, label: "Normal" }, { key: 200, label: "Large" }];   // how wide a signature is
 const HOW = {
   highlight: `Drag over words. ${click} a highlight to change it.`,
+  underline: `Drag over words. ${click} a line to change it.`,
+  strike: `Drag over words. ${click} a line to change it.`,
   draw: matchMedia("(pointer: coarse)").matches ? "Draw with a finger. Scroll with two." : "Draw on the page. Click a line to change it.",
   note: `${click} where the note goes, or a note to change it. Drag to move it.`,
   text: `${click} where the text goes, or a text to change it. Drag to move it.`,
   stamp: `${click} where the stamp goes, or a stamp to change it. Drag to move it.`,
   sign: `${click} where your signature goes. Drag it to move it.`,
 };
-const NONE = { gone: [], fresh: [] };
+// a line under or through words, in a box of them of height 1: where its middle is, as `marks.rs` has it
+const LINES = { underline: 0.95, strike: 0.6 }, THICK = 0.06;
+// what is laid over words, a box to a line of them
+const spans = (kind) => kind === "highlight" || kind in LINES;
+const NONE = { gone: [], fresh: [], said: [] };
 
-export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
+export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null }) {
   const near = new Map();    // page near the screen -> { layer, size, saved, words }
-  // what is to change: marks of the file taken off, marks put on. A value; undo is the one before
+  // what is to change: marks and answers of the file taken off, marks put on, answers said ({ page, to, text }). A value; undo is the one before
   let now = NONE;
   let before = [];
   let picked = null;
-  const chosen = { highlight: COLORS[0].key, note: COLORS[0].key, draw: INKS[0].key, text: INKS[0].key, stamp: INKS[2].key };
+  let told = null;           // the comment looked for in the list: { page, at, fresh }
+  const chosen = { highlight: COLORS[0].key, underline: INKS[2].key, strike: INKS[2].key, note: COLORS[0].key, draw: INKS[0].key, text: INKS[0].key, stamp: INKS[2].key };
   let stamped = { words: STAMPS[0].toUpperCase(), dated: true, size: PRESSES[1].key };   // as last put, for the next place
   let signature = { lines: [], wide: PENS[1].key };   // as last drawn, for the next place
   let letters = SIZES[1].key;
@@ -59,25 +70,28 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
-  const leaves = button("Done", leave);
+  const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const deletes = button("Delete", remove);
   const writes = button("Comment", () => { if (!saving && picked) write(picked); });
   const kindOf = (t) => t === "sign" ? "draw" : t;
-  const tools = el("c-tabs", { tabs: TOOLS, active: tool, ariaLabel: "What to put on the page" });
   const colors = el("c-tabs", { tabs: COLORS, active: chosen[kindOf(tool)], ariaLabel: "Colour" });
-  // in the place of the tools while a mark is picked
+  // while a mark is picked
   const picks = el("span", { className: "pdfv-acts", hidden: true }, writes, deletes);
+  const name = el("b", { className: "pdfv-name" });
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
   const bars = el("div", { className: "pdfv-marking" },
-    el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Mark" }), said,
-      el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
-    el("div", { className: "pdfv-bar" }, tools, picks, colors),
+    el("div", { className: "pdfv-bar" }, name, said, picks, colors, el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
     wrong);
 
-  const holds = () => now.gone.length + now.fresh.length > 0;
-  const on = (page) => [...(near.get(page)?.saved ?? []).filter((m) => !now.gone.includes(m)), ...now.fresh.filter((m) => m.page === page)];
+  const holds = () => now.gone.length + now.fresh.length + now.said.length > 0;
+  const off = (page, at) => now.gone.some((g) => g.page === page && g.at === at);
+  // a mark's place in the file, though it was changed since; none: it is not there yet
+  const placeOf = (m) => m.at ?? m.was?.at;
+  // what is answered to it: what the file has, and what was said now
+  const talk = (m) => [...(m.answers ?? []).filter((a) => !off(m.page, a.at)), ...now.said.filter((a) => a.page === m.page && a.to === placeOf(m))];
+  const on = (page) => [...(near.get(page)?.saved ?? []).filter((m) => !off(page, m.at)), ...now.fresh.filter((m) => m.page === page)];
 
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
 
@@ -131,17 +145,23 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     return over;
   }
 
+  // a box of words marked: filled, or with its line
+  const strip = (kind, b, size, color) => kind in LINES
+    ? el("i", { className: "pdfv-lined", style: place(b, size) }, el("b", { style: `top:${(LINES[kind] - THICK / 2) * 100}%;height:${THICK * 100}%;background:${color}` }))
+    : el("i", { style: `${place(b, size)};background:${color}` });
+
   function draw(page) {
     const p = near.get(page);
     if (!p) return;
     const focused = p.layer.contains(document.activeElement) && document.activeElement !== p.layer;
     p.layer.replaceChildren(...on(page).map((of) => {
       const m = p.moved?.of === of ? { ...of, ...p.moved.to } : of;
-      const says = Boolean((!worded(m) && m.text) || m.answers?.length);
-      const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}${carried(m) ? " pdfv-held" : ""}` }, m.kind === "note"
+      const says = Boolean((!worded(m) && m.text) || talk(m).length);
+      const looked = told?.page === page && told.at === placeOf(m);
+      const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}${carried(m) ? " pdfv-held" : ""}${looked ? " pdfv-told" : ""}` }, m.kind === "note"
         ? el("i", { className: "pdfv-sign", style: `${place(area(m)[0], p.size)};background:${m.color}` }, icon("comment"))
-        : m.kind !== "highlight" ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
-        : m.boxes.map((b) => el("i", { style: `${place(b, p.size)};background:${m.color}` })));
+        : !spans(m.kind) ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
+        : m.boxes.map((b) => strip(m.kind, b, p.size, m.color)));
       if (says && !marking) mark.addEventListener("click", () => write(of));
       if (says || marking) {
         Object.assign(mark, { role: "button", tabIndex: 0, ariaPressed: marking ? String(of === picked) : null,
@@ -153,12 +173,13 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
           open1(of);
         });
       }
+      if (looked && told.fresh) { told.fresh = false; setTimeout(() => mark.focus({ preventScroll: true }), 0); }
       return mark;
-    }), ...(p.over ?? []).map((b) => el("i", { className: "pdfv-over", style: `${place(b, p.size)};background:${chosen[kindOf(tool)]}` })));
+    }), ...(p.over ?? []).map((b) => { const over = strip(tool, b, p.size, chosen[kindOf(tool)]); over.classList.add("pdfv-over"); return over; }));
     if (focused) (p.layer.querySelector('[aria-pressed="true"]') ?? p.layer).focus({ preventScroll: true });
     p.layer.tabIndex = marking ? 0 : -1;
     p.layer.ariaLabel = !marking ? null : tool === "draw" ? `Page ${page + 1}. Drawing takes a mouse, a pen or a finger.`
-      : `Page ${page + 1}. Arrow keys go from word to word, with Shift over several. Enter ${tool === "highlight" ? "highlights" : `puts a ${tool === "sign" ? "signature" : tool} there`}.`;
+      : `Page ${page + 1}. Arrow keys go from word to word, with Shift over several. Enter ${spans(tool) ? { highlight: "highlights", underline: "underlines", strike: "strikes out" }[tool] : `puts a ${tool === "sign" ? "signature" : tool} there`}.`;
   }
 
   function show() {
@@ -168,12 +189,12 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     leaves.disabled = saving;
     const label = holds() ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    tools.hidden = Boolean(picked);
+    name.textContent = TOOLS.find((t) => t.key === tool).label;
     picks.hidden = !picked;
     const kind = picked?.kind ?? kindOf(tool), inks = kind === "highlight" || kind === "note" ? COLORS : INKS;
     if (colors.tabs !== inks) colors.tabs = inks;
     if (colors.active !== chosen[kind]) colors.active = chosen[kind];
-    writes.hidden = worded(picked ?? {}) && !picked.answers?.length;
+    writes.hidden = worded(picked ?? {}) && !talk(picked).length;
     said.textContent = saving ? "Saving…" : picked ? picked.text || `${NAMES[picked.kind]} picked` : HOW[tool];
     pages.classList.toggle("pdfv-draws", marking);
     pages.classList.toggle("pdfv-inks", marking && tool === "draw");
@@ -197,15 +218,15 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   const without = (m) => m.at === undefined ? { ...now, fresh: now.fresh.filter((f) => f !== m) } : { ...now, gone: [...now.gone, m] };
 
   function put(page, boxes) {
-    if (boxes.length) change({ ...now, fresh: [...now.fresh, { page, kind: "highlight", color: chosen.highlight, boxes, text: "" }] });
+    if (boxes.length) change({ ...now, fresh: [...now.fresh, { page, kind: tool, color: chosen[tool], boxes, text: "" }] });
   }
 
-  // `m` with some of it other. A mark of the file stays itself, with what else it holds
-  function alter(m, props) {
+  // `m` with some of it other, and the talk about it as `then` makes it. A mark of the file stays itself, with what else it holds
+  function alter(m, props, then = (next) => next) {
     const { at, ...rest } = m;
     const other = { ...rest, ...props, was: at === undefined ? m.was : m };
     const next = without(m);
-    change({ ...next, fresh: [...next.fresh, other] }, m === picked ? other : null);
+    change(then({ ...next, fresh: [...next.fresh, other] }), m === picked ? other : null);
   }
 
   // where on the page a mark is
@@ -241,12 +262,23 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   }
 
   // a mark's words, to read, and while the person marks to write. `fresh`: it is not on the page yet
-  function write(m, fresh = false) {
+  // `replies`: to answer it
+  function write(m, fresh = false, replies = false) {
     if (marking && m.kind === "stamp") { press(m, fresh); return; }
     const field = marking ? el("c-field", { label: "Text", lines: 5, maxlength: 20000, value: m.text }) : null;
     const sizes = marking && m.kind === "text" ? el("c-tabs", { tabs: SIZES, active: m.size, ariaLabel: "Size" }) : null;
     const paints = marking && held(m) ? el("c-tabs", { tabs: m.kind === "text" ? INKS : COLORS, active: m.color, ariaLabel: "Colour" }) : null;
-    const line = (by, text) => el("p", { className: "c-popup-text", style: "white-space:pre-wrap;overflow-wrap:anywhere" }, by ? el("b", { text: `${by}: ` }) : null, text);
+    // one of the file can be answered, unless its words are the page's own
+    const reply = marking && !fresh && !worded(m) && placeOf(m) !== undefined ? el("c-field", { label: "Answer", lines: 3, maxlength: 20000 }) : null;
+    const dropped = new Set();
+    const line = (by, text) => el("p", { className: "c-popup-text pdfv-line" }, by ? el("b", { text: `${by}: ` }) : null, text);
+    const answers = talk(m).map((a) => {
+      const row = el("div", { className: "pdfv-answer" }, line(a.by, a.text));
+      if (reply) row.append(el("c-iconbutton", { label: "Delete this answer", icon: "trash", size: "small", onclick: () => { dropped.add(a); row.remove(); (reply ?? p.el).focus(); } }));
+      return row;
+    });
+    const talked = (next) => ({ ...next, gone: [...next.gone, ...[...dropped].filter((a) => a.at !== undefined).map((a) => ({ page: m.page, at: a.at }))],
+      said: [...next.said.filter((a) => !dropped.has(a)), ...(reply?.value.trim() ? [{ page: m.page, to: placeOf(m), text: reply.value.trim() }] : [])] });
     const done = async () => {
       const text = m.kind === "text" ? field.value.trimEnd() : field.value.trim();
       const color = paints?.active ?? m.color;
@@ -267,15 +299,17 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       }
       p.close();
       if (sizes) { if (!fresh) change(without(m)); return; }
-      if (fresh) { if (text) change({ ...now, fresh: [...now.fresh, { ...m, text, color }] }); } else if (text !== m.text || color !== m.color) alter(m, { text, color });
+      if (fresh) { if (text) change({ ...now, fresh: [...now.fresh, { ...m, text, color }] }); } else if (text !== m.text || color !== m.color) alter(m, { text, color }, talked);
+      else if (dropped.size || reply?.value.trim()) change(talked(now), picked);
     };
     const acts = marking ? [
       ...(fresh ? [] : [button("Delete", () => { p.close(); change(without(m)); })]),
       button("Cancel", () => p.close()),
-      button(fresh ? "Add" : "Change", done, "primary")] : null;
+      button(fresh ? "Add" : "Change", done, "primary")]
+      : onAnswer && !worded(m) ? [button("Answer", () => { p.close(); onAnswer(m); }, "primary")] : null;
     const p = popup({ title: held(m) ? NAMES[m.kind] : "Comment", className: "small",
-      body: el("div", {}, field ?? line(m.by, m.text), sizes, paints, (m.answers ?? []).map((a) => line(a.by, a.text))), foot: acts });
-    field?.focus();
+      body: el("div", {}, field ?? line(m.by, m.text), sizes, paints, answers, reply), foot: acts });
+    (replies && reply || field)?.focus();
   }
 
   // a stamp's words, its size and colour. A new one goes with its middle where the click was
@@ -398,11 +432,13 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (!picked || picked.color === color) { show(); return; }
     alter(picked, { color });
   });
-  tools.addEventListener("change", (e) => {
-    tool = e.detail;
+  // what is put on the page from here on
+  function use(key) {
+    if (saving) return;
+    tool = key;
     picked = null;
     show();
-  });
+  }
 
   // the words of a page, asked for once: [[left, top, right, bottom, run]]
   function words(page) {
@@ -472,7 +508,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
         draw(page);
         return;
       }
-      down.draws ||= tool === "highlight" && Math.hypot(e.clientX - down.x, e.clientY - down.y) > MOVED;
+      down.draws ||= spans(tool) && Math.hypot(e.clientX - down.x, e.clientY - down.y) > MOVED;
       if (down.draws) { p.over = between(down.from, at(e)); draw(page); }
     });
     layer.addEventListener("pointerup", (e) => {
@@ -557,12 +593,21 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (picked?.page === page) { picked = null; show(); }
   }
 
-  function open() {
+  function open(key, answered = null) {
     marking = true;
+    told = null;
+    tool = key;
     wrong.replaceChildren();
     pages.parentElement.before(bars);
     near.forEach((_, page) => words(page));
     show();
+    if (answered) write(answered, false, true);
+  }
+
+  function tell(m) {
+    const was = told;
+    told = m && { page: m.page, at: m.at, fresh: true };
+    for (const page of new Set([was?.page, told?.page])) if (near.has(page)) draw(page);
   }
 
   function stop() {
@@ -575,10 +620,11 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     onDone();
   }
 
-  function leave() {
+  // `then`: what the person goes on to
+  function leave(then) {
     if (saving) return;
-    if (!holds()) { stop(); return; }
-    confirmPopup({ title: "Discard your changes?", text: "The marks stay as they were when you last saved.", yes: "Discard", onyes: async () => stop() });
+    if (!holds()) { stop(); then?.(); return; }
+    confirmPopup({ title: "Discard your changes?", text: "The marks stay as they were when you last saved.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
   }
 
   async function save() {
@@ -591,7 +637,8 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     try {
       const { session, beside } = await ask({ do: "save", marks: {
         gone: now.gone.filter((g) => !now.fresh.some((m) => m.was === g)).map((g) => [g.page, g.at]),
-        new: now.fresh.map((m) => ({ ...m, was: m.was?.at })) } });
+        new: now.fresh.map((m) => ({ ...m, was: m.was?.at })),
+        answers: now.said.filter((a) => !off(a.page, a.to) || now.fresh.some((m) => m.page === a.page && m.was?.at === a.to)).map((a) => [a.page, a.to, a.text]) } });
       if (closed) return;
       onSaved(session);
       // the marks as the file has them now, all at once: nothing blinks
@@ -611,5 +658,5 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { load, unload, open, use, tell, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
 }
