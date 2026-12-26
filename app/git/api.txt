@@ -73,6 +73,7 @@ crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &st
 crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
@@ -81,7 +82,10 @@ crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
+crate::local: impl OfSitting for Handing
+crate::local: impl Pieces for InSitting
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
+crate::local: pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces>
 crate::local: pub fn site() -> String
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt

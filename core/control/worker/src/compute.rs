@@ -60,7 +60,7 @@ fn one() -> u64 {
 }
 impl Default for Policy {
     fn default() -> Self {
-        Policy { pin_percent: 60, always_on: Res { cpu_millis: 2000, memory: 4 * GIB }, games_elsewhere: 1 }
+        Policy { pin_percent: 50, always_on: Res { cpu_millis: 2000, memory: 4 * GIB }, games_elsewhere: 1 }
     }
 }
 
@@ -268,6 +268,16 @@ pub struct BoxOrders {
     pub waiting: Vec<Waiting>,
 }
 
+/// A member's allowance in all, and the boxes whose size is in it
+#[derive(Clone, Debug, Default)]
+pub struct Counted {
+    pub all: Res,
+    pub boxes: BTreeSet<u64>,
+    /// the cores and memory of all their boxes, in the signed inventory or
+    /// not: half of it is what My hardware only may reserve
+    pub own: Res,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Computers {
     /// by id
@@ -277,6 +287,14 @@ pub struct Computers {
     /// boxes with new orders since the last save: told `compute-v1`
     #[serde(skip)]
     pub changed: BTreeSet<String>,
+    /// each member's allowance in all, by account hex, from the boxes that
+    /// count (the engine sets it before it asks). Not set: the least
+    #[serde(skip)]
+    pub allowances: BTreeMap<String, Counted>,
+    /// game servers whose box just refused a resize: their old size is
+    /// admitted again (`settle_games`)
+    #[serde(skip)]
+    pub refused_resizes: BTreeSet<String>,
     /// accounts closed by their owners, by account hex: the close's place
     /// in the users log and when this controller first saw it
     #[serde(default)]
@@ -317,6 +335,14 @@ pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -
     let num = |p: &str| capabilities.clone().into_iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
     Some(Res { cpu_millis: num("compute-cpu:")?, memory: num("compute-memory:")?.checked_mul(1 << 20)? })
 }
+/// The size of a box as its signed release says it: the whole machine, or
+/// for a release that does not, what it gives computers
+pub fn size_of(capabilities: &[String]) -> Option<Res> {
+    let num = |p: &str| capabilities.iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
+    let res = |cpu: &str, memory: &str| Some(Res { cpu_millis: num(cpu)?, memory: num(memory)?.checked_mul(1 << 20)? });
+    res("box-cpu:", "box-memory:").or_else(|| room_of(capabilities))
+}
+
 impl Candidate {
     /// What its release gives computers, if it hosts them
     pub fn capacity(&self) -> Option<Res> {
@@ -366,6 +392,22 @@ pub fn member_network(account: &[u8; 32]) -> String {
     h.update([0]);
     h.update(account);
     hex::encode(h.finalize())
+}
+
+/// What a member hears when a box's room is taken (compute.md, Where things
+/// run): nothing running is ever stopped to make it
+pub const NO_ROOM: &str = "no room right now";
+/// and when My hardware only would reserve more than its share of a box
+pub const MOST_RESERVED: &str = "My hardware only reserves at most half of what your boxes have, all together: choose less, or Any box";
+
+/// and when a restore from Trash would
+pub const RESTORE_PAST_HALF: &str = "My hardware only reserves at most half of what your boxes have, all together: delete another computer or game server of yours first, then restore this one";
+
+/// Asked more than any box that may run it could ever take: what the largest
+/// can, its room empty (the QEMU's own memory off it)
+pub fn past_any_box(b: &Candidate, cap: Res) -> String {
+    let tenths = cap.memory.saturating_sub(OVERHEAD) * 10 / GIB;
+    format!("the most one computer can take on {} is {} cores and {}.{} GB: choose less", b.name, cap.cpu_millis as f64 / 1000.0, tenths / 10, tenths % 10)
 }
 
 /// The library's images boxes build for computers now, and the OS word a
@@ -440,6 +482,18 @@ impl Ask {
     }
 }
 
+impl BoxOrders {
+    /// Whether an order of computer `id` with one of these verbs waits
+    fn waits(&self, id: &str, verbs: &[&str]) -> bool {
+        self.waiting.iter().any(|w| {
+            serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                let of = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id")));
+                of.is_some_and(|of| of == id) && v["do"].as_str().is_some_and(|d| verbs.contains(&d))
+            })
+        })
+    }
+}
+
 impl Computers {
     /// The member's computers
     pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)> {
@@ -449,14 +503,45 @@ impl Computers {
     /// Whether a stopped computer (or game server) has room to run again on
     /// its box, beside what runs there now. One that runs already, or a box
     /// that names no room, is left to the box
-    pub(crate) fn may_start(&self, id: &str, boxes: &[Candidate]) -> Result<(), String> {
+    fn may_start(&self, id: &str, boxes: &[Candidate]) -> Result<(), String> {
         let Some(k) = self.kept.get(id).filter(|k| !k.running && k.trashed == 0) else { return Ok(()) };
         let Some((cap, jobs)) = boxes.iter().find(|b| b.id == k.box_id && shares_room(&b.capabilities)).and_then(|b| Some((b.capacity()?, b.jobs))) else { return Ok(()) };
         let need = Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD };
         if !self.running_on(k.box_id).add(jobs).add(need).within(cap) {
-            return Err("its box has no room to run it right now".into());
+            // a game's page says the numbers (games.md, The Games screen)
+            if k.kind == KIND_GAME {
+                self.room_there(id, k, boxes)?;
+            }
+            return Err(NO_ROOM.into());
         }
         Ok(())
+    }
+
+    /// What is checked before a member's `change` of one of their things
+    pub fn may_change(&self, owner: &str, id: &str, what: &str, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
+        if matches!(what, "start" | "restart") {
+            self.may_start(id, boxes)?;
+        }
+        // a thing in Trash reserves nothing: back out of it, it reserves again
+        let back = self.kept.get(id).filter(|k| what == "restore" && k.owner == owner && k.trashed != 0 && k.mine_only && k.ours);
+        if back.is_some_and(|k| !k.held().within(self.reservable(owner, Some(id), policy))) {
+            return Err(RESTORE_PAST_HALF.into());
+        }
+        Ok(())
+    }
+
+    /// What the member may still reserve with My hardware only, all but
+    /// `except`: `pin_percent` of the cores and memory of all their boxes
+    /// together, less all they reserve, on whichever box. What one box takes
+    /// is bounded by its room alone, and Any box never counts
+    pub(crate) fn reservable(&self, owner: &str, except: Option<&str>, policy: &Policy) -> Res {
+        use commonty_compute_core::placement::pin_limit;
+        let own = self.allowances.get(owner).map_or(Res::default(), |c| c.own);
+        let reserved = self
+            .of(owner)
+            .filter(|(id, k)| k.mine_only && k.trashed == 0 && Some(id.as_str()) != except)
+            .fold(Res::default(), |r, (_, k)| r.add(k.held()));
+        Res::of(pin_limit(own.core(), policy.pin_percent)).less(reserved)
     }
 
     /// What runs on each box that has a computer running
@@ -474,7 +559,7 @@ impl Computers {
 
     /// Where a member's new computer goes: a box that hosts computers, has
     /// KVM and the image, may run it by the member's choice, and has room
-    /// for it (pinned work under the pin share on the member's own; other
+    /// for it (My hardware only within half of what the member's boxes have; other
     /// people's boxes within the always-on allowance). The member's own box
     /// first, then the one with the most memory free.
     pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
@@ -483,6 +568,11 @@ impl Computers {
         let free = self.free_elsewhere(owner, policy, None);
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts computers yet";
+        // the largest box that may run it, and whether any could ever take it
+        let mut largest: Option<(&Candidate, Res)> = None;
+        let mut fits_one = false;
+        // more than they may still reserve, whichever box
+        let mut past_share = false;
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active {
@@ -498,22 +588,18 @@ impl Computers {
                 why = "no box that may run it has that OS image ready";
                 continue;
             }
-            let used = self.running_on(b.id).add(b.jobs);
-            if !used.add(need).within(cap) {
-                why = "no box that may run it has room for it now";
+            if largest.is_none_or(|(_, l)| (cap.memory, cap.cpu_millis) > (l.memory, l.cpu_millis)) {
+                largest = Some((b, cap));
+            }
+            fits_one |= need.within(cap);
+            if mine_only && b.ours && !ask.res().within(self.reservable(owner, None, policy)) {
+                past_share = true;
                 continue;
             }
-            if mine_only && b.ours {
-                let pinned = self
-                    .kept
-                    .values()
-                    .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
-                    .fold(Res::default(), |r, k| r.add(k.held()));
-                let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
-                if !pinned.add(ask.res()).within(limit) {
-                    why = "your boxes keep their fleet share: no room for more on My hardware only";
-                    continue;
-                }
+            let used = self.running_on(b.id).add(b.jobs);
+            if !used.add(need).within(cap) {
+                why = NO_ROOM;
+                continue;
             }
             if !b.ours && !ask.res().within(free) {
                 why = "past your allowance on other people's boxes";
@@ -524,17 +610,20 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
+        best.map(|(b, _, _)| b).ok_or_else(|| match largest {
+            _ if past_share => MOST_RESERVED.into(),
+            Some((b, cap)) if !fits_one => past_any_box(b, cap),
+            _ => why.to_string(),
+        })
     }
 
     /// The largest computer the member could make now by their choice, on
     /// one box: the cores and memory free there under the same rules as
-    /// `choose` (room on the box, the pin share on their own boxes for My
+    /// `choose` (room on the box, the half rule for My
     /// hardware only, the always-on allowance on others'), and that box.
     /// None when no box may take even the smallest.
     pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
         let allowance = self.free_elsewhere(owner, policy, None);
-        let less = |a: Res, b: Res| a.less(b);
         let min = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.min(b.cpu_millis), memory: a.memory.min(b.memory) };
         let mut best: Option<(Res, &Candidate)> = None;
         for b in boxes {
@@ -542,16 +631,10 @@ impl Computers {
             if !b.active || !(b.ours || (!mine_only && b.genuine)) || !b.kvm || !b.images.iter().any(|i| i == os) {
                 continue;
             }
-            let mut free = less(cap, self.running_on(b.id).add(b.jobs));
+            let mut free = cap.less(self.running_on(b.id).add(b.jobs));
             free.memory = free.memory.saturating_sub(OVERHEAD);
             if mine_only && b.ours {
-                let pinned = self
-                    .kept
-                    .values()
-                    .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
-                    .fold(Res::default(), |r, k| r.add(k.held()));
-                let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
-                free = min(free, less(limit, pinned));
+                free = min(free, self.reservable(owner, None, policy));
             }
             if !b.ours {
                 free = min(free, allowance);
@@ -729,8 +812,10 @@ impl Computers {
                             k.unmade = true;
                             k.running = false;
                         }
-                        // whether it runs is not known: never said to
-                        "create" | "start" => k.running = false,
+                        // whether it runs is not known: never said to, unless
+                        // another start of it waits, which may yet run it:
+                        // its room stays held till that one answers
+                        "create" | "start" => k.running &= orders.waits(id, &["start"]),
                         "purge" => {
                             k.purging = false;
                             // a closed purge the box cannot do as things are
@@ -758,6 +843,7 @@ impl Computers {
                                 k.home_bytes = b.home_bytes;
                             }
                             k.resize_failed = true;
+                            self.refused_resizes.insert(id.to_string());
                         }
                         _ => {}
                     }
@@ -1035,7 +1121,7 @@ pub(crate) mod tests {
         let mut on = cand(1, true, false);
         on.jobs = Res { cpu_millis: 1000, memory: 2 * GIB };
         let a = ask("0123456789abcdef", "dev");
-        assert_eq!(c.choose(&me, &a, std::slice::from_ref(&on), &p).map(|b| b.id), Err("no box that may run it has room for it now".into()));
+        assert_eq!(c.choose(&me, &a, std::slice::from_ref(&on), &p).map(|b| b.id), Err(NO_ROOM.into()));
         on.jobs = Res::default();
         c.create(&[1; 32], "Alice", &a, &on, 100).unwrap();
         assert_eq!(c.held_by_box()[&1], Res { cpu_millis: 1000, memory: 2 * GIB + OVERHEAD });
@@ -1051,6 +1137,224 @@ pub(crate) mod tests {
         on.capabilities.push("compute-shared".into());
         assert!(c.may_start(id, std::slice::from_ref(&on)).is_err());
         assert!(c.may_start(id, &[cand(1, true, false)]).is_ok());
+    }
+
+    // a member with a box may run that much elsewhere, less all they run
+    #[test]
+    fn a_whole_box_of_ones_own_may_run_elsewhere_less_what_runs_at_home() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let me = hex::encode([1; 32]);
+        let big = Res { cpu_millis: 8000, memory: 32 * GIB };
+        assert_eq!(c.free_elsewhere(&me, &p, None), p.always_on);
+        c.allowances.insert(me.clone(), Counted { all: big, boxes: [1].into(), own: big });
+        assert_eq!(c.free_elsewhere(&me, &p, None), big);
+        let mut home = cand(1, true, false);
+        home.capabilities = vec!["compute".into(), "compute-cpu:6000".into(), "compute-memory:24576".into()];
+        c.create(&[1; 32], "Alice", &ask("0123456789abcdef", "dev"), &home, 100).unwrap();
+        assert_eq!(c.free_elsewhere(&me, &p, None), big.less(Res { cpu_millis: 1000, memory: 2 * GIB }));
+        // the box stops counting: what runs stays running, and nothing new
+        // goes past what is left
+        // and what runs on it is not held against the least, which every
+        // member has elsewhere
+        c.allowances.insert(me.clone(), Counted { all: p.always_on, ..Default::default() });
+        assert_eq!(c.free_elsewhere(&me, &p, None), p.always_on);
+        assert!(c.kept["0123456789abcdef"].running);
+    }
+
+    // a box of 8 cores and 32 GB that gives computers 6 and 24
+    fn own(id: u64) -> Candidate {
+        let mut b = cand(id, true, false);
+        b.capabilities = ["compute", "compute-cpu:6000", "compute-memory:24576", "box-cpu:8000", "box-memory:32768"].map(String::from).into();
+        b
+    }
+
+    fn reserve(n: u8, cpu_millis: u64, memory: u64) -> Ask {
+        Ask { place: "myHardwareOnly".into(), cpu_millis, memory, ..ask(&format!("{n}123456789abcdef"), &format!("c{n}")) }
+    }
+
+    /// The member's boxes, as the engine counts them
+    fn has(c: &mut Computers, boxes: &[Candidate]) {
+        let own = boxes.iter().filter_map(|b| size_of(&b.capabilities)).fold(Res::default(), Res::add);
+        c.allowances.insert(hex::encode([1; 32]), Counted { all: own, boxes: boxes.iter().map(|b| b.id).collect(), own });
+    }
+
+    fn put(c: &mut Computers, p: &Policy, a: &Ask, boxes: &[Candidate]) -> Result<u64, String> {
+        let on = c.choose(&hex::encode([1; 32]), a, boxes, p)?.clone();
+        c.create(&[1; 32], "Alice", a, &on, 100)?;
+        Ok(on.id)
+    }
+
+    // half of the whole machine, not of what it gives computers; what Any box
+    // puts there does not count
+    #[test]
+    fn my_hardware_only_reserves_half_of_one_box() {
+        let (mut c, p, me) = (Computers::default(), Policy::default(), hex::encode([1; 32]));
+        let one = [own(1)];
+        has(&mut c, &one);
+        put(&mut c, &p, &ask("0123456789abcdef", "anywhere"), &one).unwrap();
+        assert_eq!(c.room(&me, true, "nixos", &one, &p).unwrap().0, Res { cpu_millis: 4000, memory: 16 * GIB });
+        for more in [reserve(1, 4250, 16 * GIB), reserve(1, 4000, 16 * GIB + (1 << 20))] {
+            assert_eq!(c.choose(&me, &more, &one, &p).unwrap_err(), MOST_RESERVED);
+        }
+        put(&mut c, &p, &reserve(1, 4000, 16 * GIB), &one).unwrap();
+        assert!(c.room(&me, true, "nixos", &one, &p).is_none());
+        assert_eq!(put(&mut c, &p, &reserve(2, 250, GIB / 2), &one).unwrap_err(), MOST_RESERVED);
+    }
+
+    // one total for all their boxes: half of the sum, however it is split,
+    // and on one box no more than its room
+    #[test]
+    fn the_half_is_of_all_their_boxes_together() {
+        let p = Policy::default();
+        let small = || {
+            let mut b = own(2);
+            b.capabilities = ["compute", "compute-cpu:3000", "compute-memory:10240", "box-cpu:4000", "box-memory:16384"].map(String::from).into();
+            b
+        };
+        // two equal: 16 cores, so 8, of which 6 are one box's room
+        let (mut c, two) = (Computers::default(), [own(1), own(2)]);
+        has(&mut c, &two);
+        assert!(put(&mut c, &p, &reserve(1, 6250, GIB), &two).unwrap_err().starts_with("the most one computer can take on home"));
+        let first = put(&mut c, &p, &reserve(1, 6000, 12 * GIB), &two).unwrap();
+        assert_ne!(put(&mut c, &p, &reserve(2, 2000, 20 * GIB), &two).unwrap(), first);
+        assert_eq!(put(&mut c, &p, &reserve(3, 250, GIB / 2), &two).unwrap_err(), MOST_RESERVED);
+        // unequal: 12 cores and 48 GB, so 6 and 24
+        let (mut c, unequal) = (Computers::default(), [own(1), small()]);
+        has(&mut c, &unequal);
+        assert_eq!(put(&mut c, &p, &reserve(1, 6000, 22 * GIB), &unequal).unwrap(), 1);
+        assert_eq!(put(&mut c, &p, &reserve(2, 250, 4 * GIB), &unequal).unwrap_err(), MOST_RESERVED);
+        assert_eq!(c.reservable(&hex::encode([1; 32]), None, &p), Res { cpu_millis: 0, memory: 2 * GIB });
+    }
+
+    // a box that shrinks or leaves: what runs stays, nothing new is reserved
+    #[test]
+    fn a_reservation_above_the_limit_stays() {
+        let (mut c, p) = (Computers::default(), Policy::default());
+        let one = [own(1)];
+        has(&mut c, &one);
+        let half = reserve(1, 4000, 16 * GIB);
+        put(&mut c, &p, &half, &one).unwrap();
+        let mut smaller = own(1);
+        smaller.capabilities = ["compute", "compute-cpu:5000", "compute-memory:18432", "box-cpu:6000", "box-memory:24576"].map(String::from).into();
+        let small = [smaller];
+        has(&mut c, &small);
+        assert_eq!(put(&mut c, &p, &reserve(2, 250, GIB / 2), &small).unwrap_err(), MOST_RESERVED);
+        has(&mut c, &[]);
+        assert!(put(&mut c, &p, &reserve(2, 250, GIB / 2), &[]).is_err());
+        assert!(c.kept[&half.id].running);
+    }
+
+    // Trash reserves nothing, so a restore reserves again, and is refused
+    // where it no longer fits: it waits in Trash until it does
+    #[test]
+    fn a_restore_never_takes_the_reservations_past_the_half() {
+        let (mut c, p, me) = (Computers::default(), Policy::default(), hex::encode([1; 32]));
+        let one = [own(1)];
+        has(&mut c, &one);
+        let (first, second) = (reserve(1, 4000, 16 * GIB), reserve(2, 4000, 16 * GIB));
+        put(&mut c, &p, &first, &one).unwrap();
+        c.change(&[1; 32], &first.id, "delete", 101).unwrap();
+        put(&mut c, &p, &second, &one).unwrap();
+        assert_eq!(c.may_change(&me, &first.id, "restore", &one, &p).unwrap_err(), RESTORE_PAST_HALF);
+        // another member's ask says nothing of it
+        assert!(c.may_change("someone else", &first.id, "restore", &one, &p).is_ok());
+        c.change(&[1; 32], &second.id, "delete", 102).unwrap();
+        c.may_change(&me, &first.id, "restore", &one, &p).unwrap();
+    }
+
+    // the first of two starts ends unknown while the second still waits:
+    // the box may run it yet, so its room is not another's
+    #[test]
+    fn a_start_still_on_its_way_holds_its_room() {
+        let (mut c, p) = (Computers::default(), Policy::default());
+        let one = [own(1)];
+        has(&mut c, &one);
+        let first = reserve(1, 4000, 4 * GIB);
+        put(&mut c, &p, &first, &one).unwrap();
+        c.change(&[1; 32], &first.id, "start", 101).unwrap();
+        let seq: Vec<u64> = c.boxes["1"].waiting.iter().filter(|w| w.order.contains("\"start\"")).map(|w| w.seq).collect();
+        assert_eq!(seq.len(), 2);
+        let lost = |seq| Done { seq, error: Some("its service restarted".into()), unknown: true };
+        c.outcomes(1, &[lost(seq[0])]).unwrap();
+        assert!(c.kept[&first.id].running);
+        assert_eq!(put(&mut c, &p, &Ask { place: "any".into(), ..reserve(2, 4000, GIB) }, &one).unwrap_err(), NO_ROOM);
+        c.outcomes(1, &[lost(seq[1])]).unwrap();
+        assert!(!c.kept[&first.id].running);
+    }
+
+    /// A box as its release signs it: the whole machine, and what of it
+    /// computers get (os/services/compute/capability.nix)
+    fn machine(id: u64, cores: u64, gib: u64) -> Candidate {
+        let mut b = cand(id, true, false);
+        let (cpu, memory) = ((cores * 3 / 4).max(1) * 1000, (1024 * gib * 3 / 4).min(1024 * (gib - 6)));
+        b.capabilities = vec!["compute".into(), format!("compute-cpu:{cpu}"), format!("compute-memory:{memory}"), format!("box-cpu:{}", cores * 1000), format!("box-memory:{}", gib * 1024)];
+        b
+    }
+
+    fn mine(boxes: Vec<Candidate>) -> (Computers, Policy, Vec<Candidate>) {
+        let mut c = Computers::default();
+        has(&mut c, &boxes);
+        (c, Policy::default(), boxes)
+    }
+
+    // the limit is on the total alone: one computer may take all of it on one
+    // box that has the room, and leave the others to the fleet
+    #[test]
+    fn one_computer_may_take_the_whole_half() {
+        // 24 and 8 cores: 16
+        let (mut c, p, b) = mine(vec![machine(1, 24, 128), machine(2, 8, 128)]);
+        assert_eq!(put(&mut c, &p, &reserve(1, 16_000, GIB), &b).unwrap(), 1);
+        for on in &b {
+            assert_eq!(put(&mut c, &p, &reserve(2, 250, GIB / 2), std::slice::from_ref(on)).unwrap_err(), MOST_RESERVED);
+        }
+        // two of 24: 24 cores, 18 of them one box's room, the 6 left the other's
+        let (mut c, p, b) = mine(vec![machine(1, 24, 128), machine(2, 24, 128)]);
+        let e = put(&mut c, &p, &reserve(1, 19_000, GIB), &b).unwrap_err();
+        assert!(e.contains(" is 18 cores and ") && e.ends_with("GB: choose less"), "{e}");
+        let first = put(&mut c, &p, &reserve(1, 18_000, GIB), &b).unwrap();
+        assert_ne!(put(&mut c, &p, &reserve(2, 6000, GIB), &b).unwrap(), first);
+        assert_eq!(put(&mut c, &p, &reserve(3, 250, GIB / 2), &b).unwrap_err(), MOST_RESERVED);
+        // one of 24: 12
+        let (mut c, p, b) = mine(vec![machine(1, 24, 128)]);
+        assert_eq!(put(&mut c, &p, &reserve(1, 13_000, GIB), &b).unwrap_err(), MOST_RESERVED);
+        put(&mut c, &p, &reserve(1, 12_000, GIB), &b).unwrap();
+    }
+
+    // and the same of memory
+    #[test]
+    fn one_computer_may_take_the_whole_half_of_memory() {
+        let mib = 1u64 << 20;
+        // 64 and 16 GB: 40, on the box with room for 48
+        let (mut c, p, b) = mine(vec![machine(1, 24, 64), machine(2, 8, 16)]);
+        assert_eq!(put(&mut c, &p, &reserve(1, 1000, 40 * GIB), &b).unwrap(), 1);
+        assert_eq!(put(&mut c, &p, &reserve(2, 250, GIB / 2), &b).unwrap_err(), MOST_RESERVED);
+        // two of 32: 32, a box has room for 24 (its QEMU's own included)
+        let (mut c, p, b) = mine(vec![machine(1, 8, 32), machine(2, 8, 32)]);
+        let most = 24 * GIB - OVERHEAD;
+        let e = put(&mut c, &p, &reserve(1, 1000, most + mib), &b).unwrap_err();
+        assert!(e.contains("cores and 23.7 GB"), "{e}");
+        let first = put(&mut c, &p, &reserve(1, 1000, most), &b).unwrap();
+        assert_ne!(put(&mut c, &p, &reserve(2, 1000, 32 * GIB - most), &b).unwrap(), first);
+        // one of 32: 16
+        let (mut c, p, b) = mine(vec![machine(1, 8, 32)]);
+        assert_eq!(put(&mut c, &p, &reserve(1, 1000, 16 * GIB + mib), &b).unwrap_err(), MOST_RESERVED);
+        put(&mut c, &p, &reserve(1, 1000, 16 * GIB), &b).unwrap();
+        // one of 12 keeps 6 for storage, whatever half of it says
+        let (mut c, p, b) = mine(vec![machine(1, 8, 12)]);
+        assert!(put(&mut c, &p, &reserve(1, 1000, 6 * GIB), &b).unwrap_err().contains("cores and 5.7 GB"));
+        put(&mut c, &p, &reserve(1, 1000, 6 * GIB - OVERHEAD), &b).unwrap();
+    }
+
+    // taken room is said as that, whatever is reserved
+    #[test]
+    fn a_taken_box_has_no_room_right_now() {
+        let (mut c, p, me) = (Computers::default(), Policy::default(), hex::encode([1; 32]));
+        let b = own(1);
+        has(&mut c, std::slice::from_ref(&b));
+        let big = Ask { cpu_millis: 5000, memory: 20 * GIB, ..ask("0123456789abcdef", "big") };
+        c.create(&[1; 32], "Alice", &big, &b, 100).unwrap();
+        assert_eq!(c.choose(&me, &reserve(1, 2000, 8 * GIB), std::slice::from_ref(&b), &p).unwrap_err(), NO_ROOM);
     }
 
     #[test]
@@ -1359,7 +1663,7 @@ pub(crate) mod tests {
     // exactly that size is placed, one a quarter core or a MiB more is not
     #[test]
     fn the_room_shown_is_what_placement_takes() {
-        let p = Policy { pin_percent: 60, always_on: Res { cpu_millis: 8000, memory: 16 * GIB }, games_elsewhere: 1 };
+        let p = Policy { pin_percent: 50, always_on: Res { cpu_millis: 8000, memory: 16 * GIB }, games_elsewhere: 1 };
         let owner = hex::encode([1u8; 32]);
         let mut big = cand(4, false, true);
         big.capabilities = vec!["compute".into(), "compute-cpu:6000".into(), "compute-memory:16384".into()];
@@ -1367,6 +1671,8 @@ pub(crate) mod tests {
         mine.capabilities = vec!["compute".into(), "compute-cpu:4000".into(), "compute-memory:8192".into()];
         let boxes = [big.clone(), mine.clone()];
         let mut c = Computers::default();
+        let own = Res { cpu_millis: 4000, memory: 8 * GIB };
+        c.allowances.insert(owner.clone(), Counted { all: p.always_on, own, ..Default::default() });
         c.create(&[1; 32], "Alice", &Ask { cpu_millis: 2000, memory: 4 * GIB, ..ask("0123456789abcdef", "dev") }, &big, 100).unwrap();
         let fits = |c: &Computers, mine_only: bool| {
             let (r, b) = c.room(&owner, mine_only, "nixos", &boxes, &p).unwrap();
@@ -1382,11 +1688,12 @@ pub(crate) mod tests {
         // own, more than the member's own 8 GiB less one
         let (r, id) = fits(&c, false);
         assert_eq!((id, r.cpu_millis, r.memory), (4, 4000, 12 * GIB - 2 * OVERHEAD));
-        // my hardware only: the pin share of their own box
+        // my hardware only: half of what their own box has
         let (r, id) = fits(&c, true);
-        assert_eq!((id, r.cpu_millis, r.memory), (5, 2250, (8 * GIB / 100 * 60) >> 20 << 20));
+        assert_eq!((id, r.cpu_millis, r.memory), (5, 2000, 4 * GIB));
         // past the allowance elsewhere, only their own box is left
         let tight = Policy { always_on: Res { cpu_millis: 2000, memory: 4 * GIB }, ..p.clone() };
+        c.allowances.insert(owner.clone(), Counted { all: tight.always_on, own, ..Default::default() });
         assert_eq!(c.room(&owner, false, "nixos", &boxes, &tight).unwrap().1.id, 5);
         assert!(c.room(&owner, false, "ubuntu", &boxes, &p).is_none(), "no box has that image");
     }
