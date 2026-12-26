@@ -3,6 +3,7 @@
 //! storage is not here, pdf.rs's own test has it
 use commonty_shared_pdf::{Sessions, Viewer};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 // the JPEG 2000 picture of `scans`, 37 by 29 grays
@@ -84,15 +85,22 @@ fn scans() -> Vec<u8> {
     written(&objects)
 }
 
+/// How many pages were drawn since the walk began
+static DRAWN: AtomicUsize = AtomicUsize::new(0);
+
 pub fn open(name: &str) -> Result<Value, String> {
     let bytes = match name.rsplit('/').next() {
         Some("scans.pdf") => scans(),
+        Some("long.pdf") => file(300),
         _ => file(4),
     };
     sessions().open(bytes, &commonty_pdf::Cancel::new()).map(|id| json!(id)).map_err(|e| e.to_string())
 }
 
 pub fn handle(action: &Value) -> Result<Value, String> {
+    if action["do"] == "walk_drawn" {
+        return Ok(json!(DRAWN.load(Ordering::SeqCst)));
+    }
     // how many dots of a page are dark, as its picture for the window is
     // drawn: whether a picture has anything on it no page can tell
     if action["do"] == "walk_ink" {
@@ -154,8 +162,17 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }))
 }
 
-/// What the `pdf:` scheme answers in the walk
-pub fn scheme(path: &str) -> tauri::http::Response<Vec<u8>> {
+/// What the `pdf:` scheme answers in the walk, off the window's thread and a
+/// few at a time as the app does
+pub fn scheme(path: String, responder: tauri::UriSchemeResponder) {
+    std::thread::spawn(move || {
+        let _turn = crate::pdf::turn(|| true);
+        DRAWN.fetch_add(1, Ordering::SeqCst);
+        responder.respond(picture(&path));
+    });
+}
+
+fn picture(path: &str) -> tauri::http::Response<Vec<u8>> {
     let mut it = path.trim_start_matches('/').split('/');
     let asked = (|| Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?)))();
     let png = asked.and_then(|(id, page, scale)| sessions().tile(id, page, scale, &commonty_pdf::Cancel::new()).ok());

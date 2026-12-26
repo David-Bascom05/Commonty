@@ -35,6 +35,7 @@ import { printPages } from "./print.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
+const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -297,6 +298,33 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
   }
 
+  // pages wait here for their picture, and the one nearest to what is being read is next: those scrolled past are
+  // never asked for. `drawing`: the pictures on their way
+  const waits = new Map();
+  const drawing = new Set();
+  let turn = false;
+  function queue(i, img, src) {
+    waits.set(i, { img, src });
+    // once all pages that come near together are here
+    if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
+  }
+  function draw() {
+    if (closed || !waits.size || drawing.size >= AT_ONCE || !sizes.length) return;
+    const here = pages.hidden ? 0 : spot().i;
+    const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+    const { img, src } = waits.get(i);
+    waits.delete(i);
+    const key = {};
+    drawing.add(key);
+    // one that never says it is done does not hold up the others
+    const late = setTimeout(done, 4000);
+    function done() { clearTimeout(late); if (drawing.delete(key)) draw(); }
+    img.addEventListener("load", done);
+    img.addEventListener("error", done);
+    img.src = src;
+    draw();
+  }
+
   function load(box, i) {
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
@@ -315,7 +343,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       st.scale = sc;
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
-      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false });
+      queue(i, img, tileUrl(draft ?? session, i, sc));
       img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
       const last = st.img;
       st.img = img;
@@ -358,6 +387,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     form.unload(i);
     redact.unload(i);
     retype.unload(i);
+    waits.delete(i);
     const st = state.get(i);
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
@@ -438,6 +468,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     hops.forEach((b) => { b.hidden = true; });
     find._last = null;
     state.clear();
+    waits.clear();
     widths.disconnect();
     // other pages, other places on them
     headings = null;

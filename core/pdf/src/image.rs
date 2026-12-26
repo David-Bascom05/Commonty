@@ -169,8 +169,12 @@ pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize, most: O
             let j = jpx::decode(&dec.data, most, doc.limits().picture_pixels, cancel)?;
             return Ok(fine_photo(doc, d, &j, depth, most, cancel)?.map(|p| Picture { damaged: p.damaged || j.damaged, ..p }));
         }
-        let Some((rgba, w, h)) = jpeg(&dec.data, doc.limits().picture_pixels) else { return Ok(None) };
-        smaller(w, h, most, false, cancel, |y, out| out.copy_from_slice(&rgba[y * w * 4..][..w * 4]))?
+        let Some((px, n, w, h)) = jpeg(&dec.data, doc.limits().picture_pixels) else { return Ok(None) };
+        smaller(w, h, most, false, cancel, |y, out| {
+            for (o, p) in out.chunks_exact_mut(4).zip(px[y * w * n..][..w * n].chunks_exact(n)) {
+                o.copy_from_slice(&if n == 3 { [p[0], p[1], p[2], 255] } else { [p[0], p[0], p[0], 255] });
+            }
+        })?
     } else {
         match plain(doc, d, &dec, (w, h), stencil, most, cancel)? {
             Some(p) => Picture { damaged: dec.damaged, ..p },
@@ -342,9 +346,16 @@ fn smaller(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: 
         row(y, &mut line);
         one.fill([0.0; 4]);
         for ((at, a, b), p) in across.iter().zip(line.chunks_exact(4)) {
+            let to = &mut one[*at];
             for k in 0..4 {
-                one[*at][k] += a * f32::from(p[k]);
-                one[*at + 1][k] += b * f32::from(p[k]);
+                to[k] += a * f32::from(p[k]);
+            }
+            // most stand for one alone
+            if *b > 0.0 {
+                let to = &mut one[*at + 1];
+                for k in 0..4 {
+                    to[k] += b * f32::from(p[k]);
+                }
             }
         }
         let (at, a, b) = share(y, h, nh);
@@ -386,12 +397,17 @@ fn masked(p: Picture, m: &Picture, soft: bool) -> Picture {
     Picture { width, height, rgba, stencil: false, damaged: p.damaged || m.damaged }
 }
 
-fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usize)> {
+// a photo's samples, how many to a dot (1, gray, or 3), and its size
+fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usize, usize)> {
     use image::ImageDecoder;
     let dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(data)).ok()?;
     let (w, h) = dec.dimensions();
     if (w as u64) * (h as u64) > max_pixels || w == 0 || h == 0 {
         return None;
     }
-    Some((image::DynamicImage::from_decoder(dec).ok()?.to_rgba8().into_raw(), w as usize, h as usize))
+    let (w, h) = (w as usize, h as usize);
+    Some(match image::DynamicImage::from_decoder(dec).ok()? {
+        image::DynamicImage::ImageLuma8(p) => (p.into_raw(), 1, w, h),
+        p => (p.into_rgb8().into_raw(), 3, w, h),
+    })
 }
