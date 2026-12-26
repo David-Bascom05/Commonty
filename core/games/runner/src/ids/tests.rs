@@ -35,7 +35,8 @@ fn told(f: &Folder, game: &str) {
 fn a_games_files_keep_what_is_the_persons_own() {
     let lua = "return {\n  [\"workshop-111\"] = { enabled = true, configuration_options = { a = 1 } },\n}\n";
     let sbc = "<?xml version=\"1.0\"?>\n<MyObjectBuilder_WorldConfiguration>\n  <Mods>\n    <ModItem FriendlyName=\"Own\">\n      <Name>111.sbm</Name>\n      <PublishedFileId>111</PublishedFileId>\n    </ModItem>\n  </Mods>\n</MyObjectBuilder_WorldConfiguration>\n";
-    let cases: &[(&str, &[(&str, &str, &str)])] = &[
+    type Files = &'static [(&'static str, &'static str, &'static str)];
+    let cases: &[(&str, Files)] = &[
         ("don-t-starve-together", &[
             ("mods/dedicated_server_mods_setup.lua", "--ServerModSetup(\"222\")\nServerModSetup(\"111\")\n", "ServerModSetup(\"111\")\nServerModSetup(\"222\")\n"),
             ("DoNotStarveTogether/config/server/Master/modoverrides.lua", lua, "return {\n  [\"workshop-222\"] = { enabled = true },\n  [\"workshop-111\"]"),
