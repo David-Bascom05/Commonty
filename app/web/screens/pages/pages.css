@@ -222,6 +222,18 @@
 .pages-pop .dbform input,
 .pages-screen .dbform select,
 .pages-pop .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
+.pages-screen .dbfilterbtn.on button { color: var(--navy); background: var(--picked); }
+.pages-pop .dbfilters { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); width: min(560px, 84vw); }
+.pages-pop .dbfilter { display: flex; align-items: center; gap: var(--s2); width: 100%; }
+.pages-pop .dbfilter c-select { flex: 1 1 0; min-width: 0; }
+.pages-pop .dbfilter c-field { flex: 1.2 1 0; min-width: 0; }
+.pages-pop .dbfilter c-field input { height: 36px; }
+.pages-pop .dbfilter c-iconbutton { flex: none; margin-left: auto; }
+@media (max-width: 720px) {
+  .pages-pop .dbfilter { flex-wrap: wrap; padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+  .pages-pop .dbfilter c-select { flex-basis: 40%; }
+  .pages-pop .dbfilter > :nth-child(3):not(c-iconbutton) { flex-basis: 70%; }
+}
 .pages-screen .dbmodes { display: inline-flex; max-width: 100%; overflow-x: auto; gap: 2px; padding: 2px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-sm); }
 .pages-screen .dbmodes .plain-btn[aria-pressed="true"] { background: var(--navy); color: #fff; }
 .pages-screen .dbmodes .plain-btn:disabled { opacity: .5; cursor: default; }

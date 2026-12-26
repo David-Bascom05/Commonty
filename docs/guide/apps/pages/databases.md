@@ -15,4 +15,4 @@ description: Rows with columns, shown as a table, board, list, gallery, calendar
 
 Choose **Table**, **Board**, **List**, **Gallery**, **Calendar** or **Timeline** above the rows. A board groups cards by a column; a calendar and a timeline need a date column.
 
-**Search rows** narrows what you see.
+**Search rows** narrows what you see, and **Filter** shows only the rows you ask for.
