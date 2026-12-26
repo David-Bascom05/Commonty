@@ -223,6 +223,8 @@ pub struct Photos {
     // one read from storage at a time for each picture or pack: a screen of
     // tiles asking at once fetches their pack once
     fetching: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    // and which pack is read next (turns.rs)
+    turns: Arc<crate::turns::Turns>,
     tiles: Arc<Memory>,
     screens: Arc<Memory>,
     // videos' opening seconds near the screen
@@ -652,7 +654,7 @@ impl Photos {
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.id), (0, i.clone()));
             local.lib.take(i);
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -998,12 +1000,13 @@ impl Photos {
     // a pack from memory, the recent cache, or storage (then kept in both)
     fn pack_bytes(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
+        self.turns.again(name);
         let one = self.one_fetch(name);
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
         let bytes = match self.recent.get(name) {
             Some(have) => have,
-            None => { let got = b.get(name)?; self.keeping(name, || self.recent.keep(name, got.clone())); got }
+            None => { let _turn = self.turns.wait(name); let got = b.get(name)?; self.keeping(name, || self.recent.keep(name, got.clone())); got }
         };
         let bytes = Arc::new(bytes);
         self.keeping(name, || { self.tiles.put(name, bytes.clone()); });
@@ -1170,6 +1173,7 @@ impl Photos {
         let one = self.one_fetch(name);
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(here) = self.pack_held(name) { return Ok(here); }
+        let _turn = self.turns.wait(name);
         let got = b.get(name)?;
         if self.room_ahead() { self.keeping(name, || self.recent.keep(name, got.clone())); }
         Ok(Arc::new(got))

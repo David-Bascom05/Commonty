@@ -274,3 +274,7 @@ crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(),
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::turns: impl Drop for Turn<'_>
+crate::turns: impl Turns
+crate::turns: impl Turns :: pub fn again(&self, name: &str)
+crate::turns: impl Turns :: pub fn wait(&self, name: &str) -> Turn<'_>
