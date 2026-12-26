@@ -5,6 +5,7 @@
 //   node previews.mjs <app/web> <chromium> [folder for pictures]
 // Its files are made up (tests/web/preview/).
 import { mkdir, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
@@ -84,11 +85,18 @@ const made = {
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
-// (app.js asks the app for its status, and there is none behind this page)
+// (the app behind the page never answers)
 const SCRIPT = `window.wrong = [];
+window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: () => new Promise(() => {}) } };
 console.error = (...a) => wrong.push(a.join(" "));
 addEventListener("error", (e) => wrong.push(e.message));
-addEventListener("unhandledrejection", (e) => { if (!e.reason?.stack?.includes("/app.js")) wrong.push(String(e.reason)); });
+addEventListener("unhandledrejection", (e) => wrong.push(String(e.reason)));
+for (const e of ["lost", "restored"]) addEventListener("webglcontext" + e, () => { window.card = e; }, true);
+// the parts of an assembly are hidden by its reader: what was asked of it last, and answered
+{ const send = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...a) {
+  if (m?.hidden) { window.hiding = m.no; if (!this.told) { this.told = true; this.addEventListener("message", ({ data }) => { if (data.is === "some" && data.no === window.hiding) window.hiding = 0; }); } }
+  return send.call(this, m, ...a);
+}; }
 window.show = async (name, other) => {
   const { preview, changed } = await import("/shared/preview/preview.js");
   const { el } = await import("/kit/dom.js");
@@ -100,27 +108,71 @@ window.show = async (name, other) => {
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
-const hold = (ok, what) => { if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
+let count = 0;
+const hold = (ok, what) => { count++; if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
 const site = await serve(web), b = await browser(chromium);
 if (pictures) await mkdir(pictures, { recursive: true });
 
+// Nothing is under way any more: four of the screen's pictures in a row with
+// nothing moving or asked for, the view drawn whole, a table's cells there and the same
+// layout. (A change is seen by the page in the first, drawn in the second.)
+const REST = `(async () => {
+  let same = 0, was = "";
+  while (same < 4) {
+    await new Promise(requestAnimationFrame);
+    const e = window.p, now = e ? [innerWidth, innerHeight, ...[e, ...e.querySelectorAll("canvas, .pv, .pv-table")].map((x) => { const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, x.scrollTop, x.scrollLeft]; })].join() : "";
+    const quiet = !window.hiding && (e?.view?.still ?? true) && [...(e?.querySelectorAll(".pv-table .r") ?? [])].every((x) => x.children.length)
+      && !document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity);
+    same = quiet && now === was ? same + 1 : 0;
+    was = now;
+  }
+})()`;
+// a file too large to hand to every page goes to those that show it
+const LARGE = 100_000;
+
 async function open(at, more = "") {
-  const p = await page(b, { ...at, script: SCRIPT + more });
+  const p = await page(b, { ...at, script: SCRIPT + more }), has = new Set();
   await p.open(site.url);
   // as the app gives them: base64
-  await p.run("window.made = {}");
-  for (const [name, bytes] of Object.entries(made)) await p.run(`window.made[${JSON.stringify(name)}] = ${JSON.stringify(bytes.toString("base64"))}, 0`);
-  p.show = async (...names) => { await p.run(`window.show(${names.map((n) => JSON.stringify(n)).join()})`); await p.until("['done', 'plain'].includes(window.p.dataset.state)", names.join()); await p.rest(); };
+  p.give = async (...names) => {
+    const all = names.filter((n) => made[n] && !has.has(n));
+    for (const n of all) has.add(n);
+    if (all.length) await p.run(`Object.assign(window.made ??= {}, ${JSON.stringify(Object.fromEntries(all.map((n) => [n, made[n].toString("base64")])))}), 0`);
+  };
+  await p.give(...Object.keys(made).filter((n) => made[n].length < LARGE));
+  p.rest = () => p.run(REST);
+  p.show = async (...names) => { await p.give(...names); await p.run(`window.show(${names.map((n) => JSON.stringify(n)).join()})`); await p.until("['done', 'plain'].includes(window.p.dataset.state)", names.join()); await p.rest(); };
+  p.size = async (w, h) => { await p.resize(w, h); await p.until(`innerWidth === ${w} && innerHeight === ${h}`, `a window of ${w}x${h}`); await p.rest(); };
   p.keep = async (name) => { await p.until("p.view?.still ?? true", "the whole is drawn"); const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
   return p;
+}
+// The parts are looked at side by side, one for each of the machine's
+// processors. A page goes on to the next part that wants a window like its
+const jobs = [], took = [];
+const job = (name, at, does, more = "") => jobs.push({ name, at, does, more, like: JSON.stringify([at, more]) });
+async function all() {
+  const next = async () => {
+    for (let p = null, like = ""; jobs.length;) {
+      const same = jobs.findIndex((j) => j.like === like), one = jobs.splice(Math.max(0, same), 1)[0], from = performance.now();
+      try {
+        if (same < 0) { await p?.close(); p = null; p = await open(one.at, one.more); like = one.like; } else await p.size(one.at.width, one.at.height);
+        await one.does(p);
+      } catch (e) { hold(false, `${one.name}: ${e.stack ?? e}`); like = ""; }
+      took.push([performance.now() - from, one.name]);
+    }
+  };
+  // those with a wait of seconds in the app itself first: the others go by meanwhile
+  jobs.sort((a, z) => /^(lost|a late|a drawing that)/.test(z.name) - /^(lost|a late|a drawing that)/.test(a.name));
+  await Promise.all(Array.from({ length: availableParallelism() }, next));
 }
 // how much of the picture is of this kind of colour
 const share = ({ step, out }, like) => { let n = 0; for (let i = 0; i < out.length; i += step) if (like(out[i], out[i + 1], out[i + 2])) n++; return (n * step) / out.length; };
 const BLUE = (r, g, bl) => bl > r + 60 && bl > g + 25, RED = (r, g) => r > g + 70, GREEN = (r, g) => g > r + 35, YELLOW = (r, g, bl) => r > 200 && g > 160 && bl < 90, GREY = (r, g, bl) => Math.abs(r - bl) < 25 && r > 120 && r < 225;
 
+const copper = (r, g, bl) => r > 150 && g < 90 && bl < 90;
 for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
-  const at = `at ${width}x${height}`, p = await open({ width, height, coarse });
-  const tab = (t) => p.run(`[...document.querySelectorAll("c-preview [role=tab]")].find((b) => b.textContent === ${JSON.stringify(t)}).click()`);
+  const at = `at ${width}x${height}`, piece = (name, does) => job(`${name} ${at}`, { width, height, coarse }, (p) => does(p, (t) => p.run(`[...document.querySelectorAll("c-preview [role=tab]")].find((b) => b.textContent === ${JSON.stringify(t)}).click()`)));
+  piece("solids", async (p, tab) => {
   await p.show("parts.3mf");
   const first = await p.keep(`parts-${width}`);
   hold(await p.run("p.dataset.state") === "done", `parts.3mf is drawn ${at}`);
@@ -149,6 +201,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold(share(over, GREEN) > 0.004 && share(over, RED) > 0.0005, `what came is green and what went red ${at}`);
   await p.show("cut.stl");
   hold(await p.run("p.innerText") === "This STL file ends before its last triangle.\nthe text of cut.stl", `a damaged file says so and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
+  piece("pictures", async (p, tab) => {
   // pictures: seen through where they are clear, both ways of looking at a change
   await p.show("board.png");
   hold(await p.run("p.querySelector('.size').textContent") === "300 × 200", `a picture's size ${at}`);
@@ -172,6 +226,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await tab("Overlay");
   await p.rest();
   await p.keep(`faded-${width}`);
+  });
+  piece("drawings", async (p) => {
   await p.show("flower.svg", "flower2.svg");
   await p.keep(`drawings-${width}`);
   await p.show("flower.svg");
@@ -184,6 +240,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.show(name);
     hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   }
+  });
+  piece("AVIF", async (p) => {
   // an AVIF, written anew, with what is clear in it clear
   await p.show("clear.avif");
   const clear = await p.keep(`clear-${width}`), field = (24 * 16) / (width * height); // each of its four fields
@@ -195,6 +253,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run(`window.saved = null, window.realUrl = URL.createObjectURL, URL.createObjectURL = (b) => { URL.createObjectURL = realUrl; window.blob = b; return URL.createObjectURL(b); }, HTMLAnchorElement.prototype.click = function () { delete HTMLAnchorElement.prototype.click; blob.text().then((t) => { saved = this.download + ": " + t; }); }, (p.querySelector("c-button button") ?? p.querySelector("c-button")).click()`);
   await p.until("saved", "the file is handed over to be saved");
   hold(await p.run("saved") === "photo.avif: not looked at", `it can be saved ${at}: ${await p.run("saved")}`);
+  });
+  piece("tables", async (p, tab) => {
   // tables
   const rows = () => p.run("JSON.stringify([...p.querySelectorAll('.r:not(.top)')].map((r) => [r.className, ...[...r.children].map((c) => c.textContent)].join('|')))").then(JSON.parse);
   const filled = (what) => p.until("p.querySelectorAll('.r:not(.top)').length && [...p.querySelectorAll('.r')].every((r) => r.children.length)", what);
@@ -230,6 +290,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await filled("all rows");
   hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
+  });
+  piece("code", async (p) => {
   // code
   await p.show("clamp.fg");
   await p.keep(`code-${width}`);
@@ -243,8 +305,10 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.rest();
   hold(await p.run("(() => { const r = p.querySelector('.line.at').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), `a parameter goes to its line ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no line is wider than the window ${at}`);
+  });
+  piece("KiCad", async (p, tab) => {
   // KiCad's
-  const copper = (r, g, bl) => r > 150 && g < 90 && bl < 90, wire = (r, g, bl) => g > r + 60 && g > bl + 60, paper = (r, g, bl) => r > 235 && g > 235 && bl > 225, body = (r, g, bl) => r > 240 && g > 240 && bl > 170 && bl < 215;
+  const wire = (r, g, bl) => g > r + 60 && g > bl + 60, paper = (r, g, bl) => r > 235 && g > 235 && bl > 225, body = (r, g, bl) => r > 240 && g > 240 && bl > 170 && bl < 215;
   await p.show("lamp.kicad_sch");
   const sheet = await p.keep(`schematic-${width}`);
   hold(share(sheet, paper) > 0.2 && share(sheet, body) > 0.002 && share(sheet, wire) > 0.00005, `a schematic is drawn ${at}: ${[paper, body, wire].map((c) => share(sheet, c))}`);
@@ -274,6 +338,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     const o = await p.keep(`${kind}-over-${width}`);
     hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
   }
+  });
+  piece("layers", async (p, tab) => {
   // a layer as it goes to be made, its holes, and a drawing with its layers
   await p.show("copper.gbr");
   hold(await p.run("p.querySelector('.size').textContent") === "58 × 28 mm", `a Gerber layer's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
@@ -311,6 +377,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`notes-${width}`);
   await p.show("empty.gbr");
   hold(await p.run("p.innerText") === "There is nothing drawn in this file.\nthe text of empty.gbr", `an empty layer says so ${at}: ${await p.run("p.innerText")}`);
+  });
+  piece("DWG and OBJ", async (p, tab) => {
   // a DWG drawing, as the app drew it, its text there meanwhile
   await p.show("plan.dwg");
   hold(await p.run("p.innerText").then((t) => t.includes("5000 × 4000 mm") && (width < 640 || t.includes("Doors")) && t.includes("1 item not shown")), `a DWG drawing's size and layers ${at}: ${await p.run("p.innerText")}`);
@@ -327,6 +395,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`obj-change-${width}`);
   await p.show("odd.obj");
   hold(await p.run("p.innerText") === "This is not an OBJ model.\nthe text of odd.obj", `another kind of .obj gives way ${at}: ${await p.run("p.innerText")}`);
+  });
+  piece("robots", async (p) => {
   // a robot, of meshes beside it
   await p.show("urdf/arm.urdf");
   hold(await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "foot,upper,lower,hand", `a robot's links ${at}`);
@@ -337,6 +407,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`robot-change-${width}`);
   await p.show("gone.urdf");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.includes(\"aren't in this repository\") && p.innerText.endsWith('the text of gone.urdf')"), `a robot without its meshes gives way ${at}`);
+  });
+  piece("assemblies", async (p, tab) => {
   // an assembly: its parts, shown and hidden
   await p.show("stand.step");
   if (coarse) { hold(await p.run("p.querySelector('.pv-list').hidden"), `the parts are closed at first ${at}`); await p.run("[...p.querySelectorAll('c-iconbutton')].at(-1).click()"); }
@@ -359,6 +431,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await tab("Overlay");
   await p.rest();
   hold(share(await p.keep(`stand-over-${width}`), GREEN) > 0.004, `what came to an assembly ${at}`);
+  });
+  piece("what is said", async (p, tab) => {
   // what is said of a change is what was looked at, and no more
   const said = async (...names) => { await p.show(...names); await p.until("p.querySelector('.pv-keys > span:last-child').textContent", "what is said"); return p.run("[...p.querySelectorAll('.pv-keys:not([hidden]) > span:not([hidden])')].map((s) => s.textContent).join()"); };
   const words = [await said("stand.step", "stand3.step"), await said("block.stl", "block2.stl"), await said("block.stl", "block.stl"), await said("stand.step", "stand.step")];
@@ -375,6 +449,8 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("none.step");
   hold(await p.run("wrong.join()") === "", `a file with no shapes is no fault of the page ${at}: ${await p.run("wrong.join()")}`);
   hold(await p.run("p.innerText") === "This model needs more memory than a preview may use.\nthe text of none.step", `one with no shapes says why, and its text is there ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
+  piece("ForgeCAD", async (p, tab) => {
   // a ForgeCAD document: its solid, with its code there from the start
   await p.run("window.gate = new Promise((r) => { window.drawnNow = r; }), 0");
   await p.run('window.show("post.fg")');
@@ -403,28 +479,32 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("asked.length = 0, window.show('sheet.fg')");
   await p.until("p.querySelectorAll('.line').length === 2", "a drawing's code");
   hold(await p.run("asked.length === 0 && p.querySelector('.size').textContent === 'Drawing'"), `a drawing has no solid to ask for ${at}`);
+  });
+  piece("lost", async (p) => {
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");
-  await new Promise((r) => setTimeout(r, 200));
+  await p.until("card === 'lost'", "the page is told that its picture is lost");
   await p.run("lost.restoreContext()");
+  await p.until("card === 'restored'", "and that it is given back");
   await p.rest();
   hold(share(await p.keep(`back-${width}`), GREY) > 0.05, `a picture lost and given back is drawn again ${at}`);
   await p.run("lost.loseContext()");
   await p.until("p.dataset.state === 'plain'", `a picture lost for good leaves the text ${at}`);
-  await p.close();
+  });
 }
 {
   // What is held of a file, by its reader, its picture and its element: none
   // of it is there after a lock, nor after the file is left
-  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
+  const more = `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
     { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); if (m.data?.picture) bitmaps.push(m.data.picture); return f(m); }); } }); }
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
     { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
-    HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
-  const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
+    HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`;
+  const holds = (p) => () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"]]) job(`${names} locked and left`, { width: 1000, height: 700 }, async (p) => {
+    const held = holds(p);
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
     await p.run(lock);
@@ -434,19 +514,27 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.run("p.remove()");
     await p.until("p.over", `${names} is let go of once it is left`);
     hold(await held() === NONE, `nothing of ${names} is held once it is left: ${await held()}`);
-  }
-  // locked while it is read
+  }, more);
+  job("locked while it is read", { width: 1000, height: 700 }, async (p) => {
+  const held = holds(p);
+  await p.give("large.stl");
   await p.run('window.show("large.stl").then(() => 0)');
   await p.until("readers.size", "a file is being read");
   await p.run(lock);
   hold(await held() === NONE, `nothing is held of a file locked while it is read: ${await held()}`);
-  await new Promise((r) => setTimeout(r, 500));
+  // the same file read from its start to its end meanwhile: all that could
+  // still come of the first has come
+  await p.run("window.first = p, 0");
+  await p.show("large.stl");
+  hold(await p.run("p !== first && p.dataset.state === 'done' && first.over && !first.childNodes.length && !first.of && !first.view && !first.leave"), "nor is any of it on the page after the lock");
+  await p.run(lock);
   hold(await held() === NONE, `nor does any of it come after the lock: ${await held()}`);
-  await p.close();
+  }, more);
 }
 {
   // made anew, an SVG looks as the file does: both drawn by the browser
-  const p = await open({ width: 1000, height: 700 });
+  job("an SVG as the file is", { width: 1000, height: 700 }, async (p) => {
+  await p.give("long.svg");
   for (const name of ["rich.svg", "flower.svg", "long.svg"]) {
     const off = await p.run(`(async () => {
       const { svg, address } = await import("/shared/preview/read/svg.js"), file = made[${JSON.stringify(name)}], b = Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { w, h, slices } = svg(b), k = 4;
@@ -459,21 +547,18 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   }
   await p.show("rich.svg");
   await p.keep("rich");
-  await p.close();
+  });
 }
 {
   // one that takes for ever is stopped, and its text shown
-  const p = await open({ width: 1000, height: 700 }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
+  job("a drawing that takes for ever", { width: 1000, height: 700 }, async (p) => {
   await p.show("long.svg");
   hold(await p.run("p.innerText") === "This drawing takes too long to be shown here.\nthe text of long.svg", `a drawing that takes too long gives way: ${JSON.stringify(await p.run("p.innerText"))}`);
-  await p.close();
+  }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
 }
 {
   // a worker that lives on after the picture has a time to answer in as well
-  const p = await open({ width: 1000, height: 700 }, `window.mute = false; window.due = new Set();
-    { const real = window.setTimeout, end = window.clearTimeout; window.setTimeout = (f, ms, ...a) => { const n = real(() => { due.delete(n); f(...a); }, mute && ms === 20000 ? 300 : ms); if (ms === 20000) due.add(n); return n; }; window.clearTimeout = (n) => { due.delete(n); end(n); }; }
-    window.readers = new Set();
-    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } postMessage(...a) { if (!mute) super.postMessage(...a); } terminate() { readers.delete(this); super.terminate(); } }; }`);
+  job("a reader that answers no more", { width: 1000, height: 700 }, async (p) => {
   await p.show("stock.csv");
   await p.until("p.querySelectorAll('.r:not(.top) .c').length", "the first cells");
   await p.until("due.size === 0", "each answer ends its wait");
@@ -489,78 +574,81 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("mute = true, p.view.closer(9, 200, 200)");
   await p.until("p.dataset.state === 'plain'", "a drawing that answers no more gives way");
   hold(await p.run("p.innerText") === "This file takes too long to draw.\nthe text of lamp.kicad_pcb" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
-  await p.close();
+  }, `window.mute = false; window.due = new Set();
+    { const real = window.setTimeout, end = window.clearTimeout; window.setTimeout = (f, ms, ...a) => { const n = real(() => { due.delete(n); f(...a); }, mute && ms === 20000 ? 300 : ms); if (ms === 20000) due.add(n); return n; }; window.clearTimeout = (n) => { due.delete(n); end(n); }; }
+    window.readers = new Set();
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } postMessage(...a) { if (!mute) super.postMessage(...a); } terminate() { readers.delete(this); super.terminate(); } }; }`);
 }
 {
   // an assembly's reader too
-  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }`);
+  job("an assembly's reader", { width: 1000, height: 700 }, async (p) => {
   await p.show("stand.step");
   hold(await p.run("readers.size") === 1, "an assembly's reader stays for its parts");
   await p.show("plate.stl");
   await p.until("readers.size === 0", "one without parts needs none, and the last is let go of");
-  await p.close();
+  }, `window.readers = new Set(); { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }`);
 }
 {
   // a reader's answer that comes once the text stands in its place
-  const p = await open({ width: 1000, height: 700 }, `window.told = [];
-    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
+  job("a late answer", { width: 1000, height: 700 }, async (p) => {
   await p.show("plate.stl");
   await p.run("p.view.lose().loseContext()");
   await p.until("p.dataset.state === 'plain'", "the text stands in the picture's place");
   const shown = await p.run("p.innerHTML");
-  await p.run("told[0][0].dispatchEvent(new MessageEvent('message', { data: told[0][1] })), told[0][0].dispatchEvent(new ErrorEvent('error', { message: 'late' }))");
+  await p.run("window.first = p, told[0][0].dispatchEvent(new MessageEvent('message', { data: told[0][1] })), told[0][0].dispatchEvent(new ErrorEvent('error', { message: 'late' }))");
+  // (a picture of it, begun after the answer, is drawn by then)
+  await p.run(`import("/shared/preview/preview.js").then(({ preview }) => { window.p = preview({ id: "again", name: "plate.stl", size: 1, bytes: async () => made["plate.stl"], plain: () => null }); document.body.append(window.p); })`);
+  await p.until("p !== first && p.dataset.state === 'done'", "another is drawn");
   await p.rest();
-  hold(shown.includes("the text of plate.stl") && await p.run("p.innerHTML") === shown && await p.run("p.dataset.state") === "plain", "a late answer draws nothing over the text");
+  hold(shown.includes("the text of plate.stl") && await p.run("first.innerHTML") === shown && await p.run("first.dataset.state") === "plain", "a late answer draws nothing over the text");
   // an ending that is a word of the language is no kind of file
   hold(await p.run(`import("/shared/preview/preview.js").then(({ preview, changed }) => ["a.constructor", "a.__proto__", "a.toString", "stl", "a.stl.txt"].every((name) => [preview, changed].every((f) => f({ id: name, name, bytes: 1, now: 1, plain: () => null }) === null)))`), "a file of no known kind has no viewer");
-  await p.close();
+  }, `window.told = [];
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
 }
 {
-  const p = await open({ width: 1000, height: 700 }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
+  job("without WebGL", { width: 1000, height: 700 }, async (p) => {
   await p.show("plate.stl");
   hold(await p.run("p.innerText") === "This device can't draw 3D here.\nthe text of plate.stl", "without WebGL the text is shown");
-  await p.close();
+  }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
 }
 {
   // a window made narrow and wide again under each: nothing goes wrong in the
   // page, a notice that a size was changed while sizes were told among it
-  const p = await open({ width: 1100, height: 800 });
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) job(`${names.join(" and ")} in other windows`, { width: 1100, height: 800 }, async (p) => {
     await p.show(...names);
-    for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) { await p.resize(w, h); await p.rest(); await p.rest(); }
+    for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) await p.size(w, h);
     const wrong = await p.run("wrong.splice(0).join('; ')");
     hold(wrong === "", `${names.join(" and ")} in a window of another size: ${wrong}`);
-  }
-  await p.close();
+  });
 }
 // a change is as high as its window: brought to the top, all of it is seen
 for (const [width, height, coarse] of [[1280, 800, false], [1024, 600, false], [390, 844, true]]) {
-  const p = await open({ width, height, coarse });
-  await p.run(`(async () => { const { el } = await import("/kit/dom.js"); document.body.style.margin = 0;
+  const more = "window.placed = false;", placed = (p) => p.run(`(async () => { if (placed) return; placed = true; const { el } = await import("/kit/dom.js"); document.body.style.margin = 0;
     const show = window.show; window.show = async (...a) => { await show(...a); const view = el("div"); view.style.cssText = "height: 100vh; overflow: auto"; const gap = (px) => { const g = el("div"); g.style.height = px + "px"; return g; };
       document.body.replaceChildren(view); view.append(gap(420), window.p, gap(40)); }; })()`);
   // (a table is as high as its rows, at most this)
-  const all = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
-  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"]]) {
+  const whole = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
+  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"]]) job(`${names.join(" and ")} as high as ${width}x${height}`, { width, height, coarse }, async (p) => {
+    await placed(p);
     await p.show(...names);
     await p.run("p.querySelector('.pv-path').click()");
     await p.rest();
-    const off = await p.run(all);
+    const off = await p.run(whole);
     hold(off === "" || (names[0] === "stock.csv" && +off.split(",")[1] <= height), `${names.join(" and ")} fill a window of ${width}x${height}: ${off}`);
     await p.keep(`fit-${names[0].split(".").pop()}-${width}`);
-    if (names[0] === "stock.csv") continue;
+    if (names[0] === "stock.csv") return;
     // both fill their half, where their names are, in a window of another size too
-    await p.resize(700, 900);
-    await p.rest(); await p.rest();
-    const then = await p.run(all);
+    await p.size(700, 900);
+    const then = await p.run(whole);
     hold(then === "", `${names.join(" and ")} stay whole in a window made 700x900: ${then}`);
     await p.keep(`fit-${names[0].split(".").pop()}-${width}-then`);
-    await p.resize(width, height);
-    await p.rest();
-  }
-  await p.close();
+  }, more);
 }
+await all();
 await b.close();
 site.close();
+took.sort((a, z) => z[0] - a[0]);
+console.log(`${count} checks in ${took.length} parts; the longest: ${took.slice(0, 5).map(([ms, name]) => `${name} ${(ms / 1000).toFixed(1)} s`).join(", ")}`);
 if (failed.length) { console.error(`${failed.length} of the viewers' checks failed`); process.exit(1); }
 console.log("the viewers draw, compare and give way to the text");

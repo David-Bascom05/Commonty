@@ -1141,15 +1141,18 @@ on the boxes, and the site's reads wait for no client at all. The UI walk
 times Git's home after a restart with no network and with a slow one.
 
 A device that has no copy of a repository yet shows its page before the
-copy is whole (`early.rs`). git writes a pack newest first, a commit's root
-tree before its files, so the start of a pack, cut after any object, is a
-pack of its own with what the front page needs: the files' list, the newest
-commits, the README. The first mirror takes in the small packs, then cuts
-the others at 1 MiB and twice as far each time, 16 MiB in all at most, into
-`kept/<repo>/first.git`, until the README is there; then it fetches the
-packs whole, as before. The page's reads wait for the first cut that can
-answer them, and what none can answer (most files, the search) waits for
-the copy. Nothing but these reads ever sees the cuts, and they go once the
+copy is whole (`early.rs`). The start of a pack, cut after any object, is a
+pack of its own, so what is looked at first is written first: the commits,
+the newest commit's folders, its README and small files (256 KB), older
+folders, then the large files and the older ones. The first mirror takes in
+the small packs, then cuts the others as they come, at 1 MiB and twice as
+far each time, into `kept/<repo>/first.git`. The page's reads wait for the
+first cut that can answer them, and what none can answer yet (a large file,
+the search) waits for the copy. A folder is drawn before who changed each
+entry last is known, and Go to file finds the paths known so far, says that
+more are coming, and asks again. A pack pushed before 2026-12-26 is in
+git's own order, a folder's list beside its files: there the front page is
+as quick, and the other folders fill in as the copy comes. Nothing but these reads ever sees the cuts, and they go once the
 copy is whole. git names an object by its hash, and the branches' tips are
 signed, so a cut needs no check of its own. No count of commits is shown
 while some are missing. The list of repositories is drawn from their records
@@ -1158,14 +1161,23 @@ alone on such a device, and no longer waits for every copy. Measured
 trips (`first_opening_of_300_mb`): the list went from 56.2 s to 0.2 s, the
 page with its README from 56.2 s to 0.8 s; the whole copy takes as long as
 before (56.6 s). The same in 75 pushes: the list 1.0 s, the page 3.0 s.
+Measured 2026-12-26 on the same line with 300 MB, 5,000 commits and 1,633
+files, 131 of them large models (`what_is_there_at_1_5_and_20_seconds`):
+every folder and all paths after 0.9 s (57.8 s before), a file of code after
+1.4 s, a folder's history after 2.5 s, the whole copy after 60 s. Pushed in
+the older order, Go to file finds 552 of the paths after 0.7 s and the rest
+with the copy.
 
 A repository opens the same way, cold too (`Local::quick`): its card is
 kept beside its copy (`kept/<repo>/card.json`, written by every mirror),
 and the page's reads (the card, tree, README, history, branches, a file)
 answer from the copy's own packs with no storage, no box and no wait for
-the client. The fresh look of the list mirrors every repository in it, so
-one never opened has its files on the device too; the window's fresh look
-of the repository brings it up to date behind the page. A push this
+the client. The fresh look of the list mirrors every repository this
+device has a copy of, and lists the others from their records at once;
+their first copies are made behind it, one after another
+(`copies_behind`), so one never opened has its files on the device too.
+The window's fresh look of the repository brings it up to date behind the
+page. A push this
 process made or was told of leaves the repository to the usual reads
 until it is mirrored again. Measured 2026-12-10 in the walk's world with
 every box request taking 800 ms: before, opening a repository after a

@@ -51,7 +51,7 @@ crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
 crate::photos: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
-crate::photos: pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String>
+crate::photos: pub fn library_of(device: &Device) -> Result<Arc<Shared>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
 crate::photos: pub fn read_again(device: &Device)
 crate::photos: pub fn recap(device: &Device)
@@ -63,6 +63,7 @@ crate::photos: pub struct Sending<'a>
 crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::AtomicBool
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
@@ -131,7 +132,9 @@ crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] 
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
 crate::photos_draft: pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String>
+crate::photos_draft: pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String>
 crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
+crate::photos_draft: pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String>
 crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
@@ -143,10 +146,10 @@ crate::photos_fit: pub struct Fitted
 crate::photos_glance: #[derive(Default)] pub struct Glances
 crate::photos_glance: impl Glances
 crate::photos_glance: impl Glances :: pub fn asked(&self)
-crate::photos_glance: impl Glances :: pub fn make(&self, lib: &RwLock<Photos>, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
-crate::photos_glance: pub fn pass(device: &Device, lib: &RwLock<Photos>, g: &Glances)
+crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending
@@ -171,7 +174,7 @@ crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
 crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
-crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool
+crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
