@@ -75,6 +75,83 @@ unlock_app() {
   most=30 until_ok "Home, unlocked" at_home || { dump >&2; log >&2; exit 1; }
   say "after: $1: unlocked to Home"
 }
+# Photos' backup from this phone, turned on as a person does it: Android's own
+# question, the camera's photos up and its screenshots not, until they are
+# chosen; what is on the phone stays as it is
+photo_on_phone() {
+  $adb exec-out screencap -p > "$2"
+  # not one still being written
+  touch -d '10 minutes ago' "$2"
+  $adb shell mkdir -p "/sdcard/$1"
+  $adb push -a "$2" "/sdcard/$1/$2" >&2
+}
+in_gallery() { local g; g=$($adb shell content query --uri content://media/external/images/media --projection relative_path:_display_name | tr -d '\r'); [ "$(grep -c "_display_name=$1" <<<"$g")" -ge 1 ]; }
+photo_on_phone DCIM/Camera walk-one.png
+$adb shell input keyevent KEYCODE_VOLUME_UP # another picture on the screen
+photo_on_phone DCIM/Camera walk-two.png
+photo_on_phone Pictures/Screenshots walk-screen.png
+printf 'more' >> walk-screen.png && touch -d '10 minutes ago' walk-screen.png && $adb push -a walk-screen.png /sdcard/Pictures/Screenshots/walk-screen.png >&2
+$adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
+most=60 until_ok "the phone's gallery listing them" in_gallery walk-screen.png
+sums() { $adb shell 'cd /sdcard && md5sum DCIM/Camera/* Pictures/Screenshots/*'; }
+before=$(sums)
+# a thing by its words, of whatever kind; the menu's row is dragged to it
+by_words() {
+  dump | grep -F -- "\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
+    awk '$3 > $1 && $4 > $2 && $3 < 1080 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }' | head -1
+}
+menu_to() {
+  local at row end
+  end=$(( $(date +%s) + 60 ))
+  while :; do
+    # the row's height, by whichever of its words is on the screen
+    row=$(by_words Albums | cut -d' ' -f2)
+    [ -n "$row" ] || row=$(by_words Trash | cut -d' ' -f2)
+    at=$(by_words "$1")
+    [ -n "$at" ] && [ "${at#* }" = "$row" ] && break
+    if [ "$(date +%s)" -ge "$end" ]; then say "photos: no $1 in the menu"; dump >&2; return 1; fi
+    if [ -n "$row" ]; then $adb shell input swipe 900 "$row" 300 "$row" 300; fi
+    sleep 0.5
+  done
+  # shellcheck disable=SC2086
+  $adb shell input tap $at
+}
+open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 1
+  # shellcheck disable=SC2086
+  $adb shell input tap $at; says '"Albums"'; }
+most=60 until_ok "Photos opened" open_photos || { dump >&2; log >&2; exit 1; }
+menu_to 'Backup and Trash'
+expect "Backup from this phone" "the backup's page" 30
+switch() { touch_at Switch "\"$1\"" || touch_at ToggleButton "\"$1\""; }
+switch 'Back up new photos and videos'
+asked() { local f; f=$(focus); grep -qF GrantPermissions <<<"$f"; }
+most=30 until_ok "Android asking for the photos" asked || { dump >&2; log >&2; exit 1; }
+touch_at Button 'permission_allow_button'
+expect "Everything is in Photos" "the camera's photos are up" 90
+says '"Screenshots"' || { say "photos: no folder but the camera's"; dump >&2; exit 1; }
+say "after: Android let Commonty see the photos, and the camera's went up"
+# a folder chosen goes up too, then a new photo of the camera's
+switch 'Screenshots'
+expect "Everything is in Photos" "the screenshots after them" 90
+# looked for again now, not in five minutes: a setting changed looks at once
+photo_on_phone DCIM/Camera walk-three.png
+$adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
+most=60 until_ok "the new photo in the gallery" in_gallery walk-three.png
+switch 'Only while charging'
+expect "Everything is in Photos" "a new photo" 90
+log | grep -F "photos:" >&2 || true
+if log | grep -qF "photos: no backup from this phone"; then exit 1; fi
+$adb shell am force-stop $pkg
+open_app
+unlock_app "after the app was stopped"
+most=60 until_ok "Photos opened again" open_photos || { dump >&2; log >&2; exit 1; }
+in_library() { [ "$(dump | grep -c '"Photo, ')" -ge 4 ]; }
+most=60 until_ok "four photos in the library" in_library || { dump >&2; exit 1; }
+[ "$(sums | grep -v walk-three)" = "$before" ] || { say "photos: something on the phone changed"; printf '%s\n' "$before" >&2; sums >&2; exit 1; }
+say "after: four photos in Photos, and the phone's own as they were"
+go_home() { at_home || { $adb shell input keyevent KEYCODE_BACK; false; }; }
+most=60 until_ok "Home again" go_home || { dump >&2; exit 1; }
+
 unlock_phone
 unlock_app "after the phone was locked"
 
