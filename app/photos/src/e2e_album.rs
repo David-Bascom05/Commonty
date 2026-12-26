@@ -258,6 +258,15 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
     let count = || ann.photos(&json!({ "do": "sharedSync", "album": album })).unwrap()["entries"].as_array().unwrap().len();
     let ask = |v: Value| ann.photos(&v);
+    // something blurred in it: asked first, as members see it whole
+    let blur = json!({ "markup": [{ "kind": "blur", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "size": 0.02 }] });
+    ask(json!({ "do": "edit", "id": id, "recipe": blur })).unwrap();
+    assert_eq!(ask(json!({ "do": "sharedAdd", "album": album, "ids": [id] })).unwrap(), json!({ "blurred": 1 }));
+    assert_eq!(count(), 0);
+    ask(json!({ "do": "sharedAdd", "album": album, "ids": [id], "whole": true })).unwrap();
+    assert_eq!(count(), 1);
+    ask(json!({ "do": "sharedRemove", "album": album, "ids": [id] })).unwrap();
+    ask(json!({ "do": "edit", "id": id, "recipe": null, "over": blur, "seen": [blur] })).unwrap();
     // once with room, so what goes up once has gone up
     ask(json!({ "do": "sharedAdd", "album": album, "ids": [id] })).unwrap();
     ask(json!({ "do": "sharedRemove", "album": album, "ids": [id] })).unwrap();
