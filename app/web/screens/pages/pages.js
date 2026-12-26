@@ -329,18 +329,93 @@ function cellInput(page, col, row, state) {
   return i;
 }
 
+// ---- a table's views: its tabs ----
+
+const FORMS = [["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"], ["timeline", "Timeline"]];
+const nameOf = (v) => v.name || FORMS.find(([k]) => k === v.type)?.[1] || "Table";
+// the column a form stands on, and one made for a table that has none
+const NEEDS = {
+  board: ["select", () => ({ name: "Status", type: "select", options: ["To do", "Doing", "Done"] })],
+  calendar: ["date", () => ({ name: "Date", type: "date" })],
+  timeline: ["date", () => ({ name: "Date", type: "date" })],
+};
+const lacks = (form, columns) => Boolean(NEEDS[form]) && !columns.some((c) => c.type === NEEDS[form][0]);
+const needed = (form, columns) => (lacks(form, columns) ? [{ do: "add_column", column: columnId(), def: NEEDS[form][1]() }] : []);
+// how a view is drawn: one of a later version, or without the column it stands on, as a table
+const formOf = (v, columns) => (FORMS.some(([k]) => k === v.type) && !lacks(v.type, columns) ? v.type : "table");
+
+// the tab a table was last looked at in, on this device
+const LOOKED = "pages-views";
+const looked = new Map((() => { try { return JSON.parse(localStorage.getItem(LOOKED)) ?? []; } catch { return []; } })());
+const lookedAt = (page) => looked.get(page) ?? null;
+function lookAt(page, view) {
+  looked.delete(page);
+  looked.set(page, view);
+  try { localStorage.setItem(LOOKED, JSON.stringify([...looked].slice(-300))); } catch { /* this run only */ }
+}
+
+function viewTabs({ page, state, keep, draw }) {
+  const box = el("div", { className: "dbmodes", role: "group", ariaLabel: "Views" });
+  const go = (id) => { state.view = id; state.made = []; lookAt(page, id); draw(); };
+  const made = async (edits, id) => { try { await dbEdit(page, edits); } catch { return; } go(id); }; // `dbEdit` said why
+  const last = () => Math.max(0, ...state.views.map((v) => v.at ?? 0)) + 1;
+  const add = (type) => { const view = newId(); made([...needed(type, state.columns), { do: "set_view", view, set: { type, at: last() } }], view); };
+  const rename = async (v, tab) => {
+    const { popover } = await import("../../kit/popover.js");
+    const name = el("c-field", { label: "Name", value: nameOf(v), maxlength: 80 });
+    const p = popover(tab, { label: "Rename", className: "pages-pop", body: el("form", { onsubmit: (e) => { e.preventDefault(); p.close(); keep({ name: name.value.trim() || null }, v.id); } }, name, el("c-button", { label: "Save", size: "tiny", type: "submit" })) });
+    name.focus();
+  };
+  // one place on: every view gets the place it has now
+  const move = (i, to) => {
+    const l = [...state.views];
+    l.splice(i + to, 0, ...l.splice(i, 1));
+    dbEdit(page, l.map((v, at) => ({ do: "set_view", view: v.id, set: { at } }))).then(draw, () => null); // `dbEdit` said why
+  };
+  const drop = (v) => {
+    dbEdit(page, [{ do: "set_view", view: v.id, set: { gone: true } }]).then(() => {
+      go(state.views.find((x) => x.id !== v.id).id);
+      toast(`${nameOf(v)} is deleted`, "", () => made([{ do: "set_view", view: v.id, set: { gone: null } }], v.id));
+    }, () => null); // `dbEdit` said why
+  };
+  const items = (v, i, tab) => {
+    const { id, ...rest } = v, form = formOf(v, state.columns), need = NEEDS[form]?.[0], by = form === "board" ? "group" : "date", cols = need ? state.columns.filter((c) => c.type === need) : [];
+    const on = form === "board" ? state.group : (cols.find((c) => c.id === v.date) ?? cols[0])?.id;
+    return [
+      { label: "Rename", icon: "pen", onpick: () => rename(v, tab) },
+      { label: "Duplicate", icon: "copy", onpick: () => { const view = newId(); made([{ do: "set_view", view, set: { ...known(rest), name: `${nameOf(v)} 2`, at: last() } }], view); } },
+      ...(i > 0 ? [{ label: "Move left", onpick: () => move(i, -1) }] : []), ...(i < state.views.length - 1 ? [{ label: "Move right", onpick: () => move(i, 1) }] : []),
+      ...(state.views.length > 1 ? [{ label: "Delete", icon: "trash", danger: true, onpick: () => drop(v) }] : []),
+      "-", { heading: "Shown as" }, ...FORMS.map(([type, label]) => ({ label, checked: v.type === type, onpick: () => made([...needed(type, state.columns), { do: "set_view", view: v.id, set: { type } }], v.id) })),
+      ...(cols.length > 1 ? ["-", { heading: form === "board" ? "Grouped by" : "By the date" }, ...cols.map((c) => ({ label: c.name, checked: c.id === on, onpick: () => keep({ [by]: c.id }, v.id) }))] : [])];
+  };
+  // the open one in sight, where they are wider than the window
+  const seen = () => {
+    const tab = box.querySelector("[aria-pressed=true]")?.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (tab?.width && tab.right > b.right - 8) box.scrollLeft += tab.right - b.right + 48;
+    else if (tab?.width && tab.left < b.left) box.scrollLeft += tab.left - b.left - 8;
+  };
+  new ResizeObserver(seen).observe(box);
+  return () => { requestAnimationFrame(seen); return box.replaceChildren(...state.views.map((v, i) => {
+    const on = v.id === state.view, tab = el("button", { type: "button", className: "plain-btn", ariaPressed: String(on), ...(on ? { ariaHasPopup: "menu", title: "Change this view" } : {}), // a tab, which the kit has not
+      onclick: () => (on ? openMenu(tab, items(v, i, tab), { label: nameOf(v) }) : go(v.id)) }, nameOf(v), on ? icon("down", 12) : null);
+    return tab;
+  }), el("c-iconbutton", { icon: "plus", size: "small", label: "Add a view", popup: "menu", onclick: (e) => openMenu(e.currentTarget, FORMS.map(([type, label]) => ({ label, onpick: () => add(type) })), { label: "Add a view" }) })) ?? box; };
+}
+// the parts a copy has: what is not known here belongs to the one it stands in
+const known = ({ type, sort, filter, group, date }) => Object.fromEntries(Object.entries({ type, sort, filter, group, date }).filter(([, v]) => v !== undefined));
+
 // the table of a page that is one, with its bar. `inside`: it stands in another
 // page, which stays the one looked at, and shows its first rows
 const INSIDE_MOST = 100;
 function databaseBox(page, inside = false) {
   // made: rows made since what is shown was last chosen: they stay in sight
-  const state = { sort: null, find: "", filters: [], made: [], columns: [], mode: "table" };
+  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table" };
   const holder = el("div", { className: "dbwrap" });
-  const modes = el("span", { className: "dbmodes", role: "group", ariaLabel: "View" });
   const area = el("div");
   const read = async () => {
     await cells.saved;
-    return ask({ do: "db_read", page, inside, sort: state.sort, find: state.find, filter: inForce(state.filters, state.columns), also: state.made, group: state.mode === "board" ? state.group : undefined });
+    return ask({ do: "db_read", page, inside, view: state.view, find: state.find, also: state.made });
   };
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
@@ -372,7 +447,23 @@ function databaseBox(page, inside = false) {
   };
   // (a table has its own, under its last row)
   const top = el("button", { type: "button", className: "plain-btn", onclick: addRow }, icon("plus", 14), "New row");
+  // what the view on the screen is now, kept in the table's document
+  const now = () => state.views.find((v) => v.id === state.view);
+  const keep = async (set, view = state.view) => {
+    try { await dbEdit(page, [{ do: "set_view", view, set }]); } catch { return; } // `dbEdit` said why
+    draw();
+  };
+  const tabs = viewTabs({ page, state, keep, draw });
   const show = (d) => {
+    state.views = d.views;
+    state.view = d.view;
+    const v = now();
+    state.mode = formOf(v, d.columns);
+    state.group = d.group;
+    state.dateCol = v.date;
+    // (not under the hands of who is choosing them)
+    const said = JSON.stringify([v.id, v.filter ?? []]);
+    if (said !== state.said && !panel?.el.isConnected) { state.said = said; state.filters.splice(0, state.filters.length, ...(v.filter ?? [])); }
     top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
     state.columns = d.columns;
@@ -381,28 +472,22 @@ function databaseBox(page, inside = false) {
     filter.classList.toggle("on", on > 0);
     const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
-    const sorted = (c) => (state.sort?.prop !== c.id ? null : state.sort.descending ? "down" : "up");
+    const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
     const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col", dataset: { column: c.id } },
       el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
-        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => { state.sort = way && { prop: c.id, descending: way === "down" }; draw(); } }) },
+        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
     const body = d.rows.map((r) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
       el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
-    const selects = d.columns.filter((c) => c.type === "select");
-    if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) { owed = true; return; } state.mode = "table"; }
     const board = state.mode === "board" ? boardView(page, d, state, draw)
       : state.mode === "list" ? listView(page, d, draw)
         : state.mode === "gallery" ? galleryView(page, d, draw)
           : state.mode === "calendar" ? calendarView(page, d, state, draw)
             : state.mode === "timeline" ? timelineView(page, d, draw) : null;
-    modes.replaceChildren(
-      ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"], ["timeline", "Timeline"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
-        title: m === "board" && !selects.length ? "Add a Select column to group a board by" : (m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows in time" : t,
-        disabled: (m === "board" && !selects.length) || ((m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date")),
-        onclick: () => { state.mode = m; draw(); } }, t)));
+    tabs();
     area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
       // the next row, where it will stand
@@ -413,14 +498,24 @@ function databaseBox(page, inside = false) {
   };
   // another choice of rows, shown once the typing pauses
   const chosen = () => { state.made = []; clearTimeout(state.t); state.t = setTimeout(draw, 200); };
+  // (one without its value yet holds nothing back, and waits here)
+  const filtered = () => {
+    clearTimeout(state.f);
+    // (as they are now: another view may be on the screen by then)
+    const view = state.view, filter = structuredClone(inForce(state.filters, state.columns));
+    state.made = [];
+    state.said = JSON.stringify([view, filter]);
+    state.f = setTimeout(() => keep({ filter: filter.length ? filter : null }, view), 300);
+  };
+  let panel = null;
   const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: async () => {
     const { popover } = await import("../../kit/popover.js");
-    const p = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: chosen }) });
+    const p = panel = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: filtered }) });
     p?.el.querySelector("c-field input")?.focus(); // (closed by a second press: none)
   } });
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
-    el("div", { className: "dbbar" }, modes,
+    el("div", { className: "dbbar" }, tabs(),
       el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
         oninput: (e) => { state.find = e.target.value; chosen(); } }),
       filter,
@@ -565,8 +660,6 @@ function boardView(page, d, state, redraw) {
   const lanes = keys.map((k) => ({ key: k, rows: (d.groups.find((g) => (g.key ?? null) === k)?.rows ?? []) }));
   const move = async (row, value) => { await dbEdit(page, [{ do: "set_cell", row, prop: col.id, value }]); redraw(); };
   return el("div", { className: "board" },
-    el("label", { className: "boardby" }, "Group by ", el("select", { ariaLabel: "Group by", onchange: (e) => { state.group = e.target.value; redraw(); } },
-      ...d.columns.filter((c) => c.type === "select").map((c) => el("option", { value: c.id, text: c.name, selected: c.id === state.group })))),
     el("div", { className: "lanes" }, ...lanes.map((l) => el("section", { className: "lane", ariaLabel: l.key ?? "No value" },
       el("h3", { text: l.key ?? "No value" }),
       ...l.rows.map((id) => {
@@ -900,7 +993,7 @@ window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft
 
 // "/page" and "/database": made first, so that a refusal leaves the line as it
 // was. A page is stepped into, a table stands where it was asked for
-async function pageInside(b, mirror, kind) {
+async function pageInside(b, mirror, kind, form = "table") {
   let id;
   try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
   if (shown !== mirror.id) return;
@@ -912,8 +1005,10 @@ async function pageInside(b, mirror, kind) {
   else { ed.sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
   if (kind === "database") {
     send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
-    // three rows to write in at once
-    await dbEdit(id, [0, 1, 2].map(() => ({ do: "add_row", row: newId() }))).catch(() => null); // `dbEdit` said why, the table is there
+    // three rows to write in at once: a board's in its first lane, and none where a row without a date is not seen
+    const col = needed(form, []), rows = NEEDS[form]?.[0] === "date" ? [] : [newId(), newId(), newId()];
+    await dbEdit(id, [...col, ...(form === "table" ? [] : [{ do: "set_view", view: "first", set: { type: form } }]),
+      ...rows.flatMap((row) => [{ do: "add_row", row }, ...(form === "board" ? [{ do: "set_cell", row, prop: col[0].column, value: col[0].def.options[0] }] : [])])]).catch(() => null); // `dbEdit` said why, the table is there
   }
   await flush();
   open.add(mirror.id);
@@ -1170,7 +1265,7 @@ const HOST = {
     try { localStorage.setItem(SHUT, JSON.stringify(kept)); } catch { /* this run only */ }
   },
   pick(k, b, mirror) {
-    if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return true; }
+    if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type, k.form); return true; }
     if (k.type !== "attach") return false;
     ed.sendText(b, "");
     ed.redraw(mirror, b.id, 0);

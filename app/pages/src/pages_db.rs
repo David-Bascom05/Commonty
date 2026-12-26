@@ -112,15 +112,16 @@ const MAX_FILTERS: usize = 50;
 
 // The window's conditions (filter.js), all of which hold. One on a column that is
 // not there, as another device just deleted it, holds nothing back
-fn filters(asked: &Value, schema: &BTreeMap<String, Value>) -> Result<Vec<Filter>, String> {
+// `stored`: they stand in the document, where another version may have put one that
+// is not known here: that one is left out
+fn filters(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool) -> Result<Vec<Filter>, String> {
     let asked = asked.as_array().map_or(&[][..], |l| l);
     if asked.len() > MAX_FILTERS { return Err("too many filters".into()); }
     let mut out = vec![];
     for f in asked {
         let prop = f["prop"].as_str().ok_or("a filter names a column")?.to_string();
         if !schema.contains_key(&prop) { continue; }
-        let value = to_cell(&f["value"])?;
-        out.push(match f["how"].as_str() {
+        let one = || -> Result<Filter, String> { let value = to_cell(&f["value"])?; Ok(match f["how"].as_str() {
             Some("has") => Filter::Contains { prop, text: f["value"].as_str().ok_or("a filter's words")?.to_string() },
             Some("is") => Filter::Is { prop, value },
             Some("not") => Filter::IsNot { prop, value },
@@ -131,7 +132,8 @@ fn filters(asked: &Value, schema: &BTreeMap<String, Value>) -> Result<Vec<Filter
             Some("on") => Filter::Is { prop, value: Cell::Bool(true) },
             Some("off") => Filter::IsNot { prop, value: Cell::Bool(true) },
             _ => return Err("not a filter".into()),
-        });
+        }) };
+        match one() { Ok(f) => out.push(f), Err(_) if stored => {} Err(e) => return Err(e) }
     }
     Ok(out)
 }
@@ -159,7 +161,9 @@ impl Pages {
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
         // (one that stands in a page is not the page looked at)
         if a["inside"] != true { self.last = Some(page.clone()); }
-        let (schema, order, rows, deleted) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len()) };
+        let (schema, order, rows, deleted, views) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len(), views::list(d)) };
+        // one of its views asked for (null: the first): its sort and the rest are the document's
+        let on = a.get("view").map(|id| views.iter().find(|v| v["id"] == *id).unwrap_or(&views[0]).clone());
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
         let mut targets: BTreeMap<String, Related> = BTreeMap::new();
@@ -210,7 +214,11 @@ impl Pages {
         if let Some(prop) = a["sort"]["prop"].as_str() {
             v.sorts.push(Sort { prop: prop.to_string(), descending: a["sort"]["descending"].as_bool().unwrap_or(false) });
         }
-        let mut all = filters(&a["filter"], &schema)?;
+        for s in on.iter().flat_map(|v| v["sort"].as_array().into_iter().flatten()) {
+            let prop = s["prop"].as_str().unwrap_or_default().to_string();
+            if schema.contains_key(&prop) { v.sorts.push(Sort { prop, descending: s["descending"] == true }); }
+        }
+        let mut all = match &on { Some(v) => filters(&v["filter"], &schema, true)?, None => filters(&a["filter"], &schema, false)? };
         if let Some(text) = a["find"].as_str().filter(|t| !t.is_empty()) {
             if text.chars().count() > 200 { return Err("that search is too long".into()); }
             all.push(Filter::Any { of: schema.keys().map(|k| Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
@@ -222,7 +230,14 @@ impl Pages {
             }
             v.filter = Some(Filter::Any { of: vec![Filter::All { of: all }, Filter::Is { prop: ALSO.into(), value: Cell::Bool(true) }] });
         }
-        if let Some(g) = a["group"].as_str() {
+        // a board's column: its own while it is there and is one, else the first there is
+        let select = |k: &&str| schema.get(*k).is_some_and(|d| d["type"] == "select");
+        let by = match &on {
+            Some(v) if v["type"] == "board" => v["group"].as_str().filter(|k| select(k)).or_else(|| schema.keys().map(String::as_str).find(|k| select(k))),
+            Some(_) => None,
+            None => a["group"].as_str(),
+        };
+        if let Some(g) = by {
             if !schema.contains_key(g) { return Err("no such column".into()); }
             v.group_by = Some(g.to_string());
         }
@@ -242,7 +257,8 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted }))
+        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
+            "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
@@ -299,6 +315,7 @@ impl Pages {
                     if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(s("row")?) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
                     d.set_cell(s("row")?, prop, &cell).map_err(err)?;
                 }
+                Some("set_view") => { id_ok(s("view")?)?; views::set(d, s("view")?, &e["set"])?; }
                 Some("add_column") => {
                     let col = s("column")?;
                     id_ok(col)?;

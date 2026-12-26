@@ -21,7 +21,12 @@ const KIND = [
   { type: "divider", label: "Divider", sign: "—", hint: "---", words: "line rule separator hr horizontal" },
   { type: "toc", label: "Contents", icon: "menu", hint: "", words: "table of contents outline toc index" },
   { group: "Tables", type: "table", label: "Table", sign: "⊞", hint: "", words: "grid rows columns cells simple" },
-  { type: "database", label: "Database", icon: "all", hint: "", words: "table spreadsheet board calendar gallery timeline kanban" },
+  { type: "database", label: "Database", icon: "all", hint: "", words: "table spreadsheet rows columns" },
+  { type: "database", form: "board", label: "Board", icon: "all", hint: "", words: "kanban cards lanes status database" },
+  { type: "database", form: "calendar", label: "Calendar", icon: "clock", hint: "", words: "month date schedule database" },
+  { type: "database", form: "gallery", label: "Gallery", icon: "photos", hint: "", words: "cards pictures grid database" },
+  { type: "database", form: "list", label: "List", icon: "menu", hint: "", words: "database" },
+  { type: "database", form: "timeline", label: "Timeline", icon: "clock", hint: "", words: "gantt schedule plan roadmap database" },
   { group: "Pages and links", type: "page", label: "Page", icon: "file", hint: "", words: "subpage sub-page new inside" },
   { type: "link", label: "Link to a page", icon: "at", hint: "@", words: "page mention at insert embed reference", writes: () => "@" },
   { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark embed insert href http" },
@@ -32,7 +37,7 @@ const KIND = [
   { type: "attach", only: "pdf", label: "PDF", icon: "file", hint: "", words: "document upload" },
   { type: "attach", label: "File from this device", icon: "upload", hint: "", words: "attachment attach document upload computer insert" },
   { type: "file", label: "File from Files", icon: "folder", hint: "", words: "attachment document insert embed" },
-  { group: "In the text", type: "today", label: "Today's date", icon: "clock", hint: "", words: "date day now", writes: day(0) },
+  { group: "In the text", type: "today", label: "Today's date", icon: "clock", hint: "", words: "date day now time", writes: day(0) },
   { type: "today", quiet: true, label: "Tomorrow's date", icon: "clock", hint: "", words: "date", writes: day(1) },
   { type: "today", quiet: true, label: "Yesterday's date", icon: "clock", hint: "", words: "date", writes: day(-1) },
   { type: "today", quiet: true, label: "The time now", icon: "clock", hint: "", words: "time now clock", writes: () => new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) },
@@ -67,7 +72,8 @@ export const KINDS = [...KIND,
 // the commands a table's cell takes: words, and how they look
 export const inCell = (k) => Boolean(k.writes) || ["web", "tone", "colour"].includes(k.does);
 
-// the commands for what is typed behind "/": those named so first, then those
+// the commands for what is typed behind "/": the one named just so, then those
+// whose name begins so (a database's forms once they are written out), then those
 // known by another word, then those that have each of several words
 export function found(query) {
   const q = letters(query);
@@ -77,7 +83,7 @@ export function found(query) {
   const asked = of(query).filter(Boolean), each = (k) => asked.length > 1 && asked.every((a) => of(`${k.label} ${k.words}`).some((w) => w.startsWith(a)));
   const open = KINDS.filter((k) => !k.quiet), quiet = q.length > 1 ? KINDS.filter((k) => k.quiet) : [];
   const is = (k) => !k.whole && of(`${k.label} ${k.words}`).includes(q);
-  const by = [open.filter((k) => starts(k.label)), open.filter(is), quiet.filter(is), open.filter((k) => starts(k.words)), open.filter(each),
+  const by = [open.filter((k) => letters(k.label) === q), open.filter((k) => !k.form && starts(k.label)), open.filter(is), quiet.filter(is), open.filter((k) => starts(k.label)), open.filter((k) => starts(k.words)), open.filter(each),
     quiet.filter((k) => (k.whole ? letters(k.label).startsWith(q) : starts(k.label))), quiet.filter((k) => starts(k.words)), quiet.filter(each)];
   return [...new Set(by.flat())];
 }
