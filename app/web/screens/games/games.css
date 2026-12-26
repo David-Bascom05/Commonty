@@ -92,6 +92,8 @@
 @media (max-width: 900px) {
   .games-page .open { grid-template-columns: 220px minmax(0, 1fr) auto; gap: 24px; padding: 28px; }
   .games-page .cover.big { width: 220px; margin-block: 0; }
+  /* a long refusal lifts Start: clear of the close button */
+  .games-page .open .actions { padding-top: 36px; }
 }
 @media (max-width: 760px) {
   .games-page .ribbon { top: var(--header); bottom: 0; transform: none; overflow: auto; }
@@ -99,7 +101,7 @@
   .games-page .cover.big { width: 180px; margin-block: 0; }
   .games-page .open .body { height: auto; }
   .games-page .open .fields { flex: none; overflow: visible; mask-image: none; padding-bottom: 0; }
-  .games-page .open .actions { align-items: flex-start; text-align: left; }
+  .games-page .open .actions { align-items: flex-start; text-align: left; padding-top: 0; }
 }
 
 /* the settings form */
