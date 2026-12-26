@@ -473,10 +473,8 @@ impl Blobs for Theirs {
     fn delete(&self, n: &str) -> Result<(), String> { self.b.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.b.list(p) }
     fn age(&self) -> Option<i64> { Some(0) }
-    fn update_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
-        if !self.away.load(Ordering::SeqCst) { return self.update(n, join, change); }
-        assert!(change(None)?.is_none(), "made of nothing, beside the one on the boxes");
-        Ok(None)
+    fn update_if_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        if self.away.load(Ordering::SeqCst) { Ok(None) } else { self.update(n, join, change) }
     }
 }
 

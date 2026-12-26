@@ -1784,16 +1784,15 @@ impl Music {
         }
     }
 
-    // the record as it is with them, once it is written; none while it is only on the boxes
+    // the record as it is with them, once it is written; none while some of it is only on the
+    // boxes, also with a copy of this device's own here: a choice is not to be one side of a join
     fn write_choices(&self, mine: &Mine, now: i64) -> Result<Option<Settings>, String> {
         let name = Personal::settings();
         let n = name.as_str();
-        let there = mine.0.list(n)?.iter().any(|(name, _)| name == n);
         let mut made = None;
-        mine.0.update_here(n, join_settings, &mut |stored| {
+        mine.0.update_if_here(n, join_settings, &mut |stored| {
             let on = match stored {
                 Some(b) => serde_json::from_slice::<Settings>(b).map_err(|_| format!("{n} in your storage cannot be read, so it is left as it is"))?,
-                None if there => return Ok(None),
                 None => self.local.own.settings.clone(),
             };
             let with = Settings { changed: now.max(on.changed.saturating_add(1)), ..self.local.chosen.over(&on) };

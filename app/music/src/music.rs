@@ -905,6 +905,7 @@ impl Blobs for Store<'_> {
     }
     fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update(name, join, change) }
     fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update_here(name, join, change) }
+    fn update_if_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update_if_here(name, join, change) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // the app's own names only: any other file under music/ is the person's,
         // and is never read, joined or freed as Music's
@@ -1755,8 +1756,46 @@ pub(crate) mod tests {
         assert!(!open().lock().unwrap().contains_key(&d.dir));
     }
 
-    // a person who had folders of these names before the app keeps them as they were
+    // Two devices saved their settings, and the other's are only on a silent box, by a clock that
+    // runs ahead: what is chosen here shows at once and is what stands once theirs are read
     #[cfg(unix)]
+    #[test]
+    fn a_setting_chosen_beside_another_devices_newer_settings_stands() {
+        use commonty_app_device::testing::{second, until_whole, with_slow_box};
+        use commonty_music_store::mine::Settings;
+        const AT: &str = "music/p/settings";
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(&tmp.path().join("d"));
+        let choose = |at: i64, c: Choices| { let lib = opened(&d).unwrap().lib; let mut m = lib.write().unwrap(); m.choose(&Mine(&Store(&d)), at, c).unwrap(); m.settings().clone() };
+        choose(100, Choices { cache_cap: Some(Some(5)), ..Default::default() });
+        until_whole(&d);
+        let mut other = second(&d, &tmp.path().join("other"), &slow);
+        let was: Settings = serde_json::from_slice(&other.get(AT).unwrap()).unwrap();
+        other.put(AT, &serde_json::to_vec(&Settings { cache_cap: Some(9), original_on_data: !was.original_on_data, changed: 9_000, ..was.clone() }).unwrap()).unwrap();
+        // this device's own next one, before it hears of theirs
+        choose(110, Choices { download_cap: Some(Some(4)), ..Default::default() });
+        other.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+        let sides = |d: &Device| d.with_client(|c| Ok((c.heads_of(AT).len(), commonty_storage::merged::here(c, AT)))).unwrap();
+        assert_eq!(sides(&d), (2, false), "their settings are on the box alone");
+        slow.hold();
+        let began = std::time::Instant::now();
+        let shown = choose(200, Choices { cache_cap: Some(Some(8)), ..Default::default() });
+        let took = began.elapsed();
+        slow.release();
+        assert!(took < std::time::Duration::from_millis(500), "it waited for the box: {took:?}");
+        assert_eq!((shown.cache_cap, shown.download_cap), (Some(8), Some(4)));
+        let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
+        let lib = opened(&d).unwrap().lib;
+        lib.write().unwrap().refresh(&Store(&d), &Mine(&Store(&d)), &standing, 300).unwrap();
+        let stored: Settings = serde_json::from_slice(&d.get_file(AT).unwrap()).unwrap();
+        for s in [lib.read().unwrap().settings().clone(), stored] {
+            assert_eq!((s.cache_cap, s.download_cap, s.original_on_data), (Some(8), Some(4), !was.original_on_data));
+        }
+        assert_eq!(sides(&d), (1, true), "one record again");
+    }
+
     // Beside a box that says nothing, with the record on this device or only there, what a person
     // changes is done at once, stands after a restart, and nothing of the stored one is lost
     #[cfg(unix)]
@@ -1828,6 +1867,8 @@ pub(crate) mod tests {
         assert!(late.is_empty(), "waited for the box: {late:?}");
     }
 
+    // a person who had folders of these names before the app keeps them as they were
+    #[cfg(unix)]
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

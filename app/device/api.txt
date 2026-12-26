@@ -242,6 +242,7 @@ crate::device: impl By<'_> :: pub fn take_file(&self, name: &str, reader: &mut d
 crate::device: impl By<'_> :: pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::device: impl By<'_> :: pub fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String>
+crate::device: impl By<'_> :: pub fn update_if_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>

@@ -50,6 +50,11 @@ pub trait Blobs: Sync {
     fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
         self.update(name, join, change)
     }
+    /// `update`, if all there is of it is on this device; else nothing is
+    /// changed, `change` is not asked, and it is None
+    fn update_if_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.update(name, join, change)
+    }
     /// A new file; its stamp where that is known
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         self.put(name, bytes)?;

@@ -430,6 +430,12 @@ impl By<'_> {
         self.with_client_mut(|c| merged::update_here(c, name, join, change))
     }
 
+    /// `merged::update` if it asks no box: else None, with nothing changed
+    pub fn update_if_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.writes(name)?;
+        self.with_client_mut(|c| if merged::here(c, name) { merged::update(c, name, join, change) } else { Ok(None) })
+    }
+
     /// `merged::change_on`: what a person changed, made from `before`, which
     /// had the stamp `seen` (`merged::stamp`) when it was read. No box is
     /// asked. The record's stamp now, and the record
