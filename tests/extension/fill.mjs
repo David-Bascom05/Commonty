@@ -841,6 +841,39 @@ test("only the kinds that are wanted", async () => {
   await join1.reload(); await wait(300); await join1.click("#p"); await menuUp(join1);
 });
 
+// a kind that is not wanted is not offered after an unlock either
+test("only the kinds that are wanted, locked and then unlocked", async () => {
+  await freshCounts();
+  const opened = async (over = {}) => {
+    await say("lock");
+    const p = await visit("/"); await browsers(p); await waits(p, over); await p.click("#u");
+    const m = await menuUp(p); await wait(300); // (no press is taken before)
+    assert.match(await m.locator(".note").textContent(), /Commonty is locked/);
+    seen = []; await m.locator(".go").click(); await until(() => seen.includes("unlock window"), "asked");
+    await say("unlock");
+    return [p, m];
+  };
+  const rows = async (m) => { await m.waitForSelector(".row"); return m.locator(".row .sub").allTextContents(); };
+  await offers(false, "passkey", "new", "card", "address");
+  assert.ok(!(await rows((await opened())[1])).some((t) => t.startsWith("Passkey")), "no passkey");
+  // locked, a field for none of the kinds that are wanted: nothing
+  await say("lock");
+  const join1 = await visit("/join"); await join1.click("#p"); await noMenu(join1);
+  const shop = await visit("/card", "shop.test"); await shop.locator("input").first().click(); await noMenu(shop);
+  await say("unlock");
+  // passkeys alone
+  await offers(true, "passkey"); await offers(false, "login");
+  assert.ok((await rows((await opened())[1])).every((t) => t.startsWith("Passkey")), "passkeys alone");
+  // switched off while the menu waits for the unlock
+  await say("lock");
+  const p = await visit("/"); await browsers(p); await waits(p); await p.click("#u");
+  const m = await menuUp(p); await wait(300);
+  await ctx.serviceWorkers()[0].evaluate(() => chosen.offer("passkey", false));
+  await m.locator(".go").click(); await until(() => !menuOf(p), "gone");
+  await say("unlock");
+  await offers(true, "login", "passkey", "new", "card", "address");
+});
+
 test("a new password from the popup", async () => {
   const p = await visit("/join"), w = ctx.serviceWorkers()[0];
   const open = async (over) => { const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#new"); await pop.click("#new"); await until(() => pop.locator("#pw").textContent(), "made"); return pop; };
