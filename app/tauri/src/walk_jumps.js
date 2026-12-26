@@ -11,6 +11,11 @@
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const drag = (t) => { const bar = document.querySelector(".mv-player .mv-seek"); bar.value = String(Math.round(t)); bar.dispatchEvent(new Event("input", { bubbles: true })); };
   const key = (k) => __mv.p().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  // the pictures are judged bare: the player's own shade and words over a
+  // paused one have their steps in the walk
+  const bare = new CSSStyleSheet();
+  bare.replaceSync(".mv-player.paused::before, .mv-player .mv-now { display: none !important; } .mv-player .mv-p-top, .mv-player .mv-controls { background: none !important; }");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, bare];
   // by hand: the arrows, tapped and held, the bar dragged and clicked, on and
   // back; ten of them while it plays, ten while it is paused
   const ask = (what) => note(`hand ${JSON.stringify(what)}`);

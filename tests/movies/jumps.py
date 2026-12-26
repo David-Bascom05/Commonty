@@ -14,11 +14,18 @@ person's is read or shown, nothing is heard, and all of it is deleted after.
   jumps.py <commonty-app, from "cargo build -p commonty-app"> [kind.way ...]
 
 kinds as in jump-film.sh; ways: mp4 (played as it is), mkv (rewrapped),
-converted (encoded again). With none named, all of CASES.
+converted (encoded again). With none named, all of CASES. A size can follow
+(hevc.mkv@1920x1080), else 640x360.
   --jumps 200   how many for each film
   --jobs 2      windows at once
   --gpu         decoded and drawn by this computer's graphics chip where its
                 drivers do it, as in a person's window; else all in software
+  --green       for a computer whose graphics chip shows wrong (green)
+                pictures: --gpu and --hand with GREEN's films, at the sizes
+                films have; every picture on the window's screen is compared
+                with what ffmpeg decodes in software, the wrong ones are kept
+                with the right one beside them (DIR, or ./green-pictures), and
+                at the end each film's decoder, format and size are named
   --hand        by the display's own keyboard and mouse (xdotool), as a person
                 skips about: arrows tapped and held, the bar dragged and
                 clicked, half of it while the film is paused
@@ -40,15 +47,26 @@ import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-CASES = ["h264.mp4", "h264.mkv", "h264.converted", "h264-open.mp4", "h264-open.mkv", "hevc.mp4", "hevc.mkv",
+CASES = ["h264.mp4", "h264.mkv", "h264.converted", "h264-far.mp4", "h264-far.mkv", "h264-open.mp4", "h264-open.mkv", "hevc.mp4", "hevc.mkv",
          "hevc10-open.mp4", "hevc10-open.mkv", "hevc10-open.converted", "av1-10.mp4", "av1-10.mkv", "av1-10.converted"]
+# sizes a chip's decoder pads its pictures for (1080 and 804 lines are no
+# whole number of blocks), and the formats it decodes
+GREEN = [f"{kind}@{size}" for size in ("640x360", "1280x720", "1920x1080", "1920x804", "3840x2160")
+         for kind in ("h264.mp4", "h264.mkv", "hevc.mp4", "hevc10.mkv", "av1.mp4", "av1-10.mkv")]
 FPS = 24
 # ms the picture from before a jump may stand after the player landed
 LATE = 1000
+# every film's picture is measured on this grid, whatever its size
 FILM = (640, 360)
+# the software decode each picture is compared with: this many blocks of it
+GRID = (64, 36)
+# how far a colour may be from it, and in how many of the places looked at
+# (the window's own rounding and scaling stay well under it)
+OFF, SOME = 40, 0.08
 # the walk's steps before the player that these runs do without
 SKIP = ("Login,SecurityKey,Recovery,RecoveryShow,RecoveryCheck,RecoveryCheckWrong,Approve,ApproveOlder,ApproveCompare,TypeCode,TypedCode,Welcome,"
-        "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesClose,MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread")
+        "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesFirstPaint,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesNoCaptions,MoviesClose,"
+        "MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread,MoviesSettings,MoviesRemove,MoviesTrash,MoviesRestored")
 
 
 # the windows open now, each its own process group
@@ -84,17 +102,27 @@ class Screen:
                         "-i", "-", "-frames:v", "1", str(path)], input=b"".join(rows), check=False)
 
 
-def picture_in(box):
-    """Where the film's picture is inside the video's box (contained in it)."""
+def picture_in(box, size):
+    """Where the film's picture is inside the video's box (contained in it),
+    and how large FILM's grid is there."""
     x, y, w, h = box
-    s = min(w / FILM[0], h / FILM[1])
-    return x + (w - FILM[0] * s) / 2, y + (h - FILM[1] * s) / 2, s
+    s = min(w / size[0], h / size[1])
+    pw, ph = size[0] * s, size[1] * s
+    return x + (w - pw) / 2, y + (h - ph) / 2, pw / FILM[0], ph / FILM[1]
 
 
-def read(screen, box):
+def decoded(film, out):
+    """Every picture of the film as ffmpeg decodes it in software, in GRID blocks."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-i", str(film), "-an", "-vf",
+                    f"scale={GRID[0]}:{GRID[1]}:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24", "-f", "rawvideo", str(out)], check=True)
+    with open(out, "rb") as f:
+        return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+
+
+def read(screen, box, size=FILM, right=None):
     """The number of the picture on the screen, and what is wrong with it."""
-    ox, oy, s = picture_in(box)
-    at = lambda x, y: screen.rgb(ox + x * s, oy + y * s)
+    ox, oy, sx, sy = picture_in(box, size)
+    at = lambda x, y: screen.rgb(ox + x * sx, oy + y * sy)
     n = half = green = dark = 0
     for k in range(12):
         lum = sum(sum(at(k * 52 + 30 + dx, y)) for dx in (-9, 0, 9) for y in (105, 115, 125)) / 27
@@ -103,11 +131,23 @@ def read(screen, box):
         elif lum > 70:
             half += 1
     # colours: beside the middle (the play button) and below the film's name
-    spots = [at(x, y) for y in (40, 55, 70, 158, 175, 195, 215, 230) for x in range(130 if y < 80 else 20, 630, 24) if not 240 < x < 400]
-    for r, g, b in spots:
+    places = [(x, y) for y in (45, 55, 65, 165, 175, 195, 215, 235) for x in range(135 if y < 80 else 15, 630, 20) if not 240 < x < 400]
+    spots = [at(x, y) for x, y in places]
+    one = GRID[0] * GRID[1] * 3
+    other = 0
+    for (x, y), (r, g, b) in zip(places, spots):
         green += g > r + 24 and g > b + 24
         dark += r + g + b < 36
-    wrong = [w for w, is_so in (("green", green > 3), ("black", dark > len(spots) * 0.8), ("bars half way", half > 0)) if is_so]
+        if right and (n + 1) * one <= len(right):
+            i = n * one + (y // 10 * GRID[0] + x // 10) * 3
+            if max(abs(r - right[i]), abs(g - right[i + 1]), abs(b - right[i + 2])) > OFF:
+                # a point beside a block's average, where colours change fast:
+                # wrong is what is nowhere around it either
+                around = [i + dy * GRID[0] * 3 + dx * 3 for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+                          if 0 <= x // 10 + dx < GRID[0] and 0 <= y // 10 + dy < GRID[1]]
+                other += any(not min(right[j + c] for j in around) - OFF <= v <= max(right[j + c] for j in around) + OFF for c, v in enumerate((r, g, b)))
+    wrong = [w for w, is_so in (("green", green > 3), ("black", dark > len(spots) * 0.8), ("bars half way", half > 0),
+                               ("not as decoded in software", other > len(spots) * SOME)) if is_so]
     return n, wrong
 
 
@@ -146,6 +186,22 @@ def judge(jump, readings):
     return out, stood
 
 
+def times(took):
+    """What each sort of jump took until its picture was on the screen: the
+    middle one, and the one that nine in ten were faster than."""
+    out = []
+    for name in ("short on", "short back", "long on", "long back"):
+        t = sorted(took.get(name, []))
+        if t:
+            out.append(f"{name} {t[len(t) // 2]:.0f} ms (nine in ten {t[len(t) * 9 // 10]:.0f}, {len(t)} jumps)")
+    return "; ".join(out)
+
+
+# the jumps that are one act each (walk_jumps.js), by the page's own keys and
+# bar; by hand the time to press is in them, and they are not timed
+SINGLE = {0, 1, 2, 3, 5, 6}
+
+
 def press(d, said, what):
     """One thing done with the hidden display's own keyboard or mouse."""
     display = re.search(rb"on Xvfb (:\d+)", said)[1].decode()
@@ -164,19 +220,24 @@ def press(d, said, what):
 
 
 def one(app, case, a, root, logs):
-    kind, way = case.rsplit(".", 1)
+    kind, way = case.partition("@")[0].rsplit(".", 1)
+    size = case.partition("@")[2] or "x".join(map(str, FILM))
+    pixels = tuple(map(int, size.split("x")))
     d = root / case
     for sub in ("data", "config", "cache", "state", "run", "tmp", "etc", "fb"):
         (d / sub).mkdir(parents=True)
     (d / "run").chmod(0o700)
     film = d / f"Jump.Film.2020.{'mp4' if way == 'mp4' else 'mkv'}"
-    subprocess.run(["bash", str(HERE / "jump-film.sh"), "ffmpeg", kind, str(film)], check=True)
+    subprocess.run(["bash", str(HERE / "jump-film.sh"), "ffmpeg", kind, str(film), size], check=True)
+    right = decoded(film, d / "right.rgb")
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS")}
     env.update(HOME=str(d), XDG_DATA_HOME=str(d / "data"), XDG_CONFIG_HOME=str(d / "config"),
                XDG_CACHE_HOME=str(d / "cache"), XDG_STATE_HOME=str(d / "state"), XDG_RUNTIME_DIR=str(d / "run"),
                XDG_CONFIG_DIRS=str(d / "etc"), TMPDIR=str(d / "tmp"), GDK_BACKEND="x11", PULSE_SERVER="unix:/nonexistent",
                GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
+    # what the window's player decodes with, and what comes out of it
+    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,videodecoder:4", GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
     if a.hand:
@@ -185,6 +246,7 @@ def one(app, case, a, root, logs):
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
+    took = {}
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -199,7 +261,7 @@ def one(app, case, a, root, logs):
                     time.sleep(0.05)
                 else:
                     now = time.time() * 1000
-                    readings.append((now, *read(screen, box)))
+                    readings.append((now, *read(screen, box, pixels, right)))
                     count += 1
                     # a wrong moment kept as it was seen
                     if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
@@ -236,6 +298,9 @@ def one(app, case, a, root, logs):
                     new = [w[0] - j["t0"] for w in readings if w[0] >= j["t0"] and abs(w[1] - j["to"] * FPS / 1000) <= 30]
                     if new:
                         first.append(new[0])
+                        if not a.hand and j["kind"] in SINGLE:
+                            far = j["to"] - j["from"]
+                            took.setdefault(f"{'short' if abs(far) < 12000 else 'long'} {'on' if far > 0 else 'back'}", []).append(new[0])
                     readings = readings[-60:]
             if p.poll() is None:
                 bad.append(({}, f"not done in {a.limit} s"))
@@ -252,6 +317,8 @@ def one(app, case, a, root, logs):
     lines = [f"{'BAD' if bad else 'ok '} {case}: {jumps} jumps, {len(bad)} bad, {count} pictures read; the new picture after {middle} in the middle, the one before stood at most {max(stands, default=0):.0f} ms after landing{f'; encoded anew after its decoder stopped, {again} time' if again else ''}"]
     if again > 1:
         bad.append(({}, f"its decoder stopped {again} times"))
+    if took:
+        lines.append(f"      {times(took)}")
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
     print("\n".join(lines), flush=True)
