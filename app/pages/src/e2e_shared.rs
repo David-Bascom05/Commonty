@@ -136,4 +136,9 @@ fn a_familys_pages_are_read_and_written_by_its_people() {
     org(json!({ "do": "grant", "id": family, "who": { "person": ravis }, "rung": "read", "at": { "service": "files" }, "pin": PIN }));
     let _ = shared::all(&ravi);
     assert_eq!(write(&ravi, &page, "not mine to write"), Err("You can read this page, not change it".into()));
+
+    // and one who is taken out no longer has them in the list
+    org(json!({ "do": "remove", "id": family, "person": ravis, "pin": PIN }));
+    let _ = shared::all(&ravi);
+    assert!(!tree(&ravi).iter().any(|n| n["section"] == *family));
 }

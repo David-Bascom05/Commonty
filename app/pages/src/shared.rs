@@ -45,6 +45,8 @@ struct Place {
     looked: Option<Instant>,
     // a send is on its way
     planned: bool,
+    // the person is no longer in the space: kept here, shown nowhere
+    left: bool,
 }
 
 #[derive(Default)]
@@ -147,7 +149,7 @@ fn open_place(d: &Device, ns: Namespace, may: bool, key: &dyn DeviceKey) -> Resu
     let new = !dir.exists();
     let pages = if new { Pages::new(device) } else { restored_in(&dir, device, &|s| key.unseal(s).map_err(|e| e.to_string()))? };
     keep_place(&dir, &seal, &ns, may)?;
-    Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false })
+    Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false, left: false })
 }
 
 fn keep_place(dir: &Path, seal: &Key, ns: &Namespace, may: bool) -> Result<(), String> {
@@ -263,7 +265,7 @@ fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
 pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
     let what = a["do"].as_str().unwrap_or_default();
     if !matches!(what, "open" | "search") { return; }
-    s.memory(|p: &mut Places| for place in p.all.values_mut() {
+    s.memory(|p: &mut Places| for place in p.all.values_mut().filter(|p| !p.left) {
         let Ok(mut r) = place.open.pages.handle(a) else { continue };
         let list = if what == "open" { "tree" } else { "hits" };
         let mut more = r[list].take();
@@ -349,6 +351,8 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
 // opened once, to see whether it is one of pages
 fn discover(d: &Device, s: &Sitting) -> Result<bool, String> {
     let orgs = d.org(&Org::List)?;
+    let here: BTreeSet<&str> = orgs.as_array().into_iter().flatten().filter_map(|o| o["id"].as_str()).collect();
+    s.memory(|p: &mut Places| for x in p.all.values_mut() { x.left = !here.contains(x.ns.record.as_str()); });
     let mut new = false;
     for record in orgs.as_array().into_iter().flatten().filter_map(|o| o["id"].as_str()) {
         let found = match d.shared_namespaces(record, Service::Files) {
@@ -386,7 +390,7 @@ pub(crate) fn sync(s: &Sitting) {
     if let Err(e) = load(d, s) { eprintln!("pages: {e}"); return; }
     let old = |t: Option<Instant>| t.is_none_or(|t| t.elapsed() > LOOK_AGAIN);
     let Some((due, search)) = s.memory(|p: &mut Places| {
-        let due: Vec<String> = p.all.iter().filter(|(_, x)| old(x.looked) || !x.planned && (x.open.pages.unsent() || !waiting(&x.open.dir).is_empty())).map(|(t, _)| t.clone()).collect();
+        let due: Vec<String> = p.all.iter().filter(|(_, x)| !x.left && (old(x.looked) || !x.planned && (x.open.pages.unsent() || !waiting(&x.open.dir).is_empty()))).map(|(t, _)| t.clone()).collect();
         (due, old(p.searched))
     }) else { return };
     let mut came = false;
@@ -420,6 +424,7 @@ pub(crate) fn changed(d: &Device, ns: &Namespace) -> Option<Result<(), String>> 
 pub(crate) fn all(d: &Device) -> Result<(), String> {
     let s = d.this_sitting().ok_or("locked")?;
     load(d, &s)?;
-    for at in s.memory(|p: &mut Places| p.all.keys().cloned().collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; }
-    discover(d, &s).map(|_| ())
+    discover(d, &s)?;
+    for at in s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| !x.left).map(|(t, _)| t.clone()).collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; }
+    Ok(())
 }
