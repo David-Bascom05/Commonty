@@ -16,7 +16,7 @@ async function until(what, ready) {
 }
 
 // the device: names as app/device/src/files.rs makes them
-const device = { things: [], folders: [], held: null, asked: [], left: [], more: {}, photos: [], changed: [] };
+const device = { things: [], folders: [], held: null, asked: [], left: [], more: {}, photos: [], films: [], songs: [], changed: [] };
 const has = (n, name) => (name.endsWith("/") ? n.startsWith(name) : n === name);
 const taken = (n) => device.things.some((t) => t.name === n || t.name.startsWith(`${n}/`)) || device.folders.some((f) => f.startsWith(`${n}/`));
 const named = (path) => {
@@ -71,6 +71,8 @@ const answers = {
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
   },
+  movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
+  music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
   photos: ({ action }) => {
     if (action.do === "named") return device.photos;
     if (action.do === "session") return { token: "t" };
@@ -533,6 +535,49 @@ tests["photos are shown by their names, opened, and changed nowhere here"] = asy
     document.querySelector(".ph-bar button").click();
     await until("back at it", () => picked().join() === id(1));
   } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
+};
+
+// films and songs stand in Files by the names Movies and Music give them
+tests["films and songs are shown by their names, with folders' sizes, and changed nowhere here"] = async () => {
+  const { go, status } = await import("/app.js");
+  const letters = "c".repeat(32), list = doing.list;
+  device.films = [{ id: "v1", title: "t1", name: "Movies/Arrival (2016)/arrival.mkv", size: 999_960, time: now }];
+  device.songs = [{ id: "s1", album: "a1", name: "Music/Low Tide/Harbour/01 Slack water.flac", size: 2_000_000, time: now }];
+  doing.list = () => ({ ...list(), apps: [{ app: "movies", name: `movies/v/${letters}`, size: 5, time: now }, { app: "music", name: `music/t/${letters}`, size: 5, time: now }] });
+  const said = (c) => all(`.fs-row .${c}`).map((t) => t.textContent).join();
+  try {
+    status.settings.filesApps = true;
+    await fresh(["b.txt"]);
+    go("files", { view: "apps" }); await until("both apps' folders", () => said("t") === "Movies,Music");
+    check("each folder's size", said("sz") === "1.0 MB,2.0 MB", said("sz"));
+    document.querySelector(".fs-head .by-size").click(); await until("the largest first", () => said("t") === "Music,Movies");
+    document.querySelector(".fs-head .by-name").click();
+    go("files", { view: "apps", folder: "Music/Low Tide/Harbour" }); await until("the song", () => said("t") === "01 Slack water.flac");
+    check("when it was added, by the hour today", /\d:\d\d/.test(said("when")), said("when"));
+    click("s1"); key("Delete"); key("F2"); await frame();
+    check("not deleted or renamed", !device.asked.length && !document.querySelector(".fs-name"), device.asked);
+    go("files", { view: "search", query: "arrival" }); await until("found by name", () => names().join() === "v1");
+    check("no letters", !document.querySelector(".fs").textContent.includes("cccc"));
+  } finally { doing.list = list; device.films = []; device.songs = []; status.settings.filesApps = false; go("files"); }
+};
+
+// in the grid there are no columns to press
+tests["the grid is sorted from a menu"] = async () => {
+  const { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
+  await fresh(["a.txt", "b.txt"]);
+  device.things.find((t) => t.name === "b.txt").size = 5_000_000;
+  go("files"); await until("the list", () => names().length === 2);
+  try {
+    files.look({ grid: true }); await frame();
+    const pick = async (label) => {
+      document.querySelector(".fs-sort button").click();
+      await until("the menu", () => document.querySelector(".c-menu"));
+      [...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.startsWith(label)).click(); await frame();
+    };
+    await pick("Size"); await until("the largest first", () => names().join() === "b.txt,a.txt");
+    await pick("Size"); await until("the smallest first", () => names().join() === "a.txt,b.txt");
+    await pick("Name"); await until("by name", () => names().join() === "a.txt,b.txt");
+  } finally { files.look({ grid: false, by: "name", down: false }); }
 };
 
 // whatever a shared viewer opens anywhere opens from Files, in the whole room
