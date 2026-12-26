@@ -73,6 +73,10 @@ impl PieceStore for Watched {
         self.up()?;
         self.inner.put(name, bytes)
     }
+    fn put_catalog(&self, name: &str, bytes: &[u8], revision: commonty_storage::boxes::Revision) -> io::Result<()> {
+        self.up()?;
+        self.inner.put_catalog(name, bytes, revision)
+    }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         self.up()?;
         self.inner.get(name)
