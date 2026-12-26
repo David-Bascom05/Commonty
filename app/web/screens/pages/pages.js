@@ -1099,8 +1099,7 @@ function insetEl(b, mirror) {
       now.title = to;
       const n = tree.find((x) => x.id === now.page);
       if (n) n.title = to;
-      const side = document.querySelector(`.pages-side [data-page="${CSS.escape(now.page)}"] .label`);
-      if (side) side.textContent = to || "Untitled";
+      inSide(now.page, { name: to || "Untitled" });
       sendTo(now.page, { do: "set_title", page: now.page, title: to }, was);
     },
     onkeydown: (e) => {
