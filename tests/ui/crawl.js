@@ -15,8 +15,10 @@ async function open(app, href, box) {
   const screen = app.render(href);
   box.replaceChildren(screen);
   await settle();
-  // the links a person can see and press
-  return [...box.querySelectorAll("a[href]")].filter((a) => a.getClientRects().length && getComputedStyle(a).visibility !== "hidden")
+  // the links a person can see and press: not past the edge of the window,
+  // but behind a "More" that shows
+  const seen = (a) => a.getClientRects().length && getComputedStyle(a).visibility !== "hidden" && a.getBoundingClientRect().left < innerWidth - 8;
+  return [...box.querySelectorAll("a[href]")].filter((a) => seen(a) || (a.hidden && [...a.parentNode.querySelectorAll(":scope > .more")].some(seen)))
     .map((a) => a.getAttribute("href")).filter((h) => h.startsWith("/"));
 }
 
