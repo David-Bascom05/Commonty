@@ -101,6 +101,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
   }
   function lay() {
     inner.style.height = `${(total() + 1) * HIGH}px`;
+    inner.style.width = `${lefts[all.columns.length]}px`; // as wide as its rows
     box.ariaRowCount = String(total() + 1);
     drawnAs = "";
     draw();
