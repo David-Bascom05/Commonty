@@ -331,39 +331,52 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     if head.fork.is_some() && t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
         return Ok(json!({ "ready": false, "why": ["The fork's branch moved since its last revision: its author's app records the new one"] }));
     }
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", &local.username)?;
-    let mut why = Vec::new();
-    if conflict {
-        why.push("This branch has conflicts with its base".to_string());
-    }
     let recs = &h.recs;
     let rules = crate::protect::rules_of(&h.acc, recs, &h.fold);
     let default = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
-    if let Some(m) = merged {
-        let sets = rules.by(&rules.named()).unwrap_or_default();
-        // who owns the runners of the head's checks, asked of the controller
-        // for this author and kept beside the checks (the rule "a machine the
-        // author doesn't own"); unanswered, that rule stays unmet
-        if let Err(e) = crate::checks::ask_owners(c, repo, &head_tip, &crate::record::hex(&t.author)) {
-            eprintln!("git: who owns the runners not asked: {e}");
-        }
-        let public = repo::locate(c, repo).1;
-        let signers = c.signers();
-        let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
-        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default, &held);
+    let sets = rules.by(&rules.named()).unwrap_or_default();
+    // who owns the runners of the head's checks, asked of the controller
+    // for this author and kept beside the checks (the rule "a machine the
+    // author doesn't own"); unanswered, that rule stays unmet
+    if let Err(e) = crate::checks::ask_owners(c, repo, &head_tip, &crate::record::hex(&t.author)) {
+        eprintln!("git: who owns the runners not asked: {e}");
+    }
+    let public = repo::locate(c, repo).1;
+    let signers = c.signers();
+    let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
+    // judged by each way, as the rules may take one and refuse another; with
+    // no rules a merge speaks for all three
+    let every = [("merge", Method::Merge), ("squash", Method::Squash), ("rebase", Method::Rebase)];
+    let ruled = !rules.current.is_empty();
+    let mut ways: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut unmet = None;
+    for (name, method) in every.into_iter().take(if ruled { 3 } else { 1 }) {
+        let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, "probe", &local.username)?;
+        let Some(m) = merged.filter(|_| !conflict) else {
+            unmet.get_or_insert_with(|| vec!["This branch has conflicts with its base".to_string()]);
+            continue;
+        };
+        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default, &held).map(|mut p| {
+            p.method = method;
+            p
+        });
         match crate::protect::judge(&git, &sets, &base_ref, &default, Some(&base_tip), Some(&m), false, h.owner, Rung::Owner, pull, &|_| None) {
-            Ok(j) => {
-                for b in j.broken.iter().filter(|b| b.bypassed) {
-                    why.push(format!("Bypassing: {} ({})", commonty_git_core::protect::rule_name(b.rule), b.why));
-                }
-                return Ok(json!({ "ready": !conflict, "why": why, "bypass": !j.bypassed.is_empty() }));
-            }
+            Ok(j) => ways.push((name, j.broken.iter().filter(|b| b.bypassed).map(|b| format!("Bypassing: {} ({})", commonty_git_core::protect::rule_name(b.rule), b.why)).collect())),
             Err(e) => {
-                why.extend(e.lines().skip(1).map(|x| x.trim().to_string()));
+                unmet.get_or_insert_with(|| e.lines().skip(1).map(|x| x.trim().to_string()).collect());
             }
         }
     }
-    Ok(json!({ "ready": false, "why": why }))
+    // one that breaks no rule goes before one the owner may only bypass
+    ways.sort_by_key(|(_, why)| !why.is_empty());
+    let Some((_, why)) = ways.first() else {
+        return Ok(json!({ "ready": false, "why": unmet.unwrap_or_default() }));
+    };
+    let mut v = json!({ "ready": true, "why": why, "bypass": !why.is_empty() });
+    if ruled {
+        v["ways"] = ways.iter().map(|(way, why)| json!({ "way": way, "why": why })).collect();
+    }
+    Ok(v)
 }
 
 // The commit merging `head` into `base` makes, by `method`, written into the

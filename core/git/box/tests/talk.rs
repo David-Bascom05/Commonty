@@ -505,6 +505,25 @@ fn the_owner_merges_a_pull_request() {
         sh(&w, "git", &["fetch", "-q", "commonty://ann/demo", "main"]);
         assert!(sh(&w, "git", &["show", "FETCH_HEAD:", "--name-only"]).contains(&format!("{branch}.txt")), "{method}");
     }
+
+    // rules that take a squash alone: the page says which way is taken, and
+    // that it is ready by that way
+    let mut c = Client::open(&storage).unwrap();
+    let set = serde_json::json!({ "name": "main", "enforcement": "active", "target": "branch", "include": ["main"],
+        "rules": [{ "type": "pullRequest", "approvals": 0, "dismissStale": false, "codeOwners": false, "lastPush": false, "resolved": false, "methods": ["merge", "squash"] }, { "type": "linearHistory" }] });
+    ann.run(&mut c, Action::RulesetSave { repo: "demo".into(), set: serde_json::from_value(set).unwrap() }).unwrap();
+    drop(c);
+    sh(&w, "git", &["checkout", "-q", "-B", "only", "FETCH_HEAD"]);
+    std::fs::write(w.join("only.txt"), "more\n").unwrap();
+    sh(&w, "git", &["add", "-A"]);
+    sh(&w, "git", &["commit", "-q", "-m", "Add only"]);
+    sh(&w, "git", &["push", "-q", "commonty://ann/demo", "only"]);
+    let mut c = Client::open(&storage).unwrap();
+    let n = ann.run(&mut c, Action::NewPull { repo: "demo".into(), title: "Only".into(), body: String::new(), base: "main".into(), head: "only".into(), draft: false }).unwrap()["number"].as_u64().unwrap();
+    let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+    assert_eq!((&v["merge"]["ready"], &v["merge"]["ways"]), (&serde_json::json!(true), &serde_json::json!([{ "way": "squash", "why": [] }])), "{v}");
+    assert!(ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "merge".into() }).is_err());
+    ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "squash".into() }).unwrap();
 }
 
 struct Numbers(ed25519_dalek::SigningKey, std::sync::Mutex<u64>);
