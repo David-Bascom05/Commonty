@@ -1,7 +1,9 @@
 /* Pages: the page tree as the left sidebar, the page beside it. Every rule is under
    .pages-screen (the screen) or .pages-pop (its popups, which sit outside the screen), so
    nothing here reaches another screen: a check in app-core's tests holds that for every screen */
-.pages-screen { display: flex; min-height: calc(100vh - var(--header)); }
+/* (as high as what is in it, so that the bars beside a long page stay in sight as it scrolls) */
+.pages-screen { flex: none; display: flex; min-height: calc(100vh - var(--header)); }
+.pages-screen > .side, .pages-screen > .cpanel { position: sticky; top: 0; align-self: flex-start; box-sizing: border-box; height: calc(100vh - var(--header)); }
 .pages-screen > .side { width: 272px; flex-shrink: 0; padding: 20px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
 .pages-screen .pgroup + .pgroup { margin-top: 18px; }
 .pages-screen .pghead { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
@@ -40,7 +42,7 @@
 .pages-screen .none-yet { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 120px 20px; color: var(--ink-3); }
 @media (max-width: 720px) {
   .pages-screen { flex-direction: column; }
-  .pages-screen > .side { width: auto; flex: 1; border-right: 0; }
+  .pages-screen > .side { position: static; align-self: stretch; width: auto; height: auto; flex: 1; border-right: 0; }
   .pages-screen.open > .side,
   .pages-screen:not(.open, .none) .pmain { display: none; }
   .pages-screen.none > .side { flex: none; }
@@ -96,8 +98,8 @@
 .pages-screen .dbnext { margin-top: 4px; }
 .pages-screen .dbform,
 .pages-pop .dbform { display: flex; flex-direction: column; gap: 10px; }
-.pages-screen .dbform input,
-.pages-pop .dbform input,
+.pages-screen .dbform > input,
+.pages-pop .dbform > input,
 .pages-screen .dbform select,
 .pages-pop .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
 .pages-screen .dbfilterbtn.on button { color: var(--navy); background: var(--picked); }
@@ -123,10 +125,20 @@
 .pages-screen .lane h3 { font-size: 13px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
 .pages-screen .card-b { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
 .pages-screen .card-b select { height: 28px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: transparent; font: 12px var(--sans); color: var(--ink-3); }
-.pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
+.pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px 96px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
 .pages-screen .chead { display: flex; align-items: center; justify-content: space-between; }
 .pages-screen .chead h2 { font-size: 16px; font-weight: 700; }
-.pages-screen .cpanel textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 14px var(--sans); color: var(--ink); resize: vertical; }
+.pages-screen .cpanel textarea { resize: vertical; }
+.pages-screen .cpanel c-field { width: 100%; }
+.pages-screen .clist { display: flex; flex-direction: column; gap: 14px; }
+.pages-screen .cabout { display: flex; align-items: center; width: 100%; }
+.pages-screen .cabout:empty { display: none; }
+/* the words of the line it is about, on one line */
+.pages-screen .cquote { flex: 1; min-width: 0; max-width: 100%; }
+.pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
+.pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .cdo { display: flex; justify-content: space-between; width: 100%; }
+.pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,
 .pages-screen .creply { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .pages-screen .cthread { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-radius: var(--r); }
@@ -136,10 +148,10 @@
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
 @media (max-width: 1100px) {
-  .pages-screen .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); padding-bottom: 96px; box-shadow: var(--shadow-card); }
+  .pages-screen > .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); height: auto; align-self: stretch; box-shadow: var(--shadow-card); }
 }
 @media (max-width: 720px) {
-  .pages-screen .cpanel { width: 100%; border-left: 0; }
+  .pages-screen > .cpanel { width: 100%; border-left: 0; }
 }
 .pages-screen .dbname { display: flex; align-items: center; }
 .pages-screen .dbname input { flex: 1; }
@@ -201,6 +213,8 @@
 .pages-screen .filecard > video.fplay { display: block; max-width: 100%; max-height: 520px; border-radius: var(--r); background: var(--panel); }
 .pages-screen .filecard > .fplay { flex: 0 1 auto; min-width: 0; }
 .pages-screen .filecard > audio.fplay { width: 420px; }
+/* (a small one has room for its buttons, which would stand past the window's side) */
+.pages-screen .filecard.pic.seen { min-width: 128px; min-height: 48px; }
 .pages-screen .filecard.pic.seen > .dbx,
 .pages-screen .filecard.pic.seen > .fsave { position: absolute; top: 8px; right: 8px; border-radius: var(--r-sm); background: var(--paper); }
 .pages-screen .filecard.pic.seen > .fsave { right: 48px; padding: 4px 10px; }
@@ -270,7 +284,7 @@
 
 /* the page's past: times by day, and the page as it was, what was new then marked */
 /* the page's past: the bar beside it, and the page with the lines of another time */
-.pages-screen .phist { position: sticky; top: 0; align-self: flex-start; height: calc(100vh - var(--header)); overflow: hidden; }
+.pages-screen .phist { overflow: hidden; }
 .pages-screen .hmarks { display: flex; align-items: center; justify-content: space-between; font: var(--t-sm) var(--sans); color: var(--ink-2); }
 .pages-screen .hlist { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; padding: 3px; overflow-y: auto; }
 .pages-screen .hlist h3 { margin: 12px 10px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
@@ -298,10 +312,10 @@
 .pages-screen .pbeside .ptitle { font-size: var(--t-xl); }
 /* (the window got narrow meanwhile: the row alone) */
 @media (max-width: 1000px) { .pages-screen .pbeside { position: static; align-self: stretch; flex: 1; max-width: none; height: auto; overflow: visible; border-left: 0; } .pages-screen:has(> .pbeside) > :not(.pbeside) { display: none; } }
-@media (max-width: 1100px) { .pages-screen .phist { position: sticky; top: 0; width: 280px; padding-bottom: 20px; box-shadow: none; } }
+@media (max-width: 1100px) { .pages-screen > .phist { position: sticky; top: 0; align-self: flex-start; width: 280px; height: calc(100vh - var(--header)); padding-bottom: 20px; box-shadow: none; } }
 /* a phone: the bar under the page, which stays in sight over it */
 @media (max-width: 720px) {
-  .pages-screen .phist { position: fixed; top: auto; bottom: 0; width: 100%; height: max(45vh, 260px); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); box-shadow: var(--shadow-card); }
+  .pages-screen > .phist { position: fixed; top: auto; bottom: 0; width: 100%; height: max(45vh, 260px); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); box-shadow: var(--shadow-card); }
   .pages-screen .pthen { padding-bottom: 50vh; }
   .pages-screen .hitem { min-height: 44px; }
 }

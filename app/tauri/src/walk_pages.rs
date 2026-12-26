@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
@@ -112,6 +113,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        // the row put back next has lost its values, as one an older app deleted may have
+        // (pages_rows.rs has the tests with 0.14's own files)
+        "walk_lost" => { LOST.store(true, Ordering::SeqCst); return Ok(json!({})); }
         "edit" | "db_edit" => {
             let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
             SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds }));
@@ -150,6 +154,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         _ => {}
     }
     let mut out = p.handle(action)?;
+    if action["edits"][0]["do"] == "put_back_row" && LOST.swap(false, Ordering::SeqCst) { out["lost"] = json!([action["edits"][0]["row"]]); }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
     }

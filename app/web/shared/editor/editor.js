@@ -15,6 +15,7 @@ import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } fr
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
+import { menus } from "./menus.js";
 import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
@@ -117,11 +118,12 @@ const bar = {
 //   picture(file)           and its address
 //   shut, folded(shut)      the toggles and headings that are shut, and that one was turned
 //   above()                 the cursor goes up from the first line
+//   drawn()                 the lines were made anew
 //   later()                 the marks may be known better by the host now
 //   keep()                  a field of a row of its own with the cursor in it, saved
 export function editor(host) {
   const body = el("div", { className: "blocks", ariaLabel: host.label ?? "Text" });
-  const { send, fail } = host;
+  const { send, fail } = host, openMenu = menus(fail);
   const marksHas = (key) => !host.marks || host.marks.includes(key);
   const has = (k) => {
     if (k.does === "tone") return marksHas(k.key);
@@ -201,6 +203,7 @@ export function editor(host) {
         redraw(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
       };
       return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
+        menu: openMenu,
         line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped({ ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
         turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redraw(mirror, null, 0); } }));
     }
@@ -521,6 +524,7 @@ export function editor(host) {
       ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
       ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
       ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
@@ -909,7 +913,7 @@ export function editor(host) {
 
   // ---- drawing ----
 
-  const grip = handle({ body, rows, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
+  const grip = handle({ body, rows, menu: openMenu, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
     drop(i, { gap, column, by }) {
       const b = now.blocks[i], d = depths(now.blocks);
       if (by !== undefined) moveAside(b, now, by);
@@ -938,6 +942,7 @@ export function editor(host) {
     body.replaceChildren(...aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
     if (field?.isConnected && !focus) field.focus();
     nest(mirror);
+    host.drawn?.();
     if (focus) focusAt(focus, at);
     // (last: it goes by the line that has the cursor now)
     grip.drawn();

@@ -409,7 +409,10 @@ Risks, and what meets them:
   and keeps its cells: the table lists what was deleted, and it is put back
   with them. A row deleted on one device and moved on another is deleted.
   An app from before this list shows a deleted row at the bottom of its
-  table, and one deleted again there is gone with its cells.
+  table, and a row deleted there has its cells taken out of the table. They
+  are read off the engine's history when it is put back. Once the history is
+  trimmed past them the row comes back with its name, if it has a page, and
+  its page alone, and the person is told.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
@@ -740,6 +743,9 @@ the document model in JavaScript).
   with a line (a colour, another kind, a place, a copy) is done with the whole.
 - "@", "[[", a pasted page's link and the words link, page, mention, insert
   and embed all lead to a page's link. A web link asks for its address.
+- "Template" puts ready-made lines at the cursor, or a copy of those of another
+  page of the section, without the pages inside it: one step to undo, and
+  nothing is stored that says what they came from.
 - Not there: equations and diagrams (a library), a preview of a web page and
   other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
@@ -842,6 +848,9 @@ the document model in JavaScript).
   cursors (engine positions that survive edits), so writing a comment never
   writes the page. Threads have replies, reactions and resolve; a
   resolved thread is kept.
+  Built so far: a thread is of the page or of one line, by the line's lasting
+  name. The line shows how many open threads it has. Once the line is deleted
+  the thread stays and says so.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
