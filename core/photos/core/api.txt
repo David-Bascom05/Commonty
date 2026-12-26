@@ -18,13 +18,21 @@ crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: p
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub orientation: Option<u16>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub taken: Option<i64>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub width: Option<u32>
-crate::exif: impl T<'_>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub aperture: Option<f64>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub exposure: Option<f64>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub focal35: Option<u32>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub focal: Option<f64>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub iso: Option<u32>
+crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub lens: Option<String>
+crate::exif: impl<'a> T<'a>
 crate::exif: pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 crate::exif: pub fn parse_local(s: &str) -> Option<i64>
 crate::exif: pub fn parse_offset(s: &str) -> Option<i16>
 crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
+crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32

@@ -5,7 +5,7 @@ set -eu
 here=$1 web=$2 chromium=$3 page=${4:-crawl} site=${5:-$2/../site}
 export HOME=$PWD/home
 mkdir -p "$HOME" served
-cp -r "$web"/kit "$web"/fonts "$web"/screens "$web"/app.css served/
+cp -r "$web"/kit "$web"/fonts "$web"/screens "$web"/shared "$web"/app.css served/
 cp -r "$site" served/site
 chmod -R u+w served
 cp "$here/$page.html" "$here/$page.js" "$here"/crawl-apps.js served/

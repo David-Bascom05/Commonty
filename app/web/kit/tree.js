@@ -10,12 +10,13 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // `pick(entry)`: pressing a name goes there, a folder's too, and its arrow
 //   opens it. Without it a file is a link, `href(path)`, and a folder opens
 // `acts(entry)`: buttons at the row's end
-// `drag`: a type for dataTransfer; rows are then dragged, and `move(path,
-//   entry)` is told of one dropped on another. Never into itself
+// `drag`: rows are drawn with the mouse onto another, or onto what this selector
+//   finds (a heading); `move(path, into, place)` is told of it: the path it was
+//   let go on (none for a heading) and that element. Never into itself
 // `paths`: every file path, or a promise of them, for "Go to file"
 // `change(path, { name, mark })` shows another name or sign in its row.
 // Up, Down, Home, End; Right opens and goes in, Left closes and goes out
-let held = null; // the path being dragged
+const FAR = 5; // so many pixels are a drag and no press
 
 class Tree extends Kit {
   build() {
@@ -56,25 +57,44 @@ class Tree extends Kit {
     if (this._drag) this.drags(r, e);
     return r;
   }
+  // whether what is held can go in here: not where it is, nor into itself
+  takes(from, path) {
+    if (this.up.get(from)?.path === path) return false;
+    for (let x = path; x !== undefined; x = this.up.get(x)?.path) if (x === from) return false;
+    return true;
+  }
   drags(r, e) {
-    const type = this._drag, over = (on) => r.classList.toggle("over", on);
-    r.draggable = !e.fixed;
-    r.addEventListener("dragstart", (ev) => { held = e.path; ev.dataTransfer.setData(type, e.path); ev.dataTransfer.effectAllowed = "move"; });
-    r.addEventListener("dragend", () => { held = null; });
-    // whether what is held can go in here: not where it is, nor into itself
-    const takes = (ev) => {
-      if (!ev.dataTransfer.types.includes(type)) return false;
-      if (this.up.get(held)?.path === e.path) return false;
-      for (let x = e; x; x = this.up.get(x.path)) if (x.path === held) return false;
-      return true;
-    };
-    r.addEventListener("dragover", (ev) => { if (takes(ev)) { ev.preventDefault(); over(true); } });
-    r.addEventListener("dragleave", (ev) => { if (!r.contains(ev.relatedTarget)) over(false); });
-    r.addEventListener("drop", (ev) => {
-      over(false);
-      if (!takes(ev)) return;
-      ev.preventDefault();
-      this._move?.(ev.dataTransfer.getData(type), e);
+    r.classList.add("takes");
+    if (e.fixed) return;
+    r.addEventListener("pointerdown", (d) => {
+      if (d.button || d.pointerType !== "mouse") return;
+      let over = null, far = false;
+      const mark = (to) => { over?.classList.remove("over"); over = to; over?.classList.add("over"); };
+      const move = (m) => {
+        if (!far && Math.hypot(m.clientX - d.clientX, m.clientY - d.clientY) < FAR) return;
+        far = true;
+        r.classList.add("moved");
+        const at = document.elementFromPoint(m.clientX, m.clientY)?.closest(`c-tree .takes, ${this._drag}`);
+        mark(at && (at.dataset.path === undefined || this.takes(e.path, at.dataset.path)) ? at : null);
+      };
+      const end = () => {
+        for (const [type, f] of on) document.removeEventListener(type, f, true);
+        mark(null);
+        r.classList.remove("moved");
+      };
+      const up = () => {
+        const to = over;
+        end();
+        if (!far) return;
+        // it was no press on the name
+        const stop = (c) => { c.preventDefault(); c.stopPropagation(); };
+        document.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => document.removeEventListener("click", stop, true));
+        if (to) this._move?.(e.path, to.dataset.path, to);
+      };
+      const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };
+      const on = [["pointermove", move], ["pointerup", up], ["pointercancel", end], ["keydown", key]];
+      for (const [type, f] of on) document.addEventListener(type, f, true);
     });
   }
   toggle(path) {

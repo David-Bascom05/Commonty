@@ -72,6 +72,9 @@ members = [
     "core/monty/w5",
 
     "core/pages/core",
+    "core/pdf",
+    "core/pdf/edit",
+    "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",
@@ -94,6 +97,7 @@ members = [
     "core/updates/core",
     "core/updates/provenance",
     "core/power",
+    "core/shapes",
     "app/core",
     "app/keystore",
     "app/authn",

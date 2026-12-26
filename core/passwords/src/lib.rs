@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod cipher;
+pub mod draft;
 pub mod crypto;
 pub mod emergency;
 pub mod hub;
