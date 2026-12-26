@@ -35,6 +35,8 @@ adopt("failure", `
 
 const KEEP = 20;
 let kept = [], made = [];
+// each belongs to the time the app was open when it was made, and goes with it
+let time = 0;
 // where the page is and what it is, { version, commit, system, screen }; and
 // `explain(text)`, which answers { plain, where, causes } for the app's words
 // `again(f, inPage)`: what tries again what failed, or null
@@ -71,7 +73,7 @@ export function failure(e, more = null) {
   if (raw !== undefined) text = NONE;
   const { id, action, code, tried, stack = e instanceof Error ? places(e.stack) : places(new Error().stack).slice(1) } = known ?? {};
   const f = new Failure({ id, at: new Date(), screen: about().screen, action, tried, stack, code: e instanceof Error && e.name !== "Error" ? e.name : code,
-    ...(told ? e : {}), ...more, text, raw, kind: raw === undefined ? undefined : "connection" });
+    ...(told ? e : {}), ...more, text, time, raw, kind: raw === undefined ? undefined : "connection" });
   f.id ??= Math.random().toString(36).slice(2, 8).padEnd(6, "0");
   made = [f, ...made].slice(0, KEEP);
   return f;
@@ -85,7 +87,7 @@ function learn(f) {
 // the last ones, newest first; the same one again counts up instead, and one
 // said in more words ("Not saved: <e>") takes the place of what it is from
 export function keep(f) {
-  if (kept.includes(f)) return f;
+  if (kept.includes(f) || past(f)) return f;
   const same = (k) => (k.raw ?? k.text) === (f.raw ?? f.text);
   f.times = (kept.find(same)?.times ?? 0) + 1;
   kept = [f, ...kept.filter((k) => !same(k) && k.id !== f.id)].slice(0, KEEP);
@@ -93,7 +95,9 @@ export function keep(f) {
 }
 export function recent() { return [...kept]; }
 // at the lock: what is shown in them is the person's
-export function forget() { kept = []; made = []; }
+export function forget() { kept = []; made = []; time++; }
+// whether it is from before the last lock: neither kept nor shown any more
+export function past(f) { return f.time !== time; }
 
 // what is copied, ready to paste
 export function details(f) {
