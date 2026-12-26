@@ -293,6 +293,8 @@ fn entries() -> Vec<Value> {
     if world().empty {
         return vec![];
     }
+    // (the last one's words are not known on this device)
+    let words = ["Here are the ones from the lake, and two of the dog", "Your order is on its way and should arrive Thursday.", "The box is plugged in and the light is green"];
     let hour = 3600;
     vec![
         entry("m1", "lingyun", "lingyun@commonty.org", "david@commonty.org", "Photos from the weekend", hour / 2, true, false, 2),
@@ -300,6 +302,20 @@ fn entries() -> Vec<Value> {
         entry("m3", "sam", "sam@commonty.org", "david@commonty.org", "Box is plugged in", 26 * hour, true, true, 0),
         entry("m4", "Bank", "notices@bank.example", "bank.p4x9@commonty.org", "Your statement is ready", 4 * 24 * hour, false, true, 0),
     ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, mut e)| {
+        e["start"] = json!(words.get(i).unwrap_or(&""));
+        // the third is the answer in a conversation
+        if i == 2 {
+            e["conversation"] = json!(["t1", "m3"]);
+        }
+        if labelled().iter().any(|id| e["id"] == id.as_str()) {
+            e["labels"] = json!(["boxes"]);
+        }
+        e
+    })
+    .collect()
 }
 
 // the shop's mail as it arrives, shown the way the inbox shows any HTML mail
@@ -335,13 +351,19 @@ fn opened(id: &str) -> Result<Value, String> {
         _ => ("Your November statement is ready.".to_string(), None, vec![], 0, json!([])),
     };
     let member = e["member"] == true;
+    let mut earlier = vec![];
+    if id == "m3" {
+        let mut first = entry("t1", "david", "david@commonty.org", "sam", "Box is plugged in", 27 * 3600, true, true, 0);
+        first["sent"] = json!(true);
+        earlier.push(json!({ "entry": first, "start": "Did the box arrive?" }));
+    }
     // text mail as the inbox splits it: the page draws only these
     let mut parts = vec![];
     if html.is_none() {
         (parts, links) = message::text_parts(&text);
     }
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked, "conversation": earlier,
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -540,6 +562,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // the question with a PIN goes on waiting until it is right
+            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+                if args["action"]["allow"] == true && args["pin"] != "123456" {
+                    return Err("wrong PIN".into());
+                }
+                AGENT_PIN.store(false, Ordering::SeqCst);
+            }
             Ok(agent(&args["action"]))
         }
         "apps" => apps(&args["action"]),
@@ -550,6 +579,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "offline": false }))
         }
+        "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
         other => Err(format!("no command {other}")),
     }
 }
@@ -559,6 +589,9 @@ static AGENT_HANGS: AtomicBool = AtomicBool::new(false);
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
 // darktable asking for Photos, and what the person allowed it there
 static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
+
+// a browser fills a login that asks for the PIN (extension.md)
+static AGENT_PIN: AtomicBool = AtomicBool::new(false);
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -580,6 +613,8 @@ fn agent(action: &Value) -> Value {
     let question = if ph.0 {
         Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
+    } else if AGENT_PIN.load(Ordering::SeqCst) {
+        Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
     } else {
         a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
     };
@@ -729,16 +764,36 @@ fn mail(action: Value) -> Result<Value, String> {
             let list: Vec<Value> = entries()
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
+                .filter(|e| archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
                 .collect();
             let unread = entries().iter().filter(|e| e["read"] == false).count();
-            Ok(json!({ "entries": list, "unread": unread, "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+            // a search whose first page finds nothing: found further back
+            let (list, next) = match text.as_str() {
+                "older" if f["after"].is_null() => (Vec::new(), Some("1.a")),
+                "older" => (entries().into_iter().take(1).collect(), None),
+                _ => (list, None),
+            };
+            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+        }
+        "markAll" => {
+            let ids: Vec<String> = action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
+            if let Some(on) = action["archived"].as_bool() {
+                let mut all = archived();
+                all.retain(|id| !ids.contains(id));
+                if on {
+                    all.extend(ids);
+                }
+            }
+            Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
+        // the picture of m1: one dot
+        "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
-        "attach" => Ok(json!([])),
+        "attach" | "attachDropped" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();
@@ -753,6 +808,14 @@ fn mail(action: Value) -> Result<Value, String> {
             all.retain(|(i, _)| *i != id);
             all.push((id, action["text"].clone()));
             Ok(json!({ "stamp": "1" }))
+        }
+        "label" => {
+            labelled().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
+            Ok(json!({ "ok": true }))
+        }
+        "send" => {
+            drafts().retain(|(id, _)| action["draft"]["id"] != id.as_str());
+            Ok(json!({ "ok": true }))
         }
         "draftRemove" => {
             drafts().retain(|(id, _)| action["draft"]["id"] != id.as_str());
@@ -769,6 +832,14 @@ fn mail(action: Value) -> Result<Value, String> {
 
 // Mail's drafts, kept while the walk runs
 static DRAFTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+static ARCHIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+fn archived() -> std::sync::MutexGuard<'static, Vec<String>> {
+    ARCHIVED.lock().unwrap_or_else(|e| e.into_inner())
+}
+static LABELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+fn labelled() -> std::sync::MutexGuard<'static, Vec<String>> {
+    LABELLED.lock().unwrap_or_else(|e| e.into_inner())
+}
 static OPEN_DRAFT: Mutex<Value> = Mutex::new(Value::Null);
 fn drafts() -> std::sync::MutexGuard<'static, Vec<(String, Value)>> {
     DRAFTS.lock().unwrap_or_else(|e| e.into_inner())
@@ -1110,8 +1181,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
-        if value["agentAsk"].as_bool() == Some(true) {
-            AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) {
+            match value["agentAskPin"].as_bool() {
+                Some(true) => AGENT_PIN.store(true, Ordering::SeqCst),
+                _ => AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true,
+            }
             if let Some(app) = APP.get() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
@@ -1188,6 +1262,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitTaller"].as_str() {
+            walk_git()?.push_taller(repo, "taller")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
         }
@@ -1239,7 +1317,25 @@ fn step_seen(name: &str, most: Duration) -> bool {
 /// this thread asks it every 10 s, so a page that stopped answering is said
 /// at once, whatever its process is doing. Ends the walk when done (2).
 fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
-    let js = format!(
+    // `WALK_BACK_SEEKS=n`: the short path instead: a seek whose stream begins
+    // while a long piece is being appended, then the bar on and back before
+    // the next stream has begun (PlayerSeekWhileAppending, then
+    // PlayerSeekBackWhileStarting)
+    let js = if std::env::var_os("WALK_BACK_SEEKS").is_some() { format!(
+        "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
+           const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
+           const landed = async (to) => {{ const t0 = performance.now(); while (v.seeking || v.readyState < 3 || Math.abs(v.currentTime - to) > 12) {{ if (performance.now() - t0 > 20000) return -1; await pause(20); }} return performance.now() - t0; }}; \
+           const away = () => {{ const b = v.buffered, gaps = []; let from = 0; for (let i = 0; i < b.length; i++) {{ gaps.push([from, b.start(i)]); from = b.end(i); }} gaps.push([from, v.duration]); const g = gaps.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0]; return (g[0] + g[1]) / 2; }}; \
+           for (let i = 0; i < {n}; i++) {{ const sb = window.__sb; if (v.paused) await v.play().catch(() => {{}}); \
+             await __w.world({{ convertHold: true }}); const to = away(); v.currentTime = to; await pause(300); while (sb.updating) await pause(1); \
+             const piece = window.__piece, times = Math.max(2, Math.min(60, Math.floor(24e6 / piece.byteLength))), big = new Uint8Array(piece.byteLength * times); for (let k = 0; k < times; k++) big.set(new Uint8Array(piece), k * piece.byteLength); window.__append.call(sb, big); \
+             await __w.world({{ convertHold: false }}); const a = await landed(to); await pause(200 + (i * 137) % 900); \
+             await __w.world({{ convertHold: true }}); const back = v.currentTime; v.currentTime = away(); await pause(300); v.currentTime = back; await pause((i * 97) % 700); await __w.world({{ convertHold: false }}); const c = await landed(back); await pause(150); \
+             st.i = i + 1; for (const ms of [a, c]) {{ if (ms < 0) st.stuck++; else {{ if (ms > 3000) st.slow++; st.max = Math.max(st.max, ms); }} }} \
+             if (a < 0 || c < 0) await note(`round ${{i + 1}} did not land in 20 s (${{Math.round(a)}}, ${{Math.round(c)}}; seeking ${{v.seeking}}, ready ${{v.readyState}}): ${{(window.__movies.trace ?? []).slice(-14).join(' | ')}}`); \
+             if ((i + 1) % 10 === 0) await note(`back seeks ${{i + 1}} of {n}: ${{st.stuck}} stuck, ${{st.slow}} over 3 s, slowest ${{Math.round(st.max)}} ms`); }} \
+           st.done = true; }})().catch((e) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: `back seeks threw ${{e}}` }}))"
+    ) } else { format!(
         "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
            const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
            const landed = (to) => new Promise((res) => {{ const t0 = performance.now(); const tick = () => {{ if (!v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - to) < 12) res(performance.now() - t0); else if (performance.now() - t0 > 20000) res(-1); else setTimeout(tick, 20); }}; tick(); }}); \
@@ -1254,7 +1350,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
              if (i % 3 === 2) {{ v.pause(); await pause(30 + (i * 11) % 50); }} \
              if (v.paused) await v.play().catch(() => {{}}); }} \
            st.done = true; }})()"
-    );
+    ) };
     let _ = win.eval(js);
     let start = std::time::Instant::now();
     loop {
@@ -1297,11 +1393,20 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
     Step { name, act, expect }
 }
 
-// small page helpers the steps use: click by text or selector, type, and the world changed
+// small page helpers the steps use: click by text or selector, up to Home from
+// however deep in and an app opened there, type, and the world changed
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
 // a person's pointer, wheel and keys on Photos (walk_photos.js)
 const HANDS: &str = include_str!("walk_photos.js");
+
+/// What Monty remembers in the walk: two notes, until they are deleted
+fn memory(action: &Value) -> Value {
+    static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if action["do"] == "memory_delete_all" { GONE.store(true, Ordering::SeqCst); }
+    let notes = if GONE.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "id": "1", "text": "Tea, not coffee" }), json!({ "id": "2", "text": "The box is in the closet" })] };
+    json!({ "on": true, "notes": notes })
+}
 
 // `work`: how long the page itself needs for `f`, in ms of its thread on a CPU:
 // the clock also counts what a busy machine keeps it waiting (78 ms alone, 186
@@ -1311,8 +1416,12 @@ const HANDS: &str = include_str!("walk_photos.js");
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
+  async home(app) { for (let i = 0; i < 4 && !document.querySelector('.home-page .app'); i++) { this.click('c-header .home'); await new Promise((r) => setTimeout(r, 300)); } this.click('.home-page .app', app); },\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
+  /* a text of the shared editor: what was typed in it comes in as from the keyboard */\
+  words(sel) { return document.querySelector(sel)?.text?.me.value; },\
+  write(sel, v) { const t = document.querySelector(sel)?.text?.me; if (!t) { window.__errors.push('walk: no text ' + sel); return; } t.value = v.slice(0, -1); t.focus(); document.execCommand('insertText', false, v.slice(-1)); },\
   cpu() { const r = new XMLHttpRequest(); r.open('GET', (/Android/.test(navigator.userAgent) ? 'http://photo.localhost' : 'photo://localhost') + '/walk/g/cpu', false); r.send(); return JSON.parse(r.responseText)?.main ?? 0; },\
   work(f) { document.body.offsetHeight; const from = this.cpu(); const t = performance.now(); const ok = f(); const wall = performance.now() - t; const cpu = (this.cpu() - from) / 1e6;\
     window.__work = `${wall.toFixed(1)} on the clock`; return ok ? (cpu > 0 ? Math.min(wall, cpu) : wall) : -1; },\
@@ -1347,6 +1456,17 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // tileStats), how often anything asked the page where an element of Photos
 // is (each such read lays the page out again if it changed), the web
 // process's main-thread CPU time a frame (walkCpu) and the frames' gaps
+// What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
+// the walk's device runs, resting the pointer on the bar, jumping, opening the film again
+const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
+  ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
+  counts() { return this.ask({ do: 'convertCounts' }); },\
+  bar: () => document.querySelector('.mv-player .mv-seek'),\
+  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10 && Math.abs(t - not) > 20) ?? 170; },\
+  rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
+  go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
+  async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\
+  async reopen() { document.querySelector('.mv-player .mv-p-top button')?.click(); await this.wait(700); __mv.card('.mv-shelf').click(); await this.wait(900); [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(); await this.wait(3000); } };";
 const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
   reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
     const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
@@ -1451,17 +1571,36 @@ fn desktop() -> Vec<Step> {
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
-        s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
+        s("MailRead", "const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click()", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
-        s("MailPdf", "__w.click('.file-chip button', 'View'); __w.click('.file-chip button', 'View')", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
+        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
+        s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
+        // a conversation: one row with its number, the earlier message above
+        s("MailConversation", "__w.click('.mail .msg', 'Box is plugged in')", "=[...document.querySelectorAll('.mail .msg .many')].map((n) => n.textContent).join() === '2' && document.querySelector('.turn-head')?.textContent.includes('Did the box arrive?')"),
+        // answered under it, with its text quoted, and sent: the message stays
+        s("MailReply", "__w.click('.cmdbar .cmd', 'Reply')", "=document.querySelector('.reader .reply textarea')?.checkVisibility() && document.querySelector('.reader .text-body')?.checkVisibility()"),
+        s("MailQuote", "__w.click('.reply button', 'Quote')", "=((t) => t.includes('sam wrote:') && t.includes('> It') && t.includes('in the closet now'))(document.querySelector('.reply textarea')?.value ?? '')"),
+        s("MailReplySent", "__w.click('.reply .send button')", "=!document.querySelector('.reply') && document.querySelector('.reader .text-body') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.trim().startsWith('Sent'))"),
+        s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.looked c-preview')?.dataset.state === 'done'"),
+        // J, and ? for the list of keys
+        s("MailKeyNext", "document.activeElement?.blur(); window.__key = (key) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); window.__key('j')", "=document.querySelector('.mail .msg.on')?.textContent.includes('Your order has shipped')"),
+        s("MailKeys", "window.__key('?')", ".mail-keys dd"),
+        // two labelled at once: the first, opened, has the label
+        s("MailLabelTwo", "window.__key('Escape'); setTimeout(() => { [...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => { __w.click('.pick-bar button[aria-label=Label]'); setTimeout(() => { __w.click('.c-menu button', 'boxes'); setTimeout(() => { __w.click('.pick-bar button[aria-label=\"Clear selection\"]'); __w.click('.mail .msg', 'Photos from the weekend'); }, 500) }, 400) }, 400) }, 400)", "=document.querySelector('.reader h2')?.textContent.includes('Photos') && [...document.querySelectorAll('.reader .tags > *')].some((t) => t.textContent.trim() === 'boxes')"),
+        // two picked, archived as one, and back by Undo
+        s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
+        s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
+        s("MailArchiveUndo", "__w.click('.c-toast button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
         // typed, left for Home, and Mail brings it back where it was
         s("MailDraftKept", "{ const t = document.querySelector('.compose textarea'); t.value = 'half a sentence'; t.dispatchEvent(new Event('input')); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600) }", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
-        s("MailAddresses", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
+        // discarded, and taken back
+        s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),
@@ -1525,6 +1664,11 @@ fn desktop() -> Vec<Step> {
         s("MusicPause", "window.__big = document.querySelector('.mu-ctl.big'); window.__big.click(); window.__lbl = window.__big.getAttribute('aria-label')", "=window.__lbl === 'Play' && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
         // the white button keeps a dark symbol under the pointer, and the bar leaves it be while the poll runs
         s("MusicPauseUnderPointer", "window.__hov = [...document.styleSheets].flatMap((x) => [...x.cssRules]).find((r) => r.selectorText && r.selectorText.includes('.mu-ctl.big:hover'))", "=window.__hov && window.__hov.style.color !== '' && window.__hov.style.color !== window.__hov.style.backgroundColor && (window.__t ??= performance.now()) && performance.now() - window.__t > 2500 && window.__big.isConnected && window.__big === document.querySelector('.mu-ctl.big')"),
+        // a button of the bar held down is the same one when it is let go of, though the bar changed meanwhile
+        // the line of the song's place takes a press beside it as well
+        s("MusicSeekWide", "", "=[...document.querySelectorAll('.mu-bar .mu-seek')].every((n) => { const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [-9, 0, 9].every((d) => document.elementFromPoint(x, y + d) === n); }) && document.querySelectorAll('.mu-bar .mu-seek').length > 0"),
+        s("MusicHeldButton", "window.__held = document.querySelector('.mu-bar [aria-label=Next]'); window.__held.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.querySelector('.mu-bar [aria-label=Shuffle]').click(); setTimeout(() => { window.__stayed = window.__held.isConnected; window.dispatchEvent(new PointerEvent('pointerup')); }, 700)", "=window.__stayed === true && !window.__held.isConnected && Boolean(document.querySelector('.mu-bar [aria-label=Next]'))"),
+        s("MusicHeldButtonAfter", "document.querySelector('.mu-bar [aria-label=Shuffle]').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === window.__lbl"),
         s("MusicQueue", "document.querySelector('.mu-tab [aria-label=Queue]').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 3 && document.querySelector('.mu-panel-over .mu-q.now > span:last-child b')?.textContent === 'Harbour Lights'"),
         s("MusicLyrics", "document.querySelector('.mu-tab [aria-label=Lyrics]').click()", "=[...document.querySelectorAll('.mu-panel-over p')].some((p) => p.textContent === 'We left at dusk')"),
         // Queue and Lyrics close by their own button, a press outside, and Esc
@@ -1558,6 +1702,8 @@ fn desktop() -> Vec<Step> {
         s("MusicSearchOwn", "window.__typed('kite'); window.__key('Enter'); [...document.querySelectorAll('.mu-main .mu-scope .mu-chip')].find((b) => b.textContent === 'Your music').click(); setTimeout(() => { window.__typed('mango'); }, 300)", "=document.querySelector('.mu-main .mu-scope .on')?.textContent === 'Your music' && document.querySelector('.mu-results .mu-empty')?.textContent === 'Nothing found for “mango”.' && !document.querySelector('.mu-results .records .mu-card') && !document.querySelector('.mu-sug')"),
         s("MusicSearchOwnFound", "window.__typed('rope')", "=[...document.querySelectorAll('.mu-results .own b')].some((b) => b.textContent === 'Rope and Rail')"),
         s("MusicSearchEverything", "document.querySelector('c-header').searchField.blur(); window.__typed(''); setTimeout(() => { [...document.querySelectorAll('.mu-sugs .mu-chip')].find((b) => b.textContent === 'Everything').click(); setTimeout(() => window.__typed('kite'), 300); }, 500)", "=document.querySelector('.mu-results .records .mu-open > b')?.textContent === 'Rooftop Arithmetic'"),
+        // one letter is only for the suggestions: nothing was looked for, so nothing is said to be missing
+        s("MusicSearchLetter", "window.__typed('zzzz'); setTimeout(() => window.__typed('z'), 500)", "=Boolean(document.querySelector('.mu-results')) && !document.querySelector('.mu-results .mu-empty')"),
         s("MusicSearchNothing", "window.__typed('zzzz'); window.__key('Enter')", "=document.querySelector('.mu-results .mu-empty')?.textContent === 'Nothing found for “zzzz”.'"),
         // before a letter: what was searched for, forgotten one by one or all, and the genres
         s("MusicRecent", "document.querySelector('c-header').searchField.blur(); window.__typed('')", "=[...document.querySelectorAll('.mu-sug .what b')].map((b) => b.textContent).join() === 'zzzz,kite,Mango Season,Night Ferry' && document.querySelectorAll('.mu-sugs .mu-chips:not(.mu-scope) .mu-chip').length === 2 && !document.querySelector('.mu-sug.on')"),
@@ -1615,6 +1761,8 @@ fn desktop() -> Vec<Step> {
         s("MusicRecordPlay", "document.querySelectorAll('.mu-table .mu-pc')[1].click()", "=document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now') && document.querySelectorAll('.mu-table tr.now').length === 1 && document.querySelector('.mu-now small')?.textContent === 'Kite Assembly' && document.querySelector('.mu-now .mu-art img')?.naturalWidth > 0"),
         s("MusicRecordQueue", "document.querySelector('.mu-tab [aria-label=Queue]').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 4"),
         s("MusicRecordJump", "document.querySelectorAll('.mu-panel-over .mu-q')[3].click()", "=document.querySelectorAll('.mu-table tbody tr')[3].classList.contains('now')"),
+        // a card's menu: the whole record after the song that plays
+        s("MusicRecordNext", "window.__pick2 = (t) => [...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === t).click(); window.__was = document.querySelectorAll('.mu-panel-over .mu-q').length; document.querySelector('.mu-actions c-iconbutton:last-of-type button').click(); setTimeout(() => window.__pick2('Play next'), 200)", "=document.querySelectorAll('.mu-panel-over .mu-q').length === window.__was + 3 && document.querySelectorAll('.mu-table tbody tr')[3].classList.contains('now')"),
         s("MusicMaker", "document.querySelector('.mu-hero .mu-link').click()", "=document.querySelector('.mu-h1')?.textContent === 'Kite Assembly' && document.querySelectorAll('.mu-main .mu-go').length === 8"),
         s("MusicRowAll", "[...document.querySelectorAll('.mu-nav')][0].click(); setTimeout(() => document.querySelector('.mu-home .mu-link').click(), 100)", "=document.querySelector('.mu-h1')?.textContent === 'Popular' && document.querySelectorAll('.mu-main .mu-go').length === 8"),
         s("MusicRecordEnd", "document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__wide); import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
@@ -1628,11 +1776,15 @@ fn desktop() -> Vec<Step> {
         s("MusicFreshKeep", "document.querySelector('.mu-keep button').click(); window.__choose('New playlist…')", "=document.querySelector('.c-popup h2, .c-popup .c-popup-title')?.textContent === 'New playlist'"),
         s("MusicFreshKept", "document.querySelector('.c-popup c-field').value = 'Evening'; __w.click('.c-popup c-button button', 'Create')", "=[...document.querySelectorAll('.mu-side .mu-item')].some((b) => b.textContent.includes('Evening') && b.textContent.includes('1 song')) && !document.querySelector('.c-popup')"),
         s("MusicFreshRow", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r2' } })); setTimeout(() => { document.querySelectorAll('.mu-table .mu-more')[1].click(); window.__choose('Add to a playlist…'); window.__choose('Evening'); }, 500)", "=[...document.querySelectorAll('.mu-side .mu-item')].some((b) => b.textContent.includes('2 songs'))"),
-        s("MusicFreshRecord", "[...document.querySelectorAll('.mu-actions c-iconbutton')].at(-1).querySelector('button').click(); window.__choose('Evening')", "=[...document.querySelectorAll('.mu-side .mu-item')].some((b) => b.textContent.includes('6 songs'))"),
+        s("MusicFreshRecord", "document.querySelector(`.mu-actions c-iconbutton button[aria-label$='to a playlist']`).click(); window.__choose('Evening')", "=[...document.querySelectorAll('.mu-side .mu-item')].some((b) => b.textContent.includes('6 songs'))"),
         s("MusicFreshList", "[...document.querySelectorAll('.mu-side .mu-item')].find((b) => b.textContent.includes('Evening')).click()", "=document.querySelectorAll('.mu-table tbody tr').length === 6 && document.querySelector('.mu-table tbody tr').classList.contains('now') && document.querySelector('.mu-table .mu-art img')?.naturalWidth > 0 && document.querySelector('.mu-hero .mu-art img')?.naturalWidth > 0"),
         s("MusicFreshListPlay", "document.querySelectorAll('.mu-table .mu-pc')[2].click()", "=document.querySelectorAll('.mu-table tbody tr')[2].classList.contains('playing') && document.querySelector('.mu-now b').textContent === document.querySelectorAll('.mu-table tbody tr')[2].querySelector('b').textContent && document.querySelector('.mu-lead.by')?.textContent === 'Tamarind Club'"),
-        s("MusicFreshTake", "document.querySelectorAll('.mu-table tbody tr')[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); window.__menu = [...document.querySelectorAll('.c-menu .words')].map((w) => w.textContent).join(); window.__choose('Remove from this playlist')", "=window.__menu === 'Start radio,Add to a playlist…,Remove from this playlist' && document.querySelectorAll('.mu-table tbody tr').length === 5 && document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now')"),
+        s("MusicFreshTake", "document.querySelectorAll('.mu-table tbody tr')[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); window.__menu = [...document.querySelectorAll('.c-menu .words')].map((w) => w.textContent).join(); window.__choose('Remove from this playlist')", "=window.__menu === 'Play next,Add to queue,Start radio,Add to a playlist…,Remove from this playlist' && document.querySelectorAll('.mu-table tbody tr').length === 5 && document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now')"),
         // off the network the first time: the songs of this computer are what there is
+        // Home while it fills: a row has its place before it comes, a press held keeps its card, and the
+        // record just played is among the rows at the next visit
+        s("MusicComing", r#"(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)), app = await import('./app.js'), place = (t) => { const h = [...document.querySelectorAll('.mu-home .mu-shelf h2')].find((x) => x.textContent === t); return h ? Math.round(h.closest('.mu-shelf').getBoundingClientRect().top) : null; }, all = ['Keep listening', 'Popular songs', 'Popular', 'New'], come = async (n) => { await __w.world({ musicComing: n }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); return all.map(place); }; app.go('music', { view: { kind: 'songs' } }); await __w.world({ musicComing: 0 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(400); app.go('music', { view: { kind: 'home' } }); await rest(400); const c = window.__come = { waits: document.querySelectorAll('.mu-home .mu-coming').length, one: await come(1), two: await come(2) }; const card = [...document.querySelectorAll('.mu-home .mu-shelf')].find((x) => x.querySelector('h2').textContent === 'Popular').querySelector('.mu-card'); card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); c.held = await come(3); window.dispatchEvent(new PointerEvent('pointerup')); await rest(300); c.all = all.map(place); c.same = card.isConnected; c.after = await come(4); c.lately = place('Played lately'); app.go('music', { view: { kind: 'songs' } }); await rest(300); app.go('music', { view: { kind: 'home' } }); await rest(400); c.next = place('Played lately') !== null; c.left = document.querySelectorAll('.mu-coming').length; await __w.world({ musicComing: 3 }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); await rest(300); c.done = true; })()"#,
+            "=(() => { const c = window.__come; if (!c?.done) return false; const y = c.all; return c.waits === 4 && c.one[0] === y[0] && c.one[1] === null && c.one[2] === y[2] && c.two[2] === y[2] && c.two[3] === y[3] && c.held[1] === null && c.held[2] === y[2] && y.every((v) => v !== null) && c.same && c.after.join() === y.join() && c.lately === null && c.next && c.left === 0; })()"),
         s("MusicEmpty", "__w.world({ musicEmpty: true, musicOffline: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-start h2')?.textContent === 'Add your music' && !document.querySelector('.mu-card') && !document.querySelector('.mu-panel-over') && document.querySelector('.mu-prog').textContent === '' && document.querySelector('.mu-ctl.big').disabled && document.querySelector('.mu-ask button')?.getAttribute('aria-checked') === 'false'"),
         s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent)[0] === 'Add songs…'"),
         s("MusicFirstSongs", "if (!document.querySelector('.c-menu')) document.querySelector('.mu-start .mu-play').click(); document.querySelector('.c-menu button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.c-menu')"),
@@ -1675,9 +1827,9 @@ fn desktop() -> Vec<Step> {
         // the names in it lead to their pages, and the player is away then
         s("MusicPlayerMaker", "window.__at('.mu-lead.by').click(); window.__shut = !document.querySelector('.mu-bar.open') && !document.querySelector('.mu-body').inert", "=window.__shut && document.querySelector('.mu-h1')?.textContent === 'Kite Assembly'"),
         s("MusicPlayerRecord", "window.__beside().click(); window.__at('.mu-lead.of').click()", "=!document.querySelector('.mu-bar.open') && document.querySelector('.mu-hero h1')?.textContent === 'Rooftop Arithmetic'"),
-        // the same for a song of one's own, from the bar itself: its artist, and its album by the title, the cover and "Playing from"
+        // the same for a song of one's own, from the bar itself: its artist, and its album by the title and "Playing from"; the cover opens the player and closes it
         s("MusicPlayerOwn", "import('./app.js').then((m) => m.go('music', { view: { kind: 'songs' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr').click(); setTimeout(() => { window.__from = document.querySelector('.mu-from-line').textContent; window.__at('.mu-lead.by').click(); }, 300); }, 500)", "=window.__from === 'Playing from Songs' && document.querySelector('.mu-hero .kind')?.textContent === 'Artist' && document.querySelector('.mu-hero h1').textContent === 'The Low Tide Choir' && !document.querySelector('.mu-bar.open')"),
-        s("MusicPlayerAlbum", "{ const h = () => document.querySelector('.mu-hero h1')?.textContent, r = window.__led = []; window.__at('.mu-lead.title').click(); r.push(h()); document.querySelector('.mu-actions .mu-play').click(); document.querySelector('.mu-nav').click(); window.__at('.mu-tocover').click(); r.push(h()); document.querySelector('.mu-nav').click(); window.__at('.mu-lead.from').click(); r.push(h(), document.querySelector('.mu-from-line').textContent) }", "=window.__led.join() === 'Night Ferry,Night Ferry,Night Ferry,Playing from Night Ferry' && !document.querySelector('.mu-bar.open')"),
+        s("MusicPlayerAlbum", "{ const h = () => document.querySelector('.mu-hero h1')?.textContent, r = window.__led = []; window.__at('.mu-lead.title').click(); r.push(h()); document.querySelector('.mu-actions .mu-play').click(); document.querySelector('.mu-nav').click(); for (const at of [1, 2]) { window.__at('.mu-now .mu-art').click(); r.push(Boolean(document.querySelector('.mu-bar.open'))); } window.__at('.mu-lead.from').click(); r.push(h(), document.querySelector('.mu-from-line').textContent) }", "=window.__led.join() === 'Night Ferry,true,false,Night Ferry,Playing from Night Ferry' && !document.querySelector('.mu-bar.open')"),
         // a song of one's own: the songs that follow, its lyrics with the line sung now, the rest of its album; a press there plays it
         s("MusicHubOwn", "document.querySelector('.mu-actions .mu-play').click(); setTimeout(() => window.__beside().click(), 300)", "=(() => { const p = [...document.querySelectorAll('.mu-hubpart')].map((x) => `${x.firstChild.textContent} ${x.lastChild.children.length > 0}`).join(); return p.startsWith('Next true,Lyrics true,More from Night Ferry true') && document.querySelector('.mu-hubfrom').textContent === 'Playing from Night Ferry' && document.querySelectorAll('.mu-hublyrics p.now').length <= 1; })()"),
         s("MusicHubNext", "window.__title = document.querySelector('.mu-hub h1').textContent; document.querySelector('.mu-hubpart .mu-q').click()", "=document.querySelector('.mu-hub h1').textContent !== window.__title && document.querySelector('.mu-hub h1').textContent === document.querySelector('.mu-now .mu-lead.title').textContent && Boolean(document.querySelector('.mu-bar.open'))"),
@@ -1693,6 +1845,15 @@ fn desktop() -> Vec<Step> {
             "=(() => { const rows = [...document.querySelectorAll('.mu-panel-over .mu-q')]; return rows.length === 60 && rows.every((r) => window.__left(r, '.mu-qp', '.mu-art', ':scope > span:last-child')) && rows[3].classList.contains('now') && rows[3].querySelector('.mu-art img')?.naturalWidth > 0 && window.__was === 'false,true' && window.__shows() === 'true,false' && document.querySelector('.mu-ctl.big').ariaLabel === 'Play'; })()"),
         // the queue lies over neither the bar nor Monty, and nothing of the page shows through it, at every
         // size the walk looks at; over the open player too, where on a phone it covers the bar
+        // the queue by hand: a song next and one last, taken out, moved by the arrows and by its handle; what plays goes on
+        s("MusicQueueNext", "document.querySelector('.mu-tab [aria-label=Queue]').click(); window.__names = () => [...document.querySelectorAll('.mu-panel-over .mu-q > span:last-child b')].map((b) => b.textContent); window.__rows = [...document.querySelectorAll('.mu-table tbody tr')].map((r) => r.querySelector('.mu-rowtitle > span:last-child b').textContent); window.__was = document.querySelector('.mu-now .mu-lead.title')?.textContent; const pick = (row, label, then) => { document.querySelectorAll('.mu-table .mu-more')[row].click(); setTimeout(() => { window.__pick(label); setTimeout(then, 300); }, 200); }; pick(40, 'Play next', () => pick(50, 'Add to queue', () => { if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click(); }))",
+            "=(() => { const n = window.__names(), at = [...document.querySelectorAll('.mu-panel-over .mu-q')].findIndex((q) => q.classList.contains('now')); return n.length === 62 && at === 3 && n[4] === window.__rows[40] && n[61] === window.__rows[50] && document.querySelector('.mu-now .mu-lead.title').textContent === window.__was; })()"),
+        s("MusicQueueMoved", "window.__moves = []; (async () => { const rest = () => new Promise((r) => setTimeout(r, 350)), row = (i) => document.querySelectorAll('.mu-qrow')[i], at = () => [...document.querySelectorAll('.mu-qrow')].findIndex((q) => q.querySelector('.now')); const song = window.__names()[4], kept = row(20); row(4).querySelector('.mu-qmove button').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await rest(); window.__moves.push(window.__names()[5] === song, document.activeElement.closest('.mu-qrow') === row(5)); const h = row(5).querySelector('.mu-qmove'), to = row(2).getBoundingClientRect(), go = (t, y, on) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: y })); go('pointerdown', h.getBoundingClientRect().top + 5, h); go('pointermove', to.top + 4, window); window.__moves.push(document.querySelector('.held') === row(2)); go('pointerup', to.top + 4, window); await rest(); window.__moves.push(window.__names()[2] === song, at() === 4); row(2).querySelector('.mu-qout button').click(); await rest(); window.__moves.push(window.__names().length === 61, window.__names()[2] !== song, at() === 3, row(19) === kept); document.querySelectorAll('.mu-qrow')[60].querySelector('.mu-qout button').click(); await rest(); window.__moves.push(window.__names().length === 60); })()",
+            "=(window.__note = window.__moves.join()) && window.__moves.length === 10 && window.__moves.every(Boolean) && document.querySelector('.mu-now .mu-lead.title').textContent === window.__was"),
+        // a whole playlist into the queue, by its page's own menu
+        s("MusicQueueWhole", "document.querySelector('.mu-actions c-iconbutton[aria-label^=More] button, .mu-actions [aria-label^=More]').click(); setTimeout(() => { window.__pick('Add to queue'); setTimeout(() => { window.__whole = document.querySelectorAll('.mu-panel-over .mu-q').length; document.querySelectorAll('.mu-table .mu-pc')[5].click(); setTimeout(() => document.querySelectorAll('.mu-table .mu-pc')[3].click(), 300); }, 400); }, 200)", "=window.__whole === 120 && document.querySelectorAll('.mu-table tbody tr')[3].classList.contains('now')"),
+        // it opens where the music is
+        s("MusicQueueOpensHere", "document.querySelectorAll('.mu-table .mu-pc')[44].click(); setTimeout(() => { document.querySelector('.mu-tab [aria-label=Queue]').click(); if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click(); const p = document.querySelector('.mu-panel-over').getBoundingClientRect(), n = document.querySelector('.mu-panel-over .mu-q.now').getBoundingClientRect(); window.__here = n.top >= p.top && n.bottom <= p.bottom && n.top < p.top + 160; document.querySelectorAll('.mu-table .mu-pc')[3].click(); setTimeout(() => { if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click(); }, 300); }, 400)", "=window.__here && document.querySelectorAll('.mu-panel-over .mu-q')[3]?.classList.contains('now')"),
         s("MusicQueueClear", "window.__clear = {}; window.__over = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return y.width > 0 && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1; }; { const look = window.__layoutCheck; window.__layoutCheck = (...a) => { const p = document.querySelector('.mu-panel-over'); if (p && window.__clear) window.__clear[innerWidth] = [...[...document.querySelectorAll(innerWidth > 720 ? '.mu-bar, #monty .m-btn' : document.querySelector('.mu-bar.open') ? '.none' : '.mu-bar, .mu-tabs')].filter((x) => window.__over(p, x)).map((x) => x.className), ...window.__through(p)].join(); return look(...a); }; } window.__through = (p) => { const r = p.getBoundingClientRect(), found = new Set(); for (let x = r.left + 12; x < r.right - 12; x += 20) for (let y = r.top + 12; y < r.bottom - 12; y += 20) { const e = document.elementFromPoint(x, y); if (e && !p.contains(e) && !e.closest('#monty, .c-tip')) found.add(e.className || e.localName); } return [...found]; }", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 60 && document.querySelector('#monty .m-btn') !== null"),
         s("MusicQueueCleared", "window.__was = window.__clear; window.__clear = {}; document.querySelector('.mu-up').click(); if (!document.querySelector('.mu-panel-over')) document.querySelector('.mu-tab [aria-label=Queue]').click()", "=(window.__note = JSON.stringify(window.__was)) && [1440, 1024, 800, 640, 480, 390].every((w) => window.__was[w] === '') && document.querySelector('.mu-bar.open') && document.querySelectorAll('.mu-panel-over .mu-q').length === 60"),
         s("MusicQueueOverPlayer", "window.__was = window.__clear; window.__clear = null; for (let i = 0; i < 2; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=(window.__note = JSON.stringify(window.__was)) && [1440, 1024, 800, 640, 480, 390].every((w) => window.__was[w] === '') && !document.querySelector('.mu-bar.open') && !document.querySelector('.mu-panel-over')"),
@@ -1701,6 +1862,10 @@ fn desktop() -> Vec<Step> {
             "=document.querySelector('.mu-hero h1')?.textContent === 'Field Notes' && document.querySelectorAll('.mu-table tbody tr').length === 2 && window.__drawn('.mu-side .mu-item', '.mu-hero', '.mu-table tbody tr:last-child')"),
         s("MusicServerCover", "[...document.querySelectorAll('.mu-side .mu-chip')].find((b) => b.textContent === 'Servers').click(); document.querySelector('.mu-side .mu-item').click(); setTimeout(() => { window.__card = window.__drawn('.mu-cards'); document.querySelector('.mu-cards .mu-card').click(); }, 800)",
             "=window.__card && document.querySelector('.mu-hero h1')?.textContent === 'Low Water' && window.__drawn('.mu-hero', '.mu-table tbody tr')"),
+        // a server's link goes only by the question's own button: not by Cancel, which has the focus, Esc or a press beside it
+        s("MusicServerKept", "(async () => { const rest = () => new Promise((r) => setTimeout(r, 300)), press = (t) => [...document.querySelectorAll('.mu-actions button')].find((b) => b.textContent === t).click(); window.__asked = []; document.querySelector('.mu-side .mu-item').click(); await rest(); for (const no of [() => document.activeElement.click(), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => document.querySelector('.c-veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))]) { press('Remove this server'); await rest(); window.__asked.push(document.querySelector('.c-popup h2')?.textContent, document.activeElement.textContent); no(); await rest(); window.__asked.push(document.querySelector('.c-popup') === null); } window.__done = true; })()",
+            "=window.__done && window.__asked.join() === 'Remove Attic?,Cancel,true,Remove Attic?,Cancel,true,Remove Attic?,Cancel,true' && document.querySelector('.mu-hero h1')?.textContent === 'Attic' && document.querySelector('.mu-side .mu-item')?.textContent.includes('Attic')"),
+        s("MusicServerRemoved", "window.__gone = false; [...document.querySelectorAll('.mu-actions button')].find((b) => b.textContent === 'Remove this server').click(); __w.click('.c-popup .danger'); setTimeout(() => { window.__gone = !document.querySelector('.c-popup') && document.querySelector('.mu-home') !== null && document.querySelector('.mu-side .mu-item') === null; [...document.querySelectorAll('.mu-side .mu-chip')].find((b) => b.textContent === 'Playlists').click(); }, 500)", "=window.__gone && document.querySelector('.mu-side .mu-item') !== null"),
         // what is about to be pressed is asked for ahead: a card and a song pointed at, an opened record, the next song
         s("MusicAhead", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r2' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr:nth-child(3)').dispatchEvent(new PointerEvent('pointerenter')); document.querySelector('.mu-table tbody tr').click(); }, 600); setTimeout(() => window.__TAURI__.core.invoke('music', { action: { do: 'catalogueWarm', tell: true } }).then((r) => { window.__ahead = r.asked; }), 2600)",
           "=window.__ahead?.includes('next') && window.__ahead.some((a) => /^r2 1/.test(a)) && window.__ahead.some((a) => /^r2 3/.test(a))"),
@@ -1725,6 +1890,8 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-title .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
+        // a video without subtitles says so in the Subtitles menu
+        s("MoviesNoCaptions", "document.querySelector('.mv-player [aria-label=Subtitles]').click()", "=(window.__note = document.querySelector('.mv-player .mv-menu')?.textContent) === 'No captions in this episode'"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
         // closed while a seek's bytes are still on their way: the window's
         // player is let go at once (2026-12-12: closed players kept their
@@ -1762,6 +1929,13 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
+        // a film removed comes back with Undo, and from Trash in Movies' settings
+        s("MoviesRemoved", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click(); setTimeout(() => __w.click('.mv-title button', 'Remove from library'), 500)", "=!document.querySelector('.mv-title') && document.querySelectorAll('.mv-card').length > 6 && ![...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Charade moved to Trash') && t.textContent.includes('Undo'))"),
+        s("MoviesRemoveUndone", "__w.click('.c-toast button', 'Undo')", "=Boolean([...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade'))"),
+        s("MoviesRemovedAgain", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click(); setTimeout(() => __w.click('.mv-title button', 'Remove from library'), 500)", "=!document.querySelector('.mv-title') && document.querySelectorAll('.mv-card').length > 6 && ![...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade')"),
+        s("MoviesTrash", "import('./app.js').then((a) => a.go('settings', { tab: 'movies' }))", "=[...document.querySelectorAll('.movies-trash c-row')].length === 1 && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Charade (1963)') && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Removed') && [...document.querySelectorAll('.movies-trash c-row')][0].scrollWidth <= [...document.querySelectorAll('.movies-trash c-row')][0].clientWidth"),
+        s("MoviesTrashRestored", "__w.click('.movies-trash c-button button', 'Restore')", "=[...document.querySelectorAll('.movies-trash c-row')].length === 1 && [...document.querySelectorAll('.movies-trash c-row')][0].textContent.includes('Trash is empty')"),
+        s("MoviesRestored", "import('./app.js').then((a) => a.go('movies'))", "=Boolean([...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade'))"),
         // The player, on a film as films come (WALK_MOVIE, Matroska with
         // AC-3, chapters and subtitles), rewrapped by ffmpeg here as the app
         // does it: what is here ahead shows on the bar, the controls and the
@@ -1774,7 +1948,7 @@ fn desktop() -> Vec<Step> {
             r#"=(window.__note = `film starts ${Math.round(window.__movies.play)} ms (${JSON.stringify(window.__movies.stages ?? {})}), ${__mv.v()?.videoWidth}x${__mv.v()?.videoHeight} ${document.querySelector('.mv-player .mv-note')?.textContent ?? ''}${window.__movies.play < 0 || window.__movies.play > 1000 ? ' waited: ' + (window.__mvOpenLog ?? []).join(' ') : ''}`) && __mv.v()?.currentTime > 2 && !__mv.v().paused && __mv.v().videoWidth > 0 && __mv.b('Play on a TV').hidden && !document.querySelector('.mv-player .mv-note').textContent"#),
         s("PlayerBuffered", "", r#"=(() => { const w = (c) => parseFloat(document.querySelector(`.mv-bar .${c}`).style.width); window.__note = `played ${w('played').toFixed(1)}%, here ${w('buffered').toFixed(1)}%`; return w('buffered') > w('played') + 0.3; })()"#),
         // the bar at the top holds the way out, at the right, and no name: the film's is on its own pages
-        s("PlayerBarHasNoName", "", r#"=(() => { const bar = document.querySelector('.mv-player .mv-p-top'), close = bar?.querySelector('button'), p = __mv.p().getBoundingClientRect(), c = close?.getBoundingClientRect(); window.__note = `bar says "${bar?.textContent.trim()}", button at ${Math.round(c?.left ?? -1)} of ${Math.round(p.width)}`; return !!bar && bar.textContent.trim() === 'Close' && !bar.querySelector('b') && !!c && c.left > p.width / 2 && p.right - c.right < 60; })()"#),
+        s("PlayerBarHasNoName", "", r#"=(() => { const bar = document.querySelector('.mv-player .mv-p-top'), close = bar?.querySelector('button'), p = __mv.p().getBoundingClientRect(), c = close?.getBoundingClientRect(); window.__note = `bar says "${bar?.textContent.trim()}", button ${close?.getAttribute('aria-label')} at ${Math.round(c?.left ?? -1)} of ${Math.round(p.width)}`; return !!bar && bar.textContent.trim() === '' && close?.getAttribute('aria-label') === 'Close' && !bar.querySelector('b') && !!c && c.left > p.width / 2 && p.right - c.right < 60; })()"#),
         s("PlayerIdle", "", r#"=__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '0' && getComputedStyle(__mv.p()).cursor === 'none' && !__mv.v().paused"#),
         s("PlayerWake", r#"__mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 }))"#,
             r#"=!__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1'"#),
@@ -1815,9 +1989,45 @@ fn desktop() -> Vec<Step> {
         // The note says which frame matched best: the window shows the
         // frame two before the one at the time it reports (83 ms; the
         // rewrap's fragments are timed from their first picture, not their
-        // first decoding), so the best of the frames around it is judged
-        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
+        // first decoding), so the best of the frames around it is judged.
+        // A window with its compositor gives a paused film's new picture up
+        // to 0.3 s after it says the seek has landed (450 paused seeks,
+        // three windows at once, none without one): read once it is given,
+        // three seconds at most, and judged the same
+        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); for (const t0 = performance.now(); !g.getImageData(w >> 1, h >> 1, 1, 1).data[3] && performance.now() - t0 < 3000; ) { await pause(20); g.drawImage(v, 0, 0, w, h); } mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
             r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)}, best ${r.frame} frames off (${r.tried})` : 'none'; window.__note = c && `${c.evicted ? `all of it here, ${c.evicted} let go; ` : ''}${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
+        // jumps timed from the key or the bar to the new picture (the frame the window draws after it landed), five
+        // of each, all said; judged are the ones the page holds to: a far jump after the pointer rested, 300 ms, and
+        // a jump back inside what is loaded, 150 (the goals are 100 and 300; a far jump the pointer did not rest
+        // for pays the conversion's start, and is said)
+        s("PlayerJumpTimes", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__jumpLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__farStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -1832,6 +2042,20 @@ fn desktop() -> Vec<Step> {
         // played on with them: the picture goes on, the sound as it was
         s("PlayerSubtitlesPlay", "document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.b('Play').click()",
             r#"=!__mv.v().paused && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1]"#),
+        // what the file holds and this cannot read is in the menu, said, and not a choice
+        s("PlayerCaptionsUnread", r#"(async () => { __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const u = document.querySelector('.mv-menu .item.unread'); window.__mvUnread = [u?.textContent, u?.getAttribute('aria-disabled'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent]; u?.click(); await new Promise((r) => setTimeout(r, 200)); window.__mvUnread.push(!!document.querySelector('.mv-menu'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent); __mv.b('Subtitles').click(); })()"#,
+            r#"=(window.__note = `unread ${JSON.stringify(window.__mvUnread)}`) && /French.*bzip2 compression/.test(window.__mvUnread?.[0] ?? '') && window.__mvUnread[1] === 'true' && window.__mvUnread[2] === 'English' && window.__mvUnread[3] === true && window.__mvUnread[4] === 'English' && !document.querySelector('.mv-menu')"#),
+        // a jump while it plays: the line of where it lands, soon after
+        s("PlayerCaptionsJump", r#"(() => { window.__capAt = performance.now(); __mv.v().currentTime = 100.4; })()"#,
+            r#"=(() => { const v = __mv.v(), want = (t) => { const n = Math.floor(t / 2); return n >= 1 && n <= 89 && t - 2 * n < 1.8 ? `eng line ${n}` : ''; }; const got = document.querySelector('.mv-subs')?.textContent ?? ''; window.__note = `at ${v.currentTime.toFixed(2)} shows "${got}"`; return performance.now() - window.__capAt > 1200 && v.currentTime > 100 && v.currentTime < 108 && got !== '' && [0, 0.3, 0.5].some((d) => got === want(v.currentTime - d)); })()"#),
+        // a subtitle read that answers slowly never holds the player: the controls
+        // answer at once, and the lines come when it does
+        s("PlayerCaptionsSlow", r#"(async () => { await __w.world({ subtitleLag: 3000 }); window.__capSlow = { t0: performance.now() }; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'German').click(); const t = performance.now(); __mv.b('Pause').click(); window.__capSlow.paused = await new Promise((r) => { const tick = () => (__mv.v().paused ? r(performance.now() - t) : performance.now() - t > 1500 ? r(-1) : requestAnimationFrame(tick)); tick(); }); __mv.b('Play').click(); window.__capSlow.at = performance.now(); })()"#,
+            r#"=(window.__note = `pause answered in ${Math.round(window.__capSlow?.paused)} ms; shows "${document.querySelector('.mv-subs')?.textContent}" ${Math.round(performance.now() - (window.__capSlow?.at ?? 0))} ms after`) && window.__capSlow?.paused >= 0 && window.__capSlow.paused < 400 && /^ger line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // refused (storage busy): said plainly in the player, playback goes on
+        // untouched, and the next choice reads again
+        s("PlayerCaptionsRefused", r#"(async () => { await __w.world({ subtitleLag: 0, subtitleRefused: true }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); await new Promise((r) => setTimeout(r, 600)); window.__capRefused = { said: document.querySelector('.mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error, line: document.querySelector('.mv-subs')?.textContent }; await __w.world({ subtitleRefused: false }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); })()"#,
+            r#"=(window.__note = `refused: ${JSON.stringify(window.__capRefused)}; then "${document.querySelector('.mv-subs')?.textContent}"`) && /could not be loaded/.test(window.__capRefused?.said ?? '') && window.__capRefused.playing && window.__capRefused.line === '' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '') && !document.querySelector('.mv-menu')"#),
         // a seek past what is here, its stream begun while a piece is still
         // being appended (a 1080p film's pieces append slowly): it lands and
         // plays. The stream's start is held until a long append is under
@@ -1859,6 +2083,52 @@ fn desktop() -> Vec<Step> {
         // resumed from the title, with a TV now on the network; the sound as left
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // the choice stays chosen: English was the last, and the film opened
+        // again has English on, with no one asking
+        s("PlayerCaptionsRemembered", "",
+            r#"=(window.__note = `opened again, shows "${document.querySelector('.mv-subs')?.textContent}", button ${__mv.b('Subtitles').ariaPressed}`) && __mv.b('Subtitles').ariaPressed === 'true' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // the controls are one set of icons: no text button, each named for those who hear it
+        s("PlayerIconButtons", "", r#"=(() => { const bs = [...document.querySelectorAll('.mv-player .mv-c-row button, .mv-player .mv-p-top button')]; window.__note = bs.map((b) => `${b.getAttribute('aria-label')}${b.querySelector('.icon') ? '' : ' (no icon)'}${b.textContent.trim() ? ` "${b.textContent.trim()}"` : ''}`).join(', '); return bs.length >= 8 && bs.every((b) => b.querySelector('.icon') && b.textContent.trim() === '' && b.getAttribute('aria-label')) && ['Back 10 seconds', 'On 10 seconds', 'Subtitles', 'Speed', 'Whole screen', 'Close'].every((n) => bs.some((b) => b.getAttribute('aria-label') === n)); })()"#),
+        // the keys of the players people know: j and l ten seconds, 0 to 9 a tenth of the film each,
+        // < and > the speed, the arrows up and down the sound, c the captions, and the comma and the
+        // full stop a frame at a time while it is paused
+        s("PlayerKeys", r#"(async () => { try { const p = __mv.p(), v = __mv.v(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })), cc = () => __mv.b('Subtitles').ariaPressed; const r = {};
+            if (v.paused) { __mv.b('Play').click(); await wait(400); }
+            let t = v.currentTime; key('l'); await wait(1000); r.l = v.currentTime - t;
+            t = v.currentTime; key('j'); await wait(1000); r.j = v.currentTime - t;
+            key('5'); await wait(1500); r.five = v.currentTime / v.duration;
+            key('2'); await wait(1500); r.two = v.currentTime / v.duration;
+            const vol = v.volume; key('ArrowUp'); r.up = v.volume - vol; key('ArrowDown'); r.down = v.volume - vol;
+            key('>'); r.fast = v.playbackRate; key('<'); r.slow = v.playbackRate;
+            const on = cc(); key('c'); await wait(300); r.off = cc(); key('c'); await wait(300); r.on = cc(); r.was = on;
+            key(' '); await wait(500); t = v.currentTime; key('.'); await wait(400); r.frame = v.currentTime - t; t = v.currentTime; key(','); await wait(400); r.frameBack = v.currentTime - t;
+            key(' '); await wait(300); window.__keys = r; } catch (e) { window.__keys = { error: String(e) }; } })()"#,
+            r#"=(() => { const r = window.__keys; if (!r) return false; window.__note = JSON.stringify(r); return !r.error && r.l > 8.5 && r.l < 12 && r.j < -7.5 && r.j > -11.5 && Math.abs(r.five - 0.5) < 0.04 && Math.abs(r.two - 0.2) < 0.04 && Math.abs(r.up - 0.05) < 0.011 && Math.abs(r.down) < 0.011 && r.fast === 1.25 && r.slow === 1 && r.was === 'true' && r.off === 'false' && r.on === 'true' && r.frame > 0.02 && r.frame < 0.15 && r.frameBack < -0.02 && r.frameBack > -0.15 && !__mv.v().paused; })()"#),
+        // paused, the picture steps back behind the film's name, what is known of it and what it is
+        // about; playing again with the pointer still, only the picture is left
+        s("PlayerTitlePaused", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), look = () => { const n = document.querySelector('.mv-player .mv-now'), h = n?.querySelector('h2'), a = n?.querySelector('.about'), b = h?.getBoundingClientRect(); return { shown: !!n && getComputedStyle(n).display !== 'none', name: h?.textContent, size: h ? parseFloat(getComputedStyle(h).fontSize) : 0, facts: [...(n?.querySelectorAll('.facts span') ?? [])].map((x) => x.textContent), about: !!a && getComputedStyle(a).display !== 'none' && a.textContent.length > 0, seen: getComputedStyle(document.querySelector('.mv-controls')).opacity === '1', low: !!b && b.top > innerHeight / 2 && b.left < innerWidth / 4 }; }; __mv.b('Pause').click(); await wait(600); const paused = look(); __mv.b('Play').click(); await wait(300); const playing = look(); for (let i = 0; i < 60 && !__mv.p().classList.contains('idle'); i++) await wait(100); await wait(500); window.__now = { paused, playing, still: getComputedStyle(document.querySelector('.mv-controls')).opacity + getComputedStyle(document.querySelector('.mv-p-top')).opacity }; __mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })); })()"#,
+            r#"=(() => { const n = window.__now; if (!n) return false; window.__note = JSON.stringify(n); return n.paused.name?.length > 2 && n.paused.size >= 26 && n.paused.facts.length >= 2 && /^\d{4}$/.test(n.paused.facts[0]) && n.paused.about && n.paused.seen && n.paused.low && !n.playing.shown && n.still === '00'; })()"#),
+        // a finger: a tap shows and hides the controls and never pauses; two on a side jump ten seconds
+        s("PlayerTouch", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), v = __mv.v(), tap = (x) => { const at = { bubbles: true, clientX: innerWidth * x, clientY: innerHeight * 0.3 }; v.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); v.dispatchEvent(new MouseEvent('click', at)); }; const r = {}; tap(0.5); await wait(400); r.hidden = p.classList.contains('idle'); tap(0.5); await wait(400); r.shown = !p.classList.contains('idle'); r.plays = !v.paused; let t = v.currentTime; tap(0.85); await wait(80); tap(0.85); await wait(1000); r.on = v.currentTime - t; t = v.currentTime; tap(0.15); await wait(80); tap(0.15); await wait(1000); r.back = v.currentTime - t; r.stillPlays = !v.paused; v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })); window.__touch = r; })()"#,
+            r#"=(() => { const r = window.__touch; if (!r) return false; window.__note = JSON.stringify(r); return r.hidden && r.shown && r.plays && r.stillPlays && r.on > 8.5 && r.on < 12.5 && r.back < -7 && r.back > -11.5; })()"#),
+        // the pointer over the bar says the time it is over
+        s("PlayerHoverTime", r#"(async () => { const bar = document.querySelector('.mv-player .mv-seek'), v = __mv.v(), r = bar.getBoundingClientRect(), x = r.left + r.width * 0.6; bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: r.top + 4 })); await new Promise((d) => setTimeout(d, 150)); const h = document.querySelector('.mv-player .mv-hover'); const b = h?.getBoundingClientRect(); window.__hover = { text: h?.textContent, shown: !!h && getComputedStyle(h).opacity !== '0' && !h.hidden, left: b ? b.left + b.width / 2 : -1, x, want: v.duration * 0.6 }; bar.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true })); await new Promise((d) => setTimeout(d, 200)); window.__hover.gone = !h || getComputedStyle(h).opacity === '0' || h.hidden; })()"#,
+            r#"=(() => { const h = window.__hover; if (!h) return false; window.__note = JSON.stringify(h); const m = (h.text ?? '').match(/^(?:(\d+):)?(\d+):(\d+)$/); const secs = m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) : -1; return h.shown && Math.abs(secs - h.want) < 2 && Math.abs(h.left - h.x) < 40 && h.gone; })()"#),
+        // a skip is shown: a mark by the side it goes to, for a moment
+        s("PlayerSkipMark", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); __mv.b('On 10 seconds').click(); await wait(150); const m = document.querySelector('.mv-player .mv-mark'); window.__mark = { shown: !!m && getComputedStyle(m).opacity !== '0', right: !!m && m.classList.contains('fwd') && m.getBoundingClientRect().left > innerWidth / 2, text: m?.querySelector('.icon') ? 'icon' : m?.textContent.trim(), hidden: m?.getAttribute('aria-hidden') }; await wait(1300); const g = document.querySelector('.mv-player .mv-mark'); window.__mark.gone = !g; })()"#,
+            r#"=(() => { const m = window.__mark; if (!m) return false; window.__note = JSON.stringify(m); return m.shown && m.right && m.text === 'icon' && m.hidden === 'true' && m.gone; })()"#),
+        // the wheel over the picture is the sound, and says how loud
+        s("PlayerWheelVolume", r#"(async () => { const p = __mv.p(), v = __mv.v(), wait = (ms) => new Promise((r) => setTimeout(r, ms)); const before = v.volume; p.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await wait(150); const h = document.querySelector('.mv-player .mv-hud'); window.__wheel = { gain: v.volume - before, said: h?.textContent.trim(), shown: !!h && getComputedStyle(h).opacity !== '0' }; p.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })); await wait(1800); window.__wheel.back = Math.abs(v.volume - before) < 0.011; window.__wheel.gone = !document.querySelector('.mv-player .mv-hud'); })()"#,
+            r#"=(() => { const w = window.__wheel; if (!w) return false; window.__note = JSON.stringify(w); return Math.abs(w.gain - 0.05) < 0.011 && /^\d+%$/.test(w.said ?? '') && w.shown && w.back && w.gone; })()"#),
+        // the speed: a menu of the usual ones
+        s("PlayerSpeedMenu", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(); __mv.b('Speed').click(); await wait(250); const items = [...document.querySelectorAll('.mv-menu .item')].map((i) => i.textContent); const on = document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent; [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === '1.5×')?.click(); await wait(250); window.__speed = { items, on, rate: v.playbackRate, closed: !document.querySelector('.mv-menu') }; __mv.b('Speed').click(); await wait(250); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === '1×')?.click(); await wait(250); window.__speed.after = v.playbackRate; })()"#,
+            r#"=(() => { const s = window.__speed; if (!s) return false; window.__note = JSON.stringify(s); return ['0.5×', '0.75×', '1×', '1.25×', '1.5×', '2×'].every((x, i) => s.items[i] === x) && s.on === '1×' && s.rate === 1.5 && s.closed && s.after === 1; })()"#),
+        // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
+        s("PlayerSpinnerLate", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), spin = () => { const s = document.querySelector('.mv-player .mv-spin'); return !!s && getComputedStyle(s).opacity !== '0'; }; await __w.world({ convertHold: true }); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; const to = [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10) ?? 170; bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); await wait(150); const early = spin(); await wait(1100); const late = spin(); await __w.world({ convertHold: false }); for (let i = 0; i < 100 && (v.seeking || v.readyState < 3); i++) await wait(100); await wait(300); window.__spinner = { early, late, after: spin(), landed: !v.seeking }; })()"#,
+            r#"=(() => { const s = window.__spinner; if (!s) return false; window.__note = JSON.stringify(s); return !s.early && s.late && !s.after && s.landed; })()"#),
+        // the captions' look: the box behind the words, or an edge round them, or neither
+        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); }; const css = () => { const sp = document.querySelector('.mv-subs span'); const c = sp && getComputedStyle(sp); return { bg: c?.backgroundColor, shadow: c?.textShadow }; }; const r = {}; await pick('Edge'); r.edge = [p.dataset.subsbg, css()]; await pick('None'); r.none = [p.dataset.subsbg, css()]; await pick('Box'); r.box = [p.dataset.subsbg, css()]; window.__style = r; })()"#,
+            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's
@@ -1876,6 +2146,25 @@ fn desktop() -> Vec<Step> {
         // black player waiting (its exit status in the note, its words in the log)
         s("PlayerConvertDies", r#"__w.world({ convertDies: true }).then(() => { __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(), 800); })"#,
             r#"=(window.__note = document.querySelector('.mv-player .mv-note')?.textContent) && /the conversion stopped: ffmpeg stopped before its first picture \(exit status: \d+\)/.test(window.__note)"#),
+        // a conversion asked for ahead (the pointer resting on the bar) that fails after the click took it never fails the jump: asked again the ordinary way
+        s("PlayerPreparedReopen", r#"(async () => { await __w.world({ convertDies: false, convertFails: 0, tv: true }); await __prep.reopen(); })()"#,
+            r#"=!!document.querySelector('.mv-player') && !__mv.v().paused && !document.querySelector('.mv-player .mv-note')?.textContent"#),
+        s("PlayerPreparedFails", r#"(async () => { const p = __prep; await __w.world({ convertFails: 1, moviesRtt: 500 }); const to = p.away(); p.rest(to); await p.wait(650); p.go(to); const ms = await p.landed(to); await __w.world({ convertFails: 0, moviesRtt: 0 }); window.__pf = { ms: Math.round(ms), said: document.querySelector('.mv-player .mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error }; })()"#,
+            r#"=(() => { const f = window.__pf; if (!f) return false; window.__note = JSON.stringify(f); return f.ms >= 0 && f.ms < 4000 && !f.said && f.playing; })()"#),
+        // a box converts for others too: the pointer moving slowly along the bar starts no conversion after another
+        s("PlayerPreparedPace", r#"(async () => { const p = __prep, c0 = await p.counts(); let most = 0; for (let i = 1; i <= 10; i++) { p.rest(i * 17); await p.wait(330); most = Math.max(most, (await p.counts()).running); } await p.wait(1500); const c1 = await p.counts(); window.__pace = { asked: c1.asked - c0.asked, most: most - c0.running, after: c1.running - c0.running }; })()"#,
+            r#"=(() => { const x = window.__pace; if (!x) return false; window.__note = JSON.stringify(x); return x.asked <= 2 && x.most <= 1 && x.after <= 1; })()"#),
+        // an error lets the one asked for ahead go at once
+        s("PlayerPreparedGoesError", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; await __w.world({ convertFails: 1 }); p.go(p.away(to)); await p.wait(1000); window.__pg = { base, resting, after: (await p.counts()).running, said: document.querySelector('.mv-player .mv-note')?.textContent }; await __w.world({ convertFails: 0 }); })()"#,
+            r#"=(() => { const g = window.__pg; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base && !!g.said; })()"#),
+        // casting lets it go at once
+        s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
+            r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // closing the player, and next the lock (which ends the player), let it go at once
+        s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
+        s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
@@ -1884,17 +2173,69 @@ fn desktop() -> Vec<Step> {
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-dial') && document.querySelector('.ph-act[aria-label=\"Turn right\"]')"),
         // turned a quarter, reverted where it stands, and that undone too
-        s("PhotoRevert", "(async () => { const frame = document.querySelector('.ph-ed-frame'), wide = () => frame.offsetWidth > frame.offsetHeight; const seen = [wide()]; for (const press of [() => __w.click('.ph-act[aria-label=\"Turn right\"]'), () => __w.click('.ph-ed-top c-button button', 'Revert to original'), () => __w.click('.ph-act[aria-label=Undo]'), () => __w.click('.ph-act[aria-label=Undo]')]) { press(); await new Promise((done) => setTimeout(done, 50)); seen.push(wide()); } window.__reverted = seen.join(); })()", "=(window.__note = `wide: ${window.__reverted}`) && window.__reverted === 'true,false,true,false,true' && document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        s("PhotoRevert", "(async () => { const frame = document.querySelector('.ph-ed-frame'), wide = () => frame.offsetWidth > frame.offsetHeight; const seen = [wide()]; for (const press of [() => __w.click('.ph-act[aria-label=\"Turn right\"]'), () => __w.click('.ph-act[aria-label=Reset]'), () => __w.click('.ph-act[aria-label=Undo]'), () => __w.click('.ph-act[aria-label=Undo]')]) { press(); await new Promise((done) => setTimeout(done, 50)); seen.push(wide()); } window.__reverted = seen.join(); })()", "=(window.__note = `wide: ${window.__reverted}`) && window.__reverted === 'true,false,true,false,true' && document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // closed with a turn not saved: asked first, and kept as it was
-        s("PhotoClose", "__w.click('.ph-act[aria-label=\"Turn right\"]'); __w.click('.ph-act[aria-label=Close]')", "=document.querySelector('.ph-edit') && [...document.querySelectorAll('.c-popup-foot c-button')].map((b) => b.textContent).join() === 'Save,Discard,Keep editing'"),
+        s("PhotoClose", "__w.click('.ph-act[aria-label=\"Turn right\"]'); __w.click('.ph-act[aria-label=Cancel]')", "=document.querySelector('.ph-edit') && [...document.querySelectorAll('.c-popup-foot c-button')].map((b) => b.textContent).join() === 'Save,Discard,Keep editing'"),
         s("PhotoCloseKept", "__w.click('.c-popup-foot c-button button', 'Keep editing'); __w.click('.ph-act[aria-label=Undo]')", "=document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // Escape is the same way out; the question's own Escape is Keep editing
-        s("PhotoEscape", "(() => { __w.click('.ph-act[aria-label=\"Turn right\"]'); const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); press(); window.__asked = document.querySelector('.c-popup h2')?.textContent; press(); __w.click('.ph-act[aria-label=Undo]'); })()", "=document.querySelector('c-header').classList.contains('sub') && window.__asked === \"Save this photo's edits?\" && document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
-        // its four sliders; the editor's controls are measured at each size
+        s("PhotoEditEscape", "(() => { __w.click('.ph-act[aria-label=\"Turn right\"]'); const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); press(); window.__asked = document.querySelector('.c-popup h2')?.textContent; press(); __w.click('.ph-act[aria-label=Undo]'); })()", "=document.querySelector('c-header').classList.contains('sub') && window.__asked === \"Save this photo's edits?\" && document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // Android's own back is that way out too; back again is Keep editing
+        s("PhotoPhoneBack", "(() => { __w.click('.ph-act[aria-label=\"Turn right\"]'); const first = window.__back(); window.__asked = document.querySelector('.c-popup h2')?.textContent; window.__took = first && window.__back(); __w.click('.ph-act[aria-label=Undo]'); })()", "=window.__took === true && window.__asked === \"Save this photo's edits?\" && document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // the crop by hand: a corner drawn in cuts the photo and the frame then
+        // fills the room, the rest of the photo dimmed round it; the photo is
+        // dragged and zoomed under the frame; a shape holds the frame to it,
+        // turning turns the crop too; and each is one step to undo
+        s("PhotoCrop", "(async () => { window.__crop = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 450) => new Promise((done) => setTimeout(done, n)); __w.click('.ph-ed-parts button', 'Crop'); await wait(100); const stage = q('.ph-ed-stage'), box = () => q('.ph-ed-frame').getBoundingClientRect(), all = () => q('.ph-ed-whole').getBoundingClientRect(), px = () => q('.ph-pixels').textContent.split(' × ').map(Number); const to = (type, x, y, o = {}) => stage.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', bubbles: true, ...o })); const near = (a, b, e = 3) => Math.abs(a - b) <= e, check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const [w, h] = px(), b0 = box(); check('handles', document.querySelectorAll('.ph-ed-cut i').length === 8 && getComputedStyle(q('.ph-ed-cut')).display === 'block'); to('pointerdown', b0.right, b0.bottom); to('pointermove', b0.left + b0.width * 0.8, b0.top + b0.height * 0.8); to('pointermove', b0.left + b0.width / 2, b0.top + b0.height * 0.75); check('under the hand', near(box().right, b0.left + b0.width / 2) && near(box().bottom, b0.top + b0.height * 0.75) && near(all().width, b0.width) && Number(getComputedStyle(q('.ph-ed-grid')).opacity) === 1, JSON.stringify(box())); to('pointerup', b0.left + b0.width / 2, b0.top + b0.height * 0.75); await wait(); const b1 = box(), s = stage.getBoundingClientRect(); check('cut', near(px()[0], w / 2, 4) && near(px()[1], h * 0.75, 4), px()); check('fills the room', near(b1.left - s.left, s.right - b1.right) && b1.height > b0.height * 0.9 && near(all().width, b1.width * 2, 6), JSON.stringify(b1)); const a1 = all(); to('pointerdown', b1.left + 100, b1.top + 100); to('pointermove', b1.left + 60, b1.top + 100); to('pointerup', b1.left + 60, b1.top + 100); await wait(); check('dragged under it', near(all().left, a1.left - 40) && near(box().left, b1.left) && near(px()[0], w / 2, 4), `${a1.left} ${all().left}`); for (let i = 0; i < 4; i++) stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, clientX: b1.left + 50, clientY: b1.top + 50, bubbles: true, cancelable: true })); await wait(900); check('zoomed under it', px()[0] < w * 0.4 && near(box().width, b1.width) && near(px()[0] / px()[1], (w / 2) / (h * 0.75), 0.02), px()); __w.click('.ph-shapes [aria-label=Square]'); await wait(); check('square', near(px()[0], px()[1], 1) && near(box().width, box().height), px()); const b2 = box(); to('pointerdown', b2.left, b2.top + b2.height / 2); to('pointermove', b2.left + 50, b2.top + b2.height / 2); to('pointerup', b2.left + 50, b2.top + b2.height / 2); await wait(); check('stays square', near(px()[0], px()[1], 1), px()); __w.click('.ph-shapes [aria-label=\"16:9\"]'); await wait(); check('16:9', near(px()[0] / px()[1], 16 / 9, 0.02), px()); const wide = px(); __w.click('.ph-act[aria-label=\"Turn right\"]'); await wait(); check('turned with it', near(px()[0], wide[1], 1) && near(px()[1], wide[0], 1) && q('.ph-shapes [aria-label=\"16:9\"]').ariaPressed === 'true', px()); __w.click('.ph-act[aria-label=\"Turn the frame on its side\"]'); await wait(); check('on its side', near(px()[0] / px()[1], 16 / 9, 0.02), px()); __w.click('.ph-act[aria-label=Mirror]'); await wait(); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 20) { __w.click('.ph-act[aria-label=Undo]'); steps++; } await wait(100); check('undone', steps === 9 && px()[0] === w && px()[1] === h && near(box().width, b0.width), `${steps} steps, ${px()}`); window.__crop = said; })()", "=window.__crop && (window.__note = window.__crop.join('; ')) === ''"),
+        // under another tab only the crop is seen, larger; back in Crop the rest
+        // of the photo is round it again. It ends with no crop: the photo runs
+        // past the window round one, and the layout is looked at after it
+        s("PhotoCropKept", "(async () => { const q = (s) => document.querySelector(s), wait = () => new Promise((done) => setTimeout(done, 450)), stage = q('.ph-ed-stage'), b = q('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: b.left + b.width * x, clientY: b.top + b.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); for (const [x, y, u, v] of [[0, 0, 0.3, 0.2], [1, 1, 0.8, 0.9]]) { to('pointerdown', x, y); to('pointermove', u, v); to('pointerup', u, v); await wait(); } const px = q('.ph-pixels').textContent, over = []; for (const tab of ['Adjust', 'Crop']) { __w.click('.ph-ed-parts button', tab); await wait(); over.push(getComputedStyle(q('.ph-ed-frame')).overflow, getComputedStyle(q('.ph-ed-cut')).display, q('.ph-ed-whole').offsetWidth > q('.ph-ed-frame').offsetWidth * 1.2); } window.__kept = [...over, q('.ph-pixels').textContent === px, !q('.ph-act[aria-label=Undo]').disabled].join(' '); while (!q('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); })()", "=(window.__note = window.__kept) === 'hidden none true visible block true true true' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // the dial goes by tenths of a degree, over a fine grid
+        s("PhotoDial", "(() => { const d = document.querySelector('.ph-dial'); d.focus(); for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight']) d.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); window.__dial = [d.ariaValueNow, document.querySelector('.ph-ed-stage').classList.contains('turning'), /rotate\\(0.3deg\\)/.test(document.querySelector('.ph-ed-src').style.transform)].join(' '); setTimeout(() => { while (!document.querySelector('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); }, 700); })()", "=window.__dial === '0.3 true true' && document.querySelector('.ph-dial').ariaValueNow === '0' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // its four adjustments; the editor's controls are measured at each size
         // (walk_layout.js): none is pressed flat
-        s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 4"),
-        // the eyedropper's glass, and the colour it took
-        s("PhotoDropper", "(async () => { __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && !document.querySelector('.ph-lens') && document.querySelector('.ph-mk [aria-pressed=true][aria-label^=Colour]')?.value === window.__glass"),
+        s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=[...document.querySelectorAll('.ph-ed-strip .ph-act')].map((b) => b.ariaLabel).join() === 'Brightness,Contrast,Warmth,Saturation' && document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 1"),
+        // each adjustment by its symbol, marked once it is not at 0; every tab
+        // and tool a symbol with a tooltip; and the ways out never move,
+        // whatever the tab
+        s("PhotoEditorBar", "(async () => { const wrong = [], wait = () => new Promise((done) => setTimeout(done, 60)); const outs = () => ['Cancel', 'Undo', 'Redo', 'Reset'].map((n) => document.querySelector(`.ph-ed-top .ph-act[aria-label=${n}]`)).concat([...document.querySelectorAll('.ph-ed-top c-button')].filter((b) => b.textContent === 'Save')).map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; }).join(' '); for (const name of ['Contrast', 'Saturation']) { __w.click(`.ph-ed-strip .ph-act[aria-label=${name}]`); const i = document.querySelector('.ph-ed-strip c-slider input'); if (!document.querySelector('.ph-ed-strip c-slider').textContent.includes(name)) wrong.push(`${name}: another slider`); i.value = '40'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); if (!document.querySelector(`.ph-act[aria-label=${name}]`).classList.contains('set')) wrong.push(`${name}: not marked`); } if (!/contrast\\(1.4\\) saturate\\(1.4\\)/.test(document.querySelector('.ph-ed-src').style.filter)) wrong.push(document.querySelector('.ph-ed-src').style.filter); const first = outs(); for (const tab of document.querySelectorAll('.ph-ed-parts button')) { tab.click(); await wait(); if (!tab.querySelector('.icon')) wrong.push(`${tab.textContent}: no symbol`); if (outs() !== first) wrong.push(`${tab.textContent}: ${outs()}, not ${first}`); for (const b of document.querySelectorAll('.ph-ed-strip .ph-act, .ph-ed-top .ph-act')) if (!b.title || !b.querySelector('.icon, .ph-shape, canvas')) wrong.push(`${b.ariaLabel}: no symbol or no tooltip`); } __w.click('.ph-ed-parts button', 'Adjust'); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); if (document.querySelector('.ph-act.set')) wrong.push('undone, and still marked'); window.__bars = wrong; })()", "=window.__bars && (window.__note = window.__bars.join('; ')) === '' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // the filters, each seen on a small picture of this photo as it is
+        // adjusted; one picked is over the adjustments, by its strength, one
+        // step each. (Their pixels cannot be read back, the photo comes by the
+        // app's own scheme: what is drawn on each is watched instead.)
+        s("PhotoFilters", "(async () => { window.__looks = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 80) => new Promise((done) => setTimeout(done, n)), check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const look = () => q('.ph-ed-src').style.filter, slide = async (v) => { const i = q('.ph-ed-strip c-slider input'); i.value = v; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); }; __w.click('.ph-ed-parts button', 'Adjust'); __w.click('.ph-ed-strip .ph-act[aria-label=Brightness]'); await slide('20'); const drawn = [], g = CanvasRenderingContext2D.prototype, draws = g.drawImage; g.drawImage = function (from, ...at) { drawn.push({ from: from.src ?? from, on: this.canvas }); return draws.call(this, from, ...at); }; const t = performance.now(); __w.click('.ph-ed-parts button', 'Filters'); const took = performance.now() - t; g.drawImage = draws; const tiles = [...document.querySelectorAll('.ph-look')]; check('ten of them', tiles.length === 10, tiles.length); check('this photo in each', drawn.length === 11 && drawn[0].from === q('.ph-ed-src > img').src && tiles.every((b, i) => drawn[i + 1].from === drawn[0].on && drawn[i + 1].on === b.querySelector('canvas')), drawn.length); check('adjusted too, no two alike', new Set(tiles.map((b) => b.querySelector('canvas').style.filter)).size === 10 && tiles.every((b) => b.querySelector('canvas').style.filter.startsWith('brightness(1.2)'))); check('none has no strength', q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=Mono]'); await wait(); check('over the adjustments', /^brightness\\(1.2\\).*grayscale\\(1\\)$/.test(look()), look()); await slide('50'); check('by its strength', /grayscale\\(0.5\\)$/.test(look()), look()); check('picked', q('.ph-look[aria-pressed=true]').ariaLabel === 'Mono' && !q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=\"No filter\"]'); await wait(); check('and off', !look().includes('grayscale'), look()); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('undone', steps === 4 && look().startsWith('brightness(1)'), steps); window.__took = Math.round(took); window.__looks = said; })()", "=window.__looks && (window.__note = `filters up in ${window.__took} ms ${window.__looks.join('; ')}`) && !window.__looks.length"),
+        // the eyedropper's glass, and the colour it took and copied (the walk's
+        // press is no person's, which the clipboard asks for: what is written is read here)
+        s("PhotoDropper", "(async () => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.__copied = await (await item.getType('text/plain')).text(); } } }); __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && window.__copied === window.__glass && (window.__told ||= document.querySelector('.ph-ed-waits').textContent === `${window.__glass} copied`) && !document.querySelector('.ph-lens') && (() => { __w.click('.ph-chip'); const took = document.querySelector('.c-col-numbers input[aria-label=HEX]')?.value; __w.click('.ph-chip'); return took === window.__glass; })()"),
+        // drawn, moved, its colour typed, saved for the account, deleted, undone;
+        // Revert takes the words being typed too
+        s("PhotoMarkup", "(async () => { window.__marked = null; const wait = (n) => new Promise((done) => setTimeout(done, n)); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); const key = (key, o = {}) => stage.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...o })); const px = (x, y) => { const c = document.querySelector('.ph-mark'), b = c.getBoundingClientRect(); return [...c.getContext('2d').getImageData(Math.round((r.left + r.width * x - b.left) * devicePixelRatio), Math.round((r.top + r.height * y - b.top) * devicePixelRatio), 1, 1).data].join(); }; __w.click('.ph-mk [aria-label=Rectangle]'); to('pointerdown', 0.2, 0.2); to('pointermove', 0.4, 0.4); to('pointerup', 0.4, 0.4); __w.click('.ph-mk [aria-label=Select]'); to('pointerdown', 0.2, 0.3); to('pointermove', 0.3, 0.3); to('pointerup', 0.3, 0.3); __w.click('.ph-chip'); const hex = document.querySelector('.c-col-numbers input[aria-label=HEX]'); hex.value = '#1D5C42'; hex.dispatchEvent(new Event('change')); __w.click('.c-col-add'); const kept = document.querySelectorAll('.c-col-saved input').length; __w.click('.ph-chip'); key('Escape'); await wait(50); const moved = px(0.3, 0.3), left = px(0.2, 0.3); to('pointerdown', 0.3, 0.3); to('pointerup', 0.3, 0.3); key('Delete'); await wait(50); const gone = px(0.3, 0.3); key('z', { ctrlKey: true }); await wait(50); const back = px(0.3, 0.3); __w.click('.ph-mk [aria-label=Text]'); to('pointerdown', 0.5, 0.5); document.querySelector('.ph-words').value = 'typing'; __w.click('.ph-act[aria-label=Reset]'); await wait(50); const c = document.querySelector('.ph-mark'), clear = !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); window.__marked = [moved, left, gone, back, kept, clear].join(' '); while (!document.querySelector('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); })()", "=(window.__note = `marks: ${window.__marked}`) && window.__marked === '29,92,66,255 0,0,0,0 0,0,0,0 29,92,66,255 1 true'"),
+        // the colour menu with six colours saved, all of it inside the stage:
+        // taller than a low window, it scrolls and nothing in it is pressed
+        // flat (walk_layout.js); then removed again
+        // a line, a blur and the eraser, by the pointer as a hand does it: the
+        // blur is a pane of the photo over just that part, the eraser cuts the
+        // line in two and takes the blur whole, and each is one step to undo
+        s("PhotoMarkupMore", "(async () => { window.__more = null; const wait = () => new Promise((done) => setTimeout(done, 60)); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); const drag = async (tool, ...at) => { __w.click(`.ph-mk [aria-label=${tool}]`); to('pointerdown', ...at[0]); for (const p of at.slice(1)) to('pointermove', ...p); to('pointerup', ...at.at(-1)); await wait(); }; const inked = (x, y) => { const c = document.querySelector('.ph-mark'), b = c.getBoundingClientRect(); return c.getContext('2d').getImageData(Math.round((r.left + r.width * x - b.left) * devicePixelRatio), Math.round((r.top + r.height * y - b.top) * devicePixelRatio), 1, 1).data[3] > 0; }; const panes = () => document.querySelectorAll('.ph-blur').length, said = []; await drag('Line', [0.1, 0.3], [0.9, 0.3]); said.push(inked(0.2, 0.3), inked(0.5, 0.3)); await drag('Blur', [0.4, 0.5], [0.6, 0.8]); const p = document.querySelector('.ph-blur').getBoundingClientRect(); said.push(Math.abs(p.left - r.left - r.width * 0.4) < 2 && Math.abs(p.width - r.width * 0.2) < 2 && Math.abs(p.height - r.height * 0.3) < 2, /blur\\([\\d.]+px\\)/.test(document.querySelector('.ph-blur > div').style.filter), document.querySelector('.ph-chip').disabled); await drag('Eraser', [0.5, 0.2], [0.5, 0.6]); said.push(inked(0.2, 0.3), inked(0.5, 0.3), inked(0.8, 0.3), panes()); __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.5, 0.3), panes()); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.2, 0.3), panes()); __w.click('.ph-mk [aria-label=Pen]'); window.__more = said.join(' '); })()", "=(window.__note = window.__more) === 'true true true true true true false true 0 true 1 false 0' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // the eyedropper stands beside the colour, to be seen without opening it
+        s("PhotoMarkupTools", "0", "=[...document.querySelectorAll('.ph-mk .ph-act')].map((b) => b.ariaLabel).join() === 'Select,Pen,Highlighter,Arrow,Line,Rectangle,Ellipse,Text,Blur,Eraser,Pick a colour from the photo,Delete' && document.querySelector('.ph-chip').nextElementSibling.ariaLabel === 'Pick a colour from the photo' && !document.querySelector('.c-col-numbers')"),
+        // the editor at every size of window, tab by tab: nothing stands in
+        // Monty's corner or on another control, nothing is squashed or cut,
+        // and the photo keeps a place to be seen. Looked at as the window
+        // takes each size (SIZES), so the last step has them all
+        s("PhotoRoomCrop", "(() => { window.__room = {}; const look = () => { const said = [], w = innerWidth, h = innerHeight, box = (e) => e.getBoundingClientRect(), row = document.querySelector('.ph-looks')?.getBoundingClientRect(); const all = [...document.querySelectorAll('.ph-edit button, .ph-edit input:not([type=range]), .ph-edit c-slider')].filter((e) => e.offsetParent && !(row && e.closest('.ph-looks') && (box(e).right > row.right || box(e).left < row.left))); const name = (e) => e.ariaLabel || e.textContent.trim() || e.localName; const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1; const his = { left: w - 86, right: w, top: h - 72, bottom: h - 20 }; all.forEach((e, i) => { const r = box(e); if (meet(r, his)) said.push(`${name(e)} is under Monty`); if (r.left < -1 || r.right > w + 1 || r.bottom > h + 1) said.push(`${name(e)} is cut by the window`); if (e.localName === 'button' && (r.width < 30 || r.height < 30 || e.scrollWidth > e.clientWidth + 1)) said.push(`${name(e)} is squashed: ${Math.round(r.width)}x${Math.round(r.height)}`); for (const o of all.slice(i + 1)) if (!e.contains(o) && !o.contains(e) && meet(r, box(o))) said.push(`${name(e)} on ${name(o)}`); }); const f = box(document.querySelector('.ph-ed-frame')); if (f.height < 90) said.push(`the photo is ${Math.round(f.height)} high`); window.__room[`${window.__roomTab} ${w}x${h}`] = said.join(', '); }; window.__roomLook = () => requestAnimationFrame(() => requestAnimationFrame(look)); addEventListener('resize', window.__roomLook); window.__roomAt = (tab) => { window.__roomTab = tab; __w.click('.ph-ed-parts button', tab); window.__roomLook(); }; window.__roomAt('Crop'); })()", "=Object.keys(window.__room).length === 1"),
+        s("PhotoRoomAdjust", "window.__roomAt('Adjust')", "=window.__roomTab === 'Adjust' && document.querySelector('.ph-ed-strip c-slider')"),
+        s("PhotoRoomFilters", "window.__roomAt('Filters')", "=window.__roomTab === 'Filters' && document.querySelector('.ph-looks')"),
+        s("PhotoRoomMarkup", "window.__roomAt('Markup'); __w.click('.ph-mk [aria-label=Text]')", "=document.querySelector('.ph-mk [aria-label=Text]')?.ariaPressed === 'true'"),
+        s("PhotoRoom", "removeEventListener('resize', window.__roomLook); __w.click('.ph-mk [aria-label=Select]')", "=(() => { const seen = Object.entries(window.__room), wrong = seen.filter(([, said]) => said), sizes = (tab) => seen.filter(([at]) => at.startsWith(tab)).length; window.__note = `${seen.length} looked at; ${wrong.map((x) => x.join(': ')).join('; ')}`; return !wrong.length && ['Crop', 'Adjust', 'Filters', 'Markup'].every((tab) => sizes(tab) >= 6); })()"),
+        s("PhotoColour", "(async () => { __w.click('.ph-chip'); const hue = document.querySelector('.c-col-rail.hue'); for (let i = 0; i < 6; i++) { hue.value = String(20 + i * 50); hue.dispatchEvent(new Event('input')); hue.dispatchEvent(new Event('change')); __w.click('.c-col-add'); document.activeElement.blur(); } __w.click('.c-colour c-tabs button', 'HSL'); await new Promise((done) => setTimeout(done, 100)); const m = document.querySelector('.c-colour').getBoundingClientRect(), st = document.querySelector('.ph-ed-stage').getBoundingClientRect(); window.__menu = [m.top - st.top, st.bottom - m.bottom].map(Math.round); })()", "=(window.__note = `menu ${window.__menu} px inside the stage`) && window.__menu?.every((n) => n >= 0) && document.querySelectorAll('.c-col-saved > div').length >= 6 && document.querySelectorAll('.c-col-numbers input').length === 4"),
+        s("PhotoColourGone", "(async () => { while (document.querySelector('.c-col-x')) { __w.click('.c-col-x'); } __w.click('.ph-chip'); })()", "=!document.querySelector('.c-colour') && delete navigator.clipboard"),
+        // the other tools as they are in hand, for the check of every control's
+        // height at each size: words being typed, then a mark picked with the
+        // eyedropper on
+        s("PhotoTyping", "(() => { __w.click('.ph-mk [aria-label=Text]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.3, pointerId: 1, pointerType: 'mouse', bubbles: true })); const words = document.querySelector('.ph-words'); words.value = 'Lake'; words.dispatchEvent(new Event('input')); })()", "=document.querySelector('.ph-words')?.value === 'Lake' && document.querySelector('.ph-mk c-slider').textContent.includes('Size')"),
+        s("PhotoPicked", "(() => { const words = document.querySelector('.ph-words'); words.value = ''; words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); __w.click('.ph-mk [aria-label=Ellipse]'); to('pointerdown', 0.2, 0.2); to('pointermove', 0.4, 0.4); to('pointerup', 0.4, 0.4); __w.click('.ph-mk [aria-label=Select]'); to('pointerdown', 0.2, 0.3); to('pointerup', 0.2, 0.3); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); })()", "=!document.querySelector('.ph-words') && !document.querySelector('.ph-mk [aria-label=Delete]').disabled && document.querySelector('.ph-ed-stage').classList.contains('picking')"),
+        s("PhotoPickedGone", "(() => { __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); __w.click('.ph-mk [aria-label=Delete]'); })()", "=document.querySelector('.ph-mk [aria-label=Delete]').disabled && !document.querySelector('.ph-lens')"),
         // words placed in the editor export as the editor drew them: its own
         // canvas (over white) against the device's export of the saved recipe
         // (photos-render's `edited`, on a white picture of the same size).
@@ -1906,12 +2247,14 @@ fn desktop() -> Vec<Step> {
         // software. The steps between wait on what they need (the words
         // drawn, the save made), never on a set time
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
-            document.querySelector('.ph-mk .ph-input').value = 'Lake house, AVA 2025';\
-            __w.click('.ph-mk .ph-btn', 'Text');\
-            document.querySelector('.ph-mk > button[aria-label^=Colour]').click();\
+            __w.click('.ph-mk [aria-label=Text]');\
             const mark = document.querySelector('.ph-mark'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect();\
             const [bx, by] = [r.left - mark.getBoundingClientRect().left, r.top - mark.getBoundingClientRect().top].map((n) => Math.round(n * devicePixelRatio));\
             document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, pointerType: 'mouse', bubbles: true }));\
+            const words = document.querySelector('.ph-words'); words.value = 'Lake house, AVA 2025';\
+            words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));\
+            document.querySelector('.ph-ed-stage').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));\
+            await new Promise((done) => setTimeout(done, 50));\
             while ((window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0)) await new Promise((done) => setTimeout(done, 10));\
             const [W, H] = [r.width, r.height].map((n) => Math.round(n * devicePixelRatio));\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
@@ -1934,6 +2277,10 @@ fn desktop() -> Vec<Step> {
             window.__textDiff = { ink, inkA, inkB, mean: sum / Math.max(1, ink), far: far / Math.max(1, ink), size: `${W}x${H}` };\
           })().catch((e) => window.__errors.push('walk: ' + e))",
           "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}, words drawn by the device in ${window.__wordsRenderMs?.toFixed(2)} ms, on the page ${Math.round(window.__wordsMs)} ms after asking`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 12 && window.__textDiff.far < 0.01 && window.__wordsRenderMs > 0 && window.__wordsRenderMs < 2 && window.__wordsMs < 100"),
+        // a rectangle, a line and a blur, then the photo cropped, straightened or
+        // turned, and saved: the export is what the editor showed; opened again
+        // and that undone, all three are where they were drawn
+        s("PhotoMarksCropped", CROP_MARKS, "=(window.__note = window.__cropped)?.startsWith('all as drawn')"),
         // A large import running (the real library adding 12-megapixel
         // photos): Photos still paints its first screen under 100 ms, says
         // how far the import is, and shows the photos it brings with no
@@ -1964,7 +2311,7 @@ fn desktop() -> Vec<Step> {
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
         s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200)", "=document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200); setTimeout(() => { window.__whole = document.querySelector('.ph-whole')?.textContent ?? 'not asked'; __w.click('.ph-tools-row .ph-btn', 'Add without the blur'); }, 1800)", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
@@ -1982,12 +2329,16 @@ fn desktop() -> Vec<Step> {
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
-        s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
+        // the pointer comes to its button, then clicks
+        s("PhotoMap", "(() => { window.__mapErrors = window.__errors.length; [...document.querySelectorAll('.ph-nav button')].find((b) => b.textContent.trim() === 'Map').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })()", "=(window.__note = `map on screen ${Math.round(window.__map?.first)} ms after the click (${JSON.stringify(window.__mapPhases)}), drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && window.__map.first >= 0 && window.__map.first < 300 && window.__mapPhases.photos >= window.__mapPhases.drawn && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
         s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
-        s("PhotoMapBack", "document.querySelector('.ph-act[aria-label=Back]').click()", ".ph-nav button"),
+        // Back is to the library; the map is opened again for the steps after
+        s("PhotoMapBack", "(() => { window.__back = false; document.querySelector('.ph-act[aria-label=Back]').click(); setTimeout(() => { window.__back = Boolean(document.querySelector('.ph-nav button')) && !document.querySelector('.ph-viewer'); __w.click('.ph-nav button', 'Map'); }, 400); })()", "=window.__back && document.querySelector('.ph-map canvas') && document.querySelector('.ph-map-zoom button')"),
+        // the way back to it: the same map, where it was left
+        s("PhotoMapAgain", "(() => { const box = document.querySelector('.ph-map'); window.__again = null; __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]'); setTimeout(() => { window.__left = box.dataset.zoom; __w.click('.ph-nav button', 'Photos'); setTimeout(() => { const off = [...document.querySelectorAll('link[href*=maplibre]')].every((l) => l.media === 'not all'); __w.click('.ph-nav button', 'Map'); setTimeout(() => { window.__again = off && document.querySelector('.ph-map') === box; }, 50); }, 500); }, 800); })()", "=(window.__note = `map again ${Math.round(window.__map?.first)} ms after the click, zoom ${window.__left}`) && window.__again === true && window.__map.first >= 0 && window.__map.first < 100 && document.querySelector('.ph-map').dataset.zoom === window.__left && document.querySelector('.ph-map canvas')"),
         // no planet on the fleet and no photo with a place (David
         // 2026-12-14: a blank map in 0.13): the world built into the app,
         // land drawn, and it zooms
@@ -2083,6 +2434,7 @@ fn desktop() -> Vec<Step> {
         s("GitPushed", "__w.world({ gitSlow: 0, gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .cmsg').textContent === 'Beans, and watering'"),
         s("GitLastCommits", "", "=[...document.querySelectorAll('.frow a.cmsg')].map((m) => m.textContent).join() === 'First planting,Beans, and watering,First planting'"),
         s("GitClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=!document.querySelector('.clone-pop').hidden && document.querySelector('.clone-pop').textContent.includes('commonty://david/garden') && !document.querySelector('.clone-pop').textContent.includes('https://')"),
+        s("GitDownload", "__w.click('.clone-pop c-button button', 'Download zip')", "=[...document.querySelectorAll('.c-toast')].some((t) => /Saved to .*garden-main.*[.]zip/.test(t.textContent))"),
         s("GitBranchPicker", "__w.click('.tools .pop-wrap > .gbtn')", "=!document.querySelector('.branches-pop').hidden && document.querySelector('.branches-pop .item[aria-checked=true]')?.textContent === 'main'"),
         s("GitFolder", "__w.click('.frow .fname', 'src')", "=document.querySelector('.crumbs .here')?.textContent === 'src' && [...document.querySelectorAll('.frow .fname')].some((f) => f.textContent === 'main.rs')"),
         s("GitFile", "__w.click('.frow .fname', 'main.rs')", "=document.querySelectorAll('c-code .line').length === 5 && document.querySelector('c-code .lines').textContent.includes('println!(\"water\");') && document.querySelector('c-tree .leaf.on')?.textContent === 'main.rs'"),
@@ -2096,11 +2448,14 @@ fn desktop() -> Vec<Step> {
         s("GitBranchDeleted", "__w.click('.brow .gbtn.danger', 'Delete')", "=document.querySelectorAll('.brow').length === 1"),
         // tabs on a slow network: each drawn within 50 ms from what was read before or read behind
         s("GitTabSlow", "__w.world({ gitSlow: 800 })", ".brow"),
-        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.setting input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
-        s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.setting input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabPackages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Packages'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Packages' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabActivity", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Activity'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Activity' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabImages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Images'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Images' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         s("GitTabFast", "__w.world({ gitSlow: 0 })", ".git"),
         s("GitIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.states .state[aria-current=page]')?.textContent === '0 Open'"),
         s("GitNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
@@ -2117,6 +2472,8 @@ fn desktop() -> Vec<Step> {
         s("GitPullLine", "document.querySelector('c-diff button.n').click(); setTimeout(() => { __w.type('.line-form textarea', 'How far apart?'); __w.click('.line-form c-button button', 'Comment'); }, 300)", "=document.querySelector('c-diff .under .line-talk')?.textContent.includes('How far apart?') && !document.querySelector('.line-form')"),
         s("GitPullBack", "__w.click('.thread-main c-tabs a', 'Conversation')", "=document.querySelector('.tcomment a.where')?.textContent.endsWith('revision 1') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
         s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
+        s("GitMergedBranch", "0", "=[...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch' && c.textContent.includes('beans'))"),
+        s("GitMergedBranchGone", "__w.click('.tside c-button button', 'Delete branch'); setTimeout(() => __w.click('.c-popup button', 'Delete branch'), 300)", "=![...document.querySelectorAll('.tside')].some((c) => !c.hidden && c.querySelector('h2')?.textContent === 'Branch') && !document.querySelector('.c-popup')"),
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
@@ -2143,6 +2500,8 @@ fn desktop() -> Vec<Step> {
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
+        s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
@@ -2173,9 +2532,28 @@ fn desktop() -> Vec<Step> {
         s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
         s("GitDrawing", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'mark.svg')"),
         s("GitDrawingDrawn", "__w.click('.frow .fname', 'mark.svg')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '120 × 80'"),
+        // a ForgeCAD document, built from itself and the file it names; where
+        // the app has no program for that, one line says so over the code
+        s("GitForge", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'stand.fg')"),
+        s("GitForgeDrawn", "__w.click('.frow .fname', 'stand.fg')", "=((p) => (window.__note = `${p?.dataset.state} in ${Math.round(p?.took)} ms: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 24 mm' && p.textContent.includes('lid') : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent === 'This kind of file can\\'t be drawn on this computer yet.' && p.textContent.includes('assembly')))(document.querySelector('c-preview'))"),
+        // one that can't be drawn, here or anywhere: why, and its text
+        s("GitDamaged", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'damaged.step')"),
+        s("GitDamagedText", "__w.click('.frow .fname', 'damaged.step')", "=document.querySelector('c-preview')?.dataset.state === 'plain' && (window.__note = document.querySelector('c-preview .pv-said')?.textContent) && document.querySelector('c-preview').textContent.includes('ISO-10303-21')"),
         s("GitPartCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=[...document.querySelectorAll('.crow .cmsg')].filter((m) => m.textContent === 'part.stl').length === 2"),
         s("GitPartChanged", "__w.click('.crow .cmsg', 'part.stl')", "=document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...document.querySelectorAll('c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
+        // its header pressed: all of it is seen
+        s("GitPartWhole", "document.querySelector('c-preview .pv-path').click()", "=((r) => (window.__note = `${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
         s("GitPartOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        // the same in a pull request's files: a part of a STEP file and a
+        // board, before and after and as one
+        s("GitPartPulls", "__w.world({ gitTaller: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitPartNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'taller' && document.querySelector('#pull-base')?.value === 'main'"),
+        s("GitPartPullOpened", "__w.type('#pull-title', 'A taller bracket'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead h1, .thead')?.textContent.includes('A taller bracket') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
+        s("GitPartPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=[...document.querySelectorAll('.pull-file-row .name')].map((n) => n.textContent).join() === 'All 2 files,board.kicad_pcb,bracket.step'"),
+        s("GitPartPullBoard", "__w.click('.pull-file-row .name', 'board.kicad_pcb')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && p.dataset.state === 'done' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After')(document.querySelector('.pull-file c-preview')) && ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
+        s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
+        s("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
@@ -2230,8 +2608,16 @@ fn desktop() -> Vec<Step> {
         // Photos is allowed with a scope chosen in the question: read only, one album
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
+        // a login that asks for the PIN, filled in a browser: Allow is the PIN, and a wrong one leaves the question
+        s("DeveloperPinAsk", "__w.world({ agentAskPin: true })", "=document.querySelector('#agent-ask .words')?.textContent.includes('Bank') && !!document.querySelector('#agent-ask c-pin') && document.activeElement?.closest('#agent-ask c-pin')"),
+        s("DeveloperPinWrong", "setTimeout(() => { __w.type('#agent-ask c-pin input', '111111'); __w.click('#agent-ask button', 'Allow'); }, 1200)", "=document.querySelector('.c-toast')?.textContent.includes('wrong PIN') && document.querySelector('#agent-ask c-pin').value === ''"),
+        s("DeveloperPinRight", "__w.type('#agent-ask c-pin input', '123456'); __w.click('#agent-ask button', 'Allow'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
+        // what Monty remembers goes only by the question's own button
+        s("SettingsMontyKept", "(async () => { const rest = () => new Promise((r) => setTimeout(r, 300)); window.__done = false; window.__asked = []; __w.click('c-sidenav button', 'Monty'); await rest(); for (const no of [() => document.activeElement.click(), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => document.querySelector('.c-veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))]) { __w.click('.sect-head c-button button', 'Delete all'); await rest(); window.__asked.push(document.querySelector('.c-popup h2')?.textContent, document.activeElement.textContent); no(); await rest(); window.__asked.push(document.querySelector('.c-popup') === null); } window.__done = true; })()",
+          "=window.__done && window.__asked.join() === 'Delete everything?,Cancel,true,Delete everything?,Cancel,true,Delete everything?,Cancel,true' && document.querySelectorAll('.monty-note').length === 2"),
+        s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-row')].some((r) => r.textContent.includes('Nothing yet'))"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent
@@ -2249,7 +2635,7 @@ fn desktop() -> Vec<Step> {
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
-        s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
+        s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
@@ -2424,17 +2810,20 @@ fn desktop() -> Vec<Step> {
         s("ProjectsRowDragGroup", "(() => { const id = __w.rows(__w.g)[0]; __w.to = [...document.querySelectorAll('.pj-group')].find((x) => x.dataset.g !== __w.g).dataset.g; __w.id = id; __w.drag(document.querySelector(`.pj-row[data-id=\"${id}\"]`), document.querySelector(`.pj-group[data-g=\"${__w.to}\"]`), false); __w.painted = __w.rows(__w.to)[0] === id; })()", "=__w.painted && __w.rows(__w.to)[0] === __w.id && !__w.rows(__w.g).includes(__w.id)"),
         s("ProjectsRowUndone", "(() => { const z = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); z(); setTimeout(z, 500); })()", "=__w.rows(__w.g).join() === __w.was.join()"),
         s("ProjectsRowStep", "(() => { const key = (key, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...more })); const at = () => document.querySelector('.pj-row.cursor').dataset.id; for (let i = 0; i < 900 && at() !== __w.was[0]; i++) key(i < 450 ? 'k' : 'j'); key('ArrowDown', { altKey: true, shiftKey: true }); __w.painted = __w.rows(__w.g).slice(0, 2).join() === [__w.was[1], __w.was[0]].join() && at() === __w.was[0]; setTimeout(() => key('ArrowUp', { altKey: true, shiftKey: true }), 500); })()", "=__w.painted && __w.rows(__w.g).join() === __w.was.join()"),
-        s("ProjectsIssue", "__w.click('.pj-seg button', 'List'); setTimeout(() => __w.click('.pj-row .title', 'Gate refuses expired tickets'), 300)", "=document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelectorAll('.pj-props .pj-prop').length === 9 && document.querySelector('.pj-branch button')?.ariaLabel.startsWith('Copy branch name eng-') && document.querySelector('.pj-issue-desc')?.value.startsWith('A ticket older')"),
+        s("ProjectsIssue", "__w.click('.pj-seg button', 'List'); setTimeout(() => __w.click('.pj-row .title', 'Gate refuses expired tickets'), 300)", "=document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelectorAll('.pj-props .pj-prop').length === 9 && document.querySelector('.pj-branch button')?.ariaLabel.startsWith('Copy branch name eng-') && __w.words('.pj-desc')?.startsWith('A ticket older')"),
         // Esc closes a list to pick from and nothing else; what a click sets,
         // adds or takes away is on the page before the app is asked, and half
         // a comment stays through it
         s("ProjectsIssueEsc", "window.__open = false; __w.chain('s', () => { window.__open = !!document.querySelector('.c-picker'); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__open && !document.querySelector('.c-picker') && document.querySelector('.pj-issue-title')?.value === 'Gate refuses expired tickets' && document.querySelector('.pj-issue-head .back-link')"),
-        s("ProjectsIssuePainted", "window.__added = window.__taken = false; __w.type('.pj-comment-in', 'Half a'); __w.chain('l', () => { const label = () => [...document.querySelectorAll('.pj-props .pj-label')].map((x) => x.textContent); const had = label().length; const all = () => [...document.querySelectorAll('.c-picker [role=option]')]; const o = all().find((x) => !label().includes(x.textContent)); o.click(); window.__added = label().length === had + 1; all().find((x) => x.textContent === o.textContent).click(); window.__taken = label().length === had; document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__added && window.__taken && document.querySelector('.pj-comment-in')?.value === 'Half a'"),
-        s("ProjectsComment", "(() => { __w.type('.pj-comment-in', 'Looked at it; the clock was off.'); __w.click('.pj-comment-box c-button button'); })()", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'Looked at it; the clock was off.')"),
+        s("ProjectsIssuePainted", "window.__added = window.__taken = false; __w.write('.pj-comment-in', 'Half a'); __w.chain('l', () => { const label = () => [...document.querySelectorAll('.pj-props .pj-label')].map((x) => x.textContent); const had = label().length; const all = () => [...document.querySelectorAll('.c-picker [role=option]')]; const o = all().find((x) => !label().includes(x.textContent)); o.click(); window.__added = label().length === had + 1; all().find((x) => x.textContent === o.textContent).click(); window.__taken = label().length === had; document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })", "=window.__added && window.__taken && __w.words('.pj-comment-in') === 'Half a'"),
+        s("ProjectsComment", "(() => { __w.write('.pj-comment-in', 'Looked at it; the clock was off.'); __w.click('.pj-comment-box c-button button'); })()", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'Looked at it; the clock was off.')"),
         // what is typed is drawn: a press opens the text, leaving it saves, a
         // checklist is ticked where it is read, and a link never takes this window
-        s("ProjectsWritten", "(() => { document.querySelector('.pj-desc .pj-written').click(); const d = document.querySelector('.pj-issue-desc'); window.__opened = !d.hidden && document.activeElement === d; d.value = 'The clock is **two minutes** fast\\nSee https://example.org/ntp, not <Clock>\\n\\n- [ ] Set it\\n- [x] Look at the log\\n  - [ ] Ask Sam'; d.blur(); })()", "=window.__opened && document.querySelector('.pj-issue-desc').hidden && document.querySelector('.pj-desc strong')?.textContent === 'two minutes' && document.querySelectorAll('.pj-desc li.task').length === 3 && document.querySelector('.pj-desc br') && document.querySelector('.pj-desc .pj-written').textContent.includes('<Clock>')"),
-        s("ProjectsWrittenTick", "(() => { const at = location.href; document.querySelectorAll('.pj-desc li.task input')[2].click(); document.querySelector('.pj-desc a').click(); window.__stayed = location.href === at; })()", "=window.__stayed && document.querySelector('.pj-issue-desc').hidden && document.querySelector('.pj-issue-desc').value.endsWith('- [ ] Set it\\n- [x] Look at the log\\n  - [x] Ask Sam') && document.querySelectorAll('.pj-desc li.task input:checked').length === 2"),
+        s("ProjectsWritten", "(() => { __w.write('.pj-desc', 'The clock is **two minutes** fast\\nSee https://example.org/ntp, not <Clock>\\n\\n- [ ] Set it\\n- [x] Look at the log\\n  - [ ] Ask Sam'); window.__opened = document.querySelector('.pj-desc').contains(document.activeElement); document.activeElement.blur(); })()", "=window.__opened && document.querySelector('.pj-desc b')?.textContent === 'two minutes' && document.querySelectorAll('.pj-desc .blk.todo').length === 3 && document.querySelector('.pj-desc a')?.textContent === 'https://example.org/ntp' && document.querySelector('.pj-desc').textContent.includes('<Clock>')"),
+        s("ProjectsWrittenTick", "(() => { const at = location.href; document.querySelectorAll('.pj-desc .tick input')[2].click(); document.querySelector('.pj-desc a').click(); window.__stayed = location.href === at; })()", "=window.__stayed && __w.words('.pj-desc').endsWith('- [ ] Set it\\n- [x] Look at the log\\n  - [x] Ask Sam') && document.querySelectorAll('.pj-desc .tick input:checked').length === 2"),
+        // the "/" menu of the shared editor, in a window that would cut it off
+        s("ProjectsSlash", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => __w.write('.pj-in-desc', '/'), 600)", "=(() => { const m = document.querySelector('.pj-create .slash')?.getBoundingClientRect(), b = document.querySelector('.pj-create .c-popup-body')?.getBoundingClientRect(); return m && m.top >= b.top - 1 && m.bottom <= b.bottom + 1; })()"),
+        s("ProjectsSlashPicked", "(() => { __w.write('.pj-in-desc', '/check'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); setTimeout(() => { window.__box = Boolean(document.querySelector('.pj-in-desc .blk.todo')); __w.write('.pj-in-desc', ''); __w.click('.pj-create .c-popup-head button'); }, 200); })()", "=window.__box && !document.querySelector('.pj-create')"),
         s("ProjectsTriage", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); setTimeout(() => document.querySelector('.pj-team + .pj-nav-item').click(), 300)", "=document.querySelector('.pj-title')?.textContent === 'Eng · Triage' && document.querySelectorAll('.pj-row').length === 1 && document.querySelector('.pj-row .title')?.textContent.startsWith('The invite link says expired')"),
         s("ProjectsAccept", "__w.click('.pj-row .accept button'); setTimeout(() => __w.click('.pj-opt', 'Todo'), 200)", "=document.querySelector('.pj-none')?.textContent === 'Nothing to triage'"),
         s("ProjectsCreate", "(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => { __w.type('.pj-in-title', 'Show the number block left'); document.querySelector('.pj-in-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); window.__gone = !document.querySelector('.c-veil'); }, 200); })()", "=window.__gone && document.querySelector('.c-toast:last-child')?.textContent === 'ENG-302 made' && !document.querySelector('.c-veil')"),
@@ -2489,13 +2878,15 @@ fn desktop() -> Vec<Step> {
         // custom field; a recurring issue; a comment edited
         s("ProjectsCalendar", "__w.click('.pj-nav-item', 'Issues'); setTimeout(() => { __w.click('.pj-seg button', 'Calendar'); setTimeout(() => { document.querySelector('.pj-day-cell.today .pj-add').click(); setTimeout(() => { __w.type('.pj-in-title', 'Order the gate hinge'); document.querySelector('.pj-in-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); window.__made = document.querySelector('.pj-day-cell.today .pj-day-issue .t')?.textContent; }, 200); }, 300); }, 300)", "=window.__made === 'Order the gate hinge' && document.querySelectorAll('.pj-day-cell').length % 7 === 0 && document.querySelector('.pj-day-cell.today .pj-day-issue .t')?.textContent === 'Order the gate hinge' && !document.querySelector('.c-veil')"),
         s("ProjectsCalendarDrag", "(() => { const d = new DataTransfer(); const at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true })); at(document.querySelector('.pj-day-cell.today .pj-day-issue'), 'dragstart'); window.__day = [...document.querySelectorAll('.pj-day-cell:not(.out):not(.today)')][9].dataset.day; const to = document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"]`); at(to, 'dragover'); at(to, 'drop'); })()", "=document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"] .pj-day-issue .t`)?.textContent === 'Order the gate hinge' && !document.querySelector('.pj-day-cell.today .pj-day-issue')"),
+        // how the list is shown was kept as it was chosen, by the app itself
+        s("ProjectsShapeKept", "window.__shape = null; import('./app.js').then((m) => m.invoke('projects', { action: { do: 'home' } })).then((h) => { window.__shape = Object.entries(h.shapes).filter(([k, v]) => k.startsWith('list ') && v[1].layout === 'calendar').length; })", "=window.__shape === 1"),
         s("ProjectsViewMine", "__w.chain(['.pj-display button'], ['.pj-display-body c-button button', 'Save view'], () => { __w.type('.c-veil input', 'My month'); __w.click('.c-veil c-button button', 'For me'); })", "=document.querySelector('.c-toast:last-child')?.textContent === 'Saved for you' && [...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month')) && !document.querySelector('.c-veil')"),
         s("ProjectsViewShared", "__w.chain(['.pj-nav-item', 'My month'], ['.pj-display button'], ['.pj-display-body c-button button', 'Share with the team'])", "=document.querySelector('.c-toast:last-child')?.textContent === 'Saved for the team' && document.querySelector('.pj-cal') && !document.querySelector('.pj-display-body')"),
         s("ProjectsViewGone", "__w.chain(['.pj-display button'], () => { window.__shared = ![...document.querySelectorAll('.pj-display-body c-button button')].some((b) => b.textContent === 'Share with the team'); __w.click('.pj-display-body c-button button', 'Delete view'); })", "=window.__shared && document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelector('.pj-team')?.offsetHeight > 10 && ![...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month'))"),
         s("ProjectsShown", "__w.chain(['.pj-seg button', 'List'], ['.pj-display button'], ['.pj-shown button', 'Priority'])", "=document.querySelector('.pj-shown button')?.getAttribute('aria-pressed') === 'false' && getComputedStyle(document.querySelector('.pj-row .prio')).visibility === 'hidden' && getComputedStyle(document.querySelector('.pj-row .title')).visibility === 'visible'"),
         s("ProjectsFieldBoard", "__w.chain(['.pj-seg button', 'Board'], () => { if (!document.querySelector('.pj-display-body')) __w.click('.pj-display button'); }, () => { const g = document.querySelector('.pj-display-body select[aria-label=\"Group\"]'); g.value = [...g.options].find((o) => o.textContent === 'Area').value; g.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.pj-display button').click(); })", "=(() => { const c = [...document.querySelectorAll('.pj-colhead .name')].map((n) => n.textContent); return ['Gate', 'App', 'Docs'].every((o) => c.includes(o)); })()"),
         s("ProjectsRecurring", "__w.click('.pj-nav-item', 'Settings'); setTimeout(() => { __w.type('.pj-settings .pj-rec input', 'Water the plants'); document.querySelector('.pj-settings .pj-rec').parentElement.querySelector('c-button button').click(); }, 600)", "=[...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Water the plants') && r.textContent.includes('Every Monday'))"),
-        s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.type('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
+        s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.write('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
         // every popup open at every size, for the layout check (2026-12-25:
         // New issue was wider than its popup and no step ended with it open)
         s("ProjectsPopDue", "__w.chain('D', ['.c-picker [role=option]', 'Another day'])", "=__w.popped('Due date')"),
@@ -2511,7 +2902,7 @@ fn desktop() -> Vec<Step> {
         s("ProjectsPopHours", "__w.chain(['.pj-tabs button', 'Workload'], ['.pj-load-who'])", "=__w.popped('Ann Li') || !!document.querySelector('.c-veil .c-popup textarea')"),
         s("ProjectsPopProject", "__w.chain(['.pj-nav-item', 'Projects'], ['.pj-bar c-button button', 'New project'])", "=__w.popped('New project')"),
         s("ProjectsPopMilestone", "__w.chain(['.pj-project-row', 'Gate service'], ['.pj-addline button', 'Add milestone'])", "=__w.popped('New milestone')"),
-        s("ProjectsPopUpdate", "__w.chain(() => { __w.type('.pj-update-new textarea', 'Doors are in'); document.querySelector('.pj-update-new [data-prop=Health]').click(); }, ['.c-picker [role=option]', 'At risk'], ['.pj-update-new c-button button', 'Post'])", "=document.querySelector('.pj-update .pj-written')?.textContent.trim() === 'Doors are in' && document.querySelector('.pj-update .pj-health')?.textContent === 'At risk' && !document.querySelector('.pj-update-new textarea').value"),
+        s("ProjectsPopUpdate", "__w.chain(() => { __w.write('.pj-update-new .etext', 'Doors are in'); document.querySelector('.pj-update-new [data-prop=Health]').click(); }, ['.c-picker [role=option]', 'At risk'], ['.pj-update-new c-button button', 'Post'])", "=document.querySelector('.pj-update .pj-written')?.textContent.trim() === 'Doors are in' && document.querySelector('.pj-update .pj-health')?.textContent === 'At risk' && !__w.words('.pj-update-new .etext')"),
         // a milestone made, an issue of the project put in it from the right
         // click, and the project's issues grouped by milestone
         s("ProjectsMilestone", "__w.chain(['.pj-addline button', 'Add milestone'], () => { __w.type('.c-popup input', 'Doors open'); __w.click('.c-popup-foot button', 'Add'); }, () => document.querySelector('.pj-project-issues .pj-row').dispatchEvent(new MouseEvent('contextmenu', { button: 2, clientX: 500, clientY: 400, bubbles: true, cancelable: true })), ['.c-menu button', 'Milestone'], ['.c-picker [role=option]', 'Doors open'], ['.pj-display button'], () => { const s = document.querySelector('.pj-display-body select[aria-label=Group]'); s.value = 'milestone'; s.dispatchEvent(new Event('change')); document.querySelector('.pj-display button').click(); })", "=document.querySelector('.pj-project-issues .pj-group')?.textContent.startsWith('Doors open') && [...document.querySelectorAll('.pj-mile')].some((x) => x.textContent.startsWith('Doors open') && x.querySelector('.pj-progress').title === '0 of 1 done')"),
@@ -2534,9 +2925,11 @@ fn desktop() -> Vec<Step> {
         s("ProjectsNewInView", "__w.chain(['.pj-nav-item', 'Issues'], () => __w.filter('project:\"Gate service\" label:bug'), 'c')", "=__w.popped('New issue') && document.querySelector('.pj-create [data-prop=Project]').ariaLabel === 'Project: Gate service' && document.querySelector('.pj-create [data-prop=Labels]').ariaLabel === 'Labels: Bug'"),
         // a project's icon, lead, members and description
         s("ProjectsProjectIcon", "__w.chain(['.pj-nav-item', 'Projects'], ['.pj-project-row', 'Gate service'], ['.pj-project-icon'])", "=__w.popped('Icon') && document.querySelectorAll('.pj-icons button').length > 20"),
-        s("ProjectsProjectPeople", "document.querySelector('.pj-icons [aria-label=box]').click(); setTimeout(() => { document.querySelector('.pj-doc-syms [data-prop=Members]').click(); setTimeout(() => { const o = document.querySelector('.c-picker [role=option][aria-selected=false]'); __w.member = o.querySelector('.pick-words').textContent; o.click(); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); const d = document.querySelector('.pj-project-desc'); d.focus(); d.value = 'Lets the right people in'; d.blur(); }, 400); }, 300)", "=document.querySelector('.pj-project-icon .i-box') && document.querySelector('.pj-doc-syms [data-prop=Members]').ariaLabel.includes(__w.member) && document.querySelector('.pj-project-desc').value === 'Lets the right people in'"),
-        // the page as a document: named where it stands
-        s("ProjectsProjectWords", "(() => { const say = (t) => { const e = document.querySelector('.pj-doc h1'); e.focus(); e.textContent = t; e.blur(); }; const now = () => document.querySelector('.pj-doc h1').textContent; __w.names = [now()]; say('Gate service 2'); setTimeout(() => { __w.names.push(now()); say('Gate service'); }, 400); })()", "=__w.names.length === 2 && __w.names[0] === 'Gate service' && __w.names[1] === 'Gate service 2' && document.querySelector('.pj-doc h1').textContent === 'Gate service'"),
+        s("ProjectsProjectPeople", "document.querySelector('.pj-icons [aria-label=box]').click(); setTimeout(() => { document.querySelector('.pj-doc-syms [data-prop=Members]').click(); setTimeout(() => { const o = document.querySelector('.c-picker [role=option][aria-selected=false]'); __w.member = o.querySelector('.pick-words').textContent; o.click(); document.querySelector('.c-picker input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); __w.write('.pj-project-desc', 'Lets the right people in'); document.activeElement.blur(); }, 400); }, 300)", "=document.querySelector('.pj-project-icon .i-box') && document.querySelector('.pj-doc-syms [data-prop=Members]').ariaLabel.includes(__w.member) && __w.words('.pj-project-desc') === 'Lets the right people in'"),
+        // the page as a document: named and summed up where it stands, and a
+        // web page kept with it by its title
+        s("ProjectsProjectWords", "(() => { const say = (q, t) => { const e = document.querySelector(q); e.focus(); e.textContent = t; e.blur(); }; say('.pj-summary', 'Tickets checked at the gate'); __w.chain(['.pj-resources .pj-addline button', 'Link'], ['.pj-opt', 'Web page'], () => { const [u, t] = document.querySelectorAll('.c-popup input'); u.value = 'example.com/plan'; t.value = 'The plan'; [...document.querySelectorAll('.c-popup-foot button')].pop().click(); }); })()", "=document.querySelector('.pj-summary').textContent === 'Tickets checked at the gate' && [...document.querySelectorAll('.pj-linkchip[data-kind=web] .title')].some((x) => x.textContent === 'The plan' && x.closest('button')) && document.querySelector('.pj-linkchip[data-kind=web]').title === 'https://example.com/plan' && !document.querySelector('.c-veil')"),
+        s("ProjectsProjectName", "(() => { const say = (t) => { const e = document.querySelector('.pj-doc h1'); e.focus(); e.textContent = t; e.blur(); }; const now = () => document.querySelector('.pj-doc h1').textContent; __w.names = [now()]; say('Gate service 2'); setTimeout(() => { __w.names.push(now()); say('Gate service'); }, 400); })()", "=__w.names.length === 2 && __w.names[0] === 'Gate service' && __w.names[1] === 'Gate service 2' && document.querySelector('.pj-doc h1').textContent === 'Gate service'"),
         s("ProjectsProjectDeleted", "(() => { __w.name = document.querySelector('.pj-title').textContent; __w.chain(['.pj-project-more button'], ['.c-menu button', 'Delete project']); })()", "=!document.querySelector('.pj-project') && document.querySelector('.pj-title')?.textContent.includes('Projects') && ![...document.querySelectorAll('.pj-project-row')].some((r) => r.textContent.includes(__w.name)) && document.querySelector('.c-toast:last-child')?.textContent.startsWith(`${__w.name} deleted`)"),
         s("ProjectsProjectBack", "document.querySelector('.c-toast:last-child button').click()", "=[...document.querySelectorAll('.pj-project-row')].some((r) => r.textContent.includes(__w.name))"),
         // read on from a row far down the list, and back to where it was
@@ -2771,7 +3164,8 @@ fn desktop() -> Vec<Step> {
         s("PagesTableRow", "document.querySelector('.ptplus.row button').click()", "=document.querySelectorAll('.ptable tr').length === 4 && document.activeElement?.ariaLabel === 'Row 4, column 1' && document.querySelector('.ptable tr:nth-child(2) td').textContent === 'Tiles'"),
         // (the kit closes a menu when the window is left, as between two steps here)
         s("PagesTableMenu", "document.querySelector('.ptable tr:nth-child(2) td .txt').focus(); document.querySelector('.ptgrip.row button').click()", "=(() => { const m = document.querySelector('.c-menu'), r = m?.getBoundingClientRect(); return m?.querySelectorAll('button').length === 8 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()"),
-        s("PagesTableColMenu", "(async () => { document.querySelector('.ptable td .txt').focus(); document.querySelector('.ptgrip.col button').click(); })()", "=(() => { const m = document.querySelector('.c-menu'), r = m?.getBoundingClientRect(); return m?.querySelectorAll('button').length === 7 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })() && document.querySelector('.c-menu').textContent.includes('Move right')"),
+        // pressed as a hand does it: a click alone leaves the row's menu open
+        s("PagesTableColMenu", "(async () => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.querySelector('.ptable td .txt').focus(); document.querySelector('.ptgrip.col button').click(); })()", "=(() => { const m = document.querySelector('.c-menu'), r = m?.getBoundingClientRect(); return m?.querySelectorAll('button').length === 7 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })() && document.querySelector('.c-menu').textContent.includes('Move right')"),
         s("PagesTableRowMoved", "(() => { const drag = (g, x, y) => { const b = g.getBoundingClientRect(), at = [b.left + b.width / 2, b.top + b.height / 2]; g.setPointerCapture = () => {}; for (const [what, cx, cy] of [['pointerdown', ...at], ['pointermove', x ?? at[0], y ?? at[1]], ['pointerup', x ?? at[0], y ?? at[1]]]) g.dispatchEvent(new PointerEvent(what, { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse', clientX: cx, clientY: cy })); }; document.querySelector('.ptable td .txt').focus(); setTimeout(() => drag(document.querySelector('.ptgrip.row'), null, document.querySelector('.ptable tr:nth-child(2)').getBoundingClientRect().bottom - 2), 300); })()", "=[...document.querySelectorAll('.ptable tr')].map((r) => [...r.children].map((c) => c.textContent).join()).join(';').startsWith('Tiles,,;Item,Cost,;') && document.activeElement?.ariaLabel === 'Row 2, column 1' && document.querySelector('.ptdrop').hidden"),
         s("PagesTableColMoved", "(() => { const drag = (g, x, y) => { const b = g.getBoundingClientRect(), at = [b.left + b.width / 2, b.top + b.height / 2]; g.setPointerCapture = () => {}; for (const [what, cx, cy] of [['pointerdown', ...at], ['pointermove', x ?? at[0], y ?? at[1]], ['pointerup', x ?? at[0], y ?? at[1]]]) g.dispatchEvent(new PointerEvent(what, { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse', clientX: cx, clientY: cy })); }; document.querySelector('.ptable tr:nth-child(2) td .txt').focus(); setTimeout(() => drag(document.querySelector('.ptgrip.col'), document.querySelector('.ptable td:nth-child(2)').getBoundingClientRect().right - 2, null), 300); })()", "=[...document.querySelectorAll('.ptable tr')].map((r) => [...r.children].map((c) => c.textContent).join()).join(';').startsWith(',Tiles,;Cost,Item,;') && document.activeElement?.ariaLabel === 'Row 2, column 2'"),
         s("PagesTablePaste", "(() => { const paste = (el, plain, html) => { const d = new DataTransfer(); d.setData('text/plain', plain); if (html) d.setData('text/html', html); el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); }; const c = document.querySelector('.ptable tr:nth-child(4) td:nth-child(2) .txt'); c.focus(); paste(c, 'Paint\\t40\\tMay\\nBrush\\t5\\tJune\\n', '<table><tr><td>Paint</td></tr></table>'); })()", "=[...document.querySelectorAll('.ptable tr')].map((r) => [...r.children].map((c) => c.textContent).join()).join(';').endsWith(';,Paint,40,May;,Brush,5,June') && document.activeElement?.ariaLabel === 'Row 5, column 4'"),
@@ -2990,20 +3384,56 @@ fn desktop() -> Vec<Step> {
         // leaves the tile and the next use is a first one again
         s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsFirstUse", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords') && !!document.querySelector('.locked.over form c-button')"),
-        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank' && !document.querySelector('.locked.over')"),
+        // the first use holds nothing: the first screen with its three actions, the sidebar with All picked and no
+        // Items, Sends or Emergency; a login is added from it, the list and its detail follow, search that
+        // finds nothing says so, "/" goes to the search, and the settings page holds Emergency access
+        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=document.querySelector('.pw-first h1')?.textContent === 'Your passwords start here' && document.querySelectorAll('.pw-act').length === 3 && new Set([...document.querySelectorAll('.pw-act')].map((c) => Math.round(c.getBoundingClientRect().top))).size === 1 && getComputedStyle(document.querySelector('.pw-listcol')).display === 'none' && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !/\\b(Items|Sends|Emergency)\\b/.test(document.querySelector('.pw').innerText) && !document.querySelector('.locked.over')"),
+        s("PasswordsAddLogin", "__w.click('.pw-act c-button', 'Add a login')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
+        s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
+        s("PasswordsSearchClear", "__w.click('c-empty c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('c-empty')"),
+        // edit in place, the generator beside the password: its panel holds a generated password, Use this
+        // puts it in the field (20 characters), and Cancel leaves the item as it was
+        s("PasswordsPick", "__w.click('c-listitem')", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.pw-genpanel')"),
+        s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.pw-genpanel .pw-gen')?.textContent.length === 20 && !!document.querySelector('.pw-genpanel c-slider') && !!document.querySelector('.pw-genpanel c-meter')"),
+        s("PasswordsUse", "__w.click('.pw-genpanel c-button', 'Use this')", "=!document.querySelector('.pw-genpanel') && document.querySelector('.pw-pwrow c-field').value.length === 20 && !document.querySelector('.pw-unsaved').hidden"),
+        // the password was changed by Use this, so Cancel asks; Discard leaves the item as it was
+        s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsCancelDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
+        // saving an edit: Edit, Save puts the item back to its detail with a "Saved" said
+        s("PasswordsEditSave", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-form')"),
+        s("PasswordsSaveDone", "__w.click('.pw-ihead c-button', 'Save')", "=!document.querySelector('.pw-form') && !!document.querySelector('c-copyfield') && /Saved/.test(document.body.innerText)"),
+        s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
+        s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
+        s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // c and u copy the picked item's password and username: the walk's page may refuse the clipboard, so
+        // either answer proves the key reached copy(), and the toast names what was copied
+        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }))", "=/Password (copied|could not be copied)/.test(document.body.innerText)"),
+        s("PasswordsKeyU", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }))", "=/Username (copied|could not be copied)/.test(document.body.innerText)"),
+        // the arrows: the walk's world holds one item, so ArrowDown and ArrowUp keep it picked (they stop at the ends)
+        s("PasswordsArrows", "document.activeElement?.blur(); for (const k of ['ArrowDown', 'ArrowDown', 'ArrowUp']) document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelectorAll('c-listitem').length === 1"),
+        // two logins (Cafe is asked for): ArrowDown moves to the next, ArrowUp back, and they stop at the ends
+        s("PasswordsMore", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'more' } }).then(() => m.go('home')))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsTwoItems", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelectorAll('c-listitem').length === 2"),
+        s("PasswordsArrowDown", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Cafe'"),
+        s("PasswordsArrowUp", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
+        s("PasswordsPickBank", "__w.click('c-listitem', 'Bank')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         // an item's file goes where the person says
-        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw-value')].find((v) => v.textContent.startsWith('key.txt')).closest('.pw-field').querySelector('.pw-pill').click()", "=window.__kept?.text === 'the spare key'"),
+        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw c-row')].find((r) => r.querySelector('.title').textContent === 'key.txt').querySelectorAll('.act').forEach((b) => { if (b.textContent === 'Save') b.click(); })", "=window.__kept?.text === 'the spare key'"),
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsCleanCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsCancelAsks", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && ['Save', 'Discard', 'Keep editing'].every((t) => [...document.querySelectorAll('.c-popup c-button')].some((b) => b.textContent.trim() === t)) && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeep", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
-        s("PasswordsNewAsks", "__w.click('.pw-head c-button', 'New item')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
+        s("PasswordsNewAsks", "__w.click('.pw-top c-button', 'New')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeepNew", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
-        s("PasswordsTabAsks", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && !!document.querySelector('.pw-tab.on') && document.querySelector('.pw-tab.on').textContent === 'Items'"),
-        s("PasswordsKeepTab", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
+        s("PasswordsTabAsks", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsKeepTab", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All')"),
         s("PasswordsLockAsks", "import('./app.js').then((m) => m.lock())", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsKeepLock", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && !!document.querySelector('.pw-name-input')"),
         s("PasswordsCloseAsks", "window.dispatchEvent(new CustomEvent('commonty-leaving', { detail: 'close' }))", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
@@ -3014,29 +3444,29 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         s("PasswordsTypedAgain", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 3'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSaveIt", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && /Saved/.test(document.body.innerText)"),
-        s("PasswordsSendTyped", "__w.click('.pw-tab', 'Sends')", "=!!document.querySelector('.pw-head c-button')"),
-        s("PasswordsSendNew", "__w.click('.pw-head c-button', 'New Send')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSendTyped", "__w.click('c-sidenav button', 'Shared links')", "=!!document.querySelector('#pw-list c-empty c-button')"),
+        s("PasswordsSendNew", "__w.click('#pw-list c-empty c-button')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSendTypedText", "__w.type('.pw-name-input', 'Note'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this Send?' && !!document.querySelector('.pw-name-input')"),
         s("PasswordsSendDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
-        s("PasswordsItemsTab", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsItemsTab", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         // a save that worked counts as saved though the list cannot be read again; two questions are one; typed during
         // a slow save stays (a new entry's second save carries the id the first one got); Save pressed twice saves once
         s("PasswordsEditForFail", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 7'); import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'breakItems' } }))", "=document.querySelector('.pw-name-input')?.value === 'Bank 7'"),
-        s("PasswordsTabAsksAgain", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
-        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-tab.on')?.textContent === 'Sends'"),
-        s("PasswordsBackToItems", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsTabAsksAgain", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('Logins')"),
+        s("PasswordsBackToItems", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsOneQuestion", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 8'); for (let i = 0; i < 3; i++) window.dispatchEvent(new CustomEvent('commonty-leaving', { detail: 'lock' }))", "=document.querySelectorAll('.c-popup').length === 1 && document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsOneAnswer", "__w.click('.c-popup c-button', 'Keep editing')", "=document.querySelectorAll('.c-popup').length === 0 && document.querySelector('.pw-name-input')?.value === 'Bank 8'"),
         s("PasswordsDiscardEight", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsDiscardEightDone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowOn", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: true } }))", "=true"),
-        s("PasswordsNewForSlow", "__w.click('.pw-head c-button', 'New item')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsNewForSlow", "__w.click('.pw-top c-button', 'New')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSlowSave", "__w.type('.pw-name-input', 'N1'); __w.click('.pw-ihead c-button', 'Save'); __w.click('.pw-ihead c-button', 'Save'); __w.type('.pw-name-input', 'N1!')", "=/Saved/.test(document.body.innerText) && document.querySelector('.pw-name-input')?.value === 'N1!'"),
         s("PasswordsSlowCounts", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '' && Number(document.body.dataset.saves) >= 1"),
         s("PasswordsSlowStillDirty", "document.body.dataset.before = document.body.dataset.saves; __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSlowSaveAgain", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowCountsAgain", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '44444444-4444-4444-8444-444444444444' && Number(document.body.dataset.saves) === Number(document.body.dataset.before) + 1"),
-        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('.pw-row', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('c-listitem', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
         // the lock pressed with another app on screen (here() is none): Save from the question really stores the
         // entry and the lock goes on; a save that fails leaves the app unlocked with the text still there
         s("PasswordsHomeTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 6')", "=document.querySelector('.pw-name-input')?.value === 'Bank 6'"),
@@ -3055,16 +3485,56 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFailOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'failSave', on: false } })).then(() => __w.click('.pw-ihead c-button', 'Cancel'))", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsFailDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsClosedDrops", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 4'); window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
-        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.pw') && !document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
+        // closed by itself while typing: what was typed is kept sealed, and the form opens again where it was
+        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Bank 4' && !document.querySelector('.pw-unsaved').hidden && !document.querySelector('.c-popup')"),
+        s("PasswordsReopenCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsReopenDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         // Close now (in Passwords' own settings, pressed by hand) asks too
+        s("PasswordsPickAgain", "__w.click('c-listitem:not(.pw-unfinished)', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsTypedForClose", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 5')", "=document.querySelector('.pw-name-input')?.value === 'Bank 5'"),
         s("PasswordsToSettings", "import('./app.js').then((m) => m.go('passwordsSettings'))", "=!!document.querySelector('.pw-set-head')"),
         s("PasswordsCloseNowAsks", "__w.click('.pw-set c-row .act', 'Close')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
-        s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-head') && !document.querySelector('.locked.over')"),
-        s("PasswordsSettings", "__w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
+        // the entry discarded at Close now is gone, not back as an unfinished one
+        s("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')"),
+        // what is typed and not saved is kept as it is typed (draft.rs) and is there again after a lock: the form
+        // opens where it was, "Not saved yet", nothing of it in the page's storage; Discard drops it
+        s("PasswordsDraftNew", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftType", "__w.type('.pw-name-input', 'Half done')", "=document.querySelector('.pw-name-input')?.value === 'Half done' && document.querySelector('.pw-unsaved') && !document.querySelector('.pw-unsaved').hidden"),
+        s("PasswordsDraftWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftLock", "import('./app.js').then(async (a) => { await a.invoke('lock'); await a.refresh(); })", ".locked c-pin#pin"),
+        s("PasswordsDraftHome", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", ".home-page .apps"),
+        s("PasswordsDraftBack", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Half done' && !document.querySelector('.pw-unsaved').hidden && ![...Object.values(localStorage), ...Object.values(sessionStorage)].some((v) => String(v).includes('Half done'))"),
+        s("PasswordsDraftCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        // a draft is lost only by Save or Discard of that draft: Passwords closing by itself while a NEW entry is typed
+        // opens it again by itself; New item and Cancel without typing leave an older draft alone
+        s("PasswordsDraftSeed", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'seedDraft', name: 'older-1', item: { type: 1, name: 'Older one', login: { username: 'x', password: 'seeded-pass' } } } }))", "=true"),
+        s("PasswordsDraftNewer", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftNewerType", "__w.type('.pw-name-input', 'Newer one')", "=document.querySelector('.pw-name-input')?.value === 'Newer one'"),
+        s("PasswordsDraftNewerWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftClosedByItself", "window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
+        s("PasswordsDraftReopen", "__w.click('.apps .app[data-key=passwords]'); new Promise((r) => setTimeout(r, 600))", "=document.querySelector('.pw-name-input')?.value === 'Newer one' && !document.querySelector('.pw-unsaved').hidden && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftNewerCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftNewerDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftBlankNew", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),
+        s("PasswordsDraftBlankCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup') && document.querySelector('.pw-unfinished .title')?.textContent === 'Older one'"),
+        s("PasswordsDraftStillKept", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.kept = r.drafts.map((d) => d.name).join(','); })", "=document.body.dataset.kept === 'older-1'"),
+        s("PasswordsDraftOpenOlder", "__w.click('.pw-unfinished')", "=document.querySelector('.pw-name-input')?.value === 'Older one'"),
+        s("PasswordsDraftOlderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftOlderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        s("PasswordsDraftNoneLeft", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.kept = String(r.drafts.length); })", "=document.body.dataset.kept === '0'"),
+        // another folder alone is a change like what is typed: marked, and kept
+        s("PasswordsDraftFolderEdit", "__w.click('c-listitem', 'Bank')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
+        s("PasswordsDraftFolder", "__w.click('.pw-ihead c-button', 'Edit'); { const f = document.querySelector('.pw-form c-select select'); f.value = 'f1'; f.dispatchEvent(new Event('change', { bubbles: true })); }", "=document.querySelector('.pw-unsaved') && !document.querySelector('.pw-unsaved').hidden"),
+        s("PasswordsDraftFolderWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
+        s("PasswordsDraftFolderKept", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.folder = String(r.drafts[0]?.item.folderId); })", "=document.body.dataset.folder === 'f1'"),
+        s("PasswordsDraftFolderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
+        s("PasswordsDraftFolderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         // an export asks where in the system's own dialog (walk_dialog.rs is the hand in it), is on the disk
         // there and says so; the dialog closed says nothing and keeps the password typed
         s("PasswordsExportPage", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Import and export').querySelector('.act').click()", "=!!document.querySelector('#export-password input')"),
@@ -3105,6 +3575,7 @@ fn desktop() -> Vec<Step> {
           "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
+        s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
     ]
@@ -3114,10 +3585,14 @@ fn phone() -> Vec<Step> {
     vec![
         s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
+        // no folder pane there: an address by the menu, and back by the tab
+        s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
+        s("PhoneMailBack", "__w.click('.phone-tabs c-tabs button', 'Inbox')", "=!document.querySelector('.list-head h1').checkVisibility() && document.querySelector('.mail .msg')"),
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
+        s("PhoneMailLabel", "setTimeout(() => { __w.click('.phone-acts c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'Label'), 400) }, 400)", "=document.querySelector('.tags .label-field')?.checkVisibility()"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
-        s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
-        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".fs-list .fs-row"),
+        s("PhonePhotos", "__w.home('Photos')", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
+        s("PhoneFiles", "__w.home('Files')", ".fs-list .fs-row"),
         s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
         s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
         s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
@@ -3126,7 +3601,7 @@ fn phone() -> Vec<Step> {
         s("PhoneFilesGrid", "__w.click('.fs-foot button', 'Undo'); __w.click('c-header .home'); setTimeout(() => import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); }), 400)", ".fs-grid .pic"),
         s("PhoneFile", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page.md h1"),
         s("PhoneFilePdf", "import('./app.js').then((a) => a.go('file', { name: 'Taxes 2026/lease.pdf' })); setTimeout(() => __w.click('.pdfv-acts c-button button', 'Pages'), 900)", "=[...document.querySelectorAll('.pdfv-small img')].some((i) => i.naturalWidth > 0) && document.documentElement.scrollWidth <= innerWidth"),
-        s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
+        s("PhoneGit", "__w.home('Git')", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-home .member-row') && !document.querySelector('c-header').classList.contains('sub')"),
         // Music's search on a phone: the field opens, its list as wide as the window under it
@@ -3142,13 +3617,23 @@ fn phone() -> Vec<Step> {
         s("PhoneMusicAlbums", "[...document.querySelectorAll('.mu-main .mu-chip')].find((b) => b.textContent === 'Albums').click()", "=[...document.querySelectorAll('.mu-main .mu-item small')].some((b) => b.textContent.startsWith('Album'))"),
         s("PhoneMusicTabs", "document.querySelectorAll('.mu-tabs button')[1].click(); window.__sought = document.querySelector('c-header').classList.contains('searching'); document.querySelectorAll('.mu-tabs button')[0].click()", "=window.__sought && document.querySelector('.mu-home') && document.querySelector('.mu-tabs .on').textContent === 'Home'"),
         s("PhoneMusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Passwords with nothing in it: the first screen is what a phone shows first, and the picked section stands out
+        s("PhonePasswords", "import('./app.js').then((m) => m.go('passwords'))", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
+        s("PhonePasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=(() => { const h = document.querySelector('.pw-first h1')?.getBoundingClientRect(), on = document.querySelector('.pw-side [aria-selected=true]'), off = document.querySelector('.pw-side [aria-selected=false]'); return !document.querySelector('.locked.over') && h?.height > 0 && h.bottom < innerHeight / 2 && on.textContent.includes('All') && getComputedStyle(on).backgroundColor !== getComputedStyle(off).backgroundColor; })()"),
+        s("PhonePasswordsLogins", "__w.click('.pw-side c-sidenav button', 'Logins')", "=(() => { const e = document.querySelector('.pw-list'), on = document.querySelector('.pw-side [aria-selected=true]'), off = document.querySelector('.pw-side [aria-selected=false]'); return e?.getBoundingClientRect().height > 0 && e.textContent.includes('No logins yet') && on.textContent.includes('Logins') && getComputedStyle(on).backgroundColor !== getComputedStyle(off).backgroundColor; })()"),
+        // an entry stands in the list's place, and Back leads to the list (the walk's made-up app answers a save with its Bank)
+        s("PhonePasswordsAdd", "__w.click('.pw-list c-button', 'Add a login')", ".pw-name-input"),
+        s("PhonePasswordsName", "__w.type('.pw-name-input', 'Phone one')", "=document.querySelector('.pw-name-input')?.value === 'Phone one'"),
+        s("PhonePasswordsSaved", "__w.click('.pw-ihead c-button', 'Save')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank' && !document.querySelector('#pw-list c-listitem')?.checkVisibility()"),
+        s("PhonePasswordsBack", "__w.click('.pw-view c-button', 'Back')", "=document.querySelector('#pw-list c-listitem')?.checkVisibility() && document.querySelector('#pw-list').textContent.includes('Bank') && !document.querySelector('.pw-it h1')?.checkVisibility()"),
+        s("PhonePasswordsLeft", "window.__TAURI__.core.invoke('passwords', { action: { do: 'turn', on: false } }).then(() => import('./app.js')).then((m) => m.go('home'))", ".home-page .apps"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
         s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         // Pages: the list, a page in its place, and back; the comments all of the screen
-        s("PhonePages", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Pages'), 300); }, 300)", "=document.querySelector('.pages-side .leaf') && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePages", "__w.home('Pages')", "=document.querySelector('.pages-side .leaf') && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhonePagesOpen", "__w.click('.pages-side .leaf .name', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && getComputedStyle(document.querySelector('.pages-side')).display === 'none' && document.querySelector('.ptitle').getBoundingClientRect().top < innerHeight / 2 && document.querySelector('c-header').classList.contains('sub')"),
         s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
         s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
@@ -3213,12 +3698,12 @@ fn with_hands(steps: Vec<Step>) -> Vec<Step> {
 
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
+    player_part(in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
 }
 
 #[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
-    in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE)
+    player_part(in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE), &walk_player())
 }
 
 /// Photos as David used it (2026-12-25), by the X server's own pointer and
@@ -3290,6 +3775,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
     ("PhoneMusicSearch", "music"),
+    ("PhonePasswords", "passwords"),
     ("PhoneSettings", "settings"),
     ("PhonePages", "pages"),
     ("PhoneLocked", "shell"),
@@ -3334,6 +3820,33 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
         .collect()
 }
 
+/// The film player's steps, which seek in a playing film, may be walked in a
+/// window of their own (check-native-ui.sh; docs/design/app.md, "A playing
+/// film hangs the window"): `WALK_PLAYER=apart` leaves them out, `only` walks
+/// them, with the shell and Movies opened before them. Both together are the
+/// whole walk; unset, one window walks it.
+#[cfg(not(target_os = "android"))]
+fn walk_player() -> String {
+    std::env::var("WALK_PLAYER").unwrap_or_default()
+}
+
+#[cfg(not(target_os = "android"))]
+fn player_part(steps: Vec<Step>, part: &str) -> Vec<Step> {
+    let players = |st: &Step| st.name.starts_with("Player");
+    match part {
+        "" => steps,
+        "apart" => steps.into_iter().filter(|st| !players(st)).collect(),
+        "only" => {
+            let end = steps.iter().rposition(players).map_or(0, |i| i + 1);
+            steps.into_iter().take(end).filter(|st| st.name == "Movies" || !st.name.starts_with("Movies")).collect()
+        }
+        other => {
+            eprintln!("walk: WALK_PLAYER is \"apart\" or \"only\", not {other:?}");
+            crate::testexit::end(1);
+        }
+    }
+}
+
 /// How many steps a whole walk reports
 fn total() -> usize {
     #[cfg(target_os = "android")]
@@ -3370,9 +3883,51 @@ const PINCHED: &str = "=(window.__note = window.__pinched) === '2.00 times, the 
 #[cfg(target_os = "linux")]
 const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPinchBar", 640.0, 90.0)];
 
+const CROP_MARKS: &str = r#"(async () => {
+    window.__cropped = null;
+    const q = (s) => document.querySelector(s), wait = (n) => new Promise((done) => setTimeout(done, n)), ask = (action) => window.__TAURI__.core.invoke('photos', { action });
+    const until = async (f) => { while (!f()) await wait(20); };
+    const open = async () => { __w.click('.ph-act[aria-label=Edit]'); await until(() => q('.ph-ed-src > img')); await wait(300); };
+    const at = () => q('.ph-ed-frame').getBoundingClientRect(), tab = async (name) => { __w.click('.ph-ed-parts button', name); await wait(120); };
+    const drag = async (x, y, u, v) => { const b = at(), to = (type, x, y) => q('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: b.left + b.width * x, clientY: b.top + b.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointerdown', x, y); to('pointermove', (x + u) / 2, (y + v) / 2); to('pointermove', u, v); to('pointerup', u, v); await wait(400); };
+    const angle = async (v) => { const n = q('.ph-ed-strip input[type=number], .ph-ed-stage input[type=number], .ph-edit input[type=number]'); n.value = String(v); n.dispatchEvent(new Event('change', { bubbles: true })); await wait(300); };
+    const turn = async (label) => { __w.click(`.ph-act[aria-label="${label}"]`); await wait(300); };
+    // the picture as it stands on the page, over white, in small squares
+    const small = (draw) => { const c = document.createElement('canvas'); c.width = 60; c.height = 60; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 60, 60); g.imageSmoothingQuality = 'high'; draw(g); return g.getImageData(0, 0, 60, 60).data; };
+    const shown = () => { const c = q('.ph-mark'), o = c.getBoundingClientRect(), b = at(), k = devicePixelRatio; return small((g) => g.drawImage(c, (b.left - o.left) * k, (b.top - o.top) * k, b.width * k, b.height * k, 0, 0, 60, 60)); };
+    const ink = (d) => { let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i + 1] < 235; return n; };
+    const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) n += Math.abs(a[i + 1] - b[i + 1]) > 60; return n; };
+    const picture = async (b64) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })); return small((g) => g.drawImage(m, 0, 0, 60, 60)); };
+    const blurs = () => [...document.querySelectorAll('.ph-blur')].filter((n) => { const a = n.getBoundingClientRect(), b = at(); return a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1 && a.width > 5; }).length;
+    const said = [], wrong = [];
+    const ways = { cropped: [() => drag(1, 0.5, 0.5, 0.5), () => drag(1, 0.5, 2.5, 0.5)], straightened: [() => angle(20), () => angle(0)], turned: [() => turn('Turn right'), () => turn('Turn left')] };
+    for (const [name, [go, back]] of Object.entries(ways)) {
+        await ask({ do: 'walkEditsKept', on: false }); await open(); await tab('Crop');
+        const [fw, fh] = q('.ph-pixels').textContent.split(' × ').map(Number);
+        await tab('Markup');
+        for (const [tool, ...where] of [['Rectangle', 0.86, 0.04, 0.97, 0.14], ['Line', 0.55, 0.3, 0.97, 0.3], ['Blur', 0.86, 0.85, 0.97, 0.96]]) { __w.click(`.ph-mk [aria-label=${tool}]`); await drag(...where); }
+        await tab('Adjust'); const drawn = shown(), hid = blurs();
+        await tab('Crop'); await go(); await tab('Adjust');
+        const seen = shown(), seenBlurs = blurs();
+        __w.click('.ph-ed-top c-button button', 'Save'); await until(() => !q('.ph-edit'));
+        const white = document.createElement('canvas'); white.width = 900; white.height = Math.round(900 * fh / fw); const g = white.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, white.width, white.height);
+        const got = await ask({ do: 'walkTextExport', original: white.toDataURL('image/png').split(',')[1], reference: '' });
+        const saved = apart(seen, await picture(got.export)), clean = ink(await picture(got.export));
+        await ask({ do: 'walkEditsKept', on: true }); await open(); await ask({ do: 'walkEditsKept', on: false });
+        const again = apart(seen, shown());
+        await tab('Crop'); await back(); await tab('Adjust');
+        const home = apart(drawn, shown()), hides = blurs();
+        said.push(`${name}: ink ${ink(drawn)} to ${ink(seen)}, blurs ${hid} to ${seenBlurs}, export differs ${saved} (ink ${clean}), opened again ${again}, back ${home} blurs ${hides}`);
+        const gone = name === 'cropped' ? ink(seen) === 0 && clean === 0 && seenBlurs === 0 : name === 'straightened' ? ink(seen) > 0 && seenBlurs === 0 : ink(seen) > 0 && seenBlurs === 1;
+        if (!(ink(drawn) > 10 && hid === 1 && gone && saved <= 2 && again <= 2 && home <= 2 && hides === 1)) wrong.push(name);
+        __w.click('.ph-ed-top .ph-act[aria-label=Cancel]'); await wait(150); if (q('.c-popup')) __w.click('.c-popup button', 'Discard'); await until(() => !q('.ph-edit'));
+    }
+    window.__cropped = `${wrong.length ? 'wrong: ' + wrong : 'all as drawn'}; ${said.join('; ')}`;
+})()"#;
+
 // the steps that show the photo editor's controls
 #[cfg(not(target_os = "android"))]
-const EDITOR: [&str; 3] = ["PhotoEdit", "PhotoAdjust", "PhotoDropper"];
+const EDITOR: [&str; 14] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDial", "PhotoAdjust", "PhotoEditorBar", "PhotoFilters", "PhotoDropper", "PhotoMarkup", "PhotoMarkupMore", "PhotoMarkupTools", "PhotoColour", "PhotoTyping", "PhotoPicked"];
 
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
@@ -3464,14 +4019,17 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
+        // WALK_RTT_MS: the link to wherever the film is converted takes this long to answer
+        // (a home network about 5 ms, a relay about 120): PlayerJumpTimes says what jumps cost then
+        let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
-            "window.__errors = []; window.__steps = [];\
+            "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
              window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
-             {HELPERS}{SCROLL_KIT}{LAYOUT}{HANDS}", home = HOME
+             {HELPERS}{SCROLL_KIT}{PREP_KIT}{LAYOUT}{HANDS}", home = HOME
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -3561,8 +4119,9 @@ pub fn run(app: tauri::AppHandle) {
                 if sizes.last().is_some_and(|&last| last != home) {
                     layout_at(&w, st.name, home.0, home.1, false);
                 }
-                if st.name == "PlayerSeekBackWhileStarting" {
-                    if let Some(n) = std::env::var("WALK_FAR_SEEKS").ok().and_then(|v| v.parse().ok()) {
+                let loops = match st.name { "PlayerOpen" => "WALK_BACK_SEEKS", "PlayerSeekBackWhileStarting" => "WALK_FAR_SEEKS", _ => "" };
+                if !loops.is_empty() {
+                    if let Some(n) = std::env::var(loops).ok().and_then(|v| v.parse().ok()) {
                         far_seeks(&w, n);
                     }
                 }
@@ -3689,6 +4248,11 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
+        // the account's colours, as photos-store answers them, none kept
+        "colours" => Ok(json!({ "recent": [], "saved": [] })),
+        "colourUsed" => Ok(json!({ "recent": [action["color"]], "saved": [] })),
+        "colourForget" => Ok(json!({ "recent": [], "saved": [] })),
+        "colourSave" => Ok(json!({ "recent": [], "saved": [{ "name": action["name"], "color": action["color"] }] })),
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
@@ -3711,6 +4275,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "edits" => {
+            let kept = LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| EDITS_KEPT.load(Ordering::SeqCst));
+            Ok(json!({ "edits": kept, "made": null, "apart": null, "draft": null }))
+        }
+        // the editor opens on what was last saved, or on nothing
+        "walkEditsKept" => { EDITS_KEPT.store(action["on"] == true, Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "bytes": 27_400_000, "place": { "lat": 40.71, "lon": -74.0 }, "near": commonty_app_photos::map::near(40.71, -74.0), "from": "a program", "caption": null })),
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),
@@ -3733,6 +4303,7 @@ fn photos(action: &Value) -> Result<Value, String> {
 }
 
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 
 // A large import running beside the walk's Photos steps: the real library
 // (commonty-photos-store) adding 12-megapixel photos one at a time, as an
@@ -3910,6 +4481,8 @@ fn shared_album(action: &Value) -> Result<Value, String> {
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
         "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
         "sharedAdd" => {
+            // one of them has a blur: asked first, as the device does
+            if action["whole"] != true { return Ok(json!({ "blurred": 1 })); }
             for id in ids().into_iter().rev() { w.entries.insert(0, (id, "You")); }
             Ok(view(w))
         }
@@ -4137,7 +4710,19 @@ mod sections {
         for s in SECTIONS {
             assert!(seen.contains(s), "{s} has no steps");
         }
+        // the player's window and the other one together too
+        let names = |steps: Vec<Step>| steps.iter().map(|st| st.name).collect::<Vec<_>>();
+        let whole = || with_orgs(with_hands(super::desktop()), "Locked", crate::walk_org::DESKTOP);
+        let (apart, only) = (names(player_part(whole(), "apart")), names(player_part(whole(), "only")));
+        for st in &desktop {
+            assert!(apart.contains(&st.name) != only.contains(&st.name) || !st.name.starts_with("Player"), "{} is walked in one of the two", st.name);
+            assert!(apart.contains(&st.name) || only.contains(&st.name), "{} is walked", st.name);
+        }
+        assert!(only.contains(&"Movies") && only.last().is_some_and(|n| n.starts_with("Player")));
+        assert_eq!(names(player_part(whole(), "")).len(), desktop.len());
+        assert!(player_part(super::phone(), "only").is_empty() && !super::phone().iter().any(|st| st.name.starts_with("Player")));
         // unset, nothing is left out
+        assert!(std::env::var("WALK_PLAYER").is_err());
         assert!(std::env::var("WALK_SECTIONS").is_err());
         assert_eq!(desktop_all().len(), desktop.len());
         assert_eq!(phone_all().len(), phone.len());
