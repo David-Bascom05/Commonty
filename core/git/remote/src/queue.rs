@@ -38,6 +38,29 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     jobs(c, local, repo, pushed, built, None).map(drop)
 }
 
+/// The cron lines of `file` on the default branch that came due in
+/// (since, until], once however often they did; how many of its jobs wait
+/// for a box now. None is added while one from before still waits.
+pub fn scheduled(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, since: u64, until: u64) -> Result<usize, String> {
+    let waits = |s: &crate::dispatch::JobSpec| s.repo == repo && s.workflow == file && s.event == "schedule";
+    let before = crate::dispatch::Queue::at(&local.dir).list().iter().filter(|s| waits(s)).count();
+    if before > 0 {
+        return Ok(before);
+    }
+    let (l, _) = local.fill(c, repo)?;
+    let (_, meta) = l.meta.as_ref().ok_or("no such repository")?;
+    let r = named(local, repo, meta);
+    let Some(tip) = l.target(&format!("refs/heads/{}", r.default_branch)) else { return Ok(0) };
+    let files: Vec<_> = crate::dispatch::workflow_files(&local.bare(repo), &tip, commonty_ci_workflow::DEFAULT_FOLDER)?.into_iter().filter(|(p, _)| p == file).collect();
+    // one run however many lines came due: they build the same commit
+    let due = crate::dispatch::due_schedules(&r, &tip, &files, since, until).into_iter().next();
+    due.map_or(Ok(0), |event| of_events(c, local, repo, &r, vec![event], None, Some(file)))
+}
+
+fn named(local: &Local, repo: &str, meta: &crate::record::Meta) -> commonty_ci_workflow::event::Repo {
+    commonty_ci_workflow::event::Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public }
+}
+
 /// The workflows of `commit` once more (git.md, Programs): for the branches
 /// and tags at it, queued here and now; for open pull requests with it as
 /// head, at the next pass over them. What already passed on the commit is not
@@ -88,9 +111,9 @@ pub(crate) fn prove(held: &[commonty_git_core::protect::CheckRun], specs: &[crat
 /// The jobs of these events, queued; how many are left to run. `rerun`: asked
 /// for once more, `true` for all of them
 fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)], rerun: Option<bool>) -> Result<usize, String> {
-    use commonty_ci_workflow::event::{Event, Repo};
+    use commonty_ci_workflow::event::Event;
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
-    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
+    let r = named(local, repo, &meta);
     let bare = local.bare(repo);
     let mut events = crate::dispatch::push_events(&r, pushed, &bare, &local.username);
     for (dst, _, _, commit) in built {
@@ -98,6 +121,12 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
+    of_events(c, local, repo, &r, events, rerun, None)
+}
+
+// the jobs of `events`, of the workflow `only` if one is named
+fn of_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, only: Option<&str>) -> Result<usize, String> {
+    let bare = local.bare(repo);
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -105,7 +134,8 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
     let mut queued = BTreeSet::new();
     for event in events {
-        let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
+        let mut files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
+        files.retain(|(p, _)| only.is_none_or(|o| o == p));
         // every action the workflows use pinned, imported on first use; a
         // workflow whose actions cannot be is listed with why, as invalid
         let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
@@ -113,7 +143,7 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
         let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
         let d = crate::dispatch::Dispatch {
             pull: None,
-            repo: &r,
+            repo: r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,
             who: commonty_ci_workflow::Who { writer: true, approved: false },

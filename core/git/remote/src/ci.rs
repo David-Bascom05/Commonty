@@ -51,6 +51,9 @@ pub fn mask(mut input: impl Read, mut output: impl Write, secrets: &[String]) ->
         .collect();
     // the longest first, so one secret holding another is masked whole
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    // most bytes start none
+    let mut starts = [false; 256];
+    secrets.iter().for_each(|s| starts[usize::from(s[0])] = true);
     let keep = secrets.first().map_or(0, |s| s.len() - 1);
     let mut held: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -65,7 +68,7 @@ pub fn mask(mut input: impl Read, mut output: impl Write, secrets: &[String]) ->
         let mut i = 0;
         let limit = if end { held.len() } else { held.len().saturating_sub(keep) };
         while i < limit {
-            if let Some(s) = secrets.iter().find(|s| held[i..].starts_with(s)) {
+            if let Some(s) = secrets.iter().find(|s| starts[usize::from(held[i])] && held[i..].starts_with(s)) {
                 out.extend_from_slice(MASK);
                 i += s.len();
             } else {
