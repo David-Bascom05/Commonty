@@ -1191,6 +1191,9 @@ index's.
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- The program that draws a STEP file is no crate of the workspace, so what
+  it is built on has a cache of its own (139 MB). The program itself is
+  compiled and tried in every run that tests it: 7 s, 449 s without the cache.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
@@ -1351,6 +1354,20 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
+
+A step is an act in the page and a check of what it must show. It is looked at
+when the page is at rest (`walk_look.js`): no call to the app unanswered, no
+timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
+rests (a film) is looked at from 1.4 s on. The check must have been false
+before the act, or once it began; a check that holds all along proves nothing
+of its act, and the step fails. A step for what an act must leave as it is says
+why (`still`), and is looked at after 1.4 s, so what must not happen has time
+to.
+
+Four sections still wait those 1.4 s at every step, and may hold before their
+act: Games, Git, Computers and Pages (`UNSTEPPED` in walk.rs). The log says
+which of their steps held before ("held before its act"). A section leaves the
+list when its steps pass without it.
 
 ## Required proofs
 
