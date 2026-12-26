@@ -26,7 +26,7 @@ Then type your PIN in Commonty and click **Unlock**.
 
 ## What they can do that Commonty cannot
 
-Make folders, and see the Trash and put an item back. A change on one side shows on the other, though an app may need to sync first.
+Make folders, add cards, notes and identities, and show the older passwords of a login. A change on one side shows on the other, though an app may need to sync first.
 
 When an app wants to be sure it is you, Commonty shows a **Bitwarden verification code**. Type it into the app within five minutes.
 

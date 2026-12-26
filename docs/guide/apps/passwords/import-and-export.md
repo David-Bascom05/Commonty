@@ -8,7 +8,7 @@ description: Bring passwords from a browser or another password manager, and sav
 First save them as a file in your old browser or password manager. It calls this export.
 
 1. Open **Passwords** from Home, and unlock it.
-2. Click **Passwords settings**, at the bottom. Beside **Import and export**, click **Open**.
+2. Click **Passwords settings**, at the bottom of the sidebar. Beside **Import and export**, click **Open**. If you have nothing saved yet, **Choose a file** on the first screen goes there too.
 3. Choose the file. If it has a password of its own, type that below it.
 4. To keep them together, type the name of a folder.
 5. Click **Show what would be added**, and check the count.
@@ -30,7 +30,7 @@ On a computer with Linux or Windows:
 
 It goes to your downloads folder, without attached files. For those, click **Export with attachments (zip)**. The zip is never protected, whatever you typed. Without protection, anyone who opens the file can read your passwords.
 
-What is in the Trash is left out.
+What is in Trash is left out. The older passwords of your logins are in the file.
 
 ## If something goes wrong
 
