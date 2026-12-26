@@ -268,6 +268,7 @@ pub fn poll_public(
             source: job.notice.delivery.clone(),
             sent: job.notice.sent,
             assignment: String::new(),
+            once: false,
         },
         assignment: job.assignment.clone(),
         started: job.started,

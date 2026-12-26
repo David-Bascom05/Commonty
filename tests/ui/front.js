@@ -1,7 +1,7 @@
 // A repository's front page over made-up answers (docs/design/git.md, Pages).
 // The verdict is the page's text
 import "./kit/late.js";
-import { render, to } from "./screens/git/git.js";
+import { appData, render, to } from "./screens/git/git.js";
 
 const settle = (ms = 30) => new Promise((done) => setTimeout(done, ms));
 const box = document.getElementById("box");
@@ -106,8 +106,8 @@ const TESTS = {
     must(card.querySelector("c-year .grid i:last-child").dataset.tip.startsWith("5 commits"), "a day is not the sum");
     must([...card.querySelectorAll("a")].map((a) => a.getAttribute("href")).join() === "/ann/shed/activity,/ann/garden/activity", "not the most first");
     must(card.textContent.includes("1 repository not on this device yet is not counted"), card.textContent);
-    const p = await page({ userRepos: [], accountActivity: all }, to.profile("bo"));
-    must(!box.querySelector(".year-card") && !p.asked("accountActivity").length, "shown on another member's profile");
+    const p = await page({ userRepos: [], accountActivity: (o) => (o === "ann" ? all : { repos: [], elsewhere: 0 }) }, to.profile("bo"));
+    must(box.querySelector(".year-card")?.hidden && p.asked("accountActivity").every((a) => a[1] === "bo"), "shown on another member's profile");
   },
   async "a pull request to someone else's repository starts from one's fork"() {
     const theirs = { owner: "bo", name: "shed", public: true, defaultBranch: "main", commits: 1, branches: 1 };
@@ -124,6 +124,26 @@ const TESTS = {
     must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
     must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
   },
+  async "another member's year is their public repositories', the newest 20, and says what is left out"() {
+    const now = Math.floor(Date.now() / 86400000), asked = [];
+    let open = 0, most = 0;
+    const list = Array.from({ length: 23 }, (_, i) => ({ owner: "bo", name: `r${i}`, public: true, updated: i }));
+    const data = appData(async (a) => {
+      asked.push(a.do === "public" ? a.path : a.do);
+      if (a.path === "users/bo/repos") return list;
+      if (!a.path?.endsWith("/contributors")) return [];
+      most = Math.max(most, ++open); await settle(5); open--;
+      if (a.path.includes("/r22/")) throw "no answer";
+      return { contributors: [], ...(a.path.includes("/r21/") ? {} : { days: [[now, 2]] }) }; // r21: a box of an older version
+    }, () => "ann", () => {});
+    const host = { web: false, readOnly: false, me: () => "ann", data, go() {}, back() {}, redirect() {}, toast() {}, fail() {} };
+    box.replaceChildren(render(to.profile("bo"), host)); await settle(300);
+    const card = box.querySelector(".year-card");
+    must(!card.hidden && card.textContent.includes("36 commits in the last year") && card.textContent.includes("5 repositories are not counted."), card.textContent);
+    must(card.querySelector("a.about-line").getAttribute("href").startsWith("/bo/"), "leads elsewhere");
+    must(most <= 4 && asked.filter((p) => p.endsWith("/contributors")).length === 20, `asked ${asked.length}, ${most} at once`);
+    must(!asked.includes("activity") && !asked.some((p) => p.includes("/r0/")), `asked ${asked}`);
+  },
   async "a page that did not load still leads away"() {
     const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
     const row = () => [...box.querySelectorAll(".git-row a")].map((a) => a.getAttribute("href"));
@@ -137,6 +157,19 @@ const TESTS = {
     // an address that is none
     await page({}, "/ann/garden/nothing");
     must(box.querySelector(".notfound") && row().includes(to.home()), "no way home from an address that is none");
+  },
+  async "one's own files are downloaded as the branch shown, and only one's own"() {
+    const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    const button = (kind) => [...box.querySelectorAll(".clone-pop c-button button")].find((b) => b.textContent.trim() === `Download ${kind}`);
+    const p = await page({ repo: garden, archive: { path: "/home/ann/Downloads/garden-dry.zip" } }, to.tree("ann", "garden", "dry", ""));
+    button("zip").click();
+    await settle();
+    must(JSON.stringify(p.asked("archive")) === JSON.stringify([["archive", "garden", "dry", "zip"]]), JSON.stringify(p.asked("archive")));
+    must(button("tar.gz") && !button("zip").disabled, "not two kinds, or not again");
+    await page({ repo: { ...garden, commits: 0 } });
+    must(!button("zip"), "nothing to download is offered");
+    await page({ repo: { ...garden, owner: "bob" } }, to.repo("bob", "garden"));
+    must(!button("zip"), "another member's is offered here");
   },
 };
 
