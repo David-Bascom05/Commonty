@@ -5,6 +5,8 @@
 mod e2e;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
+mod named_on_a_device;
+#[cfg(all(test, unix))]
 mod no_wait;
 #[cfg(all(test, unix))]
 mod trash;
