@@ -22,11 +22,11 @@ export function choosePdf(ask, onadd) {
   function show() {
     const q = find.value.trim().toLowerCase();
     const hits = (names ?? []).filter((n) => n.toLowerCase().includes(q));
-    if (!hits.length) { rows(list, [], () => null); list.replaceChildren(el("p", { className: "pdfv-said", text: names ? "No PDF by that name" : "Looking…" })); return; }
     rows(list, hits, (n) => {
       const at = n.lastIndexOf("/") + 1;
       return el("c-row", { icon: "file", title: n.slice(at), meta: n.slice(0, Math.max(0, at - 1)), action: "Add", dataset: { id: n }, onaction: () => add(n) });
     });
+    if (!hits.length) list.replaceChildren(el("p", { className: "pdfv-said", text: names ? "No PDF by that name" : "Looking…" }));
   }
 
   async function add(name) {

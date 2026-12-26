@@ -145,7 +145,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
       if (t.lastChild.textContent !== number) t.lastChild.textContent = number;
       t.dataset.turn = String(q);
       t.ariaPressed = String(picked.has(page));
-      t.ariaLabel = `Page ${number}${page === i ? "" : sheets[page].from ? `, page ${sheets[page].page + 1} of ${sheets[page].from}` : `, was ${page + 1}`}${q ? `, turned ${q * 90} degrees` : ""}`;
+      t.ariaLabel = `Page ${number}${sheets[page].from ? `, page ${sheets[page].page + 1} of ${sheets[page].from}` : page === i ? "" : `, was ${page + 1}`}${q ? `, turned ${q * 90} degrees` : ""}`;
     });
     const changed = holds();
     undoes.disabled = saving || !before.length;
