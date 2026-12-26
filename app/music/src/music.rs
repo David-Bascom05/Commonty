@@ -901,16 +901,8 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // read as every device left it (conflict copies joined in), changed and written with the
-    // client held, so nothing arrives between (commonty_storage::merged::update)
-    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| {
-            let now = commonty_storage::merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
-    }
+    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update(name, join, change) }
+    fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update_here(name, join, change) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // the app's own names only: any other file under music/ is the person's,
         // and is never read, joined or freed as Music's
@@ -1763,6 +1755,65 @@ pub(crate) mod tests {
 
     // a person who had folders of these names before the app keeps them as they were
     #[cfg(unix)]
+    // Beside a box that says nothing, with the record on this device or only there, what a person
+    // changes is done at once, stands after a restart, and nothing of the stored one is lost
+    #[cfg(unix)]
+    #[test]
+    fn playlists_are_changed_beside_a_box_that_says_nothing() {
+        use commonty_app_device::testing::{again, let_go, until_whole, with_slow_box, PIN, PLACE};
+        let mut late = Vec::new();
+        for (here, op) in [true, false].into_iter().flat_map(|h| ["new", "rename", "remove", "newFolder", "place", "star", "played"].map(|o| (h, o))) {
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::write(tmp.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+            let (d, slow) = with_slow_box(tmp.path());
+            let lib = opened(&d).unwrap().lib;
+            let song = import_files(&lib, &Store(&d), &[tmp.path().join("tone.wav")], 100, &|_| {}).added[0].clone();
+            let ask = |d: &Device, v: Value, at: i64| change_playlists(&mut opened(d)?.lib.write().unwrap(), &Mine(&Store(d)), &v, at);
+            let folder = ask(&d, json!({ "op": "newFolder", "name": "Boats" }), 100).unwrap()["id"].clone();
+            let list = ask(&d, json!({ "op": "new", "name": "Evening", "tracks": [] }), 100).unwrap()["id"].clone();
+            let star = |d: &Device, on: bool, at: i64| opened(d)?.lib.write().unwrap().mark(&Mine(&Store(d)), &commonty_music_store::mine::Item::Track(song.clone()), on, None, at);
+            star(&d, false, 100).unwrap();
+            until_whole(&d);
+            if !here { assert!(let_go(tmp.path()) > 0); }
+            slow.hold();
+            let began = std::time::Instant::now();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let done = match op {
+                        "star" => star(&d, true, 200),
+                        "played" => opened(&d).and_then(|o| o.lib.write().unwrap().played(&Mine(&Store(&d)), "desk", &song, 200, 60).map(drop)),
+                        _ => ask(&d, json!({ "op": op, "id": list, "name": "Morning", "folder": folder, "tracks": [] }), 200).map(drop),
+                    };
+                    tell.send((done, began.elapsed())).unwrap();
+                });
+                let first = told.recv_timeout(std::time::Duration::from_millis(500));
+                slow.release();
+                match first {
+                    Ok((done, _)) => done.unwrap(),
+                    Err(_) => late.push(format!("{op}, its record here {here}")),
+                }
+            });
+            until_whole(&d);
+            drop(lib);
+            drop(d);
+            // another start, with the box there: all as it was left, joined
+            let d = again(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            d.with_client_mut(|c| { c.attach(PLACE, "r", "h", "box", slow.clone()); Ok(()) }).unwrap();
+            let lib = opened(&d).unwrap().lib;
+            let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
+            let mut m = lib.write().unwrap();
+            m.refresh(&Store(&d), &Mine(&Store(&d)), &standing, 300).unwrap();
+            let p = m.playlist(list.as_str().unwrap()).cloned().unwrap();
+            assert_eq!((p.name.as_str(), p.deleted), (if op == "rename" { "Morning" } else { "Evening" }, op == "remove"), "{op}, {here}");
+            let folders: Vec<&str> = m.folders().active().map(|(_, f)| f.name.as_str()).collect();
+            assert_eq!(folders.contains(&"Boats") && folders.len() == if op == "newFolder" { 2 } else { 1 }, true, "{op}, {here}: {folders:?}");
+            assert!(d.with_client(|c| Ok(c.list_under("music/p/").iter().all(|l| !l.conflict))).unwrap(), "{op}, {here}: a copy left beside");
+        }
+        assert!(late.is_empty(), "waited for the box: {late:?}");
+    }
+
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

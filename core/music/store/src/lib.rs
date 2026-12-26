@@ -959,9 +959,21 @@ impl Music {
     // (conflict copies joined in), made into what is written by `make` from what was read,
     // and written over it. A record that is there and cannot be read is an error and left as
     // it is, never taken as empty.
+    // One that is only on the boxes is not waited for: `make` is told of none, and what it
+    // makes is joined with that at the next refresh.
     fn write_own<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
+        Self::own_made(&|change| mine.0.update_here(name, join_of::<T>, change), name, make)
+    }
+
+    // The same, with what is only on the boxes read first: for the settings, of which the later
+    // stands whole, so a change made without another device's would undo it.
+    fn write_own_read<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
+        Self::own_made(&|change| mine.0.update(name, join_of::<T>, change), name, make)
+    }
+
+    fn own_made<T: Joinable>(update: &dyn Fn(&mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
         let mut out = None;
-        mine.0.update(name, join_of::<T>, &mut |now| {
+        update(&mut |now| {
             let there = match now {
                 Some(b) => Some(serde_json::from_slice::<T>(b).ok().filter(T::fits).ok_or_else(|| format!("{name} in your storage cannot be read, so it is left as it is"))?),
                 None => None,
@@ -1721,7 +1733,7 @@ impl Music {
         let line = Play { at, track: TrackRef::new(&self.space, track), secs, device: device.into() };
         let here = self.local.own.history.get(n.as_str()).cloned().unwrap_or_default();
         let mut merged = Vec::new();
-        mine.0.update(n.as_str(), join_history, &mut |now| {
+        mine.0.update_here(n.as_str(), join_history, &mut |now| {
             let there = match now { Some(b) => history::decode(b).ok_or_else(|| format!("{} in your storage cannot be read, so it is left as it is", n.as_str()))?, None => Vec::new() };
             merged = history::merge(&history::merge(&here, &there), std::slice::from_ref(&line));
             if merged.len() > history::MAX_LINES { return Err("this month's history is full".to_string()); }
@@ -1745,7 +1757,7 @@ impl Music {
     /// stands however soon it follows another, and whatever the clocks say
     pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String> {
         let here = self.local.own.settings.clone();
-        self.local.own.settings = Self::write_own(mine, Personal::settings().as_str(), &|there: Option<Settings>| {
+        self.local.own.settings = Self::write_own_read(mine, Personal::settings().as_str(), &|there: Option<Settings>| {
             let mut s = there.map_or_else(|| here.clone(), |t| here.merge(&t));
             s.lookups = s.looks_up();
             s.changed = now.max(s.changed.saturating_add(1));
@@ -1757,7 +1769,7 @@ impl Music {
 
     pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
         let n = Personal::settings();
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
+        let merged = Self::write_own_read(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
         self.local.own.settings = self.local.own.settings.merge(&merged);
         self.save()
     }
