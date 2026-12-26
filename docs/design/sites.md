@@ -122,6 +122,15 @@ own forms unless its config names its address (`security.allowedDomains`),
 since only then does it believe the forwarded headers; setting one up has to
 say so. The others need nothing.
 
+- **Awake only when asked** (`core/sites/box/src/awake.rs`; the box's program does
+  not use it yet): the first request starts a deployment's server and waits for
+  it, one start however many ask. After 10 minutes with no request and none open
+  it is stopped. At most 16 on a box and 4 of one site's, its previews with them:
+  where all are taken the one unused longest makes room, a site's own first, and
+  with none unused the visitor waits. One that fails to start, or broke, is not
+  started again for 10 seconds. A deployment that is shown no more has a minute
+  to finish its answers.
+
 **Open, for David:** how the box reaches a server in its VM. Cloud Hypervisor
 has no virtio-serial, and vsock as the VM's own Unix socket changes "a VM has no
 vsock device" (compute.md, VM engines). Nothing here depends on which.

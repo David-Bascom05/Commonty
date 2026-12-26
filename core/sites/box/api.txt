@@ -1,9 +1,31 @@
 # commonty-sites-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn service(label: &str) -> [u8; 32]
+crate: pub mod awake
 crate: pub mod checks
 crate: pub mod forward
 crate: pub mod given
 crate: pub mod shown
+crate::awake: #[derive(Clone)] pub struct Awake
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub again: Duration
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub each: usize
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub finish: Duration
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub most: usize
+crate::awake: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub quiet: Duration
+crate::awake: impl AsyncRead for Held
+crate::awake: impl AsyncWrite for Held
+crate::awake: impl Awake
+crate::awake: impl Awake :: pub fn look(&self, shown: &HashSet<String>)
+crate::awake: impl Awake :: pub fn new(machine: Arc<dyn Machine>, limits: Limits) -> Awake
+crate::awake: impl Awake :: pub fn running(&self) -> HashSet<String>
+crate::awake: impl Default for Limits
+crate::awake: impl Drop for Used
+crate::awake: impl Servers for Awake
+crate::awake: pub trait Machine: Send + Sync + 'static
+crate::awake: pub trait Machine: Send + Sync + 'static :: fn connect(&self, deployment: &str) -> Connecting
+crate::awake: pub trait Machine: Send + Sync + 'static :: fn start(&self, deployment: &str) -> Doing<io::Result<()>>
+crate::awake: pub trait Machine: Send + Sync + 'static :: fn stop(&self, deployment: &str) -> Doing<()>
+crate::awake: pub type Doing<T> = Pin<Box<dyn Future<Output = T> + Send>>
 crate::checks: pub fn keep(all: &mut Vec<Seen>, new: Seen)
 crate::checks: pub fn look(shown: &Shown, label: &str, pick: u64, fetch: &dyn Fn(&str) -> Option<Got>, wait: &dyn Fn()) -> Option<String>
 crate::checks: pub fn run(shown: &Shown, domain: &str, doors: &Path)
