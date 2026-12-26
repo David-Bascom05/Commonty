@@ -76,6 +76,51 @@ async function arrived(tab, document, site) {
 }
 const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site)) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
 
+// ---- a card's form in a payment company's frame on a shop's page ----
+// Whose frame it is, and whose page, is the browser's record of the sender. A
+// frame without an origin of its own (sandboxed) is nobody's: nothing
+const framed = (from) => {
+  const site = origin(from.origin), top = origin(from.tab?.url);
+  return from.frameId > 0 && site?.startsWith("https:") && top?.startsWith("https:") && site !== top ? { site, top } : null;
+};
+const window0 = (tab, m) => chrome.tabs.sendMessage(tab, m, { frameId: 0 }).catch(() => false);
+/** Whether the script in the window's page has that frame in sight, straight
+ *  in it; with a token, the menu is put up there */
+async function locate(at, document, menu = {}) {
+  const n = crypto.randomUUID();
+  if (await window0(at.tab, { do: "listen", n }) !== true) return false;
+  if (await chrome.tabs.sendMessage(at.tab, { do: "point", n }, { documentId: document }).catch(() => false) !== true) return false;
+  return await window0(at.tab, { do: "place", n, ...menu }) === true;
+}
+const gathering = new Map();
+/** The frames of that very site on that page that show parts of a card, in sight */
+async function around(at) {
+  const n = crypto.randomUUID(), here = [];
+  gathering.set(n, (from, parts) => {
+    const f = framed(from);
+    if (from.tab.id === at.tab && f?.site === at.site && f.top === at.top && here.length < 10) here.push({ document: from.documentId, parts });
+  });
+  chrome.tabs.sendMessage(at.tab, { do: "who", n }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 300));
+  gathering.delete(n);
+  const seen = await Promise.all(here.map((h) => locate(at, h.document)));
+  return here.filter((_, i) => seen[i]);
+}
+// to each frame what its own fields show
+const only = (parts, v) => Object.fromEntries(Object.entries(v).filter(([k]) => parts.includes(k) || ((k === "month" || k === "year") && parts.some((p) => p.startsWith("expiry")))));
+
+async function framedCard(at, token, id) {
+  const frames = await around(at), parts = [...new Set(frames.flatMap((f) => f.parts))];
+  if (!frames.some((f) => f.document === at.document)) return { filled: false };
+  const v = await ask({ do: "passwords.detail", origin: at.site, inside: at.top, id, parts }, true);
+  if (!v.ok) return v;
+  // still there to be filled: the menu up, the same documents, in sight
+  if (menus.get(token) !== at) return { filled: false };
+  window0(at.tab, { do: "close", token });
+  const did = await Promise.all(frames.map(async (f) => await locate(at, f.document) && await chrome.tabs.sendMessage(at.tab, { do: "part", values: only(f.parts, v.ok) }, { documentId: f.document }).catch(() => false)));
+  return { filled: did.includes(true) };
+}
+
 // a page's frame, or the menu's own
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (from.id !== chrome.runtime.id || !from.tab) return;
@@ -87,6 +132,25 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       expect(from.tab.id, from.documentId, site);
       if (from.frameId === 0) return arrived(from.tab.id, from.documentId, site);
     }).catch(() => {});
+  } else if (m.do === "menu" && m.framed === true) {
+    const f = framed(from);
+    if (!f) { answer(false); return; }
+    const menu = { tab: from.tab.id, document: from.documentId, ...f, details: "card", asked: false };
+    menu.first = Promise.all([quiet(f.site), quiet(f.top)]).then((no) => no.includes(true) ? { why: "quiet" } : kept(f.site, "card"));
+    menus.set(m.token, menu);
+    menu.first.then(async (v) => {
+      let up = v.ok ? v.ok.details.length > 0 : v.why === "locked" || v.why === "closed";
+      // the window's page may have no field of its own, and no script of ours yet
+      up &&= await chrome.scripting.executeScript({ target: { tabId: menu.tab, frameIds: [0] }, files: FILES }).then(() => locate(menu, menu.document, { token: m.token, at: m.at }), () => false);
+      if (!up) menus.delete(m.token);
+      answer(up);
+    });
+    return true;
+  } else if (m.do === "shut") {
+    const at = menus.get(m.token);
+    if (at?.top && at.document === from.documentId) window0(at.tab, { do: "close", token: m.token });
+  } else if (m.do === "here") {
+    gathering.get(m.n)?.(from, m.parts);
   } else if (m.do === "menu") {
     const site = from.origin;
     if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
@@ -168,14 +232,17 @@ function menu(p, token) {
   const at = menus.get(token);
   if (!at || at.port) return p.disconnect(); // one page for one menu
   at.port = p;
-  const page = (m) => chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
+  const page = (m) => {
+    if (at.top) window0(at.tab, { token, ...m });
+    return chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
+  };
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
   if (at.make) making(p, page, at.first);
-  else if (at.details) detailing(p, page, at.site, at.details);
+  else if (at.details) detailing(p, page, at.site, at.details, at.top && ((id) => framedCard(at, token, id)));
   else serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document });
   p.onMessage.addListener((m) => {
     if (m.do === "size") page({ do: "size", height: m.height });
-    else if (m.do === "never") notOn(new URL(at.site).host, true).then(() => page({ do: "close" }));
+    else if (m.do === "never") notOn(new URL(at.top ?? at.site).host, true).then(() => page({ do: "close" }));
   });
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage({ ...v, asked: at.asked }); });
 }
@@ -297,13 +364,14 @@ const kept = (site, kind, person = false) => ask({ do: "passwords.details", orig
 
 // the menu under a field of a card or an address: only the parts the form
 // shows are asked for, and the app asks the person every time
-function detailing(p, page, site, kind) {
+function detailing(p, page, site, kind, framed) {
   let there = true;
   p.onDisconnect.addListener(() => { there = false; });
   const say = (v) => { if (there) p.postMessage(v); };
   p.onMessage.addListener(async (m) => {
     if (m.do === "unlock") say(await kept(site, kind, true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
+    else if (m.do === "detail" && framed) say(await framed(m.id));
     else if (m.do === "detail") {
       const wants = await page({ do: "parts" });
       if (wants?.kind !== kind) return say({ filled: false });

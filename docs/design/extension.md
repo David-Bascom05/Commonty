@@ -76,7 +76,7 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
-| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_site_learns_no_card_and_gets_none_unasked` |
+| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
 | A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
@@ -128,8 +128,17 @@ so anyone can compare them.
   colour, or under something that lets presses through, is not told from others,
   so the question names what it would get. Passport and national numbers are never offered.
 - **Over https alone**, or on this computer itself: a name in the house is
-  whoever's answers to it. Nor in a frame of another site yet: many shops take
-  a card in the payment company's frame, which is the next piece.
+  whoever's answers to it.
+- **In a payment company's frame**, as many shops have it, cards alone, and
+  only where the shop and the company are both on https. The question says
+  who gets the card, the company, and the shop it is shown on; a no holds both
+  back. Whose frame and whose page it is are the browser's record of who sent
+  the message; a sandboxed frame has no site, and one inside another frame is
+  not looked at: both get nothing. Such a frame is often as low as its one
+  field, so the menu is drawn in the window's page. The frame says a word made
+  for this once to that page, and the browser says which frame it came from; it
+  must be in sight. After one yes each frame of that very site on the page
+  gets what its own fields show, and no other frame gets anything.
 - **What a page can notice**: that some card or address is kept, once a person
   presses in such a field, and after a press on "Others" that there is more
   than one; not how many, the menu being always as high.

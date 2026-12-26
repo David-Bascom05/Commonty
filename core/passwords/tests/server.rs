@@ -687,7 +687,7 @@ fn a_card_is_given_after_a_yes_each_time() {
     assert!(list(shop, "login").is_err());
     assert_eq!(list("http://shop.example", "card").unwrap(), json!({ "details": [] }));
     assert!(give("http://shop.example").is_err());
-    let asked = json!({ "ask": { "what": "details", "gives": ["number", "expiry date"], "name": "Visa", "site": "shop.example", "card": true, "pin": true } });
+    let asked = json!({ "ask": { "what": "details", "gives": ["number", "expiry date"], "name": "Visa", "site": "shop.example", "inside": null, "card": true, "pin": true } });
     assert_eq!(give(shop).unwrap(), asked);
     answer("details", "https://other.example", true);
     assert_eq!(give(shop).unwrap(), asked, "a yes for another site is none");

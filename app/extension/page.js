@@ -11,6 +11,15 @@ if (!globalThis.commonty.page) {
   // another site is not offered anything yet
   const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => o === location.origin) && location.origin !== "null"; } catch { return false; } })();
 
+  // a frame of another site in the window's own page: a payment company's. It
+  // is offered cards, and nothing else (extension.md, Cards and addresses)
+  const framed = (() => {
+    try {
+      const up = [...location.ancestorOrigins];
+      return up.length === 1 && location.protocol === "https:" && up[0].startsWith("https:") && up[0] !== location.origin && location.origin !== "null" ? up[0] : null;
+    } catch { return null; }
+  })();
+
   /** The login form a field is in, as found now: its elements, `code` one for each box */
   const form = (field, fresh = false) => {
     const { fields, at } = read(document);
@@ -33,7 +42,7 @@ if (!globalThis.commonty.page) {
     for (const g of find(fields)) {
       if (g.kind !== "card" && g.kind !== "address") continue;
       const parts = Object.fromEntries(Object.entries(g.fields).map(([role, ids]) => [role, at(ids[0])]));
-      if (!Object.values(parts).includes(field)) continue;
+      if (field ? !Object.values(parts).includes(field) : g.kind !== "card") continue;
       // what a person cannot see is neither asked for nor filled
       return { kind: g.kind, parts: Object.fromEntries(Object.entries(parts).filter(([, e]) => clear(e, ours))) };
     }
@@ -71,21 +80,61 @@ if (!globalThis.commonty.page) {
 
   const close = () => open?.close();
 
-  const show = (field, token, as) => {
-    const r = field.getBoundingClientRect();
+  const show = (field, token, as, r = field.getBoundingClientRect()) => {
     const width = Math.min(Math.max(r.width, 300), 400);
     const below = innerHeight - r.bottom > 220 || r.top < 220;
     const css = { width: `${width}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`, ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
     open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }) };
   };
 
+  const fresh = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""); // not randomUUID: a page over http has none
+
+  // in a payment company's frame, often no higher than its one field: the
+  // menu is drawn by the script in the window's page, under the frame
+  const offerCard = async (field) => {
+    if (open?.field === field || details(field)?.kind !== "card") return;
+    close();
+    const token = fresh(), r = field.getBoundingClientRect();
+    open = { field, token, close: () => { open = null; chrome.runtime.sendMessage({ do: "shut", token }).catch(() => {}); } };
+    const up = await chrome.runtime.sendMessage({ do: "menu", token, framed: true, at: { x: r.x, y: r.y, width: r.width, height: r.height } }).catch(() => null);
+    if (up !== true && open?.token === token) open = null;
+  };
+
+  // in the window's page: which frame is it that speaks to the worker? It
+  // says a word made for this once to its parent, and the browser says which
+  // window that came from
+  const awaited = new Map();
+  const frameOf = (w, root = document) => {
+    for (const e of root.querySelectorAll("*")) {
+      if (e.localName === "iframe" && e.contentWindow === w) return e;
+      const within = e.shadowRoot && frameOf(w, e.shadowRoot);
+      if (within) return within;
+    }
+    return null;
+  };
+  if (window === top) addEventListener("message", (e) => { const n = e.data?.commonty; if (typeof n === "string" && awaited.has(n)) { const done = awaited.get(n); awaited.delete(n); done(frameOf(e.source)); } }, true);
+  const spoke = new Map();
+  const listen = (n) => spoke.set(n, new Promise((done) => { awaited.set(n, done); setTimeout(() => { awaited.delete(n); done(null); spoke.delete(n); }, 1000); }));
+  /** Whether that frame is in sight; with a token, the menu put under its field */
+  const place = async (m) => {
+    const e = await spoke.get(m.n);
+    if (!e || !clear(e, ours)) return false;
+    if (!m.token) return true;
+    close();
+    const r = e.getBoundingClientRect(), left = r.left + e.clientLeft, top = r.top + e.clientTop, within = (v, most) => Math.min(Math.max(Number(v) || 0, 0), most);
+    // inside the frame's own box, whatever it says of itself
+    const x = within(m.at?.x, e.clientWidth), y = within(m.at?.y, e.clientHeight), width = within(m.at?.width, e.clientWidth - x), height = within(m.at?.height, e.clientHeight - y);
+    show(e, m.token, undefined, { left: left + x, top: top + y, bottom: top + y + height, width });
+    return true;
+  };
+
   const offer = async (field, as) => {
+    if (framed && !as) return offerCard(field);
     if (!own || (!as && open?.field === field)) return;
     const other = as || form(field) ? null : details(field);
     if (!as && !other && !form(field)) return;
     close();
-    // not randomUUID: a page over http has none
-    const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
     const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as) }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
@@ -109,6 +158,15 @@ if (!globalThis.commonty.page) {
     }, 500);
   };
   const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
+  const fill = (d, values) => {
+    const lang = document.documentElement.lang || navigator.language;
+    for (const [role, e] of Object.entries(d?.parts ?? {})) {
+      const f = { tag: e.localName, type: e.type, hint: `${e.placeholder ?? ""} ${e.labels?.[0]?.textContent ?? ""}`, max: e.maxLength > 0 ? e.maxLength : 0, options: [...e.options ?? []].map((o) => ({ value: o.value, text: o.text })) };
+      const v = detail(role, values, f, lang);
+      if (v) put(e, v);
+    }
+    return Boolean(d);
+  };
 
   addEventListener("click", (e) => { if (e.isTrusted && target(e)) offer(target(e)); else if (e.isTrusted) close(); }, true);
   addEventListener("focusin", (e) => { if (e.isTrusted && target(e) && performance.now() - tabbed < 500) offer(target(e)); }, true);
@@ -183,13 +241,20 @@ if (!globalThis.commonty.page) {
     } else if (m.do === "details") {
       const d = own && open?.token === m.token ? details(open.field) : null;
       close();
-      const lang = document.documentElement.lang || navigator.language;
-      for (const [role, e] of Object.entries(d?.parts ?? {})) {
-        const f = { tag: e.localName, type: e.type, hint: `${e.placeholder ?? ""} ${e.labels?.[0]?.textContent ?? ""}`, max: e.maxLength > 0 ? e.maxLength : 0, options: [...e.options ?? []].map((o) => ({ value: o.value, text: o.text })) };
-        const v = detail(role, m.values, f, lang);
-        if (v) put(e, v);
-      }
-      answer(Boolean(d));
+      answer(fill(d, m.values));
+    // a payment company's frames, one part of a card in each perhaps: which
+    // parts are here, said by a message of its own, so that the browser says from whom
+    } else if (m.do === "who") {
+      const d = framed && details(null);
+      if (d && Object.keys(d.parts).length) chrome.runtime.sendMessage({ do: "here", n: m.n, parts: Object.keys(d.parts) }).catch(() => {});
+    } else if (m.do === "point") {
+      if (framed) parent.postMessage({ commonty: m.n }, framed);
+      answer(Boolean(framed));
+    } else if (m.do === "part") answer(framed ? fill(details(null), m.values) : false);
+    else if (m.do === "listen") { listen(m.n); answer(true); }
+    else if (m.do === "place") { place(m).then(answer); return true; }
+    else if (m.do === "close") {
+      if (framed && open?.token === m.token) open = null;
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const byHandNow = Boolean(open?.as);

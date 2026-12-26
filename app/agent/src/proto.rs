@@ -467,9 +467,16 @@ pub enum Request {
     /// card's last four digits
     #[serde(rename = "passwords.details")]
     PasswordsDetails { origin: String, kind: Details },
-    /// one of them for that form: the parts it shows, after the person's yes
+    /// one of them for that form: the parts it shows, after the person's yes.
+    /// `inside`: the site whose page a payment company's frame stands in
     #[serde(rename = "passwords.detail")]
-    PasswordsDetail { origin: String, id: String, parts: Vec<String> },
+    PasswordsDetail {
+        origin: String,
+        id: String,
+        parts: Vec<String>,
+        #[serde(default)]
+        inside: Option<String>,
+    },
     /// the passkeys that site may ask for, by name and user name, no key.
     /// `origin` is the browser's own record; `rp` and `allow` the page's words
     #[serde(rename = "passwords.passkeys")]
@@ -608,7 +615,7 @@ pub enum Risk {
     /// a login that asks for the PIN each time, for one site: an Allow is the PIN
     PinLogin { login: String, site: String },
     /// a card or an address for a form of any site; `pin`: one that asks for the PIN
-    GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String> },
+    GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String>, inside: Option<String> },
     /// a site that wants its person proven, or such a login, by a passkey: the same
     PinPasskey { login: String, site: String },
 }
@@ -714,13 +721,14 @@ impl Risk {
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
             Risk::ManyFound { most } => format!("search through more than {most} of your logins in an hour"),
-            Risk::GiveDetails { name, site, card, gives, .. } => {
+            Risk::GiveDetails { name, site, card, gives, inside, .. } => {
                 let all = match gives.split_last() {
                     Some((last, [])) => last.clone(),
                     Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
                     None => "nothing".into(),
                 };
-                format!("give {site} your {} \u{201c}{name}\u{201d}: {all}", if *card { "card" } else { "details" })
+                let shown = inside.as_ref().map(|i| format!(", shown on {i},")).unwrap_or_default();
+                format!("give {site}{shown} your {} \u{201c}{name}\u{201d}: {all}", if *card { "card" } else { "details" })
             }
             Risk::PinPasskey { login, site } => format!("sign in to {site} with the passkey of \u{201c}{login}\u{201d}"),
             Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
@@ -1367,8 +1375,9 @@ impl Request {
             }
             PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
             PasswordsDetails { origin, .. } => site(origin),
-            PasswordsDetail { origin, id, parts } => {
+            PasswordsDetail { origin, id, parts, inside } => {
                 site(origin)?;
+                inside.as_deref().map_or(Ok(()), site)?;
                 login_id(id)?;
                 let ok = (1..=20).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.len() <= 20 && p.bytes().all(|b| b.is_ascii_alphanumeric()));
                 ok.then_some(()).ok_or_else(|| "not parts of a form".into())

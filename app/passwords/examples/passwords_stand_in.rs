@@ -65,7 +65,7 @@ impl Backend for StandIn {
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
-            Request::PasswordsDetail { origin, id, parts } => json!({ "do": "detail", "origin": origin, "id": id, "parts": parts }),
+            Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
             Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
             Request::PasswordsPasskey { origin, rp, allow, challenge, id, passkey, verify } => json!({ "do": "passkey", "origin": origin, "rp": rp, "allow": allow, "challenge": challenge, "id": id, "passkey": passkey, "verify": verify }),
             // as the app's own (app/tauri/src/agent.rs)
@@ -158,16 +158,16 @@ impl StandIn {
             }
             Some("detail") => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such entry")?;
-                let parts = details::parts(&a["parts"]);
-                let question = details::question(r, &page, &parts)?;
+                let form = details::Form::read(a)?;
+                let question = details::question(r, &form)?;
                 if let Err(h) = asked.login(now, id) {
                     return rush::say(h);
                 }
-                if !asked.take(now, id, &details::once(&page, &parts), "detail") {
-                    asked.may_ask(now, &page.host)?;
+                if !asked.take(now, id, &form.once(), "detail") {
+                    form.hosts().try_for_each(|h| asked.may_ask(now, h))?;
                     return Ok(question);
                 }
-                let v = details::values(r, &parts)?;
+                let v = details::values(r, &form.parts.iter().map(String::as_str).collect::<Vec<_>>())?;
                 println!("gave {} {}", page.host, v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
                 Ok(v)
             }
@@ -216,8 +216,8 @@ impl StandIn {
                 match a["what"].as_str() {
                     Some("sites") => asked.answered(now, Many::Sites, yes),
                     Some("logins") => asked.answered(now, Many::Logins, yes),
-                    Some("details") if yes => asked.given(now, id, &details::once(&page, &details::parts(&a["parts"]))),
-                    Some("details") => asked.refuse(now, &page.host),
+                    Some("details") if yes => asked.given(now, id, &details::Form::read(a)?.once()),
+                    Some("details") => details::Form::read(a)?.hosts().for_each(|h| asked.refuse(now, h)),
                     _ if yes => {
                         let at = a["challenge"].as_str().map_or(page.host.clone(), |c| passkey::once(&page.host, c));
                         asked.given(now, id, &at);

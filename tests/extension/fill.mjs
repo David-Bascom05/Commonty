@@ -69,6 +69,15 @@ const PAGES = {
   "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label><button>Pay</button></form>`),
   // a security code, a phone and an e-mail asked for where nobody sees it: `sly` says how
   "/card-sly": page(`<style>.s{position:relative;height:40px}</style><form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Expiry <input id="x" autocomplete="cc-exp" placeholder="MM/YY"></label><div class="s" id="w"><input id="s" autocomplete="cc-csc" aria-label="Security code"><label for="s" id="l"></label></div><button>Pay</button></form>`),
+  // a payment company's frames in a shop: one part of a card in each, or all in one
+  "/part-number": page(`<style>body{margin:0}</style><input id="c" autocomplete="cc-number" aria-label="Card number">`),
+  "/part-expiry": page(`<style>body{margin:0}</style><input id="x" autocomplete="cc-exp" placeholder="MM / YY">`),
+  "/part-code": page(`<style>body{margin:0}</style><input id="s" autocomplete="cc-csc" aria-label="CVC">`),
+  "/shop": page(`<style>iframe{display:block;border:1px solid;width:320px;height:44px;margin:8px}</style><h1>Pay</h1>${["number", "expiry", "code"].map((w) => `<iframe id="${w}" src="https://pay.test/part-${w}"></iframe>`).join("")}<iframe id="other" src="https://ads.test/part-code"></iframe>`),
+  "/shop-one": page(`<iframe id="one" src="https://pay.test/card" width="700" height="200"></iframe>`),
+  "/shop-sandboxed": page(`<iframe id="one" sandbox="allow-scripts allow-forms" src="https://pay.test/card" width="700" height="200"></iframe>`),
+  "/shop-address": page(`<iframe id="one" src="https://pay.test/address" width="700" height="200"></iframe>`),
+  "/shop-nested": page(`<iframe id="one" src="https://ads.test/shop-one" width="760" height="260"></iframe>`),
   "/card-lists": page(`<form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Month <select id="m" autocomplete="cc-exp-month"><option value="">-</option><option value="7">July</option><option value="8">August</option></select></label><label>Year <select id="y" autocomplete="cc-exp-year"><option>29</option><option>30</option></select></label><label>CVC <input id="s" autocomplete="cc-csc" maxlength="4"></label><button>Pay</button></form>`),
   "/address": page(`<form onsubmit="return false"><label>First name <input id="g" autocomplete="given-name"></label><label>Last name <input id="f" autocomplete="family-name"></label><label>Address <input id="a" autocomplete="address-line1"></label><label>Postcode <input id="z" autocomplete="postal-code"></label><label>City <input id="t" autocomplete="address-level2"></label><label>Country <select id="k" autocomplete="country"><option value="">-</option><option value="FR">France</option><option value="ES">Spain</option></select></label><input type="hidden" name="ssn" id="h"><input autocomplete="tel" id="hid" style="position:absolute;left:-900px"><button>Next</button></form>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
@@ -1137,12 +1146,65 @@ test("a_site_learns_no_card_and_gets_none_unasked", async () => {
   await r.evaluate(COVERS.covered); await wait(500);
   await m.locator(".row").click({ force: true, timeout: 2000 }).catch(() => {}); await wait(400);
   assert.ok(!seen.some((l) => l.startsWith("detail ")), JSON.stringify(seen));
-  // not encrypted, and in another site's frame: nothing at all
+  // not encrypted: nothing at all
   const h = await visit("/card", `http://plain.test`); await h.click("#c"); await wait(600); assert.ok(!menuOf(h));
-  const o = await visit("/none", "library.test");
-  await o.evaluate(() => { const f = document.createElement("iframe"); f.src = "https://evil.test/card"; f.width = 600; f.height = 300; document.body.append(f); });
-  const f = await until(() => o.frames().find((f) => f.url() === "https://evil.test/card")); await wait(400);
-  await f.locator("#c").click(); await wait(600); assert.ok(!menuOf(o));
+});
+
+const inFrame = (p, path) => until(() => p.frames().find((f) => f.url().endsWith(path)), `the frame ${path}`).then(async (f) => { await f.locator("input").first().waitFor(); await wait(500); return f; });
+const typed = async (p, path, id) => (await inFrame(p, path)).evaluate((id) => document.getElementById(id).value, id);
+
+test("a card in a payment company's frames, after one yes that names the company", async () => {
+  await freshCounts();
+  const p = await visit("/shop"); await inFrame(p, "/part-code"); seen = [];
+  await (await inFrame(p, "/part-number")).click("#c");
+  const m = await menuUp(p); await wait(300);
+  assert.equal(m.parentFrame(), p.mainFrame(), "drawn in the window's page: the frame is too low for it");
+  await shot(p, "card-frames");
+  await m.locator(".row").click();
+  await until(() => typed(p, "/part-number", "c"), "filled");
+  assert.deepEqual([await typed(p, "/part-number", "c"), await typed(p, "/part-expiry", "x"), await (await p.locator("#code").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.getElementById("s").value))], ["4111111111111111", "08/30", "123"]);
+  assert.equal(questions().length, 1); assert.match(questions()[0], /give pay.test, shown on library.test, your card “Everyday”: number, expiry date and security code"/);
+  assert.equal(await p.locator("#other").elementHandle().then((e) => e.contentFrame()).then((f) => f.evaluate(() => document.getElementById("s").value)), "", "another site's frame on that page gets nothing");
+  // all in one frame, and after a no neither site is asked about for a while
+  const q = await visit("/shop-one"); seen = []; const one = await inFrame(q, "pay.test/card");
+  await one.click("#c"); let n = await menuUp(q); await wait(300); await n.locator(".row").click();
+  await until(async () => (await has(one, ["c"]))[0], "filled");
+  assert.deepEqual(await has(one, ["n", "c", "x"]), ["Ana Moreno", "4111111111111111", "08/30"]);
+  await say("deny");
+  await one.click("#x"); n = await menuUp(q); await wait(300); await n.locator(".row").click(); await until(() => questions().length === 2, "asked again");
+  await until(async () => (await n.locator("body").textContent()).includes("said no"), "told");
+  await say("allow");
+  const r = await visit("/card"); await r.click("#c"); n = await menuUp(r); await wait(300); await n.locator(".row").click();
+  await until(async () => (await n.locator("body").textContent()).includes("wait a minute"), "the shop is held back too");
+});
+
+test("a frame the browser does not vouch for, or nobody sees, gets no card", async () => {
+  await freshCounts();
+  // sandboxed: no origin of its own; two frames deep; an address; a shop over http
+  for (const [path, host, field] of [["/shop-sandboxed", undefined, "#c"], ["/shop-nested", undefined, "#c"], ["/shop-address", undefined, "#g"], ["/shop-one", "http://plain.test", "#c"]]) {
+    const p = await visit(path, host), f = await inFrame(p, path === "/shop-address" ? "pay.test/address" : "pay.test/card");
+    seen = [];
+    await f.click(field); await wait(900);
+    assert.deepEqual([Boolean(menuOf(p)), questions()], [false, []], path);
+    await p.close();
+  }
+  // the frame faded or covered by the shop: no menu; one of its brothers hidden: not asked for, not filled
+  for (const css of ["#one{opacity:.2}", "body{position:relative} body::after{content:'';position:absolute;inset:0;background:#fff;pointer-events:none} #one{clip-path:inset(40%)}"]) {
+    const p = await visit("/shop-one"), f = await inFrame(p, "pay.test/card");
+    await p.addStyleTag({ content: css });
+    await f.locator("#c").click({ force: true }); await wait(900);
+    assert.ok(!menuOf(p), css); await p.close();
+  }
+  const p = await visit("/shop"); await inFrame(p, "/part-code"); await p.addStyleTag({ content: "#code{opacity:.1}" }); seen = [];
+  await (await inFrame(p, "/part-number")).click("#c");
+  const m = await menuUp(p); await wait(300); await m.locator(".row").click();
+  await until(() => typed(p, "/part-number", "c"), "filled");
+  assert.ok(!questions()[0].includes("security code") && seen.includes("gave pay.test cardNumber,month,year"), JSON.stringify(seen));
+  // pressed by the frame itself, and a page that speaks our words: nothing is asked
+  const q = await visit("/shop-one", "evil.test"), f = await inFrame(q, "pay.test/card"); seen = [];
+  await f.evaluate(() => { document.querySelector("#c").focus(); document.querySelector("#c").click(); });
+  await q.evaluate(() => { for (const n of ["x", "", null, {}]) postMessage({ commonty: n }, "*"); });
+  await wait(900); assert.deepEqual([Boolean(menuOf(q)), seen], [false, []]);
 });
 
 // ---- passkeys: a key made up for this run, whose other half checks what is signed ----

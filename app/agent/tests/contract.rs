@@ -50,6 +50,9 @@ fn a_browsers_request_is_one_site_and_one_login() {
     assert!(parse(json!({ "do": "passwords.details", "origin": "https://example.com", "kind": "login" })).is_err());
     let detail = |origin: &str, id: &str, parts: serde_json::Value| parse(json!({ "do": "passwords.detail", "origin": origin, "id": id, "parts": parts }));
     assert!(detail("https://example.com", "a", json!(["cardNumber", "line1"])).is_ok());
+    for (inside, ok) in [("https://shop.example", true), ("null", false), ("https://a/b", false), ("", false)] {
+        assert_eq!(parse(json!({ "do": "passwords.detail", "origin": "https://pay.example", "inside": inside, "id": "a", "parts": ["cardNumber"] })).is_ok(), ok, "{inside}");
+    }
     for (origin, id, parts) in [("null", "a", json!(["city"])), ("https://a", "../x", json!(["city"])), ("https://a", "a", json!([])), ("https://a", "a", json!(["a b"])), ("https://a", "a", json!(vec!["city"; 21]))] {
         assert!(detail(origin, id, parts.clone()).is_err(), "{origin} {id} {parts}");
     }

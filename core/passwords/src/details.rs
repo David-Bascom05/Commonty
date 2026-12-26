@@ -73,16 +73,35 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, kind: Kind)
     out.into_iter().map(|x| x.2).collect()
 }
 
-/// What a yes is for: this very site and these parts of one entry
-pub fn once(page: &Site, parts: &[&str]) -> String {
-    let mut parts = parts.to_vec();
-    parts.sort_unstable();
-    format!("{} {}", page.address(), parts.join(" "))
+/// The form that asks: whose it is, the parts it shows, and the site it
+/// stands in when it is a frame there, a payment company's in a shop. Both
+/// sites are the browser's own record
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    pub page: Site,
+    pub inside: Option<Site>,
+    pub parts: Vec<String>,
 }
 
-/// The parts of a request, as [`values`] takes them
-pub fn parts(v: &Value) -> Vec<&str> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+impl Form {
+    /// Of a request: `origin`, `inside` and `parts`
+    pub fn read(a: &Value) -> Result<Form, String> {
+        let site = |v: &Value| Site::origin(v.as_str().unwrap_or_default()).ok_or("not a site");
+        let inside = if a["inside"].is_null() { None } else { Some(site(&a["inside"])?) };
+        Ok(Form { page: site(&a["origin"])?, inside, parts: a["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect() })
+    }
+
+    /// What a yes is for: this very site, where it stands, and these parts
+    pub fn once(&self) -> String {
+        let mut parts = self.parts.clone();
+        parts.sort_unstable();
+        format!("{} {} {}", self.page.address(), self.inside.as_ref().map(Site::address).unwrap_or_default(), parts.join(" "))
+    }
+
+    /// The hosts a no holds back
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        [Some(&self.page), self.inside.as_ref()].into_iter().flatten().map(|s| s.host.as_str())
+    }
 }
 
 // what a person calls the values given, each once
@@ -102,18 +121,23 @@ fn gives(v: &Value) -> Vec<&'static str> {
     WORDS.iter().filter(|(keys, _)| keys.iter().any(|k| !v[*k].is_null())).map(|(_, w)| *w).collect()
 }
 
-/// Whether `r` may be given to a form on `page`, and what is asked before:
-/// the site and every kind of thing it gets
-pub fn question(r: &Value, page: &Site, parts: &[&str]) -> Result<Value, String> {
+/// Whether `r` may be given to that form, and what is asked before: the site
+/// that gets it, the one it stands in, and every kind of thing it gets. A
+/// frame gets cards alone, and only where all is encrypted
+pub fn question(r: &Value, form: &Form) -> Result<Value, String> {
+    let (page, parts) = (&form.page, form.parts.iter().map(String::as_str).collect::<Vec<_>>());
     let kind = Kind::of(r).filter(|_| r["deletedDate"].is_null()).ok_or("neither a card nor an identity")?;
-    if !page.shut() {
+    if !page.shut() || form.inside.as_ref().is_some_and(|s| !s.shut()) {
         return Err("this site is not encrypted: nothing is filled there".into());
     }
-    let gives = gives(&values(r, parts)?);
+    if form.inside.is_some() && kind != Kind::Card {
+        return Err("only a card is filled in a frame of another site".into());
+    }
+    let gives = gives(&values(r, &parts)?);
     if gives.is_empty() {
         return Err("nothing this form asks for is kept there".into());
     }
-    Ok(json!({ "ask": { "what": "details", "gives": gives, "name": r["name"], "site": page.host, "card": kind == Kind::Card, "pin": crate::fit::asks(r) } }))
+    Ok(json!({ "ask": { "what": "details", "gives": gives, "name": r["name"], "site": page.host, "inside": form.inside.as_ref().map(|s| &s.host), "card": kind == Kind::Card, "pin": crate::fit::asks(r) } }))
 }
 
 /// The parts a form shows, and no other: `parts` are the finder's names
@@ -174,6 +198,27 @@ mod tests {
     fn site(s: &str) -> Site {
         Site::origin(s).unwrap()
     }
+    fn on(page: &Site, parts: &[&str]) -> Form {
+        Form { page: page.clone(), inside: None, parts: parts.iter().map(|p| p.to_string()).collect() }
+    }
+
+    // a payment company's frame in a shop
+    #[test]
+    fn a_frame_gets_a_card_by_its_own_name() {
+        let ask = |origin: &str, inside: &str, part: &str| Form::read(&json!({ "origin": origin, "inside": inside, "parts": [part] }));
+        let form = ask("https://pay.example", "https://shop.example", "cardNumber").unwrap();
+        let q = question(&card(), &form).unwrap();
+        assert_eq!((&q["ask"]["site"], &q["ask"]["inside"]), (&json!("pay.example"), &json!("shop.example")));
+        assert_eq!(form.hosts().collect::<Vec<_>>(), ["pay.example", "shop.example"]);
+        // a yes there is none for the company's own page, nor in another shop
+        assert_ne!(form.once(), ask("https://pay.example", "https://other.example", "cardNumber").unwrap().once());
+        assert_ne!(form.once(), on(&site("https://pay.example"), &["cardNumber"]).once());
+        for (origin, inside) in [("http://pay.example", "https://shop.example"), ("https://pay.example", "http://shop.example"), ("https://pay.example", "http://shop.local")] {
+            assert!(question(&card(), &ask(origin, inside, "cardNumber").unwrap()).is_err(), "{origin} {inside}");
+        }
+        assert!(question(&person(), &ask("https://pay.example", "https://shop.example", "city").unwrap()).is_err());
+        assert!(ask("null", "https://shop.example", "cardNumber").is_err() && ask("https://pay.example", "null", "cardNumber").is_err());
+    }
 
     #[test]
     fn little_is_told_before_a_press() {
@@ -181,12 +226,12 @@ mod tests {
         assert_eq!(list(all.iter(), &shop, Kind::Card), [json!({ "id": "c", "name": "Visa", "about": "\u{2022}\u{2022}\u{2022}\u{2022} 1111", "asks": false })]);
         assert_eq!(list(all.iter(), &shop, Kind::Address), [json!({ "id": "p", "name": "Home", "about": "Ana Moreno", "asks": false })]);
         // not over http; not from the Trash; not a number that is none
-        assert!(list(all.iter(), &site("http://shop.example"), Kind::Card).is_empty() && question(&card(), &site("http://shop.example"), &["cardNumber"]).is_err());
+        assert!(list(all.iter(), &site("http://shop.example"), Kind::Card).is_empty() && question(&card(), &on(&site("http://shop.example"), &["cardNumber"])).is_err());
         let (mut gone, mut short) = (card(), card());
         gone["deletedDate"] = "2026-01-01T00:00:00Z".into();
         short["card"]["number"] = "1234".into();
-        assert!(list([&gone, &short].into_iter(), &shop, Kind::Card).is_empty() && question(&gone, &shop, &["cardNumber"]).is_err());
-        assert!(question(&json!({ "type": 1, "deletedDate": null }), &shop, &["cardNumber"]).is_err(), "a login is no card");
+        assert!(list([&gone, &short].into_iter(), &shop, Kind::Card).is_empty() && question(&gone, &on(&shop, &["cardNumber"])).is_err());
+        assert!(question(&json!({ "type": 1, "deletedDate": null }), &on(&shop, &["cardNumber"])).is_err(), "a login is no card");
     }
 
     // a name in the house is whoever's answers to it on this network
@@ -195,14 +240,14 @@ mod tests {
         for (at, may) in [("https://shop.example", true), ("https://shop.local", true), ("http://localhost:8080", true), ("http://shop.localhost", true), ("http://127.0.0.1", true),
             ("http://shop.example", false), ("http://shop.local", false), ("http://shop.lan", false), ("http://192.168.1.4", false), ("http://10.0.0.1", false), ("http://169.254.1.1", false), ("http://shop", false), ("http://localhost.example", false)] {
             let at_ = site(at);
-            assert_eq!((list([card()].iter(), &at_, Kind::Card).len() == 1, question(&card(), &at_, &["cardNumber"]).is_ok()), (may, may), "{at}");
+            assert_eq!((list([card()].iter(), &at_, Kind::Card).len() == 1, question(&card(), &on(&at_, &["cardNumber"])).is_ok()), (may, may), "{at}");
         }
     }
 
     #[test]
     fn the_question_says_all_that_is_given() {
         let shop = site("https://shop.example");
-        let gives = |r: &Value, parts: &[&str]| question(r, &shop, parts).map(|q| q["ask"]["gives"].clone());
+        let gives = |r: &Value, parts: &[&str]| question(r, &on(&shop, parts)).map(|q| q["ask"]["gives"].clone());
         assert_eq!(gives(&card(), &["cardCode", "expiryMonth", "expiryYear", "cardNumber"]).unwrap(), json!(["number", "expiry date", "security code"]));
         let mut p = person();
         p["identity"]["phone"] = "+34 600 000 000".into();

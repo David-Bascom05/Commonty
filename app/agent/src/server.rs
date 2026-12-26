@@ -1321,7 +1321,7 @@ mod tests {
             fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
             fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
                 for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 }, Risk::ManyFound { most: 100 },
-                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }, Risk::GiveDetails { name: "Visa".into(), site: "shop.example".into(), card: true, pin: false, gives: vec!["number".into()] },
+                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }, Risk::GiveDetails { name: "Visa".into(), site: "shop.example".into(), card: true, pin: false, gives: vec!["number".into()], inside: None },
                     Risk::PinPasskey { login: "Bank".into(), site: "bank.example".into() }] {
                     assert!(confirm(r)?);
                 }

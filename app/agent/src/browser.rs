@@ -47,6 +47,7 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             Some("logins") => Risk::ManyLogins { most },
             Some("found") => Risk::ManyFound { most },
             Some("details") => Risk::GiveDetails { name: word("name"), site: site()?, card: ask["card"] == true, pin: ask["pin"] == true,
+                inside: ask["inside"].as_str().map(|s| proto::site_name(s).ok_or("not a site")).transpose()?,
                 gives: ask["gives"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|g| !g.is_empty() && g.len() <= 20 && g.bytes().all(|b| b.is_ascii_lowercase() || b" -".contains(&b))).map(String::from).collect() },
             Some("passkey") => Risk::PinPasskey { login: word("name"), site: site()? },
             Some("pin") => Risk::PinLogin { login: word("name"), site: site()? },
@@ -61,6 +62,7 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
         // a card's yes for the parts that were named
         if !action["parts"].is_null() {
             answered["parts"] = action["parts"].clone();
+            answered["inside"] = action["inside"].clone();
         }
         serve(&answered)?;
         if !yes {
@@ -233,6 +235,17 @@ mod tests {
         for bad in ["", "p\u{430}ypal.example", "shop.example evil", "a..b", &format!("{long}{}", ".a".repeat(40))] {
             assert_eq!((ask(bad, &mut risks), risks.len()), (Err("not a site".into()), 1), "{bad}");
         }
+        // a frame's: the site that gets it first, then the one it is shown on
+        let framed = json!({ "do": "detail", "origin": "https://pay.example", "inside": "https://shop.example", "id": "c", "parts": ["cardNumber"] });
+        let mut heard = Vec::new();
+        let _ = asking(&framed, &mut |a| {
+            heard.push(a.clone());
+            Ok(if heard.len() == 1 { json!({ "ask": { "what": "details", "name": "Visa", "site": "pay.example", "inside": "shop.example", "card": true, "gives": ["number"] } }) } else { json!({}) })
+        }, &mut |r| {
+            assert_eq!((r.words(), r.site().unwrap().1), ("give pay.example, shown on shop.example, your card \u{201c}Visa\u{201d}: number".into(), "pay.example".into()));
+            Ok(true)
+        });
+        assert_eq!(heard[1]["inside"], "https://shop.example");
         // one that asks for ever is given up, never served
         assert!(asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "sites", "most": 30 } })), &mut |_| Ok(true)).is_err());
     }
