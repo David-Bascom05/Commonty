@@ -390,7 +390,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let monty = [
         r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
         r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
-        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,
@@ -438,6 +438,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("about", ""),
         repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),
         repo("rulesetDelete", r#","name":"main""#),
+        repo("star", r#","on":true"#),
         repo("fork", r#","owner":"bo""#),
     ]);
     git.extend([
@@ -464,6 +465,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"notifications"}"#,
             r#"{"do":"activity"}"#,
             r#"{"do":"notificationsRead","upto":1}"#,
+            r#"{"do":"stars","show":true}"#,
             r#"{"do":"libraryUpdate","name":"a"}"#,
             r#"{"do":"librarySave","definition":"x"}"#,
             r#"{"do":"libraryChange","name":"a","change":{}}"#,
