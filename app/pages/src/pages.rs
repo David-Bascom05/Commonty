@@ -1176,6 +1176,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 
 #[path = "pages_db.rs"]
 mod db;
+#[path = "pages_views.rs"]
+mod views;
 #[path = "pages_comments.rs"]
 mod comments;
 #[path = "pages_lines.rs"]
@@ -1437,7 +1439,7 @@ pub(crate) mod tests {
         Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, disk: Default::default(), at_put: Default::default() }
     }
 
-    fn two() -> (Mem, Mem, Shared) {
+    pub(super) fn two() -> (Mem, Mem, Shared) {
         let w = World::default();
         let links = vec![vec![public(1), public(2)]];
         (mem(&w, 1, links.clone()), mem(&w, 2, links), w.files.clone())
