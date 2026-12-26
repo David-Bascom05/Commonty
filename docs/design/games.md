@@ -444,6 +444,45 @@ David decided the questions this page left open:
    auto-stop per game and per server, wake on first packet, backups at a
    per-server interval, chip in.
 
+## Still open beside other hosts
+
+From a comparison with Pterodactyl and Pelican, AMP, Realms and rented servers
+(2026-12-26), in the order they are built:
+
+1. A guest reaching the server they were invited to, and the invite link
+   opening in the app (Built and not yet, Not yet).
+2. Mods: the pack players need on their side, a mod by its link, more games.
+3. Players warned before their server stops, scheduled restarts, a server
+   moved to a box with room, and players counted by the query Steam games
+   answer.
+4. A world uploaded from another host, for more games than Minecraft and
+   Valheim.
+5. A custom server from an egg: the design first.
+
+### Consoles
+
+PlayStation, Xbox and Switch do not run the app, so they have no key and are
+not on the private network: a console cannot join. For David to decide;
+nothing is built.
+
+What would make it possible at home without opening a router port: a Commonty
+box or a computer with the app, in the same home as the console, answers on the
+home network in the server's place and passes the game's packets on over the
+private network. The player types that device's home address into the game, or
+the game finds it by itself where it looks for games on the home network.
+
+- Only for games whose console version joins a dedicated server by address, or
+  finds one on the home network, and plays together with that server's version.
+  Which of the catalogue's games do has not been looked up.
+- A console proves nothing about who holds it, so whoever is on that home
+  network could join while it is on. It would need a member of that home to turn
+  it on for one server, and to turn it off; the game's own whitelist still
+  counts. Packets would reach the server as that member's.
+- A friend's console needs such a device in the friend's home.
+- It would be the first thing of the private network that a device without a key
+  can reach, which "Nobody reaches a server they were not invited to" (Goals)
+  rules out today.
+
 ## Built and not yet
 
 Built:
@@ -658,13 +697,14 @@ Built:
 
 Not yet:
 
-- A guest's device reaching the fleet. Its relay pass (the inviter's device
-  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
-  a box lets in only devices of members it serves and network-only keys,
-  and a network-only key takes the network's packets alone, so a guest's
-  device can neither follow a box's feed (its chain and the ledger offered,
-  the records of its servers taken) nor ask a server's status. The OS does
-  not open the link in the app: it is pasted.
+- A guest's device reaching the fleet. The box a server runs on would take
+  a guest's packets and its asks for status, players and mods (`link.rs`,
+  `game.rs`), but it does not hear of the guest's device, and the guest's
+  device does not hear which box that is or how to reach it: its relay pass
+  (the inviter's device signs it for a day at most, `relay_gate.rs`) has no
+  way to the guest, and the feed, which carries such records, takes members'
+  devices only. So a guest cannot play yet. The OS does not open the link in
+  the app: it is pasted.
 - The signed guests ledger (guests and their grants) is still one record
   and grows with every accepted guest: past about 150 grants it outgrows
   the feed's 48 KiB record and needs pages (compute.md, Limits). The users
