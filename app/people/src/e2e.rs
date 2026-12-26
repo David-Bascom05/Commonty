@@ -746,13 +746,14 @@ fn what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
+    let anns = format!("o/{}/people/in/", ann.with_client(|c| Ok(hex::encode(c.owner()))).unwrap());
     let at_a_box = |part: &str| w.boxes.iter().any(|b| b.store.list("").unwrap().iter().any(|n| n.contains(part)));
     let here = |d: &Device, which: &str| list_here(d)[which].as_array().unwrap().len();
     // counting reads what is here and asks no box
     let asks = || ann.people(&Ask::Count).unwrap()["count"].clone();
     rounds(ann);
     ben.people(&Ask::Ask { person: id(ann) }).unwrap();
-    waits("the ask is at a box", &|| at_a_box("/people/in/"));
+    waits("the ask is at a box", &|| at_a_box(&anns));
     assert_eq!(asks(), 0);
     let told = commonty_app_device::feed::Pending { topics: [commonty_feed::Topic::Notice as u8].into(), ..Default::default() };
     assert!(ann.sync_on_signal(&told, &|| ()));
@@ -763,4 +764,9 @@ fn what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen() {
     placed(&w, ann, ann, "midgard");
     show(ann, true);
     waits("the open Games screen finds the server", &|| seen(ben) == ["ann midgard valheim false"]);
+    // one signal, and no list yet: let in once none can be on its way
+    join(ben);
+    waits("the join is at a box", &|| at_a_box(&format!("{anns}p.")));
+    assert!(ann.sync_on_signal(&told, &|| ()));
+    waits("ben is let in with nothing more", &|| on_list(ann, ben));
 }

@@ -4,7 +4,7 @@
 //! server's invite list, which is what the network goes by. Turning a server
 //! off, or no longer being friends, takes them off that list again.
 use crate::kept::{Kept, Out, Told};
-use crate::{changing, name_of, person, reading, Held};
+use crate::{changing, name_of, person, reading, Held, PeopleExt};
 use commonty_accounts_worker::service::State as Names;
 use commonty_app_device::device::now;
 use commonty_app_device::sitting::Sitting;
@@ -156,8 +156,16 @@ fn one(sitting: &Sitting, me: &Key, name: &str) -> Result<(), String> {
         None if todo.add.is_empty() && !device.privnet.has_server(me, name) => Default::default(),
         None if !device.privnet.has_server(me, name) => return Err("the server is on no box now".into()),
         None => {
-            let since = sitting.memory(|h: &mut Held| *h.bare.entry(name.into()).or_insert_with(Instant::now)).ok_or("locked")?;
+            let (first, since) = sitting.memory(|h: &mut Held| (!h.bare.contains_key(name), *h.bare.entry(name.into()).or_insert_with(Instant::now))).ok_or("locked")?;
             if since.elapsed() < LIST_COMES {
+                if first {
+                    // whoever joins is let in when that is over, not at the next sync
+                    let device = device.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(LIST_COMES);
+                        device.people_post();
+                    });
+                }
                 return Err("its list may be on its way here".into());
             }
             Default::default()
