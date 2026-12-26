@@ -32,6 +32,7 @@ await look({
     ["list", "computers"],
     ["one", "computer", { id: "a" }, "", { refused: [["the controller does not answer", true], ["Try again", true], ["Computers", true]], waiting: [["Computers", true]] }],
     ["failed", "computer", { id: "b" }],
+    ["settings", "computersSettings"],
     ["new", "computers", {}, "document.querySelector('.cp-new-btn').click();", { full: [["on cellar", true]], empty: [[none, true]], refused: [[none, false], ["the controller does not answer", true]], waiting: [[none, false]] }],
   ],
   // the form is open before the list has come: what there is room for stands in it once it has
