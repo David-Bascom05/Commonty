@@ -1295,6 +1295,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(rate) = value["gitBoxRate"].as_u64() {
             commonty_app_git::gitworld::BOX_RATE.store(rate, std::sync::atomic::Ordering::Relaxed);
         }
+        // the large part of what is read held back, until it is let go
+        if let Some(on) = value["gitHold"].as_bool() {
+            use commonty_app_git::gitworld::BOX_GATE;
+            if on { BOX_GATE.shut(commonty_git::early::MOST) } else { BOX_GATE.open() }
+        }
         // whether this device has the whole copy
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
@@ -2504,10 +2509,10 @@ fn desktop() -> Vec<Step> {
         s("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')"),
         // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
         // its files, newest commit and README before its copy is whole
-        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40 })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
+        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
         s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
         s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
-        s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0 }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
+        s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0, gitHold: false }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
         s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),
         // the account's year again, over all its repositories
         s("GitAccountAll", "__w.click('c-repohead .owner')", "=(window.__note = document.querySelector('.git-profile .year-card')?.textContent.slice(-160)) && (() => { const n = (t) => Number(/^[0-9,]+/.exec(t)?.[0].replaceAll(',', '')), l = [...document.querySelectorAll('.git-profile .year-card .about-line .note')].map((r) => n(r.textContent)); return l.length === 4 && l.reduce((a, b) => a + b, 0) === n(document.querySelector('.git-profile .year-top b').textContent) && !document.querySelector('.git-profile .year-card p.note'); })()"),

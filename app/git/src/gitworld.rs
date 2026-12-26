@@ -160,11 +160,13 @@ impl World {
 
     /// The same, with repositories read another way
     pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
-        // one client, lent to one action at a time, as the device's is: a
-        // read waits while a fresh look has it out on the network
-        static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // one client, lent to one change or sync at a time, as the device's
+        // is. A read has a copy of it and goes beside them (beside.rs)
+        static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
         let began = std::time::Instant::now();
-        let _lent = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+        let changes = crate::git::writes(&action) || crate::git::wants_sync(&action);
+        let lent = changes.then(|| CLIENT.write().unwrap_or_else(|e| e.into_inner()));
+        let copied = (!changes).then(|| CLIENT.read().unwrap_or_else(|e| e.into_inner()));
         let waited = began.elapsed().as_millis();
         if waited >= 50 {
             eprintln!("walk: git {action:?} waited {waited} ms for the client");
@@ -180,6 +182,8 @@ impl World {
         if crate::git::wants_sync(&action) {
             let _ = c.sync();
         }
+        drop(copied);
+        let _lent = lent.filter(|_| crate::git::writes(&action));
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
         local
@@ -321,7 +325,15 @@ impl World {
             return Err(format!("git fast-import: {}", String::from_utf8_lossy(&done.stderr)));
         }
         let remote = format!("commonty://{}/{repo}", self.username);
-        self.stock_git(&work, &["push", "--quiet", &remote, "main"])
+        self.stock_git(&work, &["push", "--quiet", &remote, "main"])?;
+        // on the boxes alone, as one pushed from another device
+        let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
+        c.sync().map_err(|e| format!("sync: {e}"))?;
+        if c.reclaim_cache() == 0 {
+            return Err("what was pushed is still on this device".into());
+        }
+        Ok(())
     }
 
     /// Files for the viewers: a board, a drawing, and a 3D part, part.stl: a
@@ -457,6 +469,38 @@ pub static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// How many bytes a second all of them send together; 0: as fast as it goes
 pub static BOX_RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// What the world's boxes hold back (the walk's `gitHold`)
+pub static BOX_GATE: Gate = Gate::new();
+
+/// Shut, it lets so many bytes of large reads through and holds back what
+/// does not fit any more, until it is opened: a copy that is certainly not whole meanwhile
+pub struct Gate(std::sync::Mutex<Option<usize>>, std::sync::Condvar);
+
+impl Gate {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Gate {
+        Gate(std::sync::Mutex::new(None), std::sync::Condvar::new())
+    }
+    pub fn shut(&self, after: usize) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(after);
+    }
+    pub fn open(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.1.notify_all();
+    }
+    /// A read of `bytes`: records and a sync's own are small and always pass
+    pub fn pass(&self, bytes: usize) {
+        if bytes < 512 << 10 {
+            return;
+        }
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.1.wait_while(g, |left| left.is_some_and(|l| l < bytes)).unwrap_or_else(|e| e.into_inner());
+        if let Some(left) = g.as_mut() {
+            *left -= bytes;
+        }
+    }
+}
+
 struct Far(std::sync::Arc<dyn PieceStore>);
 
 impl Far {
@@ -492,11 +536,11 @@ impl PieceStore for Far {
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get(name).inspect(|b| Far::carry(b.len()))
+        self.0.get(name).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get_range(name, offset, len).inspect(|b| Far::carry(b.len()))
+        self.0.get_range(name, offset, len).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
         Far::wait();
