@@ -213,6 +213,14 @@ class App(unittest.TestCase):
                 self.assertIn("if: env.MODE == 'test'", step, job)
 
 
+    def test_a_cache_holds_what_its_job_s_clippy_reads(self):
+        # clippy reads nothing the build wrote: left out of main's cache run,
+        # it checks every outside crate again in each run
+        for job in ("linux", "platforms"):
+            step = next(s for s in self.jobs[job].split("\n      - ") if "cargo clippy" in s)
+            self.assertNotIn("mode", re.search(r"if: (.*)", step).group(1), job)
+            self.assertIn("env.CARGO_CACHE_FRESH != 'true'", step, job)
+
     def test_the_macs_caches_by_hand_are_the_daily_run_s_and_pass_nothing(self):
         text = (WORKFLOWS / "app.yml").read_text()
         name = re.search(r"run-name: \$\{\{ inputs\.macs && '([^']+)' \|\|", text).group(1)
