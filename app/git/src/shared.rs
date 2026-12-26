@@ -19,10 +19,13 @@ fn rung(r: Option<commonty_accounts_core::access::Rung>) -> collab::Rung {
     }
 }
 
+// The newest time there is, inside the stretch that has no end
+const NOW: u64 = u64::MAX - 1;
+
 // The people of the repository `at` as the access record and the names log
 // say, both checked by the caller. The history's index is the time.
 fn people(me: [u8; 32], chain: &commonty_accounts_worker::orgs::Chain, state: &commonty_accounts_worker::service::State, at: &commonty_accounts_core::access::Where) -> People {
-    let mut p = People { me, names: Default::default(), devices: Default::default(), access: collab::Access { newest: u64::MAX, ..Default::default() } };
+    let mut p = People { me, names: Default::default(), devices: Default::default(), access: collab::Access { newest: NOW, ..Default::default() } };
     // the times a rung may have been lost at, each ending a stretch
     let ends: Vec<u64> = chain.before.iter().map(|b| b.0).chain([u64::MAX]).collect();
     for a in &state.names.accounts {
