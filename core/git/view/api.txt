@@ -66,7 +66,10 @@ crate: #[derive(Debug, PartialEq)] pub enum Error
 crate: #[derive(Debug, PartialEq)] pub enum Error :: Bad(String)
 crate: #[derive(Debug, PartialEq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq)] pub enum Error :: NotFound(String)
+crate: impl Files<'_>
+crate: impl Files<'_> :: pub fn get(&self, path: &str, most: u64) -> R<Option<Vec<u8>>>
 crate: impl Repo
+crate: impl Repo :: pub fn beside(&self, reference: Option<&str>, default_branch: &str) -> R<Files<'_>>
 crate: impl Repo :: pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob>
 crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
 crate: impl Repo :: pub fn commit_count(&self, commit: ObjectId) -> R<usize>
@@ -96,6 +99,8 @@ crate: pub fn clean_path(path: &str) -> R<Vec<String>>
 crate: pub fn language(path: &str) -> Option<&'static str>
 crate: pub fn unified(old: &str, new: &str) -> (Vec<Hunk>, u32, u32, bool)
 crate: pub mod search
+crate: pub struct Files<'a>
+crate: pub struct Files<'a> :: pub commit: String
 crate: pub struct Repo
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub languages: BTreeMap<String, usize>

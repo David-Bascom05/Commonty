@@ -39,6 +39,7 @@ adopt("preview", `
 .pv-plain:empty { display: none; }
 .pv-plain { margin-top: var(--s4); }
 .pv .pv-plain { margin: 0; } .pv .pv-plain > * { border: 0; border-radius: 0; }
+.pv .pv .pv-head { display: none; } .pv .pv { border: 0; border-radius: 0; }
 @media (max-width: 640px) {
   .pv-head { flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s2) 0 var(--s3); }
   .pv-ways:not([hidden]) { width: 100%; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
@@ -103,11 +104,12 @@ export function open(root, of) {
     const drawn = way !== "text";
     if (!drawn && !text.firstChild) text.append(of.plain());
     body.hidden = tools.hidden = size.hidden = !drawn;
-    if (drawn) { text.remove(); viewer.show(way); } else box.append(text);
+    if (drawn) { text.remove(); if (way) viewer?.show(way); } else box.append(text);
   }
+  const words = typeof of.text === "string" ? of.text : "Text";
   // the ways there are now, [[key, label]]; the first is shown, or stays
   function offer(list) {
-    const all = [...list, ...(of.text ? [["text", "Text"]] : [])];
+    const all = [...list, ...(of.text ? [["text", words]] : [])];
     ways.tabs = all.map(([key, label]) => ({ key, label }));
     ways.hidden = all.length < 2;
     show(all.some(([key]) => key === way) ? way : all[0][0]);
@@ -134,6 +136,12 @@ export function open(root, of) {
 
   delete root.took;
   root.replaceChildren(box);
+  // the app may take seconds to draw it: its text is there meanwhile
+  if (of.made && of.text) {
+    ways.tabs = [{ key: "", label: "3D" }, { key: "text", label: words }];
+    ways.active = "";
+    ways.hidden = false;
+  }
   (async () => {
     if (of.size > MOST_BYTES) { plainly("This file is too large to be shown here."); return; }
     if (!Object.hasOwn(VIEWERS, of.kind)) { plainly("This kind of picture can't be shown here."); return; }
