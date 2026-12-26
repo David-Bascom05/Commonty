@@ -1,7 +1,7 @@
 # Add key: photos go up while the phone is locked
 
-Design only. Nothing of it is built. It is written to be checked before any
-code (Questions for the reader, at the end).
+Design only. Nothing of it is built. Read once by a second reader on
+2026-12-26; what that changed is in the text, and the answers are at the end.
 
 Asked for by David, 2026-12-26: new photos on a phone go up by themselves,
 also while Commonty is locked. The phone may then only seal and add; the
@@ -28,10 +28,15 @@ account's boxes, in a place of its own, and do nothing else.
 | Inbox key | the public half of the account's current inbox key, as today | the phone |
 
 The grant names: the account's storage name, the device, the add key, the
-account's generation, when it was made, when it ends (30 days on), and how
-much its drop may hold at once (20 GiB and 20,000 parts). The phone signs a
-new one at an unlock when the last is a day old, and one device has one
-grant: the newest counts.
+account's generation, its number, when it ends (30 days on), and how much its
+drop may hold at once: 20 GiB and 20,000 parts, and never more than half of
+what the account had free when it was signed, so the account's own saves keep
+room. The phone signs a new one at an unlock when the last is a day old.
+
+One device has one grant: the one with the highest number counts, whatever any
+clock says. Before it signs, the phone, unlocked, asks the boxes for its last
+grant and takes one more than the highest it finds or remembers. A box keeps
+the highest number it has seen of each device and takes no lower one.
 
 This is not a limited key ([limited-keys.md](limited-keys.md)). Those let a
 program act for a person, are listed for the person to stop, and need the
@@ -49,18 +54,34 @@ all of this is true, looked at again for every request:
 2. the device that signed the grant is in the newest account link the box
    holds, and the account is a current member's;
 3. the grant's generation is the account's newest;
-4. no newer grant of that device names another key.
+4. no grant of that device with a higher number is known to the box.
 
 | An adder asks | Answer |
 | --- | --- |
-| put `drops/<its own key>/<item>/<part>`, not there yet | taken, within the grant's limits and the box's own room (never past its 90 % fill limit) |
+| put `drops/<its own key>/<item>/<part>`, not there yet | taken, within the grant's limits and while the box is under its 90 % fill limit: the rest is for the account's own saves and for repair |
 | the same again, same bytes | "held", and nothing is written |
 | the same name, other bytes | refused: a part is never changed |
 | "is this part whole", with the part's length and hash | yes or no |
 | anything else: get, list, delete, another key's drop, records, the account | refused, as a stranger's is |
 
 An owner's device lists, reads and deletes drops as it does all else in its
-space. Boxes do not repair drops or copy them to each other.
+space.
+
+Boxes do not repair drops or copy them to each other, so whatever empties a
+box has to know of them:
+
+- Emptying a box, or taking one out of the account (`Client::drain`), first
+  files in what its drops hold. It is not done, and does not say it is, while
+  a drop is left there that no other box holds whole.
+- A pass that cleans up counts names under `drops/` and `adders/` as in use. A
+  pass that meets a name it does not know leaves it and says so.
+- A box that is lost takes its copies with it. The item is then read from the
+  others, or sent again by the phone.
+
+The first test written is of today's code: a space with drops in it goes
+through every pass there is (sync, cleanup, drain, repair, removal of an
+account), and the test says which of them leave the drops, take them, or call
+a box empty that is not. Those are mended before any box takes a drop.
 
 The relay on a box ([transport.md](transport.md)) lets an adder in by the
 grant and the account's chain, as it lets a device in by the chain, and closes
@@ -80,43 +101,68 @@ adder sends nothing: its budget is for urgent frames.
   to the inbox key and signed by the add key.
 - The header goes last. An item without one is not finished, and nobody files
   it in.
-- The phone keeps the content key, under the same Keystore key, until the
-  item is whole at the boxes, so a large video goes on where it stopped. Then
-  the content key is wiped: from there the phone itself cannot open the item.
+- The file's bytes are fixed at the start: the phone reads the file through
+  once and writes down each part's SHA-256 before it seals the first. Every
+  later run checks a part against that before sealing it. If one differs, or
+  the file's length does, the file has changed: the item is given up, and the
+  file begins again as a new item with a new name and a new content key. So
+  one key never seals two contents as the same part.
+- The parts of an item given up have no header. An unlocked device clears them
+  once the grant they came under has ended.
 
-Each part goes to three boxes, in different homes where there are that many.
-While unlocked the phone writes down which boxes, with their keys and
-addresses.
+Each part goes to three boxes, in different homes where there are that many,
+or to all the account can use when they are fewer. While unlocked the phone
+writes down which boxes, with their keys and addresses.
+
+The phone keeps the content key, under the same Keystore key, so a large video
+goes on where it stopped. It is wiped when the whole item, header included, is
+at all of those boxes, or at two of them for a day. From there the phone itself
+cannot open the item. With only one box to use, one copy is all there is: the
+content key stays on the phone until the item is filed in, and a second box
+that comes along gets the item too.
 
 ## Filing in
 
 Any unlocked device of the account does it, not only the phone: a computer at
 home may have the photos in the library before the phone is next opened.
 
-1. It lists the drops. A header counts only if the add key in its place signed
+1. It syncs, then lists the drops. A header counts only if the add key in its place signed
    it, and a device now in the account signed that key's grant.
 2. It reads every part, checks each against the header and the whole file
    against its SHA-256.
-3. It adds the file as any other. The photo's id is made from the add key and
-   the item's name, so two devices filing the same item at once make one
-   photo. A file whose bytes the library already has gets no second entry.
+3. Right before adding, it syncs again and looks at the list of items filed in
+   (step 5). It may have read the drop long before, and another device may
+   have filed the item, and the person deleted the photo, since. An item on
+   the list is not added. Else it adds the file as any other. The photo's id
+   is made from the add key and the item's name, so two devices filing the
+   same item at once make one photo. A file whose bytes the library already
+   has gets no second entry.
 4. It waits until the file is stored as safely as every other file is, and
    reads the file back from there.
 5. It writes the item's name into a list kept in the account's storage, one
    for each add key. The library itself forgets a photo deleted for good, so
    without this list a box could bring one back.
 6. Only then does it delete the drop. An item on the list is never filed in
-   again. A list goes a year after its add key's last grant ended, and from
-   then on nothing signed by that key counts.
+   again. A list goes a year after its add key's last grant ended. An item
+   that turns up after that is not filed into the library, as nothing says any
+   more whether it was: it goes into a plain folder, "From phone, found
+   Dec 23", and is never ignored.
 
 A stop between any two steps leaves the drop, and the same id makes doing it
 again harmless. An item that cannot be read stays where it is and holds back
 no other.
 
 The phone goes by the library, not by the drop. "Sent" means at the boxes;
-"in Photos" means that an unlocked device filed it. An item sent and not in
-the library after a week, with its drop gone, is sent again. "Free up space"
-never counts a drop.
+"in Photos" means that an unlocked device filed it. A phone just unlocked
+asks, for each item it sent, the list of items filed in, and then the drops:
+
+- on the list: done, for good. Whether the photo is still in the library does
+  not matter: the person may have deleted it.
+- not on the list, its drop there: it waits to be filed in.
+- on neither for a week: the drop was lost, and the file is sent again as a
+  new item.
+
+"Free up space" never counts a drop.
 
 ## When something changes
 
@@ -142,6 +188,8 @@ never counts a drop.
 
 - A job of Android's own scheduler starts when the gallery changes, or when
   Wi-Fi or charging comes back, by the person's settings. No library is added.
+- It then waits a random time of up to an hour before it sends, so a box does
+  not see to the minute when a photo was taken.
 - Android gives a job about 10 minutes at a time and may put it off for hours
   on a phone lying still. After "Force stop" nothing runs until the app is
   opened, and after a restart nothing until the phone is first unlocked.
@@ -153,15 +201,16 @@ never counts a drop.
 
 | Threat | Met by | What is left |
 | --- | --- | --- |
-| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit, until the device is removed. The thief learns the storage name, the boxes' addresses and what was not sent yet, which is on the phone anyway |
+| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit and never the account's last room, until the device is removed. The thief learns the storage name, the boxes' addresses and what was not sent yet, which is on the phone anyway |
 | A box makes up a photo | the header is signed by the add key, the grant by the device | none |
 | A box drops, swaps or changes parts | hashes in the signed header; three boxes; the phone sends again what never reached the library | a late photo |
 | A box brings back an item filed in before | its name is on the list of items filed in, also after the photo was deleted for good | none |
 | A removed device reads what others send | only its own generation's inbox key; adders of an old generation are refused | drops made before the removal, only with a box that breaks the rules |
 | An adder used against another account | the grant names the storage name; the role holds in that space only | none |
-| An adder fills a box | its limits, the account's own room and the box's fill limit | 20 GiB a device, counted as the account's own use |
+| An adder fills a box or the account | its limit, half of what was free, and the box's fill limit | 20 GiB a device at most, counted as the account's own use |
+| An old grant shown again | the number, which only grows | none |
 | A request caught and sent again | requests are signed for one box and taken once, as today; a part never changes | none |
-| What boxes learn | names are random, sizes padded | which account's phone sends, when, how many files and roughly how large. When photos are sent says something about when they are taken |
+| What boxes learn | names are random, sizes padded | which account's phone sends, when, how many files and roughly how large. The random wait hides the minute, not the day |
 
 ## How it will be built, once agreed
 
@@ -176,16 +225,15 @@ Each its own pull request, in this order:
 Tests that must fail on code without the rule: every operation as an adder on
 every name outside its drop; a removed device's add key on a box that has the
 link; an old generation's grant; a changed part; a header signed by another
-key; two devices filing one item at once; a stop after each step of Filing in;
-and a large video sent in ten runs.
+key; two devices filing one item at once; a device that read a drop, then
+another filed it, then the photo deleted for good; a stop after each step of
+Filing in; a file changed between two runs; an old grant shown again with the
+phone's clock set forward and back; an item from a key a year old; a box
+emptied with a drop on it; and a large video sent in ten runs.
 
-## Questions for the reader
+## Answered by the second reader
 
-1. Is the account's chain the right thing to hang it on, rather than a limited
-   key? It works with the users Worker away and ends with the device, but it
-   is a second kind of narrow key.
-2. Filing in ends with a delete. Are "stored as every other file is, and read
-   back from there", the photo's fixed id and the list of items filed in
-   enough before it?
-3. Boxes learn when a phone sends. Should the phone send at set times instead,
-   which hides it better and is slower?
+1. The account's chain is the right thing to hang it on, not a limited key.
+2. Filing in needs, besides what is stored and read back, the list of items
+   filed in, asked right before adding and before sending again.
+3. No set times for sending: a random wait of up to an hour is enough.
