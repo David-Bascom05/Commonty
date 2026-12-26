@@ -6,6 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
+import { mountPdf } from "../../shared/pdf/pdf.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
@@ -24,6 +25,13 @@ function park() {
 // what the mail screen remembers while the app runs
 const view = { folder: "inbox", show: "all", to: null, label: null, pane: null, labels: new Set() };
 let screen = null;
+// the attachment shown over the mail, from the press on View: one at a time
+let pdf = null;
+function shutPdf() {
+  pdf?.shown?.close();
+  pdf?.over?.remove();
+  pdf = null;
+}
 
 // index.rs, ARCHIVED: with the space it is no label a person can type
 const ARCHIVED = " archived";
@@ -145,6 +153,7 @@ export const mail = {
   // the lock button: what was discarded goes before the app locks
   flush: () => Promise.all([writing?.atOnce(), discardNow()]),
   leave() {
+    shutPdf();
     document.removeEventListener("keydown", onKey);
     leaveWriting();
     // the frame goes back where it waits, emptied
@@ -153,6 +162,7 @@ export const mail = {
     screen = null;
   },
   back() {
+    if (pdf?.shown) { shutPdf(); return true; }
     if (!screen?.root.classList.contains("reading")) return false;
     closeMessage();
     return true;
@@ -447,6 +457,7 @@ function drawDrafts() {
 }
 
 async function open(id) {
+  shutPdf();
   screen.open = id;
   markOpen();
   let m;
@@ -583,8 +594,27 @@ function textOf(m) {
 // a message's text as an answer quotes it
 const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
 
+// a PDF that came with a message, over the mail
+async function openPdf(id, a) {
+  if (pdf) return;
+  const mine = pdf = {};
+  try {
+    const session = await invoke("open_mail_pdf", { id, index: a.index });
+    // the mail was left while it was opened: nothing is to hold it
+    if (pdf !== mine) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
+    const over = mine.over = el("div", { className: "pdf-over" });
+    screen.root.append(over);
+    let base; try { base = window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { base = "pdf://localhost/"; }
+    mine.shown = mountPdf(over, {
+      session, title: a.name, onClose: shutPdf,
+      call: (action) => invoke("pdf", { action }),
+      tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}`,
+    });
+  } catch (err) { if (pdf === mine) shutPdf(); fail(err); }
+}
+
 // a message's files. One with a viewer (shared/preview) is looked at below
-// them, one at a time
+// them, one at a time; a PDF opens over the mail
 function filesOf(m) {
   const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
   const place = el("div", { className: "looked" });
@@ -603,7 +633,7 @@ function filesOf(m) {
     // the real extension on its own: a name cannot hide it
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
-    buttons.get(a) ?? null,
+    buttons.get(a) ?? ((a.ext || "").toLowerCase() === "pdf" ? el("c-button", { size: "tiny", variant: "secondary", label: "View", onclick: () => openPdf(m.entry.id, a) }) : null),
     btn("Save", async () => {
       try {
         const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });

@@ -423,3 +423,13 @@ fn words_input_is_cut() {
     let many: String = (1..200).map(|i| format!("ENG-{i} ")).collect();
     assert_eq!(words::named(&many).len(), words::MAX_KEYS);
 }
+
+#[test]
+fn only_what_the_app_gives_is_offered_to_link() {
+    let (mut w, _, _, _, acc) = world();
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["links"], json!({ "git": true, "library": false }));
+    w.library = Arc::new(LocalLibrary::default());
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["links"], json!({ "git": true, "library": true }));
+    let mut bare = ws(acc, "bob");
+    assert_eq!(ask(&mut bare, json!({ "do": "home" }))["links"], json!({ "git": false, "library": false }));
+}

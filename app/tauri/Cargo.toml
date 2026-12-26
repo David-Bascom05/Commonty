@@ -33,6 +33,8 @@ commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
+commonty-shared-pdf = { path = "../shared/pdf" }
+commonty-pdf = { path = "../../core/pdf" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
@@ -125,6 +127,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # the page's process ending (src/webprocess.rs): the crate the window's own
 # is made of (wry's, the same version and features, nothing new in the tree)
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
+# a touchpad's pinch (src/pinch.rs): the window's own toolkit, wry's version too
+gtk = "0.19"
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
@@ -159,6 +163,7 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# a device of its own, set up and unlocked (pdf.rs)
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)

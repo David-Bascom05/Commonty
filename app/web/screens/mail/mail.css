@@ -54,14 +54,14 @@
 /* a row's box: under the mouse, and on every row while some are picked */
 .msg .pick { display: none; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px 0; border: 1.5px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; position: relative; }
 .msg .pick::after { content: ""; position: absolute; inset: -8px; }
-.msg:hover .pick, .msg:focus-visible .pick, .picking .msg .pick { display: flex; }
+.msg:hover .pick, .msg:focus-visible .pick, .mail.picking .msg .pick { display: flex; }
 .msg.picked { background: var(--picked); }
 .msg.picked .pick { background: var(--navy); border-color: var(--navy); color: var(--paper); }
 .pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
 .pick-bar b { padding: 0 2px; white-space: pre; }
 .pick-bar .grow { flex: 1; }
 .pick-bar b span { display: none; }
-.picking .list .list-head { display: none; }
+.mail.picking .list .list-head { display: none; }
 .msg.unread .who { font-weight: 700; }
 .msg.unread .subj { font-weight: 600; color: var(--ink); }
 
@@ -190,7 +190,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .cmdbar { display: none; }
   /* only while a finger is on it: text that cannot be selected is not found */
   .msg.held { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
-  .picking .list .phone-tabs { display: none; }
+  .mail.picking .list .phone-tabs { display: none; }
   .folders { display: none; }
   .list { width: 100%; border-right: 0; background: var(--ground); }
   .pick-bar b span { display: inline; }
@@ -233,3 +233,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .addresses .back-link { display: none; }
 }
 @media (min-width: 721px) { .phone-acts { display: none; } }
+
+/* a PDF attachment shown over the mail screen */
+.mail { position: relative; }
+.mail .pdf-over { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
