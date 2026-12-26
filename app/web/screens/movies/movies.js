@@ -568,16 +568,27 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   let holding = 0, letGoAt = -Infinity;
   // drawn, not only asked for: two frames of the page on (a hidden window
   // draws none, and one that stopped drawing holds no jump back for long)
-  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
+  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
+  // Whether the window gives the picture it shows: for a moment after a jump
+  // it copies as nothing, and nothing would be held (black)
+  const probe = el("canvas", { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const gives = () => {
+    probe.clearRect(0, 0, 1, 1);
+    probe.drawImage(video, 0, 0, 1, 1);
+    return probe.getImageData(0, 0, 1, 1).data[3] > 0;
+  };
   const copyPicture = () => {
     const scale = Math.min(1, (overlay.clientWidth * devicePixelRatio) / video.videoWidth, (overlay.clientHeight * devicePixelRatio) / video.videoHeight);
     heldPicture.width = Math.max(1, Math.round(video.videoWidth * scale));
     heldPicture.height = Math.max(1, Math.round(video.videoHeight * scale));
     heldPicture.getContext("2d").drawImage(video, 0, 0, heldPicture.width, heldPicture.height);
+    heldPicture.full = true;
   };
   const holdPicture = async () => {
-    holding++;
-    if (!heldPicture.hidden || video.readyState < 2 || !video.videoWidth) return;
+    const mine = ++holding;
+    // (one begun again after its decoder stopped can stand there with nothing in it)
+    if ((!heldPicture.hidden && heldPicture.full) || video.readyState < 2 || !video.videoWidth) return;
+    for (const since = performance.now(); !gives(); await new Promise((ok) => setTimeout(ok, 30))) if (performance.now() - since > 600 || mine !== holding) return;
     copyPicture();
     heldPicture.hidden = false;
     await drawn();
@@ -609,7 +620,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // stands until then. None told of in ten seconds of playing: what the
     // window shows is shown
     let one = false;
-    const standIn = () => { if (video.paused && !heldPicture.hidden) copyPicture(); };
+    const standIn = () => { if (video.paused && !heldPicture.hidden && gives()) copyPicture(); };
     const told = (_, frame) => {
       if (mine !== holding) return;
       if (one) { go(); return; }
