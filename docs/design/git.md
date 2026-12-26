@@ -271,7 +271,11 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
+  in the clear to get there. Issues and pull requests are held to the same:
+  a box that does not answer, or a comment it lists that no box gives back,
+  stops going private and a new name before anything is changed, and the
+  owner may go on without what is missing (in the app, or with the same
+  flag). Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
