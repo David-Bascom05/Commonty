@@ -300,7 +300,10 @@ exception says why in a comment on its line. What stood before is counted in
 
 A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
 typed into to narrow it, and takes one or several. Projects' issue rows,
-picked bar and issue page set their fields with it.
+picked bar and issue page set their fields with it. What a thing's property is
+now, pressed to change it, is `c-property` (`kit/property.js`): with its name
+beside it, or `compact`, a symbol alone. For several things that differ it is
+`mixed`, and the list has a dash at what only some have.
 
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
