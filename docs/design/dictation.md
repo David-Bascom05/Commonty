@@ -1036,10 +1036,10 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     | **3.5 s** | 0 of 60 | 0 of 40 | 5 of 100 | 0.79 s |
 
     Through the recorder in real time with no language set, the published 8-bit files and Qwen3-ASR (the same 4 virtual CPUs): 20 German, French and
-    Spanish sentences of 5 to 17 s all came out in their own language, 1.56 s after the end (worst 2.54; it was 3.09 and 4.27 before the reuse
+    Spanish sentences of 5 to 17 s all came out in their own language, 1.5 to 1.6 s after the end in three runs (worst 2.5 to 3.1; it was 3.09 and 4.27 before the reuse
     below); 20 English ones 0.15 s after the end (worst 0.83, the first since the unlock, too short to tell). Of 1.6 to 3.3 s, cut from such
     sentences, each foreign one straight after an English one: 5 of 6 in their own language, 0.8 to 1.9 s after the end; the sixth, 3.3 s of
-    Spanish, Qwen3-ASR itself takes for Chinese. English ones so short pay for the question: 0.2 to 0.7 s after the end instead of 0.14. With a
+    Spanish, Qwen3-ASR itself takes for Chinese. English ones so short pay for the question: 0.2 to 0.8 s after the end instead of 0.14. With a
     language set in Settings nothing is asked.
   - **What the passes over one sentence share.** While a sentence that is Qwen3-ASR's is spoken it is asked for the words so far, and once more at
     the end. Of a 12 s sentence's 3 s of work on this processor the sound's encoding was 0.9, reading it 1.1 and writing the answer 1.5, all done

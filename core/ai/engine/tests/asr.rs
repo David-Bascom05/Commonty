@@ -3,6 +3,7 @@
 //! the test when it is passed, so that a slow engine cannot come back unseen).
 use commonty_ai_engine::Ggml;
 use commonty_ai_runtime::backend::{Backend, Event, Flow, Job, LoadSpec};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 mod common;
 use common::{asr_model, asr_projector, jfk, words};
@@ -12,10 +13,26 @@ fn spec(threads: u32) -> LoadSpec {
     LoadSpec { sha256: "asr".into(), context: 0, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads }
 }
 
-fn loaded(threads: u32) -> Ggml {
+/// The recogniser, for one test at a time: each uses every core, and two of them measure time
+struct Loaded(Ggml, #[allow(dead_code)] MutexGuard<'static, ()>);
+impl std::ops::Deref for Loaded {
+    type Target = Ggml;
+    fn deref(&self) -> &Ggml {
+        &self.0
+    }
+}
+
+fn alone(load: impl FnOnce(&Ggml)) -> Loaded {
+    static ONE: Mutex<()> = Mutex::new(());
+    // a test that failed has nothing half done here
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let g = Ggml::new();
-    g.load(&spec(threads), &asr_model(), Some(&asr_projector())).expect("Qwen3-ASR loads");
-    g
+    load(&g);
+    Loaded(g, one)
+}
+
+fn loaded(threads: u32) -> Loaded {
+    alone(|g| g.load(&spec(threads), &asr_model(), Some(&asr_projector())).expect("Qwen3-ASR loads"))
 }
 
 /// (start, end, text, language) of each piece
@@ -162,9 +179,7 @@ fn transcribe_a_folder_of_recordings() {
     let dir = std::path::PathBuf::from(std::env::var("COMMONTY_WAV_DIR").expect("COMMONTY_WAV_DIR"));
     let g = match std::env::var("COMMONTY_WHISPER_MODEL") {
         Ok(w) => {
-            let g = Ggml::new();
-            g.load(&spec(4), std::path::Path::new(&w), None).unwrap();
-            g
+            alone(|g| g.load(&spec(4), std::path::Path::new(&w), None).unwrap())
         }
         Err(_) => loaded(4),
     };
