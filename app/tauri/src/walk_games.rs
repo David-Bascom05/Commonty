@@ -108,6 +108,10 @@ static SLOW: AtomicBool = AtomicBool::new(false);
 pub fn set(value: &Value) {
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+    // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
+    let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
+    if let Some(off) = value["gamesOff"].as_bool() { craft(!off, false); }
+    if value["gamesAsleep"] == true { craft(false, true); }
 }
 
 fn shown(s: &Server) -> Value {
@@ -407,6 +411,11 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             let mut w = world();
             w.invites += 1;
             Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
+        }
+        Some("server") => {
+            let status = Stand.ask(&HOME, &json!({ "node": "craft.sam", "req": { "do": "status" } }), Duration::ZERO).ok();
+            Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": [], "mods": [],
+                "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
         }
         Some("list") | Some("revoke") => Ok(json!({ "guests": gus() })),
         _ => Err("not a guest step".into()),

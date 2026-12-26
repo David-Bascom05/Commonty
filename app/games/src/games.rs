@@ -736,6 +736,12 @@ impl Games {
     }
 }
 
+/// A server's state as its box tells a guest: the same words as on a member's page
+pub fn guests_state(status: Option<&Value>) -> Value {
+    let h = Heard { status: status.cloned().unwrap_or(Value::Null), ..Heard::default() };
+    state(None, Some(&h), false)
+}
+
 /// A server's page from what is known of it
 fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<String, String>, players: &[(String, String, bool)]) -> Value {
     let game = if k.game.is_empty() { h.status["game"].as_str().unwrap_or_default().to_string() } else { k.game.clone() };
@@ -808,7 +814,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
             "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
             "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
             "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            "join": may(p, Action::Join),
+            // a packet wakes an asleep one, and nothing else: one that was stopped is started
+            "join": may(p, Action::Join), "up": h.status["vm"] == true,
         },
     })
 }
@@ -1862,6 +1869,17 @@ mod tests {
         assert_eq!(refused("refused no-box: this server needs 12 GB".into(), "Satisfactory"), "Satisfactory needs 12 GB");
         assert_eq!(refused("refused not-made: a server by that name".into(), "Terraria"), "a server by that name");
         assert_eq!(refused("could not reach the controller".into(), "Terraria"), "could not reach the controller");
+    }
+
+    // the box's word as it comes (commonty-games-box), not a made-up shape
+    #[test]
+    fn a_guest_sees_the_state_a_member_does() {
+        let says = |v: Value| guests_state(Some(&v))["state"].as_str().unwrap().to_string();
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false })), "running");
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "starting" }, "want_running": true, "asleep": false })), "starting");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
+        assert_eq!(guests_state(None)["state"], "unknown");
     }
 
     #[test]
