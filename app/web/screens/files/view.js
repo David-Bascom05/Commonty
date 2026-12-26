@@ -19,7 +19,7 @@ export const file = {
     let at = Math.max(0, among.findIndex((t) => t.name === p.name && (t.namespace ?? null) === (p.namespace ?? null)));
     const folder = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : "";
     // a file of a page goes back to the page
-    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.name }));
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.namespace ? `${among[at].namespace}/${among[at].name}` : among[at]?.name }));
     const title = el("span", { className: "name" });
     const count = el("span", { className: "count" });
     const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
