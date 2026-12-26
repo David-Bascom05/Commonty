@@ -193,6 +193,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
         ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
         ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
+        ("files", json!({ "action": { "do": "download", "names": ["notes.txt"] } })),
+        ("files", json!({ "action": { "do": "downloadRetry" } })),
+        ("files", json!({ "action": { "do": "downloadStop" } })),
+        ("files", json!({ "action": { "do": "copy", "names": ["notes.txt"], "to": "" } })),
+        ("files", json!({ "action": { "do": "versions", "name": "notes.txt" } })),
+        ("files", json!({ "action": { "do": "restore", "name": "notes.txt", "version": "1.1" } })),
         ("files", json!({ "action": { "do": "uploads" } })),
         ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
         ("files", json!({ "action": { "do": "dropped", "to": "" } })),
@@ -345,8 +351,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
             "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "gitRepos",
             "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "list", "logTime",
-            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "postUpdate", "project",
-            "projectLinks", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
+            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "picture", "pictureShow", "postUpdate", "project",
+            "projectLinks", "react", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach", "shape",
             "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
             "unrelate", "workload",
@@ -359,7 +365,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
-            "session", "open", "month", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
+            "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedRefresh", "sharedSync", "sharedNew",
@@ -390,7 +396,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let monty = [
         r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
         r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
-        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"shown"}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
     ];
     all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,

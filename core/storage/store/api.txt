@@ -568,6 +568,7 @@ crate::client: impl Client :: pub fn flush(&mut self) -> Result<FlushReport, Err
 crate::client: impl Client :: pub fn freshest_stripe(&self, known: &Stripe) -> Stripe
 crate::client: impl Client :: pub fn gc(&mut self) -> Result<GcReport, Error>
 crate::client: impl Client :: pub fn get(&self, name: &str) -> Result<Vec<u8>, Error>
+crate::client: impl Client :: pub fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>) -> Result<(), Error>) -> Result<(), Error>
 crate::client: impl Client :: pub fn hand_over(&mut self, old: &Keys, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_ready(&mut self, old: &Keys) -> Result<(), Error>
@@ -785,6 +786,7 @@ crate::client::direct: pub struct Cached
 crate::client::direct: pub struct Cached :: pub bundle: Hash
 crate::client::direct: pub struct Direct
 crate::client::drive: impl Client
+crate::client::drive: impl Client :: pub fn copy_all(&mut self, copies: &[(String, String)]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn delete_all(&mut self, names: &[String]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn deleted(&self) -> Vec<Listed>

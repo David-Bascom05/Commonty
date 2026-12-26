@@ -19,7 +19,6 @@ APPS = {"computers", "images", "files", "games", "git", "mail", "movies", "pages
 # (importing app, imported folder): what still crosses. Take one out with the change that takes the
 # import out; never add one
 STILL = {
-    ("movies", "photos"),    # the film player is Photos' (video.js)
     ("pages", "photos"),     # Pages embeds a photo through Photos' addresses
     ("passwords", "signin"), # the lock card
 }

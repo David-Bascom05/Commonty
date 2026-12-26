@@ -261,7 +261,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   video's bytes by ranges from the app's own `photo:` address, mp4box.js
   (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
   fragments as they arrive, nothing re-encoded, and a MediaSource plays
-  them (`app/web/screens/photos/video.js`). A seek reads from the keyframe
+  them (`app/web/shared/video/video.js`). A seek reads from the keyframe
   before it. A video the window cannot play (a codec it lacks, a file that
   is not one) says so and offers the original as a download; it never
   fails silently.
@@ -353,6 +353,16 @@ at the size it is shown. It is met by making loading and drawing fast:
   is noted per device under the reader's version, and asked again when the
   reader changes.
 
+**The device's record of the library** (entries, tiles' places, stamps: the
+sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
+
+- It is brought up to date with the library let go (`Look`): storage is read
+  and compared, and the result put in its place in a moment. Changed here
+  meanwhile, it looks again. Nothing new, nothing is written.
+- A photo's change writes that entry alone, at once, beside the record
+  (`photos/state-since`), so a photo just hidden is hidden after a sudden
+  stop too. The next whole record takes it in.
+
 ## Map
 
 David (2026-12-09): the map is ours, not a map company's. Protomaps' planet
@@ -430,6 +440,16 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 
 - Edits never touch the original. An edit is a small recipe applied when the
   photo is shown; Reset always works and an edit costs almost no storage.
+- The device draws it (`with_edits`) on what the grid, a sheet and the viewer
+  ask for, by the export's own render: fitted, on the screen's picture; in
+  the grid, on that at half when it is here, else on the tile, so it needs no
+  network; zoomed in, on the original. A part cut out that is larger in the
+  original than in the screen's picture is sharpened from the original
+  without zooming. Nothing drawn is stored. An address names which edits
+  (`<id>.<when saved>`), so no picture kept from before is shown after. The
+  editor's own picture (`s`) and pixels are as taken. A photo whose blur
+  cannot be drawn is not shown rather than shown without it. The glances are of
+  the photo as taken.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe. How solid
@@ -442,11 +462,13 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   for good goes at the weekly clean-up. If it cannot be read, the editor says
   so and does not open the marks as solid.
 - Edits not saved yet are kept on this device, sealed with its other small
-  records and never in storage, half a second after each change, one draft a
+  records and never in storage, half a second after each change (at once
+  while a save runs, and before a lock, a close or a quit), one draft a
   photo. After a lock that came by itself, or a stop, the editor opens on
   them with Save waiting, and Undo takes them away. If the saved edits
   changed since, it opens on those, and Redo brings the draft. Save and
-  Discard end it; a photo deleted for good takes its draft along. A drafts
+  Discard end it (not one of something done while that save ran, which
+  neither waits for the save nor goes with it); a photo deleted for good takes its draft along. A drafts
   file that cannot be read is neither used nor written over; a damaged one
   is put aside and a new one begins.
 - When another device saved edits to the photo while it was open here, Save
@@ -539,15 +561,18 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     edits are not in it yet, so adding one is refused until the person says
     to add it without the blur. A photo whose edits cannot be read counts as
     blurred.
-  - Someone takes the blur for being everywhere: until the viewer, the grid
-    and Download draw edits, saving one says where it is not.
+  - Someone takes the blur for being everywhere: until shared albums
+    draw edits, saving one says where it is not.
   - Not covered: a photo blurred after it was shared stays whole in the album.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of
   saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
   HSL. The twelve used last and the ones the person saved and named are one
   sealed record of the account's, `photos/colours`, so they are on every
   device; two devices' changes are joined (photos-store, colours.rs).
-- Exporting gives the edited photo, or the original if asked.
+- Exporting gives the edited photo, or the original if asked. Download too: a
+  photo with edits opens a menu, as edited first; the device gives the
+  original only where that word came with it, and says so when the edits
+  cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
 ## Sharing
@@ -734,7 +759,9 @@ Built:
   source straight to the boxes and go on by themselves after a restart;
   pictures are fetched when looked at and kept within the recent cache's
   cap; Stored bundles leave storage's cache. Walk steps with targets:
-  PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
+  PhotosManyOpen (20,000 photos: opened from Home, from Trash and back from a
+  photo, every place on the screen with its picture under 100 ms, the grid
+  where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
 - Not yet: links for people without Commonty.
