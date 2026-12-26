@@ -79,6 +79,7 @@ Each has a test of that name before the part ships: in
 | A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
+| A page that waits for a passkey under a field learns who is there | It is held in the page, and the app is asked only after a press in the field, by the browser's word for the site; nothing is answered but a signature | `a_page_waiting_for_a_passkey_gets_no_other` |
 | A site has a passkey made for another, or without anyone knowing | For its own name alone, after a press on the page and one on the question; kept before the site hears of it | `one_is_made_for_the_very_site_alone`, `no passkey is made unasked, for another site, or after a no` |
 | A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
 | Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
@@ -165,8 +166,13 @@ change that script, so nothing it says is believed:
 - **"The person is proven"** is told to the site only after the PIN was given
   in Commonty's window for that one request, tied to it by its challenge. A
   site that insists on it, or a login that asks for its PIN, asks each time.
-- **None that fits, locked, "Another way"**, or a request without a window
-  (under a field, by itself): the browser's own window, as without us.
+- **Under the field**: a site that takes a passkey there says so when its page
+  opens. That waits in the page: neither the app nor the site hears anything
+  until a person presses in the field. Then the menu has the passkeys that fit
+  first, and the logins after them. A press signs the site's request as it is
+  at that moment. The browser's own list stays; the first one pressed counts.
+- **None that fits, locked, or "Another way"**: the browser's own window, as
+  without us.
 
 **Making one** goes the same way, by the same rules: only after a press on the
 page, every no alike, the site by the browser's word.

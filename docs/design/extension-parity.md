@@ -9,9 +9,8 @@ tried in it. How ours works: [extension.md](extension.md).
 
 Today. Each is in the tables below.
 
-1. **Offering a passkey under the field.** Making one and signing in with it
-   are built; one for a name above the site's own is the browser's still.
-2. **Choosing what is offered**, by kind. "Not on this site" is built.
+1. **Choosing what is offered**, by kind. "Not on this site" is built.
+2. **A passkey made for a name above the site's own**: the browser's still.
 3. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
 4. **A code put in without a press.** Theirs fills it after the login; ours
@@ -78,7 +77,7 @@ Today. Each is in the tables below.
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question; not yet under the field | – | S | 1 |
+| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question and in the menu under the field | – | S | 1 |
 | Makes a passkey, new or in a login already there | **Built**, for the exact site | The list of domain endings, for a name above it | M | 1 |
 | Passkey first when a login has both; options for each | – | Options | S | 2 |
 | One passkey across a company's sites; newer kinds of key | No | Checking the site's published list | M | 3 |
