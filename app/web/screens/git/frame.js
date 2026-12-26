@@ -46,6 +46,7 @@ function pages(view, host, places) {
   if (!r) return all;
   const tabs = [["Code", places.repo(o, r)], ["Commits", places.commits(o, r)], ["Branches", places.branches(o, r)], ["Releases", places.releases(o, r)],
     ["Packages", places.packages(o, r)], ["Actions", places.actions(o, r)]];
+  if (!host.web) tabs.push(["Activity", places.activity(o, r)]);
   tabs.push(["Issues", places.issues(o, r)], ["Pull requests", places.pulls(o, r)]);
   if (host.web) tabs.push(["Tags", places.tags(o, r)], ["Contributors", places.contributors(o, r)]);
   if (own && o === host.me()) tabs.push(["Settings", places.settings(o, r)]);

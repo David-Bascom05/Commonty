@@ -5,6 +5,7 @@ crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub commits: usize
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub contributors: Vec<Contributor>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub cut: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub days: Vec<(i64, usize)>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub languages: Vec<Language>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub binary: bool

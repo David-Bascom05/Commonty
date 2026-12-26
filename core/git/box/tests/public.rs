@@ -300,6 +300,7 @@ fn a_visitor_reaches_everything_from_the_front_page() {
     assert_eq!(runs, [(1, "First"), (2, "Count <properly>"), (3, "First")]);
     let who = w.json(&format!("{r}/contributors"));
     assert_eq!((&who["total"], &who["contributors"][0]["name"], &who["contributors"][0]["commits"]), (&1.into(), &"ann".into(), &3.into()), "{who}");
+    assert_eq!(who["days"].as_array().unwrap().iter().map(|d| d[1].as_u64().unwrap()).sum::<u64>(), 3, "{who}");
     assert!(!who.to_string().contains("@example.org"));
 
     // archives of a branch (with a slash), a tag and a commit

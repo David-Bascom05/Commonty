@@ -256,4 +256,11 @@ fn a_front_pages_count_is_made_behind_it() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert_eq!((&counted["commits"], &counted["languages"][0]["name"], &counted["cut"]), (&json!(1), &json!("rust"), &json!(false)));
+    // and the account's: its repositories, from the same counts
+    ask(&a, json!({ "do": "create", "repo": "empty" }));
+    ask(&a, json!({ "do": "repos" }));
+    let all = a.git(action(json!({ "do": "activity" })).unwrap()).unwrap();
+    let garden = all["repos"].as_array().unwrap().iter().find(|r| r["name"] == "garden").unwrap();
+    assert_eq!((&garden["days"], &garden["counting"], &all["elsewhere"]), (&counted["days"], &json!(false), &json!(0)), "{all}");
+    assert_eq!(garden["days"][0][1], 1);
 }

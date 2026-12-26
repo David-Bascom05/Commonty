@@ -15,6 +15,7 @@ const ANSWERS = {
   pullDiff: { rev: 1, head: id, from: id, files: [{ path: "README.md", additions: 1, deletions: 0, hunks: [] }, { path: "src/bed.rs", additions: 2, deletions: 1, hunks: [] }] },
   releases: [{ tag: "v1", name: "v1", created: 1, assets: [] }], packages: [], images: { images: [], commit: id }, runs: [{ run: "1", commit: id, job: "test", workflow: ".commonty/workflows/test.yml", conclusion: "success", started: 1, finished: 61, outputs: [] }], caches: [],
   about: { languages: [{ name: "rust", bytes: 900 }, { name: "nix", bytes: 100 }], contributors: [{ name: "ann", commits: 1 }] },
+  activity: { days: [[20000, 1]], contributors: [{ name: "ann", commits: 1 }] }, accountActivity: { repos: [{ name: "garden", days: [[20000, 1]] }], elsewhere: 0 },
   actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },
   watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
@@ -39,7 +40,7 @@ const git = {
   pages: [
     to.home(), to.search("water"), to.newRepo(), to.notifications(), to.keys(), to.profile("ann"), to.repo("ann", "garden"),
     to.tree("ann", "garden", "", "src"), to.blob("ann", "garden", "", "README.md"), to.commits("ann", "garden"), to.commit("ann", "garden", id),
-    to.branches("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
+    to.branches("ann", "garden"), to.activity("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
     to.settings("ann", "garden", "keys"), to.settings("ann", "garden", "danger"), to.actions("ann", "garden"), to.releases("ann", "garden"),
     to.packages("ann", "garden"), to.images("ann", "garden"), to.issues("ann", "garden"), to.pulls("ann", "garden"),
     to.issue("ann", "garden", 1), to.pull("ann", "garden", 2), to.pullFiles("ann", "garden", 2), to.pullFiles("ann", "garden", 2, "README.md"), to.newIssue("ann", "garden"), to.newPull("ann", "garden"),
