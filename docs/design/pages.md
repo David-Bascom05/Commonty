@@ -1252,7 +1252,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 126 are the same, 30 differ, 141 are missing. A pull request that closes
+297 lines: 133 are the same, 32 differ, 132 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1427,14 +1427,14 @@ then the rest from the top.
 |---|---|---|
 | Title, Enter goes to the first line | same |  |
 | Add icon: emoji, one's own, remove | same |  |
-| Icon by chance | missing |  |
-| Cover: add, change, move, remove | missing |  |
-| Add comment at the top | missing | it is in the page's menu |
+| Icon by chance | same |  |
+| Cover: add, change, move, remove | differs | from the app's own, a file or Photos; not from an address nor a library of photos |
+| Add comment at the top | differs | it opens the comments beside the page |
 | Pages above this one, as a path | same |  |
 | Linked from | differs | ours stands under the page, not above the title |
 | When it was changed last and by whom | missing |  |
 | New page offers a template, a table, an import | missing |  |
-| Star for the favourites | missing |  |
+| Star for the favourites | same |  |
 | Share button | same |  |
 
 ### The page's menu
@@ -1442,10 +1442,10 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Undo, Redo, History, Duplicate, Move to, Copy link, Export, Import, Delete | same |  |
-| Font: usual, serif, mono | missing |  |
-| Small text | missing |  |
-| Full width | missing |  |
-| Lock the page | missing |  |
+| Font: usual, serif, mono | same |  |
+| Small text | same |  |
+| Full width | same |  |
+| Lock the page | same |  |
 | Turn into a wiki, verified pages | missing |  |
 | Notify me | missing |  |
 | Count of words of the page | missing |  |
@@ -1474,7 +1474,7 @@ then the rest from the top.
 | Drag into, out of and to the top | differs | not between two pages, and not to another section |
 | "+" on a page and on Private | same |  |
 | Menu on a page: rename, duplicate, copy link, move, delete | same |  |
-| Favourites | missing |  |
+| Favourites | same |  |
 | Recent pages | missing |  |
 | Shared | same |  |
 | A section for each team space | missing |  |
@@ -1655,6 +1655,22 @@ then the rest from the top.
 | Bar over the keyboard: +, @, comment, picture, indent, move, colour | missing |  |
 | Columns one below the other | same |  |
 | Page's menu, comments, history | same |  |
+
+### As built: the top of a page
+
+A page's sidebar entry holds how it looks beside its title and icon: `cover`, `font`,
+`small`, `wide` and `lock`, each a value of its own, so that two devices change two of them
+at once. All are optional; an app that knows none keeps them (tests/look-0.14.json and
+look-main.json, written by the code of 0.14 and of main). They are the page's, for everybody
+who has it. `cover` is `{"pick": one of the app's, "y": 50}` or `{"file": a picture of the
+page, "y": 0 to 100}`; `y` is the part of the picture that is seen. A photo from Photos is
+copied into the page first, so the cover goes along with a shared page and into a copy.
+
+The lock is the window's: it draws a locked page to be read, and nobody can write in it by
+mistake. It is no right, and refuses nothing of a device that did not know of it yet.
+
+Favourites are the person's own, on any page they have. They stand in the document of the
+person's private sidebar, as a map of pages with a number for their place.
 
 ## Open
 
