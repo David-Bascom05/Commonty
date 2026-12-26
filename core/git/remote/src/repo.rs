@@ -463,22 +463,13 @@ impl Fresh {
         if m.public {
             return Err("the repository is public: nothing is purged".into());
         }
-        let Some(o) = self.order.clone() else {
-            if !self.whole(c) {
-                return Err(EVERY_BOX.into());
-            }
-            if m.seq < self.seen_meta {
-                return Err(refused(Refused::Older));
-            }
-            return Ok(());
-        };
-        let repo = crate::order::repo_hash(&m.owner, &m.repo);
-        crate::order::asked(&repo);
-        self.views.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo);
-        match self.view(o.as_ref(), &repo)? {
-            (Some(h), _) if !h.public && h.seq == m.seq => Ok(()),
-            (Some(_), _) => Err("the repository's current record is not the private one this device holds: nothing is cleared".into()),
-            (None, _) => Err("the users service knows no record of this repository yet: nothing is cleared".into()),
+        match self.head_now(m)? {
+            None if !self.whole(c) => Err(EVERY_BOX.into()),
+            None if m.seq < self.seen_meta => Err(refused(Refused::Older)),
+            None => Ok(()),
+            Some(Some(h)) if !h.public && h.seq == m.seq => Ok(()),
+            Some(Some(_)) => Err("the repository's current record is not the private one this device holds: nothing is cleared".into()),
+            Some(None) => Err("the users service knows no record of this repository yet: nothing is cleared".into()),
         }
     }
 
@@ -486,14 +477,21 @@ impl Fresh {
     // record it follows: numbered past the ordered one too, signed, and
     // ordered before it is written anywhere. Going private is ordered before
     // anything moves, so every device that asks after sees it.
-    pub fn record(&self, c: &dyn Storage, mut m: Meta) -> Result<Meta, String> {
+    pub fn record(&self, c: &dyn Storage, m: Meta) -> Result<Meta, String> {
+        self.record_noted(c, m, &mut |_| Ok(()))
+    }
+
+    // The same, the signed record handed to `note` before it is ordered
+    fn record_noted(&self, c: &dyn Storage, mut m: Meta, note: &mut dyn FnMut(&Meta) -> Result<(), String>) -> Result<Meta, String> {
         let signer = c.device_key();
         m.seq = m.seq.max(self.seen_meta + 1);
         let Some(o) = self.order.clone() else {
             if m.public && !self.whole(c) {
                 return Err(EVERY_BOX.into());
             }
-            return Ok(m.sign(signer.as_ref()));
+            let m = m.sign(signer.as_ref());
+            note(&m)?;
+            return Ok(m);
         };
         let repo = crate::order::repo_hash(&m.owner, &m.repo);
         let (head, migrated) = self.view(o.as_ref(), &repo)?;
@@ -501,6 +499,7 @@ impl Fresh {
             m.seq = m.seq.max(h.seq + 1);
         }
         let m = m.sign(signer.as_ref());
+        note(&m)?;
         if head.is_none() && !visibility::order_first(migrated, self.whole(c)) {
             // as before ordering: a record saying private stays unordered
             if m.public {
@@ -516,13 +515,25 @@ impl Fresh {
     // every few hundred MB): the ordered record says public, or there is
     // none and the boxes say so
     pub fn still_public(&self, m: &Meta) -> bool {
-        let Some(o) = self.order.clone() else { return true };
+        self.public_now(m).unwrap_or(false)
+    }
+
+    // the same, an error when the users service does not say
+    fn public_now(&self, m: &Meta) -> Result<bool, String> {
+        Ok(match self.head_now(m)? {
+            Some(Some(h)) => h.public && h.meta == id_of(&m.encode()),
+            _ => true,
+        })
+    }
+
+    // What the users service says is current of `m`'s repository, asked now;
+    // None where no users service orders records
+    fn head_now(&self, m: &Meta) -> Result<Option<Option<Head>>, String> {
+        let Some(o) = self.order.clone() else { return Ok(None) };
         let repo = crate::order::repo_hash(&m.owner, &m.repo);
-        match o.current(&repo) {
-            Ok((Some(h), _)) => h.public && h.meta == id_of(&m.encode()),
-            Ok((None, _)) => true,
-            Err(_) => false,
-        }
+        crate::order::asked(&repo);
+        self.views.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo);
+        Ok(Some(self.view(o.as_ref(), &repo)?.0))
     }
 }
 
@@ -1117,15 +1128,10 @@ pub fn move_to_with(
     fresh: &Fresh,
     lose_missing: bool,
 ) -> Result<Meta, String> {
-    let owner = c.owner();
-    let signers = c.signers();
     let (meta, was_public) = locate(c, repo);
     let (_, m) = meta.ok_or("no such repository: push to it first")?;
     if was_public == public && m.public == public {
-        if !public {
-            clean_public(c, repo, &m, fresh)?;
-        }
-        return Ok(m);
+        return if public { Ok(m) } else { stay_private(c, repo, m, fresh) };
     }
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
@@ -1133,7 +1139,38 @@ pub fn move_to_with(
     next.public = public;
     next.seq += 1;
     next.time = now();
-    let next = fresh.record(c, next)?;
+    if !public {
+        let next = fresh.record(c, next)?;
+        return moved(c, repo, was_public, next, lose_missing, fresh);
+    }
+    // written down before it begins: a change that fails, or that the app
+    // was closed in, is finished or undone (`settle`)
+    let next = fresh.record_noted(c, next, &mut |n| {
+        write_going(c, &Going { repo: repo.to_string(), public: n.encode(), sent: false, private: Vec::new() })
+    });
+    let r = next.and_then(|n| moved(c, repo, was_public, n, lose_missing, fresh));
+    if let Err(e) = &r {
+        match settle(c, repo, fresh) {
+            // the boxes took the record after all
+            Ok(Some(m)) => return Ok(m),
+            Ok(None) => {}
+            Err(s) => eprintln!("git {repo}: going public failed ({e}); undone later: {s}"),
+        }
+    }
+    r
+}
+
+// What a place holds of a repository, checked: its packs, its records, and
+// the Git LFS objects they name
+struct Contents {
+    named: BTreeMap<String, u64>,
+    packs: Vec<(String, Vec<u8>)>,
+    tips: Vec<(String, Vec<u8>)>,
+}
+
+fn contents(c: &mut dyn Storage, repo: &str, was_public: bool, public: bool) -> Result<Contents, String> {
+    let owner = c.owner();
+    let signers = c.signers();
     let key = c.device_key();
     // what the old place holds, checked
     let mut from = area(c, repo, was_public);
@@ -1186,94 +1223,279 @@ pub fn move_to_with(
     for (oid, size) in run_objects {
         named.entry(oid).or_insert(size);
     }
-    let mut placed = false;
-    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, next.clone(), lose_missing, fresh.seen_meta, &mut placed);
-    // going public failed before the boxes had its record: nothing of it
-    // stays in the clear, unless another device changed the repository since
-    if r.is_err() && public && !was_public && !placed && fresh.still_public(&next) {
-        let mut p = Public::of(c, repo);
-        for oid in named.keys() {
-            let _ = p.lfs_delete(oid);
-        }
-    }
-    r
+    Ok(Contents { named, packs, tips })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish_move(
-    c: &mut dyn Storage,
-    repo: &str,
-    was_public: bool,
-    public: bool,
-    named: &BTreeMap<String, u64>,
-    packs: &[(String, Vec<u8>)],
-    tips: &[(String, Vec<u8>)],
-    m: Meta,
-    lose_missing: bool,
-    seen: u64,
-    placed: &mut bool,
-) -> Result<Meta, String> {
-    let moved = transfer_lfs(c, named, (repo, was_public), (repo, public), lose_missing)?;
+const CHANGED: &str = "another device changed who can see the repository meanwhile: the private copies stay";
+
+// everything from the one place to the other, `m` the ordered record that
+// says so
+fn moved(c: &mut dyn Storage, repo: &str, was_public: bool, m: Meta, lose_missing: bool, fresh: &Fresh) -> Result<Meta, String> {
+    let public = m.public;
+    let k = contents(c, repo, was_public, public)?;
+    let sent = transfer_lfs(c, &k.named, (repo, was_public), (repo, public), lose_missing)?;
     let mb = m.encode();
-    let meta_name = format!("meta/{}", hex(&id_of(&mb)));
+    let meta = (format!("meta/{}", hex(&id_of(&mb))), mb);
     {
         let mut to = area(c, repo, public);
-        for (id, bytes) in packs {
+        for (id, bytes) in &k.packs {
             to.put_all(Some((id, bytes)), &[])?;
         }
-        to.put_all(None, tips)?;
+        to.put_all(None, &k.tips)?;
     }
-    // public only once each file was read back whole from the boxes; what
-    // was taken away or came to harm meanwhile is sent again, the private
-    // copies being still there
-    if public && !was_public {
-        read_back(c, repo, &moved, packs, tips)?;
+    if public {
+        // public only once each file was read back whole from the boxes; what
+        // was taken away or came to harm meanwhile is sent again, the private
+        // copies being still there
+        read_back(c, repo, &sent, &k, &m, fresh)?;
+        if !fresh.public_now(&m)? {
+            return Err(CHANGED.into());
+        }
+        // from here a box may have the record, whatever it answers
+        if let Some(mut g) = read_going(&going_at(c, repo))? {
+            g.sent = true;
+            write_going(c, &g)?;
+        }
+        area(c, repo, true).put_all(None, &[meta])?;
+        // and still there now that every device's look finds the new record
+        if !listed_public(c, repo, &sent, &k) {
+            read_back(c, repo, &sent, &k, &m, fresh)?;
+        }
+        match empty_private(c, repo, &k, &m, fresh) {
+            Ok(()) => going_done(c, repo),
+            Err(e) if e == CHANGED => return Err(e),
+            Err(e) => eprintln!("git {repo}: public; its private copies are not all gone yet: {e}"),
+        }
+        return Ok(m);
     }
     {
-        let mut to = area(c, repo, public);
-        to.put_all(None, &[(meta_name.clone(), mb.clone())])?;
-        *placed = true;
+        let mut to = area(c, repo, false);
+        to.put_all(None, std::slice::from_ref(&meta))?;
         to.done()?;
     }
-    // and still listed now that every device's look finds the new record
-    if public && !was_public && !listed_public(c, repo, &moved, packs, tips) {
-        read_back(c, repo, &moved, packs, tips)?;
-    }
-    // the old place: a public copy goes, with the newer record left on the
-    // boxes saying private; storage's copy is deleted as a file is
-    let mut old = area(c, repo, was_public);
-    if was_public {
-        old.put_all(None, &[(meta_name, mb)])?;
-    }
-    for p in old.names("packs") {
-        old.delete(&format!("packs/{p}"))?;
-    }
-    // a public copy's objects go whole, nothing left in the clear; storage
-    // keeps what it holds beyond what was moved (an upload whose push has
-    // not come yet)
-    if was_public {
-        for p in old.names("lfs") {
-            old.delete(&format!("lfs/{p}"))?;
-        }
-    } else {
-        for oid in named.keys() {
-            old.lfs_delete(oid)?;
+    // the public copy goes, whole, with the newer record left on the boxes
+    // saying private
+    let mut old = area(c, repo, true);
+    old.put_all(None, &[meta])?;
+    for d in ["packs", "lfs"] {
+        for p in old.names(d) {
+            old.delete(&format!("{d}/{p}"))?;
         }
     }
-    for (name, _) in tips {
+    for (name, _) in &k.tips {
         old.delete(name)?;
     }
     old.done()?;
     drop(old);
-    if was_public && !public {
-        purge_public(c, repo, &m, seen);
-    }
+    purge_public(c, repo, &m, fresh.seen_meta);
     Ok(m)
+}
+
+// Storage's copy of what went public, deleted as a file is: what was copied
+// and nothing beside it (an upload whose push has not come yet stays). The
+// packs last, so one cut short is still read
+fn empty_private(c: &mut dyn Storage, repo: &str, k: &Contents, m: &Meta, fresh: &Fresh) -> Result<(), String> {
+    let mut asked: Option<Asked> = None;
+    let names: Vec<String> = k.named.keys().map(|o| format!("lfs/{o}")).chain(k.tips.iter().map(|(n, _)| n.clone())).chain(k.packs.iter().map(|(id, _)| format!("packs/{id}.pack"))).collect();
+    // an object never stored, or a record signed anew on its way, is not here
+    let dirs: BTreeSet<&str> = names.iter().filter_map(|n| n.split_once('/')).map(|(d, _)| d).collect();
+    let held: BTreeSet<String> = {
+        let mut a = area(c, repo, false);
+        dirs.into_iter().flat_map(|d| a.names(d).into_iter().map(move |n| format!("{d}/{n}"))).collect()
+    };
+    for n in names.into_iter().filter(|n| held.contains(n)) {
+        if asked.as_ref().is_none_or(Asked::old) {
+            let at = Asked::now();
+            if !fresh.public_now(m)? {
+                return Err(CHANGED.into());
+            }
+            asked = Some(at);
+        }
+        area(c, repo, false).delete(&n)?;
+    }
+    area(c, repo, false).done()
+}
+
+// A repository on its way to public, written down in the device's folder
+// (`git-moves/<repo key>`) before the users service is asked to order its
+// record, and gone once it is public or private again
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Going {
+    repo: String,
+    // the signed record that says public; none where another device's change
+    // is taken back
+    public: Vec<u8>,
+    // whether a box may have it
+    sent: bool,
+    // the signed record that takes it back, before it is ordered
+    private: Vec<u8>,
+}
+
+fn going_at(c: &dyn Storage, repo: &str) -> std::path::PathBuf {
+    c.dir().join("git-moves").join(commonty_git_core::name::repo_key(repo))
+}
+
+fn write_going(c: &dyn Storage, g: &Going) -> Result<(), String> {
+    let at = going_at(c, &g.repo);
+    std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(g).map_err(|e| e.to_string())?;
+    commonty_storage::kept::write(&at, &bytes).map_err(|e| format!("{}: {e}", at.display()))
+}
+
+fn read_going(at: &Path) -> Result<Option<Going>, String> {
+    let read = |b: Vec<u8>| serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", at.display()));
+    commonty_storage::kept::read(at).map_err(|e| format!("{}: {e}", at.display()))?.map(read).transpose()
+}
+
+fn going_done(c: &dyn Storage, repo: &str) {
+    let _ = std::fs::remove_file(going_at(c, repo));
+}
+
+// A change to public that did not come to its end, finished if the boxes
+// have its record (that record), else undone: a new private record ordered
+// first, then what was sent cleared. The private copies are all there until
+// the record is
+fn settle(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<Option<Meta>, String> {
+    let Some(g) = read_going(&going_at(c, repo))? else { return Ok(None) };
+    let Some((_, m)) = locate(c, repo).0 else {
+        if fresh.whole(c) {
+            going_done(c, repo);
+        }
+        return Ok(None);
+    };
+    let ours = Meta::decode(&g.public);
+    if let Some(ours) = &ours {
+        if m.public && m.seq >= ours.seq {
+            let mut k = contents(c, repo, false, true)?;
+            let held: BTreeSet<String> = area(c, repo, false).lfs_objects().into_iter().collect();
+            k.named.retain(|o, _| held.contains(o));
+            // each was read back before the record was sent; one the boxes
+            // have no more leaves the private copies as they are
+            if listed_public(c, repo, &k.named, &k) {
+                match empty_private(c, repo, &k, &m, fresh) {
+                    Err(e) if e != CHANGED => {
+                        eprintln!("git {repo}: public; its private copies are not all gone yet: {e}");
+                        return Ok(Some(m));
+                    }
+                    _ => {}
+                }
+            }
+            going_done(c, repo);
+            return Ok(Some(m));
+        }
+        // private again since
+        if m.seq > ours.seq {
+            going_done(c, repo);
+            return Ok(None);
+        }
+    }
+    if g.sent && !(fresh.whole(c) && lists(c, repo)) {
+        return Err("a box that does not answer may have its record".into());
+    }
+    let head = fresh.head_now(&m)?;
+    let id = |b: &[u8]| (!b.is_empty()).then(|| id_of(b));
+    match head {
+        Some(Some(h)) if Some(h.meta) == id(&g.private) => {
+            let back = Meta::decode(&g.private).ok_or("the record that takes it back does not read")?;
+            private_now(c, repo, &back, fresh)?;
+        }
+        Some(Some(h)) if Some(h.meta) == id(&g.public) => take_back(c, repo, &m, g, fresh).map(|_| ())?,
+        None if ours.is_some() => take_back(c, repo, &m, g, fresh).map(|_| ())?,
+        // never ordered, or another device changed it since
+        _ => {
+            going_done(c, repo);
+            clean_public(c, repo, &m, fresh)?;
+        }
+    }
+    Ok(None)
+}
+
+// whether every box says what it holds of the public copy
+fn lists(c: &dyn Storage, repo: &str) -> bool {
+    let p = Public::of(c, repo);
+    p.stores.iter().all(|s| s.list(p.base()).is_ok())
+}
+
+// a new private record over the one that said public, `m` the private one the
+// boxes have, and then what was sent cleared
+fn take_back(c: &mut dyn Storage, repo: &str, m: &Meta, mut g: Going, fresh: &Fresh) -> Result<Meta, String> {
+    let mut next = m.clone();
+    if let Some(p) = Meta::decode(&g.public) {
+        next.seq = next.seq.max(p.seq);
+    }
+    next.seq += 1;
+    next.time = now();
+    let next = fresh.record_noted(c, next, &mut |n| {
+        g.private = n.encode();
+        write_going(c, &g)
+    })?;
+    private_now(c, repo, &next, fresh)?;
+    Ok(next)
+}
+
+fn private_now(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
+    let b = m.encode();
+    let mut a = area(c, repo, false);
+    a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+    if let Err(e) = a.done() {
+        eprintln!("git {repo}: not synced: {e}");
+    }
+    drop(a);
+    going_done(c, repo);
+    clean_public(c, repo, m, fresh)
+}
+
+// Private chosen for a repository the boxes say is private, `m`. The users
+// service may have a later record no box has: a change to public that never
+// came through, here or on another device. It is taken back, so what it sent
+// is cleared
+fn stay_private(c: &mut dyn Storage, repo: &str, m: Meta, fresh: &Fresh) -> Result<Meta, String> {
+    if let Err(e) = settle(c, repo, fresh) {
+        eprintln!("git {repo}: {e}");
+    }
+    let m = locate(c, repo).0.map_or(m, |(_, m)| m);
+    match fresh.head_now(&m) {
+        Ok(Some(Some(h))) if h.seq > m.seq => {
+            if !(fresh.whole(c) && lists(c, repo)) {
+                return Err("a box that does not answer may hold this repository's public files: it goes private once every box answers".into());
+            }
+            take_back(c, repo, &m, Going { repo: repo.to_string(), public: Vec::new(), sent: false, private: Vec::new() }, fresh)
+        }
+        Ok(_) => clean_public(c, repo, &m, fresh).map(|_| m),
+        // nothing said, and nothing in the clear: as it was
+        Err(_) if left_public(c, repo).is_empty() => Ok(m),
+        Err(e) => Err(e),
+    }
+}
+
+// Every change to public that did not come to its end, tried again. A change
+// holds the device's client from its first step to its last, so none is under
+// way here now
+fn settle_all(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>) {
+    if c.renews() {
+        return;
+    }
+    let dir = match std::fs::read_dir(c.dir().join("git-moves")) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => return eprintln!("git: which changes to public wait is not read: {e}"),
+    };
+    for at in dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_none()) {
+        let r = read_going(&at).and_then(|g| {
+            let Some(g) = g else { return Ok(()) };
+            let fresh = Fresh::with(reached_all(c), seen(&g.repo)?, crate::order::get(&c.owner()));
+            settle(c, &g.repo, &fresh).map(|_| ()).map_err(|e| format!("{}: {e}", g.repo))
+        });
+        if let Err(e) = r {
+            eprintln!("git: a change to public waits to be finished or undone: {e}");
+        }
+    }
 }
 
 // Every file of a repository going public, read back whole from the boxes;
 // those that are not there are sent again, twice at most
-fn read_back(c: &mut dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs: &[(String, Vec<u8>)], tips: &[(String, Vec<u8>)]) -> Result<(), String> {
+fn read_back(c: &mut dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, k: &Contents, m: &Meta, fresh: &Fresh) -> Result<(), String> {
+    let (packs, tips) = (&k.packs, &k.tips);
     for round in 0.. {
         let mut p = Public::of(c, repo);
         let mut why = String::new();
@@ -1288,6 +1510,10 @@ fn read_back(c: &mut dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs
         if round == 2 {
             return Err(format!("the boxes do not give back whole what was sent ({why}): the private copies stay"));
         }
+        // nothing more in the clear once it is private again
+        if !fresh.public_now(m)? {
+            return Err(CHANGED.into());
+        }
         for (id, bytes) in packs {
             p.put_all(Some((id, bytes)), &[])?;
         }
@@ -1299,7 +1525,8 @@ fn read_back(c: &mut dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs
 }
 
 // whether the boxes list every file of it
-fn listed_public(c: &dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs: &[(String, Vec<u8>)], tips: &[(String, Vec<u8>)]) -> bool {
+fn listed_public(c: &dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, k: &Contents) -> bool {
+    let (packs, tips) = (&k.packs, &k.tips);
     let mut p = Public::of(c, repo);
     let (objects, held): (BTreeSet<String>, BTreeSet<String>) = (p.lfs_objects().into_iter().collect(), p.packs().into_iter().collect());
     let dirs: BTreeSet<&str> = tips.iter().filter_map(|(n, _)| n.split_once('/')).map(|(d, _)| d).collect();
@@ -1309,6 +1536,38 @@ fn listed_public(c: &dyn Storage, repo: &str, lfs: &BTreeMap<String, u64>, packs
 
 // how long the users service's answer stands while files are cleared
 const ANSWER_HOLDS: std::time::Duration = std::time::Duration::from_secs(2);
+
+// When the users service was asked. A device that slept since has an old
+// answer though its own clock of running time stood still: the clock on the
+// wall counts too, and one that was set meanwhile makes the answer old
+struct Asked {
+    awake: std::time::Instant,
+    wall: std::time::SystemTime,
+}
+
+impl Asked {
+    fn now() -> Asked {
+        Asked { awake: std::time::Instant::now(), wall: std::time::SystemTime::now() }
+    }
+    fn old(&self) -> bool {
+        old_by(self.awake.elapsed(), self.wall.elapsed().ok())
+    }
+}
+
+// `wall`: None when the wall clock says it was asked later than now
+fn old_by(awake: std::time::Duration, wall: Option<std::time::Duration>) -> bool {
+    let off = std::time::Duration::from_secs(1);
+    awake > ANSWER_HOLDS || wall.is_none_or(|w| w > ANSWER_HOLDS || w + off < awake)
+}
+
+// the names of the public files the boxes list, but for its record
+fn left_public(c: &dyn Storage, repo: &str) -> Vec<String> {
+    let mut p = Public::of(c, repo);
+    ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+        .iter()
+        .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
+        .collect()
+}
 
 // A private repository's public copy a box kept while it was away goes
 // now, and every box purges it, retained versions too: a purge a box missed,
@@ -1322,13 +1581,8 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
     let b = m.encode();
     // what there is, listed before the question: nothing sent after the
     // answer is among it
-    let leftover: Vec<String> = {
-        let mut p = Public::of(c, repo);
-        ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
-            .iter()
-            .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
-            .collect()
-    };
+    let leftover = left_public(c, repo);
+    let mut asked = Asked::now();
     if let Err(e) = fresh.may_purge(c, m) {
         eprintln!("git {repo}: the public copy is not cleared now: {e}");
         return Ok(());
@@ -1336,15 +1590,14 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
     if !leftover.is_empty() {
         let mut p = Public::of(c, repo);
         p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
-        let mut asked = std::time::Instant::now();
         for n in leftover {
             // many files take a while, and the answer grows old
-            if asked.elapsed() > ANSWER_HOLDS {
+            if asked.old() {
+                asked = Asked::now();
                 if let Err(e) = fresh.may_purge(c, m) {
                     eprintln!("git {repo}: the rest of the public copy is not cleared now: {e}");
                     return Ok(());
                 }
-                asked = std::time::Instant::now();
             }
             p.delete(&n)?;
         }
@@ -1553,6 +1806,7 @@ fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
 /// repository (device::Settings::seen)
 pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>) {
     finish_deletes(c);
+    settle_all(c, seen);
     let held: Vec<Pending> = [purges_dir(c), purges_dir(c).join("history")]
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
@@ -2211,5 +2465,17 @@ mod named {
         assert!(named_in(&scan, &[junk.clone(), real.clone()], std::slice::from_ref(&tip)).is_ok());
         let e = named_in(&scan, &[junk], std::slice::from_ref(&tip)).unwrap_err();
         assert!(e.contains("nothing was moved"), "{e}");
+    }
+
+    // A laptop that slept: its own running time stood still, the wall clock
+    // did not; and one whose clock was set back
+    #[test]
+    fn an_answer_is_old_after_a_sleep_or_a_jump_of_the_clock() {
+        let ms = std::time::Duration::from_millis;
+        assert!(!super::old_by(ms(500), Some(ms(500))));
+        assert!(super::old_by(ms(2001), Some(ms(2001))));
+        assert!(super::old_by(ms(100), Some(ms(3_600_000))));
+        assert!(super::old_by(ms(100), None));
+        assert!(super::old_by(ms(1900), Some(ms(10))));
     }
 }

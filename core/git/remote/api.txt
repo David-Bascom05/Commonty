@@ -844,10 +844,11 @@ crate::repo: #[derive(Default, Clone)] pub struct Loaded
 crate::repo: #[derive(Default, Clone)] pub struct Loaded :: pub meta: Option<(Id, Meta)>
 crate::repo: #[derive(Default, Clone)] pub struct Loaded :: pub refs: BTreeMap<String, Vec<(Id, TipRecord)>>
 crate::repo: #[derive(Default, Clone)] pub struct Loaded :: pub refused: Vec<String>
+crate::repo: impl Asked
 crate::repo: impl Fresh
 crate::repo: impl Fresh :: pub fn may_publish(&self, c: &dyn Storage, m: Option<&Meta>) -> Result<(), String>
 crate::repo: impl Fresh :: pub fn may_purge(&self, c: &dyn Storage, m: &Meta) -> Result<(), String>
-crate::repo: impl Fresh :: pub fn record(&self, c: &dyn Storage, mut m: Meta) -> Result<Meta, String>
+crate::repo: impl Fresh :: pub fn record(&self, c: &dyn Storage, m: Meta) -> Result<Meta, String>
 crate::repo: impl Fresh :: pub fn seen(&self) -> u64
 crate::repo: impl Fresh :: pub fn still_public(&self, m: &Meta) -> bool
 crate::repo: impl Fresh :: pub fn sync(c: &mut dyn Storage, seen_meta: u64) -> Fresh

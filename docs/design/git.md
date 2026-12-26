@@ -95,7 +95,8 @@ leave the boxes once the encrypted copy is safe.
 - A device with an old view (the app's look at a repository it holds as
   private) lists what is left in the clear, then asks, and clears and purges
   only while the users service says its private record is current, asked
-  again every 2 seconds while it clears. No answer, or a repository the
+  again every 2 seconds while it clears, by the clock on the wall too, so
+  a device that slept asks again. No answer, or a repository the
   service knows no record of yet, clears nothing: another device may be
   making it public, whose files come before the record that says so.
 - A public repository's files deleted while it stays public (a deleted CI
@@ -274,8 +275,13 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails before
-  its record is on the boxes takes back the parts it wrote. Going public
+  in the clear to get there. Going public is
+  written down on the device (`git-moves/<repo>`) before its record is
+  ordered. If it fails, or the app is closed in it, the device's next look
+  finishes it when the boxes have the record; otherwise it orders a new
+  private record and then clears what was sent. Choosing private does the
+  same when the users service has a later record that no box has, every box
+  answering. Going public
   reads every pack, record and object back from the boxes, whole, before
   that record is written, sends again what is not there, and only then
   deletes from storage the objects it moved and no others, so an upload whose push has not come yet is

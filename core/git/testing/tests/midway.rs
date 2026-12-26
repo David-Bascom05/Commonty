@@ -23,6 +23,8 @@ type Then = Box<dyn FnOnce() + Send>;
 struct Midway {
     order: MemoryOrder,
     then: Mutex<Option<(PathBuf, usize, Then)>>,
+    // the boxes public Git is placed on, by name
+    placed: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 impl Midway {
@@ -49,7 +51,7 @@ impl Order for Midway {
         if let Some((_, _, f)) = due {
             f();
         }
-        None
+        self.placed.lock().unwrap().clone()
     }
 }
 
@@ -139,6 +141,15 @@ impl World {
     fn look(&self) {
         look(self.tmp.path());
     }
+    // the app closed at that point of going public: nothing after it runs
+    fn closed_at(&self, dir: &str, n: usize) {
+        self.order.once(self.tmp.path(), dir, n, || std::panic::resume_unwind(Box::new("the app was closed")));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.public(true))).is_err(), "not closed at {dir}");
+    }
+    // the public files the box holds beside the records of what it is
+    fn left(&self) -> [usize; 3] {
+        ["packs", "tips", "lfs"].map(|d| std::fs::read_dir(self.p("box/git/pub/garden").join(d)).map_or(0, |d| d.count()))
+    }
     // the parts of large files the box holds in the clear
     fn in_the_clear(&self) -> usize {
         clear(self.tmp.path()).len()
@@ -162,9 +173,13 @@ impl World {
 }
 
 fn look(top: &Path) {
-    let mut c = commonty_git_testing::open(&top.join("phone")).unwrap();
+    looked(top, "phone");
+}
+
+fn looked(top: &Path, device: &str) {
+    let mut c = commonty_git_testing::open(&top.join(device)).unwrap();
     let _ = c.sync();
-    Local::new(&top.join("phone-git"), "ann").tidy(&mut c, "garden").unwrap();
+    Local::new(&top.join(format!("{device}-git")), "ann").tidy(&mut c, "garden").unwrap();
 }
 
 fn clear(top: &Path) -> Vec<PathBuf> {
@@ -249,4 +264,120 @@ fn what_is_left_of_the_public_time_is_cleared() {
     w.look();
     assert_eq!(w.in_the_clear(), 0);
     w.all_there("phone");
+}
+
+// Going public fails once its packs are on the box and before the record is:
+// the repository stays private, and a look, or choosing private, clears what
+// was sent
+#[test]
+fn what_a_failed_change_sent_does_not_stay_in_the_clear() {
+    let w = world();
+    let (from, to) = (w.p("box/git/pub"), w.p("aside"));
+    w.order.once(w.tmp.path(), "packs", 1, move || {
+        std::fs::rename(&from, &to).unwrap();
+        std::fs::write(&from, b"no folder").unwrap();
+    });
+    assert!(w.public(true).is_err());
+    std::fs::remove_file(w.p("box/git/pub")).unwrap();
+    std::fs::rename(w.p("aside"), w.p("box/git/pub")).unwrap();
+    assert!(!w.is_public("laptop") && !w.is_public("phone"));
+    let left = || ["packs", "tips", "lfs"].map(|d| std::fs::read_dir(w.p("box/git/pub/garden").join(d)).map_or(0, |d| d.count()));
+    let after = left();
+    w.look();
+    let looked = left();
+    let chosen = w.public(false).is_ok();
+    assert_eq!((looked, left()), ([0; 3], [0; 3]), "left after the failure {after:?}, after a look, after choosing private (answered ok: {chosen})");
+}
+
+// The app is closed in the middle of going public: its next look undoes the
+// change, or finishes it once the box has the record
+#[test]
+fn a_change_the_app_was_closed_in_is_undone_or_finished() {
+    for dir in ["lfs", "packs", "tips"] {
+        let w = world();
+        w.closed_at(dir, 1);
+        assert_ne!(w.left(), [0; 3]);
+        // another device clears nothing by itself: it may still be running
+        w.look();
+        assert_ne!(w.left(), [0; 3], "{dir}");
+        looked(w.tmp.path(), "laptop");
+        assert_eq!(w.left(), [0; 3], "{dir}");
+        assert!(!w.is_public("laptop") && !w.is_public("phone"));
+        w.all_there("laptop");
+        // and it goes public after all, chosen again
+        w.public(true).unwrap();
+        assert!(w.is_public("phone"));
+        w.all_there("phone");
+    }
+    let w = world();
+    w.closed_at("meta", 1);
+    looked(w.tmp.path(), "laptop");
+    assert!(w.is_public("laptop") && w.is_public("phone"));
+    w.all_there("phone");
+    let mut c = w.client("laptop");
+    assert!(repo::area(&mut c, "garden", false).lfs_objects().is_empty() && repo::area(&mut c, "garden", false).packs().is_empty(), "the private copies are gone");
+}
+
+// Private chosen on the phone, whose laptop was closed part way and never
+// came back: the users service says public, and no box has that record
+#[test]
+fn choosing_private_takes_back_a_change_that_never_came_through() {
+    let w = world();
+    w.closed_at("tips", 1);
+    let phone = || w.local("phone").run(&mut w.client("phone"), Action::Visibility { repo: "garden".into(), public: false });
+    w.order.silent(true);
+    assert!(phone().is_err(), "nothing said, and files in the clear");
+    w.order.silent(false);
+    phone().unwrap();
+    assert_eq!(w.left(), [0; 3]);
+    looked(w.tmp.path(), "laptop");
+    assert!(!w.is_public("laptop") && !w.is_public("phone"));
+    w.all_there("laptop");
+}
+
+// Private chosen on the phone while the laptop still sends: it is private,
+// nothing stays in the clear, and nothing is lost
+#[test]
+fn private_chosen_in_the_middle_of_going_public_wins() {
+    for dir in ["lfs", "packs", "tips"] {
+        let w = world();
+        let top = w.tmp.path().to_path_buf();
+        w.order.once(w.tmp.path(), dir, 1, move || {
+            let mut c = commonty_git_testing::open(&top.join("phone")).unwrap();
+            Local::new(&top.join("phone-git"), "ann").run(&mut c, Action::Visibility { repo: "garden".into(), public: false }).unwrap();
+        });
+        assert!(w.public(true).is_err(), "{dir}");
+        looked(w.tmp.path(), "laptop");
+        assert_eq!(w.left(), [0; 3], "{dir}");
+        assert!(!w.is_public("laptop") && !w.is_public("phone"));
+        w.all_there("laptop");
+        w.all_there("phone");
+    }
+}
+
+// A box takes the record that says public and the write is still told as
+// failed: the repository is public, with every file
+#[test]
+fn a_record_taken_without_a_word_leaves_the_repository_whole() {
+    let w = world();
+    let mut c = w.client("laptop");
+    c.add_box(&w.p("box2"), "r2", "h2", "box2").unwrap();
+    c.sync().unwrap();
+    drop(c);
+    // public Git is placed on box2, which stops taking files before the
+    // record comes: box has it, and the write says no box that counts took it
+    let placed = w.order.placed.clone();
+    let pubs = w.p("box2/git/pub");
+    w.order.once(w.tmp.path(), "meta", 1, move || {
+        std::fs::remove_dir_all(&pubs).ok();
+        *placed.lock().unwrap() = Some(vec!["elsewhere".into(), "box2".into()]);
+    });
+    // the hook runs as the write of the record is counted
+    let blocked = w.p("box2/git/pub/garden/meta");
+    std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    std::fs::write(&blocked, b"no folder").unwrap();
+    let r = w.public(true);
+    assert!(w.is_public("laptop"), "{r:?}");
+    w.all_there("laptop");
+    assert!(r.is_ok(), "{r:?}");
 }
