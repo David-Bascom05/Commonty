@@ -28,6 +28,8 @@ function node(tag, props = {}) {
   };
   n.querySelector = (sel) => n.querySelectorAll(sel)[0] ?? null;
   n.contains = (x) => n === x || n.children.some((c) => c.contains(x));
+  n.insertBefore = (c, at) => { c.remove(); c.parent = n; c.isConnected = n.isConnected; n.children.splice(at ? n.children.indexOf(at) : n.children.length, 0, c); };
+  n.addEventListener = () => {};
   Object.defineProperty(n, "firstChild", { get: () => n.children[0] ?? null });
   n.style = { setProperty: (k, v) => { n.style[k] = v; } };
   n.classList = { toggle: (c, on) => { n.className = [...(n.className ?? "").split(" ").filter((x) => x && x !== c), ...(on ? [c] : [])].join(" "); } };
@@ -42,7 +44,9 @@ function music() {
   let told = () => {};
   const ask = () => { told(); return new Promise((ok) => { answer = ok; }); };
   const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {}, queued = {};
-    const icon = () => el("i"), cover = () => el("i");
+    const icon = () => el("i"), cover = () => el("i"), round = () => el("i"), dragging = false;
+    ${cut("function fill(")}
+    ${cut("function queueRow(")}
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
   return { ...m, page, lyrics: (l) => answer(l), names: (q) => answer(q), again: (f) => { told = f; } };
@@ -126,11 +130,11 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0, controlling = 0, told = 0;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0, controlling = 0, told = 0, pressing = false;
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
-    const loud = () => null, fullScreen = () => {};
+    const loud = () => null, fullScreen = () => {}, dragging = false;
     ${cut("function sym(")}
     ${cut("function drawBar() {")}
     ${cut("function press(")}
@@ -141,7 +145,7 @@ function bar(castTo = "") {
     const stopPolling = () => {}, setInterval = (f) => { second = f; return 1; }, followOn = () => {}, warmNext = () => {};
     ${cut("function startPolling(")}
     startPolling();
-    return { drawBar, control, press, poll: () => second(), set: (s) => { status = s; }, get: () => status };`);
+    return { drawBar, control, press, poll: () => second(), set: (s) => { status = s; }, get: () => status, hold: (on) => { pressing = on; } };`);
   const failed = [];
   const songs = () => new Map([["t1", { title: "One", artist: "A", lyrics: true }], ["t2", { title: "Two", artist: "B" }]]);
   const b = m(el, page, ask, (name) => el("span", { name }), songs, failed, castTo);
@@ -149,6 +153,21 @@ function bar(castTo = "") {
   return { ...b, page, asked, failed, big, sign: () => [big().ariaLabel, big().children.at(-1).name] };
 }
 const playing = (more = {}) => ({ track: "t1", ms: 1000, length: 10000, playing: true, order: [0, 1], queue: ["t1", "t2"], at: 0, ...more });
+
+test("the songs that follow are asked for ahead, and again when others follow", () => {
+  const asked = [];
+  const warmNext = new Function("ask", `let nextAsked = ""; ${cut("function warmNext(")} return warmNext;`)((a) => { asked.push(a); return Promise.resolve(); });
+  const radio = (queue, at = 0) => ({ playing: true, ms: 40, podcast: { record: {} }, queue, order: queue.map((_, i) => i), at });
+  warmNext({ ...radio(["a", "b"]), ms: 0 }); // its own start comes first
+  warmNext(radio(["a"])); // a radio that has not found its next song yet
+  assert.equal(asked.length, 0);
+  warmNext(radio(["a", "b"])); warmNext(radio(["a", "b"]));
+  assert.equal(asked.length, 1);
+  warmNext(radio(["a", "b", "c", "d", "e"])); warmNext(radio(["a", "b", "c", "d", "e"]));
+  assert.equal(asked.length, 2);
+  warmNext(radio(["a", "b", "c", "d", "e"], 1));
+  assert.deepEqual(asked, Array(3).fill({ do: "catalogueWarm", next: true }));
+});
 
 test("a second played moves the place and leaves every button the same one, so a press over it counts", () => {
   const b = bar();
@@ -165,6 +184,19 @@ test("a second played moves the place and leaves every button the same one, so a
   assert.ok(buttons().every((x, i) => x === was[i]) && was.length > 5);
   b.set(playing({ track: "t2", at: 1 })); b.drawBar();
   assert.notEqual(b.page.querySelector(".mu-seek"), seek);
+});
+
+test("a button held down stays while a radio finds more songs or another song begins, so the press counts", () => {
+  const b = bar(), next = () => b.page.querySelectorAll(".round").find((x) => x.label === "Next") ?? b.page.querySelectorAll(".round")[2];
+  b.set(playing()); b.drawBar();
+  const was = next();
+  b.set(playing({ queue: ["t1", "t2", "t3"], order: [0, 1, 2] })); b.drawBar();
+  assert.equal(next(), was);
+  b.hold(true);
+  b.set(playing({ track: "t2", at: 1 })); b.drawBar();
+  assert.equal(next(), was);
+  b.hold(false); b.drawBar();
+  assert.notEqual(next(), was);
 });
 
 test("Pause shows at the press, before the player has answered; two quick presses end where the last one says", async () => {
@@ -265,7 +297,7 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
   const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
-    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; } });
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);

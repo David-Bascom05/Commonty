@@ -15,6 +15,7 @@ use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
+use crate::photos_draft;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 use std::path::PathBuf;
@@ -314,6 +315,12 @@ pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { phot
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
+// an edit as the window sends it; none: no edits
+fn recipe(v: &Value) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
+    if v.is_null() { return Ok(None); }
+    serde_json::from_value(v.clone()).map(Some).map_err(|e| e.to_string())
+}
+
 fn opened(device: &Device) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     if let Some(o) = open(&s) { return Ok(o); }
@@ -383,6 +390,15 @@ fn id(v: &Value) -> Result<[u8; 32], String> {
 fn entry(lib: &Photos, e: &index::Entry) -> Value {
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": e.width, "h": e.height,
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
+}
+
+/// How many of these photos have something blurred in their edits, saved or
+/// kept aside. One whose edits cannot be read now counts too.
+pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
+    let p = photos(device)?;
+    let items: Vec<_> = { let l = p.read().unwrap_or_else(|e| e.into_inner()); ids.iter().filter_map(|i| l.get(i, false).filter(|i| i.edits.is_some()).cloned()).collect() };
+    let b = Store(device);
+    Ok(items.iter().filter(|i| commonty_photos_store::marks::read(&b, i).map_or(true, |e| e.edits.iter().chain(&e.made).any(|r| r.blurs()))).count())
 }
 
 /// What photos.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -457,7 +473,10 @@ impl PhotosExt for Device {
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
-            Ok(Some(f)) => eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals),
+            Ok(Some(f)) => {
+                eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals);
+                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
+            }
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
@@ -637,6 +656,41 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
+        if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
+            // the editor's, a record of its own: the library is not held for it
+            use commonty_photos_store::colours::{self, Change};
+            let color = || action["color"].as_str().ok_or("say which colour");
+            let c = match what {
+                "colours" => colours::read(&b),
+                "colourUsed" => colours::change(&b, &Change::Used(color()?))?,
+                "colourSave" => colours::change(&b, &Change::Save { color: color()?, name: action["name"].as_str().ok_or("say its name")? })?,
+                _ => colours::change(&b, &Change::Forget(color()?))?,
+            };
+            return Ok(json!({ "recent": c.recent, "saved": c.saved }));
+        }
+        if what == "edits" {
+            // its saved edits whole, for the editor to open on
+            let (i, draft) = {
+                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let i = lib.get(&id(action)?, shown).ok_or("no such photo")?.clone();
+                let draft = photos_draft::of(&lib, &i.id);
+                (i, draft)
+            };
+            let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
+            match draft {
+                Ok(draft) => d["draft"] = json!(draft),
+                Err(e) => d["unread"] = json!(e),
+            }
+            return Ok(d);
+        }
+        if what == "draft" {
+            // the editor's work so far, or none of it left
+            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            let i = id(action)?;
+            lib.get(&i, shown).ok_or("no such photo")?;
+            photos_draft::keep(&lib, &i, recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?)?;
+            return Ok(json!({ "ok": true }));
+        }
         if what == "shot" {
             // how it was taken, as its details are looked at: read from the
             // original, on this device or the boxes, the library let go
@@ -708,8 +762,13 @@ impl PhotosExt for Device {
             }
             "edit" => {
                 let i = id(action)?;
-                let recipe = if action["recipe"].is_null() { None } else { Some(serde_json::from_value(action["recipe"].clone()).map_err(|e| e.to_string())?) };
-                lib.change(&b, &i, commonty_app_device::device::now() as i64, |l| l.edit(&i, recipe))?;
+                let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
+                // `seen`: every edit the editor has shown; `instead`: those of
+                // another device this one was chosen over
+                let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()) };
+                if let Some(asked) = lib.edit_over(&b, &i, now, r, recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
+                // saved: a draft that cannot be taken away now is offered again, no more
+                if let Err(e) = photos_draft::keep(&lib, &i, None) { eprintln!("photos: a saved draft stays: {e}"); }
                 Ok(json!({ "ok": true }))
             }
             "trashDays" => {
@@ -717,7 +776,11 @@ impl PhotosExt for Device {
                 lib.set_trash_days(&b, days)?;
                 Ok(json!({ "ok": true }))
             }
-            "emptyTrash" => Ok(json!({ "gone": lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)? })),
+            "emptyTrash" => {
+                let gone = lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
+                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
+                Ok(json!({ "gone": gone }))
+            }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" => {
                 let album = action["album"].as_str().filter(|a| a.len() == 32 && a.bytes().all(|c| c.is_ascii_hexdigit())).ok_or("say which album")?.to_string();
                 let entries = ids.clone();
