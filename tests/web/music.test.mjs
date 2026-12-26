@@ -128,7 +128,7 @@ function bar(castTo = "") {
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
   const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null;
     const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
-    const noJump = () => {}, names = () => ({}), fromOf = () => null, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
+    const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
     ${cut("function drawBar() {")}
     ${cut("function control(")}
