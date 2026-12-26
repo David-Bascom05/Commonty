@@ -1848,11 +1848,28 @@ fn desktop() -> Vec<Step> {
         s("PhotoCloseKept", "__w.click('.c-popup-foot c-button button', 'Keep editing'); __w.click('.ph-act[aria-label=Undo]')", "=document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // Escape is the same way out; the question's own Escape is Keep editing
         s("PhotoEscape", "(() => { __w.click('.ph-act[aria-label=\"Turn right\"]'); const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); press(); window.__asked = document.querySelector('.c-popup h2')?.textContent; press(); __w.click('.ph-act[aria-label=Undo]'); })()", "=document.querySelector('c-header').classList.contains('sub') && window.__asked === \"Save this photo's edits?\" && document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // Android's own back is that way out too; back again is Keep editing
+        s("PhotoPhoneBack", "(() => { __w.click('.ph-act[aria-label=\"Turn right\"]'); const first = window.__back(); window.__asked = document.querySelector('.c-popup h2')?.textContent; window.__took = first && window.__back(); __w.click('.ph-act[aria-label=Undo]'); })()", "=window.__took === true && window.__asked === \"Save this photo's edits?\" && document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // its four sliders; the editor's controls are measured at each size
         // (walk_layout.js): none is pressed flat
         s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 4"),
-        // the eyedropper's glass, and the colour it took
-        s("PhotoDropper", "(async () => { __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && !document.querySelector('.ph-lens') && document.querySelector('.ph-mk [aria-pressed=true][aria-label^=Colour]')?.value === window.__glass"),
+        // the eyedropper's glass, and the colour it took and copied (the walk's
+        // press is no person's, which the clipboard asks for: what is written is read here)
+        s("PhotoDropper", "(async () => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.__copied = await (await item.getType('text/plain')).text(); } } }); __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && window.__copied === window.__glass && (window.__told ||= document.querySelector('.ph-ed-waits').textContent === `${window.__glass} copied`) && !document.querySelector('.ph-lens') && (() => { __w.click('.ph-chip'); const took = document.querySelector('.c-col-numbers input[aria-label=HEX]')?.value; __w.click('.ph-chip'); return took === window.__glass; })()"),
+        // drawn, moved, its colour typed, saved for the account, deleted, undone;
+        // Revert takes the words being typed too
+        s("PhotoMarkup", "(async () => { window.__marked = null; const wait = (n) => new Promise((done) => setTimeout(done, n)); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); const key = (key, o = {}) => stage.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...o })); const px = (x, y) => { const c = document.querySelector('.ph-mark'), b = c.getBoundingClientRect(); return [...c.getContext('2d').getImageData(Math.round((r.left + r.width * x - b.left) * devicePixelRatio), Math.round((r.top + r.height * y - b.top) * devicePixelRatio), 1, 1).data].join(); }; __w.click('.ph-mk [aria-label=Rectangle]'); to('pointerdown', 0.2, 0.2); to('pointermove', 0.4, 0.4); to('pointerup', 0.4, 0.4); __w.click('.ph-mk [aria-label=Select]'); to('pointerdown', 0.2, 0.3); to('pointermove', 0.3, 0.3); to('pointerup', 0.3, 0.3); __w.click('.ph-chip'); const hex = document.querySelector('.c-col-numbers input[aria-label=HEX]'); hex.value = '#1D5C42'; hex.dispatchEvent(new Event('change')); __w.click('.c-col-add'); const kept = document.querySelectorAll('.c-col-saved input').length; __w.click('.ph-chip'); key('Escape'); await wait(50); const moved = px(0.3, 0.3), left = px(0.2, 0.3); to('pointerdown', 0.3, 0.3); to('pointerup', 0.3, 0.3); key('Delete'); await wait(50); const gone = px(0.3, 0.3); key('z', { ctrlKey: true }); await wait(50); const back = px(0.3, 0.3); __w.click('.ph-mk [aria-label=Text]'); to('pointerdown', 0.5, 0.5); document.querySelector('.ph-words').value = 'typing'; __w.click('.ph-ed-top c-button button', 'Revert to original'); await wait(50); const c = document.querySelector('.ph-mark'), clear = !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); window.__marked = [moved, left, gone, back, kept, clear].join(' '); while (!document.querySelector('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); })()", "=(window.__note = `marks: ${window.__marked}`) && window.__marked === '29,92,66,255 0,0,0,0 0,0,0,0 29,92,66,255 1 true'"),
+        // the colour menu with six colours saved, all of it inside the stage:
+        // taller than a low window, it scrolls and nothing in it is pressed
+        // flat (walk_layout.js); then removed again
+        s("PhotoColour", "(async () => { __w.click('.ph-chip'); const hue = document.querySelector('.c-col-rail.hue'); for (let i = 0; i < 6; i++) { hue.value = String(20 + i * 50); hue.dispatchEvent(new Event('input')); hue.dispatchEvent(new Event('change')); __w.click('.c-col-add'); document.activeElement.blur(); } __w.click('.c-colour c-tabs button', 'HSL'); await new Promise((done) => setTimeout(done, 100)); const m = document.querySelector('.c-colour').getBoundingClientRect(), st = document.querySelector('.ph-ed-stage').getBoundingClientRect(); window.__menu = [m.top - st.top, st.bottom - m.bottom].map(Math.round); })()", "=(window.__note = `menu ${window.__menu} px inside the stage`) && window.__menu?.every((n) => n >= 0) && document.querySelectorAll('.c-col-saved > div').length >= 6 && document.querySelectorAll('.c-col-numbers input').length === 4"),
+        s("PhotoColourGone", "(async () => { while (document.querySelector('.c-col-x')) { __w.click('.c-col-x'); } __w.click('.ph-chip'); })()", "=!document.querySelector('.c-colour') && delete navigator.clipboard"),
+        // the other tools as they are in hand, for the check of every control's
+        // height at each size: words being typed, then a mark picked with the
+        // eyedropper on
+        s("PhotoTyping", "(() => { __w.click('.ph-mk [aria-label=Text]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.3, pointerId: 1, pointerType: 'mouse', bubbles: true })); const words = document.querySelector('.ph-words'); words.value = 'Lake'; words.dispatchEvent(new Event('input')); })()", "=document.querySelector('.ph-words')?.value === 'Lake' && document.querySelector('.ph-mk c-slider').textContent.includes('Size')"),
+        s("PhotoPicked", "(() => { const words = document.querySelector('.ph-words'); words.value = ''; words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); __w.click('.ph-mk [aria-label=Ellipse]'); to('pointerdown', 0.2, 0.2); to('pointermove', 0.4, 0.4); to('pointerup', 0.4, 0.4); __w.click('.ph-mk [aria-label=Select]'); to('pointerdown', 0.2, 0.3); to('pointerup', 0.2, 0.3); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); })()", "=!document.querySelector('.ph-words') && !document.querySelector('.ph-mk [aria-label=Delete]').disabled && document.querySelector('.ph-ed-stage').classList.contains('picking')"),
+        s("PhotoPickedGone", "(() => { __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); __w.click('.ph-mk [aria-label=Delete]'); })()", "=document.querySelector('.ph-mk [aria-label=Delete]').disabled && !document.querySelector('.ph-lens')"),
         // words placed in the editor export as the editor drew them: its own
         // canvas (over white) against the device's export of the saved recipe
         // (photos-render's `edited`, on a white picture of the same size).
@@ -1864,12 +1881,14 @@ fn desktop() -> Vec<Step> {
         // software. The steps between wait on what they need (the words
         // drawn, the save made), never on a set time
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
-            document.querySelector('.ph-mk .ph-input').value = 'Lake house, AVA 2025';\
-            __w.click('.ph-mk .ph-btn', 'Text');\
-            document.querySelector('.ph-mk > button[aria-label^=Colour]').click();\
+            __w.click('.ph-mk [aria-label=Text]');\
             const mark = document.querySelector('.ph-mark'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect();\
             const [bx, by] = [r.left - mark.getBoundingClientRect().left, r.top - mark.getBoundingClientRect().top].map((n) => Math.round(n * devicePixelRatio));\
             document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, pointerType: 'mouse', bubbles: true }));\
+            const words = document.querySelector('.ph-words'); words.value = 'Lake house, AVA 2025';\
+            words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));\
+            document.querySelector('.ph-ed-stage').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));\
+            await new Promise((done) => setTimeout(done, 50));\
             while ((window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0)) await new Promise((done) => setTimeout(done, 10));\
             const [W, H] = [r.width, r.height].map((n) => Math.round(n * devicePixelRatio));\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
@@ -1940,12 +1959,15 @@ fn desktop() -> Vec<Step> {
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
-        s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
+        // the pointer comes to its button, then clicks
+        s("PhotoMap", "(() => { window.__mapErrors = window.__errors.length; [...document.querySelectorAll('.ph-nav button')].find((b) => b.textContent.trim() === 'Map').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })()", "=(window.__note = `map on screen ${Math.round(window.__map?.first)} ms after the click (${JSON.stringify(window.__mapPhases)}), drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && window.__map.first >= 0 && window.__map.first < 300 && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
         s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
         s("PhotoMapBack", "document.querySelector('.ph-act[aria-label=Back]').click()", ".ph-nav button"),
+        // the way back to it: the same map, where it was left
+        s("PhotoMapAgain", "(() => { const box = document.querySelector('.ph-map'); window.__again = null; __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]'); setTimeout(() => { window.__left = box.dataset.zoom; __w.click('.ph-nav button', 'Photos'); setTimeout(() => { const off = [...document.querySelectorAll('link[href*=maplibre]')].every((l) => l.media === 'not all'); __w.click('.ph-nav button', 'Map'); setTimeout(() => { window.__again = off && document.querySelector('.ph-map') === box; }, 50); }, 500); }, 800); })()", "=(window.__note = `map again ${Math.round(window.__map?.first)} ms after the click, zoom ${window.__left}`) && window.__again === true && window.__map.first >= 0 && window.__map.first < 100 && document.querySelector('.ph-map').dataset.zoom === window.__left && document.querySelector('.ph-map canvas')"),
         // no planet on the fleet and no photo with a place (David
         // 2026-12-14: a blank map in 0.13): the world built into the app,
         // land drawn, and it zooms
@@ -2980,7 +3002,7 @@ const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPin
 
 // the steps that show the photo editor's controls
 #[cfg(not(target_os = "android"))]
-const EDITOR: [&str; 3] = ["PhotoEdit", "PhotoAdjust", "PhotoDropper"];
+const EDITOR: [&str; 7] = ["PhotoEdit", "PhotoAdjust", "PhotoDropper", "PhotoMarkup", "PhotoColour", "PhotoTyping", "PhotoPicked"];
 
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
@@ -3297,6 +3319,11 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
+        // the account's colours, as photos-store answers them, none kept
+        "colours" => Ok(json!({ "recent": [], "saved": [] })),
+        "colourUsed" => Ok(json!({ "recent": [action["color"]], "saved": [] })),
+        "colourForget" => Ok(json!({ "recent": [], "saved": [] })),
+        "colourSave" => Ok(json!({ "recent": [], "saved": [{ "name": action["name"], "color": action["color"] }] })),
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
@@ -3319,6 +3346,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "edits" => Ok(json!({ "edits": null, "made": null, "apart": null, "draft": null })),
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "bytes": 27_400_000, "place": { "lat": 40.71, "lon": -74.0 }, "near": commonty_app_photos::map::near(40.71, -74.0), "from": "a program", "caption": null })),
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),

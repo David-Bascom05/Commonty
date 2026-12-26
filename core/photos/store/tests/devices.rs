@@ -1,8 +1,9 @@
 // One library, two devices, each on its own storage client over one box: what
 // each changes apart is kept, on the photo and on the album.
 use commonty_photos_core::library::Library;
+use commonty_photos_store::colours::{self, Change};
 use commonty_photos_store::library::Upload;
-use commonty_photos_store::{joined, Added, Blobs, Given, Photos};
+use commonty_photos_store::{joined, marks, Added, Blobs, Given, Photos};
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
@@ -181,4 +182,194 @@ fn a_saved_revert_gives_the_original_back_on_every_device() {
         assert_eq!(edits(&w, d), None, "device {d}");
         assert_eq!(w.devices[d].1.get(&w.id, false).unwrap().caption.as_deref(), Some("the lake"));
     }
+}
+
+// a colour saved, named or removed on one device is so on the other, and what
+// each did before it saw the other's is all kept
+#[test]
+fn saved_colours_are_on_every_device() {
+    let mut w = world();
+    let names = |w: &World, d: usize| { let mut n: Vec<String> = colours::read(&w.devices[d].0).saved.into_iter().map(|s| s.name).collect(); n.sort(); n };
+    let does = |w: &World, d: usize, c: Change| colours::change(&w.devices[d].0, &c).map(drop);
+    does(&w, 0, Change::Save { color: "#1d5c42ff", name: " Sea " }).unwrap();
+    does(&w, 0, Change::Save { color: "#FF0000FF", name: "Red" }).unwrap();
+    does(&w, 0, Change::Used("#FF0000FF")).unwrap();
+    w.sync();
+    assert_eq!((names(&w, 0), names(&w, 1)), (vec!["Red".to_string(), "Sea".into()], vec!["Red".into(), "Sea".into()]));
+    assert_eq!(colours::read(&w.devices[1].0).recent, ["#FF0000FF"]);
+    // one names, the other removes and saves, neither having seen the other's
+    does(&w, 0, Change::Save { color: "#1D5C42FF", name: "Lake" }).unwrap();
+    does(&w, 1, Change::Forget("#FF0000FF")).unwrap();
+    w.sync();
+    does(&w, 1, Change::Save { color: "#1D447080", name: "Sky" }).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!(names(&w, d), ["Lake", "Sky"], "device {d}"); }
+    for (color, name) in [("red", "Red"), ("#1D5C42FF", " "), ("#1D5C42FF", &"x".repeat(61))] {
+        assert!(does(&w, 0, Change::Save { color, name }).is_err());
+    }
+}
+
+// how solid marks are, and the edit before another version's, on every
+// device; the marks of the edit that lost are as they were too, and the
+// record goes with its photo
+#[test]
+fn marks_are_as_solid_on_every_device() {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let recipe = |x: f32, o: f32| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": [{ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o }] })).unwrap() };
+    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r) };
+    let on = |w: &World, d: usize| marks::read(&w.devices[d].0, w.devices[d].1.library().get(&id).unwrap()).unwrap();
+    edit(&mut w, 0, T + 1, Some(recipe(0.1, 0.3))).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.1, 0.3)), None), "device {d}"); }
+    // both edit apart: the later is shown, with its own opacity, on both
+    edit(&mut w, 0, T + 9, Some(recipe(0.2, 0.4))).unwrap();
+    edit(&mut w, 1, T + 5, Some(recipe(0.3, 0.6))).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.2, 0.4)), None), "device {d}"); }
+    for d in 0..2 { assert_eq!(on(&w, d).apart, [recipe(0.3, 0.6)], "device {d}: the other is kept"); }
+    // refused: nothing of it is kept
+    assert!(edit(&mut w, 0, T + 10, Some(recipe(0.2, 1.5))).is_err());
+    assert_eq!(on(&w, 0).edits, Some(recipe(0.2, 0.4)));
+    // one that does not read is said, never shown as solid
+    let name = format!("photos/marks/{}", hex::encode(id));
+    let was = w.devices[0].0.get(&name).unwrap();
+    w.devices[0].0.put(&name, b"[]").unwrap();
+    assert!(marks::read(&w.devices[0].0, w.devices[0].1.library().get(&id).unwrap()).is_err());
+    assert!(edit(&mut w, 0, T + 11, Some(recipe(0.5, 0.5))).is_err());
+    w.devices[0].0.put(&name, &was).unwrap();
+    // gone for good with the photo
+    w.change(0, T + 12, |l, id| l.trash(id, T + 12)).unwrap();
+    let (b, p) = &mut w.devices[0];
+    assert_eq!(p.purge(b, T + 13, true, true).unwrap(), 1);
+    assert!(b.list("photos/marks/").unwrap().is_empty());
+}
+
+// another device saved since this one's editor opened: nothing is saved
+// until the person chose, also where Photos here has not looked yet
+#[test]
+fn an_edit_over_another_devices_is_asked_about() {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let turned = |turns| Some(Recipe { turns, ..Default::default() });
+    // its clock runs a day ahead
+    { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + 86_400, turned(1), None, &[], &[]).unwrap(), None); }
+    for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
+    let (b, p) = &mut w.devices[0];
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, &[], &[]).unwrap().unwrap().there, turned(1));
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, turned(1), "nothing saved");
+    // the same edit made twice is no question
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(1), None, &[], &[]).unwrap(), None);
+    assert_eq!(p.edit_over(b, &id, T + 6, turned(2), turned(1), &[], turned(1).as_slice()).unwrap(), None);
+    w.sync();
+    for (b, p) in &w.devices {
+        let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+        assert_eq!((e.edits, e.made, e.apart), (turned(2), None, turned(1).into_iter().collect()));
+    }
+}
+
+// storage that refuses to write a photo's entry
+struct NoEntries<'a>(&'a Device, bool);
+impl Blobs for NoEntries<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.1 && n.starts_with("photos/e/") { Err("away".into()) } else { self.0.get(n) } }
+    // with the second, nor to read it
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { if n.starts_with("photos/e/") { Err("refused".into()) } else { self.0.put(n, b) } }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// the entry's writing fails, twice and thrice: the edit still stored keeps
+// its opacities, the same marks saved more or less solid included
+#[test]
+fn an_edit_not_written_leaves_the_stored_ones_marks() {
+    for away in [true, false] { not_written(away); }
+}
+fn not_written(away: bool) {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let recipe = |marks: &[(f32, f32)]| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": marks.iter().map(|(x, o)| serde_json::json!({ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o })).collect::<Vec<_>>() })).unwrap() };
+    let was = recipe(&[(0.1, 0.3), (0.2, 0.4)]);
+    let (b, p) = &mut w.devices[0];
+    p.edit(b, &id, T + 1, Some(was.clone())).unwrap();
+    for (n, r) in [recipe(&[(0.1, 0.9)]), recipe(&[(0.5, 0.5)]), recipe(&[(0.1, 0.8), (0.2, 0.7)])].into_iter().enumerate() {
+        assert!(p.edit(&NoEntries(b, away), &id, T + 2 + n as i64, Some(r)).is_err());
+        p.refresh(b).unwrap();
+        let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+        assert_eq!((e.edits, e.made), (Some(was.clone()), None), "after {} failed", n + 1);
+    }
+    // a favourite after that is no edit
+    if !away { p.change(b, &id, T + 20, |l| l.favourite(&id, true)).unwrap();
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(was)); }
+    // and one that is written is what is there
+    let now = recipe(&[(0.1, 0.6)]);
+    p.edit(b, &id, T + 30, Some(now.clone())).unwrap();
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(now));
+}
+
+// the editor is open here on the photo without edits; other devices save, one
+// after the other, before Save here. Each of theirs is asked about once and
+// kept, whichever of them the join shows
+#[test]
+fn edits_that_come_while_the_editor_is_open_are_each_asked_about() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns: u8| Recipe { turns, flip: true, ..Default::default() };
+    // `mine_first`: saved here once already, over nothing, while theirs was on its way
+    for (mine_first, clock) in [(false, 0), (true, 50), (true, 0)] {
+        let mut w = world();
+        let id = w.id;
+        let mine = Recipe { brightness: 0.2, ..Default::default() };
+        let (mut over, mut seen) = (None, vec![]);
+        if mine_first {
+            let (b, p) = &mut w.devices[0];
+            assert_eq!(p.edit_over(b, &id, T + 20, Some(mine.clone()), None, &[], &[]).unwrap(), None);
+            over = Some(mine.clone());
+        }
+        let last = Recipe { brightness: 0.4, ..Default::default() };
+        for n in [1, 2] {
+            // the other device, which has not heard of any here
+            let (b, p) = &mut w.devices[1];
+            p.edit(b, &id, T + clock + n, Some(turned(n as u8))).unwrap();
+            for d in [1, 0, 1] { w.devices[d].0.client().sync().unwrap(); }
+            // no look at Photos in between: Save meets what is stored
+            let (b, p) = &mut w.devices[0];
+            let asked = p.edit_over(b, &id, T + 100, Some(last.clone()), over.clone(), &seen, &[]).unwrap();
+            let asked = asked.unwrap_or_else(|| panic!("not asked: {mine_first} {clock} {n}: {:?}", marks::read(b, p.library().get(&id).unwrap())));
+            assert_eq!(asked.unseen, [turned(n as u8)], "{mine_first} {clock} {n}");
+            // Keep theirs, or closed: seen by now
+            seen.extend(asked.unseen);
+            over = asked.there;
+        }
+        let (b, p) = &mut w.devices[0];
+        assert_eq!(p.edit_over(b, &id, T + 100, Some(last.clone()), over, &seen, &[turned(2)]).unwrap(), None);
+        w.sync();
+        for (b, p) in &w.devices {
+            let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+            assert_eq!((e.edits, e.made, e.apart), (Some(last.clone()), None, vec![turned(2)]), "{mine_first} {clock}");
+        }
+    }
+}
+
+// both came before Save: one question, and none of the two is lost
+#[test]
+fn two_edits_that_came_are_one_question() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns: u8| Recipe { turns, flip: true, ..Default::default() };
+    let (mine, mut w) = (Recipe { brightness: 0.2, ..Default::default() }, world());
+    let id = w.id;
+    // the two others save without having seen each other
+    for d in [0, 1] { let (b, p) = &mut w.devices[d]; p.edit(b, &id, T + 1 + d as i64, Some(turned(1 + d as u8))).unwrap(); }
+    w.sync();
+    let (b, p) = &mut w.devices[0];
+    let asked = p.edit_over(b, &id, T + 5, Some(mine.clone()), None, &[], &[]).unwrap().expect("asked");
+    assert_eq!((&asked.there, &asked.unseen), (&Some(turned(2)), &vec![turned(2), turned(1)]));
+    // the one that is stored was shown, the one beside it was not
+    let again = p.edit_over(b, &id, T + 5, Some(mine.clone()), asked.there.clone(), &[], &[]).unwrap().expect("asked");
+    assert_eq!(again.unseen, [turned(1)]);
+    assert_eq!(p.edit_over(b, &id, T + 5, Some(mine.clone()), asked.there, &asked.unseen, &asked.unseen).unwrap(), None);
+    let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+    assert_eq!((e.edits, e.apart.len()), (Some(mine), 2));
 }

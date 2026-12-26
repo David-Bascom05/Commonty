@@ -64,7 +64,10 @@ export const photoEdit = {
       marking: () => part === "Markup" && !space && Boolean(src),
       // a step done: it can be undone from here
       done() { history.push(recipe); buttons(); },
-      waits(text) { waits.textContent = text; },
+      // words being typed: a change, a step once they are written
+      typing() { buttons(); },
+      // a note over the photo; with `was`, only in that one's place
+      waits(text, was = waits.textContent) { if (waits.textContent === was) waits.textContent = text; },
       wrong: (e) => fail(e),
     };
     const marks = markup(ed);
@@ -192,17 +195,38 @@ export const photoEdit = {
     }
 
     // where the person is in what they did
-    const to = (way) => { stepped(); const r = history[way](); if (!r) return; recipe = r; marks.let(); paint(); controls(); buttons(); };
+    // (what is in hand is put down first: words being typed are a step too)
+    const to = (way) => { stepped(); marks.let(); const r = history[way](); if (!r) return; recipe = r; paint(); controls(); buttons(); };
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
-    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); recipe = plain(); marks.let(); paint(); controls(); ed.done(); } });
+    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); } });
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
-    const unsaved = () => Boolean(src) && !same(recipe, saved);
+    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, saved));
     function buttons() {
-      undo.disabled = !history.canUndo;
+      undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
-      revert.disabled = !src || same(recipe, plain());
+      revert.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
       tell(invoke, fail);
+      drafted();
+    }
+    // what is not saved is kept on this device half a second after each
+    // change, sealed: a lock that comes by itself takes nothing
+    let due = null, drafts = Promise.resolve(), inDraft = null;
+    const met = []; // every edit of this photo the person was shown
+    let spare = false; // the draft kept is one only Redo brings: it stays until there is another
+    const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: inside(r.markup) });
+    function drafted() {
+      clearTimeout(due);
+      due = src ? setTimeout(draft, 500) : null;
+    }
+    function draft() {
+      clearTimeout(due);
+      due = null;
+      const now = unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: inside(marks.whole.markup) }, over: sendable(saved) }) : null;
+      if (now === inDraft || (!now && spare)) return;
+      spare = false;
+      inDraft = now;
+      drafts = drafts.then(() => invoke("photos", { action: { do: "draft", id: p.id, recipe: null, ...JSON.parse(now) } })).catch((e) => { if (!over && String(e) !== "locked") fail(e); });
     }
     const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
     // a phone's back arrow
@@ -215,9 +239,55 @@ export const photoEdit = {
       marks.let();
       save.disabled = true;
       const sent = recipe;
+      // kept first: the save may take long, or not be made. And no draft may
+      // come after the save it went into
+      draft();
+      await drafts;
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(sent, plain()) ? null : { ...sent, markup: inside(sent.markup) } } }); } catch (e) { buttons(); fail(e); return false; }
+      const instead = []; // another device's, which one's own were chosen over
+      const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), seen: met, instead, ...more } });
+      try {
+        let answer = await send();
+        // another device saved this photo's edits while they were open here:
+        // `there` is stored now, `unseen` is every one not shown yet
+        while (answer.changed) {
+          const { there, unseen } = answer, choice = await chosen();
+          if (over) return false;
+          if (choice === "mine") {
+            met.push(...unseen);
+            instead.push(...unseen);
+            answer = await send({ over: there });
+            continue;
+          }
+          if (choice === "theirs") {
+            // the stored one, or one that a save here took the place of
+            const moved = !same({ ...plain(), ...(there ?? {}) }, saved), theirs = moved ? there : unseen[0];
+            const others = unseen.filter((r) => !same(r, theirs ?? plain()));
+            met.push(...unseen);
+            if (!moved) {
+              answer = await send({ recipe: theirs, over: there, instead: [...others, ...(there ? [there] : [])] });
+              if (answer.changed) continue;
+              inDraft = null; // it went with that save
+            }
+            // these stay one Undo away, and are kept as a draft
+            draft();
+            spare = true;
+            for (const r of others) history.push({ ...plain(), ...r });
+            saved = { ...plain(), ...(theirs ?? {}) };
+            recipe = structuredClone(saved);
+            history.push(recipe);
+            paint();
+            controls();
+          }
+          buttons();
+          return false;
+        }
+      } catch (e) { buttons(); fail(e); return false; }
       saved = sent;
+      clearTimeout(due); // what was done since is the next one
+      due = null;
+      inDraft = null; // it went with the save
+      spare = false;
       buttons();
       forgetMonths();
       toast("Saved");
@@ -226,11 +296,13 @@ export const photoEdit = {
     const done = async () => { if (await keep()) back(); };
     // asked once at a time; closing the question is Keep editing
     let asking = null;
-    const question = () => (asking ??= new Promise((answered) => {
+    const ask = (title, text, choices) => (asking ??= new Promise((answered) => {
       const end = (answer) => { if (!asking) return; asking = null; box.close(); answered(answer); };
-      const box = popup({ title: "Save this photo's edits?", className: "small", body: el("p", { className: "c-popup-text", text: "They are not saved yet." }), onclose: () => end("keep"),
-        foot: [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]].map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
+      const box = popup({ title, className: "small", body: el("p", { className: "c-popup-text", text }), onclose: () => end("keep"),
+        foot: choices.map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
     }));
+    const question = () => ask("Save this photo's edits?", "They are not saved yet.", [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]]);
+    const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
       async settle() {
@@ -238,7 +310,7 @@ export const photoEdit = {
         if (!unsaved()) return true;
         const answer = await question();
         if (answer === "save") return keep();
-        if (answer === "discard") { recipe = saved; paint(); controls(); ed.done(); }
+        if (answer === "discard") { marks.drop(); recipe = saved; paint(); controls(); ed.done(); }
         return answer === "discard";
       },
     };
@@ -274,6 +346,7 @@ export const photoEdit = {
     seen.observe(stage);
     photoEdit.leave = () => {
       stepped();
+      if (due) draft();
       over = true;
       open = null;
       tell(invoke, fail);
@@ -288,14 +361,41 @@ export const photoEdit = {
     };
 
     // the photo and what was saved of its edits, both from this device
-    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } })])).then(([img, d]) => {
+    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
       if (over) return;
       if (!img) { ed.waits("This photo has no picture on this device yet"); return; }
       const shape = { w: img.naturalWidth, h: img.naturalHeight };
       src = Math.abs(d.width / d.height - shape.w / shape.h) < 0.01 ? { w: d.width, h: d.height } : shape;
-      saved = { ...plain(), ...(d.edits ?? {}) };
+      saved = { ...plain(), ...(was.edits ?? {}) };
       recipe = structuredClone(saved);
-      history = steps(recipe);
+      // another version saved over what was done here: that is one step back
+      history = steps(was.made ? { ...plain(), ...was.made } : recipe);
+      met.push(...[was.edits, was.made, ...(was.apart ?? [])].filter(Boolean));
+      if (was.apart?.length) {
+        // chosen over, or saved later, than another device's: those are a step back too
+        const [first, ...more] = was.apart.map((r) => ({ ...plain(), ...r }));
+        history = steps(first);
+        for (const r of more) history.push(r);
+        if (was.made) history.push({ ...plain(), ...was.made });
+        history.push(recipe);
+        toast("Another device edited this photo too. Undo brings its edits back.", "long");
+      }
+      if (was.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
+      if (was.unread) fail(was.unread);
+      if (was.draft) {
+        // not saved when the app locked or stopped: one step further
+        const { recipe: mine, over: from } = was.draft;
+        inDraft = JSON.stringify({ recipe: mine, over: from });
+        history.push({ ...plain(), ...mine });
+        if (same(from ?? plain(), saved)) {
+          recipe = { ...plain(), ...mine };
+          toast("Your unsaved edits are back. Undo takes them away.", "long");
+        } else {
+          recipe = history.undo();
+          spare = true;
+          toast("This photo's edits were changed since. Redo brings back the ones you had not saved.", "long");
+        }
+      }
       img.alt = "";
       img.draggable = false;
       picture.replaceChildren(img, pieces);

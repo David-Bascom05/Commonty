@@ -132,39 +132,40 @@ fn colour(c: &str) -> [f32; 3] {
 }
 
 // one mark, as the editor's canvas strokes it: round ends and joins, the
-// highlighter at 45%; words filled in the editor's font (text.rs)
+// highlighter at 45%, or the opacity it was given; words filled in the editor's font (text.rs)
 fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
     let h = img.height() as f32;
     let at = |p: &Point| (p.x * w, p.y * h);
-    let (segments, col, width, alpha): (Vec<Segment>, &str, f32, f32) = match m {
-        Mark::Pen { points, color, width, highlighter } => {
+    let alpha = m.alpha();
+    let (segments, col, width): (Vec<Segment>, &str, f32) = match m {
+        Mark::Pen { points, color, width, .. } => {
             let pts: Vec<_> = points.iter().map(at).collect();
             let segs = if pts.len() == 1 { vec![(pts[0], pts[0])] } else { pts.windows(2).map(|p| (p[0], p[1])).collect() };
-            (segs, color, *width * w, if *highlighter { 0.45 } else { 1.0 })
+            (segs, color, *width * w)
         }
-        Mark::Arrow { from, to, color, width } => {
+        Mark::Arrow { from, to, color, width, .. } => {
             let (a, b) = (at(from), at(to));
             let lw = *width * w;
             let ang = (b.1 - a.1).atan2(b.0 - a.0);
             let head = lw * 4.0;
             let l = (b.0 - head * (ang - 0.5).cos(), b.1 - head * (ang - 0.5).sin());
             let r = (b.0 - head * (ang + 0.5).cos(), b.1 - head * (ang + 0.5).sin());
-            (vec![(a, b), (l, b), (b, r)], color, lw, 1.0)
+            (vec![(a, b), (l, b), (b, r)], color, lw)
         }
-        Mark::Rect { rect, color, width } => {
+        Mark::Rect { rect, color, width, .. } => {
             let (x0, y0, x1, y1) = (rect.x * w, rect.y * h, (rect.x + rect.w) * w, (rect.y + rect.h) * h);
-            (vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))], color, *width * w, 1.0)
+            (vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))], color, *width * w)
         }
-        Mark::Ellipse { rect, color, width } => {
+        Mark::Ellipse { rect, color, width, .. } => {
             let (cx, cy, rx, ry) = ((rect.x + rect.w / 2.0) * w, (rect.y + rect.h / 2.0) * h, rect.w * w / 2.0, rect.h * h / 2.0);
             let n = 128;
             let p = |i: usize| {
                 let t = i as f32 / n as f32 * std::f32::consts::TAU;
                 (cx + rx * t.cos(), cy + ry * t.sin())
             };
-            ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w, 1.0)
+            ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w)
         }
-        Mark::Text { at: p, text, color, size } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color)),
+        Mark::Text { at: p, text, color, size, .. } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color), alpha),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);
     Ok(())
@@ -248,7 +249,7 @@ mod tests {
         let grey = open(&edited(&src, &Recipe { saturation: -1.0, ..Default::default() }).unwrap());
         let g = grey.get_pixel(150, 100).0;
         assert!((g[0] as i32 - g[2] as i32).abs() < 8, "no colour left: {g:?}");
-        let marked = Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }, color: "#00ff00".into(), width: 0.02 }], ..Default::default() };
+        let marked = Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }, color: "#00ff00".into(), width: 0.02, opacity: None }], ..Default::default() };
         let m = open(&edited(&src, &marked).unwrap());
         assert!(m.get_pixel(20, 100).0[1] > 200, "the frame's left edge drawn");
         assert!(m.get_pixel(100, 100).0[1] < 130, "inside left alone");
@@ -259,7 +260,7 @@ mod tests {
     #[test]
     fn words_are_drawn_where_the_editor_puts_them() {
         let src = picture(400, 200);
-        let at = |x, y, text: &str| Recipe { markup: vec![Mark::Text { at: Point { x, y }, text: text.into(), color: "#000000".into(), size: 0.1 }], ..Default::default() };
+        let at = |x, y, text: &str| Recipe { markup: vec![Mark::Text { at: Point { x, y }, text: text.into(), color: "#000000".into(), size: 0.1, opacity: None }], ..Default::default() };
         let plain = open(&edited(&src, &Recipe::default()).unwrap());
         let ink = |img: &RgbImage| {
             let mut b = (u32::MAX, u32::MAX, 0, 0);
@@ -300,5 +301,30 @@ mod tests {
         let src = picture(64, 64);
         assert!(edited(&src, &Recipe { turns: 9, ..Default::default() }).is_err());
         assert!(edited(b"not a picture", &Recipe::default()).is_err());
+    }
+
+    #[test]
+    fn a_mark_is_as_solid_as_its_opacity_says() {
+        let mut white = Vec::new();
+        RgbImage::from_pixel(200, 200, Rgb([255, 255, 255])).write_to(&mut std::io::Cursor::new(&mut white), image::ImageFormat::Png).unwrap();
+        let p = |x, y| Point { x, y };
+        let rect = Rect { x: 0.2, y: 0.2, w: 0.6, h: 0.6 };
+        let color = || "#000000".to_string();
+        // each with a place its ink certainly covers
+        let marks = |opacity| [
+            (Mark::Pen { points: vec![p(0.1, 0.5), p(0.9, 0.5)], color: color(), width: 0.1, highlighter: false, opacity }, (100, 100)),
+            (Mark::Pen { points: vec![p(0.1, 0.5), p(0.9, 0.5)], color: color(), width: 0.1, highlighter: true, opacity }, (100, 100)),
+            (Mark::Arrow { from: p(0.1, 0.5), to: p(0.9, 0.5), color: color(), width: 0.1, opacity }, (100, 100)),
+            (Mark::Rect { rect, color: color(), width: 0.1, opacity }, (100, 40)),
+            (Mark::Ellipse { rect, color: color(), width: 0.1, opacity }, (100, 40)),
+        ];
+        let ink = |m: Mark, (x, y): (u32, u32)| open(&edited(&white, &Recipe { markup: vec![m], ..Default::default() }).unwrap()).get_pixel(x, y).0[0];
+        for (m, at) in marks(Some(0.5)) { let v = ink(m.clone(), at); assert!(v.abs_diff(128) <= 3, "{m:?}: {v}"); }
+        for (i, (m, at)) in marks(None).into_iter().enumerate() { let (v, to) = (ink(m, at), if i == 1 { 140 } else { 0 }); assert!(v.abs_diff(to) <= 3, "mark {i}: {v}"); }
+        // words: half as dark as solid ones, everywhere, also where letters touch
+        let words = |opacity| { let mut i = RgbImage::from_pixel(200, 200, Rgb([255, 255, 255])); draw(&mut i, &Mark::Text { at: p(0.1, 0.6), text: "WAVE".into(), color: color(), size: 0.2, opacity }, 200.0).unwrap(); i };
+        let (solid, half) = (words(None), words(Some(0.5)));
+        assert!(solid.pixels().any(|p| p.0[0] < 10));
+        for (a, b) in solid.pixels().zip(half.pixels()) { assert!((255 - a.0[0]).div_ceil(2).abs_diff(255 - b.0[0]) <= 3, "{a:?} {b:?}"); }
     }
 }

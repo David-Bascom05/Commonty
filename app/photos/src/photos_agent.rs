@@ -252,7 +252,7 @@ impl PhotosAgentExt for Device {
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match (&what[..], &item.edits) {
-                            ("edited", Some(r)) if !r.is_empty() && item.media != 1 => commonty_photos_render::edited(&original, r)?,
+                            ("edited", Some(r)) if !r.is_empty() && item.media != 1 => commonty_photos_render::edited(&original, commonty_photos_store::marks::read(&b, &item)?.edits.as_ref().unwrap_or(r))?,
                             _ => original,
                         }
                     }
