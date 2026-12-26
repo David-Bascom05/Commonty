@@ -67,7 +67,7 @@ const says = { empty: [["Start a team", true]], refused: [[why, true], ["Try aga
 // the timeline, the workload and the board, and on a phone the menu, are moved sideways
 const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load, .pj-board")) e.dataset.sideways = "";`;
 // `layout`: the layout picked there
-const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); setTimeout(() => { ${STRIP} }, 50);` : "");
+const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); await window.__settled(); ${STRIP}` : "");
 const at = (name, place, words, layout) => [name, "projects", { place }, pick(layout) + STRIP, { ...says, full: words.map((w) => [w, true]) }];
 const views = [
   at("mine", { kind: "mine" }, ["HM-1", "In progress"]),
@@ -95,7 +95,7 @@ const views = [
 async function board(p, mode) {
   if (mode !== "full") return [];
   await p.run(`import("./app.js").then((m) => m.go("projects", ${JSON.stringify({ place: { kind: "list", team: "T", scope: "" } })}))`);
-  await p.run(`(async () => { await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
+  await p.run(`(async () => { await window.__settled(); ${pick("Board")} await window.__settled(); })()`);
   const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 4 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
   // List and Board again: nothing they show is made, taken out or put in, and
   // the one put away is out of reach of screen readers and of Tab
@@ -114,9 +114,9 @@ async function board(p, mode) {
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
-    $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
+    $(".pj-colhead .pj-add").click(); await window.__settled();
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
-    $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
+    $(".c-popup-x").click(); await window.__settled(); return said; })()`);
   return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
@@ -124,7 +124,7 @@ async function bare(p) {
   const found = [];
   for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
     ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
-    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
+    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return window.__settled(); })`);
     const said = await p.run("document.querySelector('.pj-main').innerText");
     if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
   }
@@ -135,7 +135,7 @@ async function bare(p) {
 // that a digit picks from
 async function symbols(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), all = (q, e = document) => [...e.querySelectorAll(q)];
     const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const go = async (place) => { m.go("projects", { place }); await wait(200); };
     const seen = (e) => e.getClientRects().length && !e.closest(".away"), list = { kind: "list", team: "T", scope: "" };
@@ -195,10 +195,11 @@ async function symbols(p, width) {
 // and one Undo takes it back. No bar at the bottom
 async function picked(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), all = (q, e = document) => [...e.querySelectorAll(q)];
     const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const no = (what, ok) => { if (!ok) found.push("picked: " + what); };
     m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    all(".pj-bar button").find((b) => b.textContent === "List").click(); await wait(200);
     const row = (id) => document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + id + '"]'), panel = () => document.querySelector(".pj-picked");
     const say = (name) => all('.pj-picked button[data-prop="' + name + '"]').map((b) => b.ariaLabel).join(" and ");
     const top = row("i3").getBoundingClientRect().top;
@@ -233,7 +234,7 @@ async function picked(p, width) {
 // nothing where no list is
 async function reading(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const key = (k, more = {}, to = document) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); to.dispatchEvent(e); return e; };
     const no = (what, ok) => { if (!ok) found.push("reading: " + what); };
     m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250);
@@ -263,7 +264,7 @@ async function reading(p) {
 // a late answer to what was typed before is left out
 async function finding(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const no = (what, ok) => { if (!ok) found.push("finding: " + what); }, core = window.__TAURI__.core, was = core.invoke, waits = [];
     const rows = (await was("projects", { action: { do: "list", team: "T" } })).rows, two = Object.values(rows).slice(0, 2);
     core.invoke = (c, a) => (a?.action?.do === "search" ? new Promise((ok) => waits.push({ text: a.action.text, ok })) : was(c, a));
@@ -299,7 +300,7 @@ async function finding(p) {
 // where they stand, a web page is opened by its title, an update written there
 async function document_(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const key = (k, to) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
     const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
@@ -330,7 +331,7 @@ async function document_(p) {
 // shows behind it while it stays open, and it is in the window on a phone too
 async function displayed(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
     [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(100);
     no("the bar has a list of its own", !$(".pj-bar select"));
@@ -349,7 +350,7 @@ async function displayed(p) {
 // is opened is read, and Backspace archives it and opens the next
 async function beside(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
     const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
@@ -373,7 +374,7 @@ async function beside(p, width) {
 // issue's own page too
 async function rowsOfProjects(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
       m.go("projects", { place }); await wait(300);
       const row = '.pj-project-row[data-id="P"] ', state = $(row + "[data-prop=State]");
@@ -399,7 +400,7 @@ async function rowsOfProjects(p, width) {
 // one issue changed: its row is made anew, every other one is left as it is
 async function oneRow(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); };
     const rows = () => Object.fromEntries([...document.querySelectorAll(".pj-row")].map((r) => [r.dataset.id, r]));
     const dot = (id) => rows()[id].querySelector(".status").ariaLabel;
     const set = async (word) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true })); await wait(250);
@@ -418,7 +419,7 @@ async function oneRow(p) {
 // from its page; what waits for another says so in its row
 async function related(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
     const pick = async (words) => { const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(words)); o?.click(); await wait(250); return Boolean(o); };
     m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(300);
@@ -435,7 +436,7 @@ async function related(p) {
 // that opens its list
 async function choosers(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     for (const [kind, name, to] of [["gantt", "Project", "longer than most"], ["reports", "Project", "longer than most"], ["reports", "Cycle", "Cycle 1"]]) {
       m.go("projects", { place: { kind, team: "T" } }); await wait(300);
       if ($(".pj-bar select")) found.push(kind + " has a list of the browser's own");
@@ -449,7 +450,7 @@ async function choosers(p) {
 async function handles(p) {
   return p.run(`(async () => {
     const m = await import("./app.js"); m.go("projects", { place: { kind: "issue", id: "i2" } });
-    await new Promise((r) => setTimeout(r, 700));
+    await window.__settled();
     const all = [...document.querySelectorAll(".pj-desc .pgrip")], side = document.querySelector(".pj-main").getBoundingClientRect().right;
     return !all.length ? ["a text's lines have no handle"] : all.some((e) => e.getBoundingClientRect().right > side) ? ["a line's handle is past the page's side"] : []; })()`);
 }
@@ -457,7 +458,7 @@ async function handles(p) {
 // page is opened: not while it is open, and never an older one
 async function remembered(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); };
     const go = async (place) => { m.go("projects", { place }); await wait(300); }, list = { kind: "list", team: "T", scope: "all" }, by = "list T all";
     const seg = (name) => [...document.querySelectorAll('.pj-bar [role="radio"], .pj-bar [role="tab"], .pj-bar button')].find((b) => b.textContent === name);
     const board = () => Boolean(document.querySelector(".pj-board")), sent = () => window.__sent.filter((a) => a.do === "shape" && a.place === by);
@@ -477,11 +478,12 @@ async function remembered(p) {
 await look({
   app: APP,
   views,
+  alone: { full: [symbols, document_] },
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
+    if (mode === "full") return [...await board(p, mode), ...await picked(p, width), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
-    const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
+    const wait = "window.__settled()", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
     for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
       await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);

@@ -64,7 +64,7 @@ await look({
   also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
-    const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
+    const until = async (is) => { let said = await items(); for (const end = Date.now() + 10000; Date.now() < end && !is(said);) { await p.run("new Promise(requestAnimationFrame)"); said = await items(); } return is(said) ? null : said; };
     const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
     const press = (name) => p.run(PRESS(name));
     const mail = async () => { await p.run(`import("./app.js").then((m) => { m.go("mail"); })`); await press("Inbox"); };
@@ -77,8 +77,8 @@ await look({
       }
     }
     if (mode === "full") {
-      const see = async (is, words) => { for (let i = 0; i < 50; i++) { if (await p.run(is)) return; await p.run("new Promise((r) => setTimeout(r, 100))"); } found.push(words); };
-      const pause = () => p.run("new Promise((r) => setTimeout(r, 300))");
+      const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
+      const pause = () => p.settled();
       const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
@@ -260,6 +260,9 @@ await look({
         await see("window.__there", "an HTML message does not load");
         await see(`document.getElementById("mail-html").checkVisibility()`, "no HTML message");
         const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
+        // the frame is being shown: a click into one that was loaded and not
+        // drawn yet goes nowhere, and Chromium may never say it was taken
+        await p.drawn("Words");
         await p.click(x, y);
         await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
         // not waited for: the frame it is pressed in goes with it, and Chromium
@@ -381,7 +384,7 @@ await look({
       await pause();
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
       // no key acts on the inbox behind the drafts
-      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
+      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await window.__settled(); } })()`);
       const before = await p.run("window.__mail.length");
       for (const k of ["e", "!", "u"]) await keys("a", k);
       await pause();
@@ -441,7 +444,8 @@ await look({
       await see(`[...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "a draft discarded has no Undo");
       await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
-      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove")`)) found.push("a draft discarded is removed before its Undo has passed");
+      // (this one: an answer discarded further up is removed 10 s after it)
+      if (await p.run(`((id) => window.__mail.some((a) => a.do === "draftRemove" && a.draft.id === id))(window.__mail.find((a) => a.do === "draftSave" && a.text.body === "a long letter").id)`)) found.push("a draft discarded is removed before its Undo has passed");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
       await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
@@ -449,12 +453,12 @@ await look({
       if (!await expect(list, "the list is not there")) return found;
       await p.run(`window.__asked = 0; window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       if (!list(await items())) found.push("the list that stood is gone");
       // Drafts asks for the inbox's list beside its own: neither stands for the other
       await press("Drafts");
       await expect((d) => d.includes("Half a letter"), "Drafts, read before and refused now, shows");
-      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await p.settled();
       await press("Inbox");
       await expect((said) => said.includes(why) && !said.includes("Half a letter"), "the inbox after Drafts, refused, shows");
       await press("Sent");

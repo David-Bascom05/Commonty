@@ -1150,11 +1150,17 @@ in
         MESSAGE_RS = ../app/core/src/message.rs;
       }
       ''
-        for app in ${./window}/states/*.mjs; do
-          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
-        done
-        cat log
-        mv log $out
+        # two apps side by side, the longest first; each one's words together
+        one() {
+          mkdir "$2"
+          HOME=$PWD/$2 node "$1" ${../app/web} ${pkgs.chromium}/bin/chromium > "$2.log" 2>&1 || touch "$2.failed"
+          echo "== $2, $SECONDS s"
+          cat "$2.log"
+        }
+        export -f one
+        ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
+        ! ls *.failed 2> /dev/null
+        cat *.log > $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };

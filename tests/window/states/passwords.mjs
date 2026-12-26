@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { browser, page, serve } from "../corner.mjs";
+import { SETTLES, browser, page, serve } from "../corner.mjs";
 
 // a vault of made-up entries; what the page sends is kept in window.__sent
 // RFC 6238's own test value, and the same in base32
@@ -54,7 +54,7 @@ const START = `
 `;
 // one step, on a page of its own
 const step = async (name, does) => {
-  const p = await page(b, { width: 1280, height: 800, script: APP });
+  const p = await page(b, { width: 1280, height: 800, script: SETTLES + APP });
   try {
     await p.open(site.url);
     await p.until("document.querySelector('.home-page .app')", "Home");
@@ -113,7 +113,7 @@ await step("the first website of an entry that had none", async (p, { pick, sent
 // the keys go along what the search shows, and act on nothing else
 await step("the keys go through the results of a search", async (p) => {
   await p.run(`window.__copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (x) => { window.__copied.push(x); } } })`);
-  const key = (k) => p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true })); new Promise((r) => setTimeout(r, 60))`);
+  const key = (k) => p.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true })); window.__settled()`);
   const search = async (text, rows) => {
     await p.until(`document.querySelector("#pw-search input")`, "the search");
     await p.run(`(() => { const i = document.querySelector("#pw-search input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new InputEvent("input", { bubbles: true })); i.blur(); })()`);
@@ -133,7 +133,7 @@ await step("the keys go through the results of a search", async (p) => {
   assert.deepEqual(await p.run("window.__copied"), ["correct horse battery"]);
   // read again (another device's change) before one is chosen: the first result, not the first of all
   await search("code", 4);
-  await p.run(`import("./screens/passwords/passwords.js").then((m) => { m.passwords.changed(["passwords"]); return new Promise((r) => setTimeout(r, 300)); })`);
+  await p.run(`import("./screens/passwords/passwords.js").then((m) => { m.passwords.changed(["passwords"]); return window.__settled(); })`);
   assert.equal(await shown(), "Code 256");
   await search("nothing like it", 0);
   await key("ArrowDown"); await key("c"); await key("u");
@@ -192,7 +192,7 @@ await step("an entry in Trash is deleted for good, once that is said again", asy
   await p.run(`${trash}.click()`);
   await pick("Old gym");
   await act(p, "Delete forever");
-  await p.run("new Promise((r) => setTimeout(r, 200))");
+  await p.settled();
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "c" });
@@ -201,7 +201,7 @@ await step("an entry in Trash is deleted for good, once that is said again", asy
 await step("another device's version of an entry is deleted, the entry stays", async (p, { pick, sent }) => {
   await pick("Bank (conflict, phone, 2026-12-20)");
   await act(p, "Delete this version");
-  await p.run("new Promise((r) => setTimeout(r, 200))");
+  await p.settled();
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
