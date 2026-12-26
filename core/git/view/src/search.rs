@@ -42,14 +42,18 @@ pub struct Card {
     // a fork's original, "owner/repo" (git.md, Forks)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_of: Option<String>,
+    // the members who starred it (git-public.md, Stars)
+    #[serde(default)]
+    pub stars: usize,
 }
 
 impl Card {
-    // the same but for what the index adds (language, commits)
+    // the same but for what the index adds (language, commits) and the stars
     pub fn same_base(&self, other: &Card) -> bool {
         let strip = |c: &Card| Card {
             language: None,
             commits: 0,
+            stars: 0,
             ..c.clone()
         };
         strip(self) == strip(other)
@@ -359,6 +363,11 @@ impl Index {
     // the name counts most, then topics, the description, the owner, and
     // recent ones a little more
     pub fn repos(&self, q: &str, page: usize, now: i64) -> RepoHits {
+        self.repos_by(q, page, now, false)
+    }
+
+    // the same, those with the most stars first when `stars`
+    pub fn repos_by(&self, q: &str, page: usize, now: i64, stars: bool) -> RepoHits {
         let q = parse_query(q);
         let mut hits = Vec::new();
         for r in self.repos.values() {
@@ -415,7 +424,9 @@ impl Index {
         let listing = q.words.is_empty() && q.phrases.is_empty();
         hits.sort_by(|a, b| {
             let by_score = if listing { std::cmp::Ordering::Equal } else { b.score.total_cmp(&a.score) };
-            by_score
+            let by_stars = if stars { b.card.stars.cmp(&a.card.stars) } else { std::cmp::Ordering::Equal };
+            by_stars
+                .then(by_score)
                 .then(b.card.updated.cmp(&a.card.updated))
                 .then((&a.card.owner, &a.card.name).cmp(&(&b.card.owner, &b.card.name)))
         });

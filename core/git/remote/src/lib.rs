@@ -41,6 +41,7 @@ pub mod signed;
 pub mod serve;
 pub mod talk;
 
+pub mod stars;
 pub mod storage;
 pub mod shared;
 

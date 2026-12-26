@@ -66,7 +66,9 @@ pub fn router(app: App) -> Router {
         .route("/robots.txt", get(pages::robots))
         .route("/sitemap.xml", get(pages::sitemap))
         .route("/_/{*file}", get(pages::site_file))
+        .route("/api/v1/repos/{owner}/{repo}/stars", get(public::stars))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
+        .route("/api/v1/users/{owner}/stars", get(public::user_stars))
         .route("/api/v1/search/repos", get(search_repos))
         .route("/api/v1/search/code", get(search_code))
         .fallback(pages::page)
@@ -148,6 +150,7 @@ struct At {
     page: Option<usize>,
     owner: Option<String>,
     repo: Option<String>,
+    sort: Option<String>,
 }
 
 // Issues, pull requests and comments (git.md, Collaboration): the
@@ -463,7 +466,7 @@ async fn search_repos(State(app): State<App>, Query(a): Query<At>) -> Response {
     }
     let hits: RepoHits = {
         let ix = app.index.read().unwrap_or_else(|e| e.into_inner());
-        ix.repos(&q, a.page.unwrap_or(1).min(100), now())
+        ix.repos_by(&q, a.page.unwrap_or(1).min(100), now(), a.sort.as_deref() == Some("stars"))
     };
     json_out(StatusCode::OK, serde_json::to_value(hits).unwrap_or(Value::Null))
 }
