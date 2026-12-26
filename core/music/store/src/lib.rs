@@ -1163,7 +1163,7 @@ impl Music {
         self.save()
     }
 
-    /// Removing: into Trash (the delete right), kept `TRASH_DAYS`.
+    /// Removing: into Trash (the delete right), until it is put back or a person empties Trash.
     pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
         self.writable(b)?;
         self.may(Action::Trash)?;
