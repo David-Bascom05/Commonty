@@ -153,6 +153,30 @@ fn failed<'a>(builds: &'a [RunRecord], deployments: &[sites::Deployed]) -> Optio
     (nothing && deployments.iter().all(|d| d.built <= last.finished)).then_some(last)
 }
 
+/// What the member hears of a site (notify.rs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub what: &'static str,
+    pub label: String,
+    /// The commit's first line.
+    pub summary: String,
+    pub commit: String,
+    pub at: u64,
+}
+
+/// The deployment that is live, and the last build if it passed and could not
+/// be deployed. One that failed is told of as every failed run is.
+pub fn notices(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Vec<Notice>, String> {
+    let Some(at) = sites::now(c, repo)? else { return Ok(vec![]) };
+    let builds = builds(c, repo)?;
+    let live = at.deployments.iter().find(|d| at.live.production.as_ref() == Some(&d.id)).map(|d| ("site live", &d.commit, d.built));
+    let refused = failed(&builds, &at.deployments).filter(|r| r.conclusion == "success").map(|r| ("site not deployed", &r.commit, r.finished));
+    let all: Vec<_> = live.into_iter().chain(refused).collect();
+    let titles = titles(&Git::at(&local.bare(repo)), all.iter().map(|(_, c, _)| c.as_str()));
+    let notice = |(what, commit, at_): (&'static str, &String, u64)| Notice { what, label: at.site.label.clone(), summary: titles.get(commit).cloned().unwrap_or_default(), commit: commit.clone(), at: at_ };
+    Ok(all.into_iter().map(notice).collect())
+}
+
 // builds that passed and left nothing to show, by commit, for the pull request
 // each is of; one that was deployed after all is not among them
 fn refused(builds: &[RunRecord], deployments: &[sites::Deployed]) -> BTreeMap<String, String> {
