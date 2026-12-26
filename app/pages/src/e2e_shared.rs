@@ -125,6 +125,16 @@ fn a_familys_pages_are_read_and_written_by_its_people() {
     shared::all(&ann).unwrap();
     assert!(lines(&ann, &page).contains(&"typed late".to_string()));
 
+    // something of ravi's under the name of ann's next object: her words go out all the same
+    let of_family = |n: &commonty_accounts_worker::content::Namespace| n.record == family;
+    let ns = ann.shared_namespaces(&family, commonty_accounts_core::access::Service::Files).unwrap().into_iter().find(of_family).unwrap();
+    write(&ann, &page, "still hers").unwrap();
+    let next = shared::next_out(&ann, &ns.thing);
+    ravi.with_shared(ns.clone(), true, |c| { c.put(&next, b"not a page", 1)?; c.commit().map(|_| ()) }).unwrap();
+    shared::all(&ann).unwrap();
+    shared::all(&ravi).unwrap();
+    assert!(lines(&ravi, &page).contains(&"still hers".to_string()));
+
     // the person's own pages are not the family's
     let own = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
     shared::all(&ann).unwrap();

@@ -322,8 +322,12 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
         let done = d.with_shared(ns.clone(), !out.is_empty(), |c| {
             let there: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).collect();
             let mut any = false;
-            for path in out.iter().filter(|p| !there.contains(*p)) {
-                c.put(path, &read_out(&dir, key.as_ref(), path)?, now_ms() / 1000)?;
+            for path in &out {
+                let mine = read_out(&dir, key.as_ref(), path)?;
+                // there already: a turn that went through and was not heard of. A name of this
+                // device's with something else under it is written over
+                if there.contains(path) && c.get(path).is_ok_and(|b| b == mine) { continue; }
+                c.put(path, &mine, now_ms() / 1000)?;
                 any = true;
             }
             if any { c.commit()?; }
@@ -347,7 +351,8 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
                 continue;
             }
         };
-        for path in &out { let _ = std::fs::remove_file(out_dir(&dir).join(out_name(path))); }
+        // only what the list read after the turn has
+        for path in out.intersection(&names) { let _ = std::fs::remove_file(out_dir(&dir).join(out_name(path))); }
         let more = s.memory(|p: &mut Places| {
             let Some(x) = p.all.get_mut(at) else { return Ok(false) };
             let first = x.names.is_none();
@@ -443,4 +448,16 @@ pub(crate) fn all(d: &Device) -> Result<(), String> {
     discover(d, &s)?;
     for at in s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| !x.left).map(|(t, _)| t.clone()).collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; }
     Ok(())
+}
+
+/// The name of one object that waits to go out, made now as a send makes it
+#[cfg(all(test, unix))]
+pub(crate) fn next_out(d: &Device, at: &str) -> String {
+    let (s, key) = (d.this_sitting().unwrap(), key_of(d).unwrap());
+    s.memory(|p: &mut Places| {
+        let x = p.all.get_mut(at).unwrap();
+        let (dir, names) = (x.open.dir.clone(), x.names.clone().unwrap());
+        x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names: &names, got: None }).unwrap();
+        waiting(&dir).unwrap().into_iter().next().unwrap()
+    }).unwrap()
 }
