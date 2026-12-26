@@ -731,7 +731,7 @@ function modsSection(s, again) {
   return el("div", {},
     g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
     s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
-    !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, restart,
+    !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, s.can.modsNow ? restart : null,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),

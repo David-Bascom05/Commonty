@@ -451,6 +451,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     // mods the person picks for a server
     #[cfg(not(target_os = "android"))]
     if action["do"] == "modPick" {
+        device.unlocked_here()?;
         use tauri_plugin_dialog::DialogExt;
         let d = app.dialog().file();
         let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
