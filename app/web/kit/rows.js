@@ -58,9 +58,10 @@ export function rows(host, items, make) {
     let e = r && host.contains(r) ? r : null;
     while (e && e.parentElement !== host && !e.parentElement?.classList.contains("rows-block")) e = e.parentElement;
     if (!e) return -1;
-    const part = e.parentElement;
-    if (part === host) return [...host.children].indexOf(e);
-    return [...host.children].indexOf(part) * BLOCK + [...part.children].indexOf(e);
+    // (parts not made yet are full ones; rows may stand beside parts: `moreRows`)
+    const part = e.parentElement === host ? null : e.parentElement;
+    const above = [...host.children].slice(0, [...host.children].indexOf(part ?? e));
+    return above.reduce((n, c) => n + (c.matches(".rows-block") ? c.childElementCount || BLOCK : 1), part ? [...part.children].indexOf(e) : 0);
   };
   const near0 = [placeOf(row), placeOf(focus === undefined ? null : rowOf(focus))].filter((i) => i >= 0);
   const refocus = () => { if (focus !== undefined && document.activeElement === document.body) rowOf(focus)?.focus({ preventScroll: true }); };
@@ -152,4 +153,20 @@ export function rows(host, items, make) {
   near();
   back();
   afterFrame(turn);
+}
+
+/** `items` added under the rows of `host`, which stay as they are: the next
+ *  page of the list `rows` drew. False, and nothing done, where that list is
+ *  not drawn yet (not shown): drawn whole again then. */
+export function moreRows(host, items, make) {
+  const above = host.querySelector("[data-id]");
+  if (!above || !host.getClientRects().length) return false;
+  const high = above.getBoundingClientRect().height;
+  for (let i = 0; i < items.length; i += BLOCK) {
+    const box = el("rows-block");
+    box.append(...items.slice(i, i + BLOCK).map(make));
+    box.style.containIntrinsicBlockSize = `auto ${Math.round(box.childElementCount * high)}px`;
+    host.append(box);
+  }
+  return true;
 }
