@@ -42,6 +42,8 @@ struct Opened {
     fitted: Arc<Fitted>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
+    // every photo in 16 colours, for the grid (photos_glance.rs)
+    glances: Arc<crate::photos_glance::Glances>,
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -384,7 +386,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -624,6 +626,8 @@ impl PhotosExt for Device {
         };
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
+        drop(lib);
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -657,7 +661,8 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
             let o = opened(self)?;
-            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?))?;
+            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?),
+                || p.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open()).is_ok())?;
             let (width, height) = deep.size();
             if what == "pixels" {
                 // the eyedropper's: a square of the photo's own pixels, in the
@@ -671,13 +676,20 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
+        if what == "shot" {
+            // how it was taken, as its details are looked at: read from the
+            // original, on this device or the boxes, the library let go
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            return Ok(json!(commonty_photos_core::exif::shot(&commonty_photos_store::library::read_original(&b, &at)?)));
+        }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
             opened(self)?.deep.leave(&i);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places" | "trashKept") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
@@ -700,9 +712,16 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
-                "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
-                // [id, lat, lon, taken] each, for the map's clusters
-                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
+                "trashKept" => Ok(json!({ "days": lib.trash_days() })),
+                "details" => {
+                    let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
+                    let mut d = json!(i);
+                    d["near"] = json!(i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)));
+                    Ok(d)
+                }
+                // [id, lat, lon, taken, month] each, for the map's clusters and
+                // the month a photo opened from it stands in
+                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t, lib.get(i, false).map(|x| commonty_photos_core::library::entry(x).month())])).collect::<Vec<_>>())),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };
@@ -722,6 +741,8 @@ impl PhotosExt for Device {
                     "restore" => l.restore(&i),
                     _ => l.caption(&i, caption),
                 })?;
+                // (it is hidden all the same: the next pass drops it)
+                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&lib)) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {
@@ -771,6 +792,12 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        // a view's photos in 16 colours each: refused for Hidden, never kept
+        if kind == "gl" {
+            let v = view(&json!({ "view": rest }))?;
+            return Ok((o.glances.view(&o.lib.read().unwrap_or_else(|e| e.into_inner()), v)?, "application/octet-stream", false));
+        }
+        o.glances.asked();
         if kind == "d" {
             // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
             let mut at = rest.splitn(3, '/');
@@ -780,6 +807,17 @@ impl PhotosExt for Device {
             o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
             let held = o.deep.held(&i).ok_or("no such picture")?;
             return Ok((held.piece(level, c, r)?, "image/jpeg", false));
+        }
+        if kind == "gs" {
+            // a screen of tiles as one small picture, "<id>-<id>-...": refused
+            // whole if any is not shown now; never kept
+            let ids: Vec<[u8; 32]> = rest.split('-').take(commonty_photos_render::SHEET_MOST + 1)
+                .map(commonty_photos_core::fingerprint::parse).collect::<Option<_>>().ok_or("no such picture")?;
+            if ids.len() > commonty_photos_render::SHEET_MOST { return Err("no such picture".into()); }
+            let shown = self.hidden_open();
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&ids, shown)?;
+            let tiles: Vec<_> = ids.iter().map(|i| o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), Size::Grid, i, shown).ok()).collect();
+            return Ok((commonty_photos_render::sheet(&tiles)?, "image/jpeg", false));
         }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),

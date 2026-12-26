@@ -196,6 +196,7 @@ WRITES = {
     # can be the only copy: to be moved, these first
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
+    "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
     "app/pages/src/attach.rs": (2, 1, "yes: a file put into a page, whole and sealed, until storage has it; core's saves take none that large"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
@@ -246,6 +247,8 @@ WRITES = {
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
     "app/tauri/src/commands.rs": (2, 0, "no: an original, or a page's file, saved where the person picked"),
+    "app/tauri/src/page_export.rs": (1, 0, "no: a page saved where the person picked"),
+    "app/tauri/src/save.rs": (1, 0, "no: a file saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
     "app/tauri/src/headless.rs": (2, 0, "no: the walk's own folders"),
 }

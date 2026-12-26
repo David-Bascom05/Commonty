@@ -219,3 +219,22 @@ fn an_edit_is_there_whichever_step_the_app_ends_at() {
         &shows,
     );
 }
+
+// the icons chosen last go to the account with the other choices, also while
+// a sync has the storage: there when this device's own copy of Pages is gone
+#[test]
+fn the_icons_chosen_last_are_kept_with_the_choices() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    d.pages(&json!({ "do": "prefs", "shortcuts": false })).unwrap();
+    {
+        let _sync = commonty_app_device::testing::hold_client(&d);
+        for i in ["🏠", "🚀"] { d.pages(&json!({ "do": "prefs", "icon": i })).unwrap(); }
+    }
+    d.lock(Why::Pressed);
+    std::fs::remove_dir_all(d.dir.join("pages")).unwrap();
+    d.unlock(Some(PIN)).unwrap();
+    let prefs = d.pages(&json!({ "do": "open" })).unwrap()["prefs"].clone();
+    assert_eq!((&prefs["icons"], &prefs["shortcuts"]), (&json!(["🚀", "🏠"]), &json!(false)));
+}
