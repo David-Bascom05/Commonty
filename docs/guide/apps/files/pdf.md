@@ -26,7 +26,7 @@ While reading, click a note, or a highlight with a comment, to see what it says 
 
 1. Open the PDF and choose **Pages**.
 2. Drag a page to its new place. With a finger, hold it first.
-3. To turn or delete pages, click them, then **Turn** or **Delete**. **Shift** and a click picks all pages in between, **Ctrl+A** picks every page. Drag one of the picked pages, and the others move with it.
+3. To turn or delete pages, click them, then **Turn** or **Delete**. Shift and a click picks all pages in between, Ctrl+A picks every page. Drag one of the picked pages, and the others move with it.
 4. Choose **Save**, then **Done**.
 
 ## Redact a PDF
