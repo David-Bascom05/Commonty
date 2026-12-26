@@ -21,6 +21,9 @@ fn now_ms() -> u64 {
 }
 
 impl Pages {
+    /// The devices of the person's own account: what they wrote is "mine", also among other people's
+    pub fn owned_by(&mut self, devices: Vec<DeviceKey>) { self.own.extend(devices); }
+
     /// The page a comments document belongs to, from this device's own sidebar
     pub(super) fn comments_of(&self, doc: &DocId) -> Option<String> {
         self.every_page().into_iter().map(|(p, _)| p).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
@@ -85,7 +88,8 @@ impl Pages {
 
     pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        let mine = hex_short(&self.device);
+        // the person's, from whichever device of theirs, also one that is gone
+        let mine: HashSet<String> = self.own.iter().chain([&self.device]).map(hex_short).collect();
         // by the name the window knows the line by
         let pid = unhex(&page);
         let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| pid == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
@@ -96,7 +100,7 @@ impl Pages {
         for t in threads.iter_mut() {
             if let Some(k) = t["block"].as_str().and_then(|b| back.get(b)) { t["block"] = json!(k); }
             if let Some(rs) = t["replies"].as_array_mut() {
-                for r in rs { let me = r["device"] == mine; r["mine"] = json!(me); }
+                for r in rs { let me = r["device"].as_str().is_some_and(|d| mine.contains(d)); r["mine"] = json!(me); }
             }
         }
         Ok(json!({ "threads": threads }))
@@ -177,7 +181,37 @@ mod tests {
         assert_eq!(b.refused(), 0, "the comments' updates pass the check as comments");
         let l = b.handle(&json!({ "do": "comment_list", "page": page })).unwrap();
         assert_eq!(l["threads"][0]["replies"][0]["text"], "hello");
-        // written by the other device, not this one
-        assert_eq!(l["threads"][0]["replies"][0]["mine"], false);
+        // the same person's, from another device of theirs
+        assert_eq!(l["threads"][0]["replies"][0]["mine"], true);
+    }
+
+    // every device was lost, and the old one is taken out of the account on the new one: what was said from
+    // the old ones is still the person's, also when Pages opens again. Somebody else's is not
+    #[test]
+    fn a_comment_is_its_persons_on_whichever_device() {
+        use crate::pages::tests::{mem, public, World};
+        let w = World::default();
+        let mut old = mem(&w, 1, vec![vec![public(1)]]);
+        let mut a = Pages::new(old.device());
+        let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        let t = a.handle(&json!({ "do": "comment_add", "page": page, "text": "from the lost one" })).unwrap()["id"].as_str().unwrap().to_string();
+        a.push(&mut old).unwrap();
+        let mut new = mem(&w, 2, vec![vec![public(1)], vec![public(1), public(2)]]);
+        let mut b = Pages::new(new.device());
+        b.pull(&new).unwrap();
+        let theirs = json!({ "id": t, "block": null, "resolved": false, "replies": [
+            { "device": hex_short(&public(1)), "at": 1, "text": "from the lost one" }, { "device": hex_short(&public(9)), "at": 2, "text": "somebody else's" }] });
+        b.comments_doc(&page).unwrap().put_entry("threads", &t, &theirs).unwrap();
+        b.save(&mut new, true).unwrap();
+        new.links.push(vec![public(2)]);
+        b.pull(&new).unwrap();
+        let mut again = Pages::new(new.device());
+        assert!(again.restore(&new).unwrap());
+        again.pull(&new).unwrap();
+        for p in [&mut b, &mut again] {
+            let l = p.handle(&json!({ "do": "comment_list", "page": page })).unwrap();
+            let mine: Vec<bool> = l["threads"][0]["replies"].as_array().unwrap().iter().map(|r| r["mine"].as_bool().unwrap()).collect();
+            assert_eq!(mine, [true, false]);
+        }
     }
 }

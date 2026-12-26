@@ -59,6 +59,7 @@ crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use files::
 crate::pages: pub use sync_::
 crate::pages::comments: impl Pages
+crate::pages::comments: impl Pages :: pub fn owned_by(&mut self, devices: Vec<DeviceKey>)
 crate::pages::comments: pub const MAX_COMMENT: usize
 crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
 crate::pages::copy: impl Pages
@@ -117,6 +118,7 @@ crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Ve
 crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
+crate::pages::sync_: pub trait Objects :: fn own(&self) -> Vec<DeviceKey>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
@@ -134,6 +136,7 @@ crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8], faults: Option<&Faults>) -> Result<(), String>
+crate::pages_boxes: pub fn own_devices(client: &Client) -> Vec<[u8; 32]>
 crate::pages_boxes: pub fn restored(b: &Boxes) -> Result<Pages, String>
 crate::pages_boxes: pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String>
 crate::pages_boxes: pub struct Boxes<'a>

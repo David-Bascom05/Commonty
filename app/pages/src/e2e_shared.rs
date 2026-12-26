@@ -149,6 +149,15 @@ fn a_familys_pages_are_read_and_written_by_its_people() { two(|Two { ann, ravi, 
     shared::all(&ravi).unwrap();
     assert!(lines(&ravi, &page).contains(&"still hers".to_string()));
 
+    // each sees their own comment as theirs, and the other's as another's
+    ann.pages(&serde_json::json!({ "do": "comment_add", "page": page, "text": "from ann" })).unwrap();
+    shared::all(&ann).unwrap();
+    shared::all(&ravi).unwrap();
+    for (d, mine) in [(&ann, true), (&ravi, false)] {
+        let l = d.pages(&serde_json::json!({ "do": "comment_list", "page": page })).unwrap();
+        assert_eq!((l["threads"][0]["replies"][0]["text"].as_str(), l["threads"][0]["replies"][0]["mine"].as_bool()), (Some("from ann"), Some(mine)));
+    }
+
     // the person's own pages are not the family's
     let own = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
     shared::all(ann).unwrap();
