@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # The merge queue (docs/design/ci.md, Merge queue). Pull requests labelled
-# `queue` are tested together on throwaway branches queue/<n>: main+A, then
-# main+A+B, ... and merged into main in order once their combination passed
-# every gate. Nothing lands unless GitHub's merge is exactly the tree tested.
+# `queue` are tested together in groups on throwaway branches queue/<n>: the
+# group main+A+B+C is one test run of its last commit, and once it passed
+# every gate its pull requests are merged in order. A group that fails is
+# split until the one that broke it is found. Nothing lands unless GitHub's
+# merge is exactly the tree the queue built, and main ends on the tree tested.
 #   queue.py run      the driver, until the queue is empty (queue.yml)
 #   queue.py once     one pass, for the tests (tests/ci/queue.sh)
 #   queue.py status   the queue as it stands, changing nothing
 # Everything it knows is on GitHub: the labels, the queue/* branches (each
-# commit says what it holds) and the runs on them, so any pass may be the
-# first.
+# commit says what it holds; queue/red names a failed group being split) and
+# the runs on them, so any pass may be the first.
 import base64
 import json
 import os
@@ -24,9 +26,14 @@ from gate import classify, unstarted  # noqa: E402
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
 BASE = os.environ.get("QUEUE_BASE", "main")
-# one pull request gets runs at a time (David, 2026-12-22): the next is
-# built and tested once the one in front merged or was taken out
+# one test run at a time (David, 2026-12-22): the next is built once the one
+# in front merged or was taken out
 DEPTH = int(os.environ.get("QUEUE_DEPTH", "1"))
+# how many finished pull requests one run tests together
+GROUP = int(os.environ.get("QUEUE_GROUP", "4"))
+# tested alone: what changes CI itself, and what the owner marks
+CI_PATHS = (".github", "tests/ci")
+ALONE = "queue-alone"
 POLL = int(os.environ.get("QUEUE_POLL", "90"))
 # a job GitHub never gave a machine (no runner, no step run: "not acquired by
 # Runner ... capacity constraints") is no result: its run's failed jobs are
@@ -161,6 +168,21 @@ def holds(sha):
             k, v = line.split(": ", 1)
             out[k] = v
     return out
+
+
+# the queue commits from sha down its first parents, newest first
+def chain(sha):
+    while True:
+        h = holds(sha)
+        if "Queue-PR" not in h:
+            return
+        ps = parents(sha)
+        yield sha, h, ps
+        sha = ps[0]
+
+
+def named(members):
+    return ", ".join(f"#{p.number}" for p, _ in members)
 
 
 def commit(t, ps, msg):
@@ -502,6 +524,117 @@ class Queue:
     def touches_workflows(self, base, head):
         return bool(git("diff", "--name-only", f"{base}...{head}", "--", ".github/workflows"))
 
+    # The failed group being split (the branch queue/red): the pull requests
+    # that are red together on main as it stands. None when there is none, or
+    # when anything it rested on changed: main, or one of them
+    def red(self, base, by_number):
+        r = git("rev-parse", "-q", "--verify", "refs/remotes/origin/queue/red", ok=True)
+        if r.returncode:
+            return None
+        lines = git("log", "-1", "--format=%B", r.stdout.strip()).splitlines()
+        said = [line.split(": ", 1) for line in lines if line.startswith("Queue-") and ": " in line]
+        at = next((v for k, v in said if k == "Queue-Base"), None)
+        run = next((v for k, v in said if k == "Queue-Run"), "")
+        suspects = []
+        for k, v in said:
+            if k != "Queue-Suspect":
+                continue
+            n, head, queued = v.split()
+            p = by_number.get(int(n))
+            if p and p.head != head and p.queued_at == queued:
+                self.moved(p, head)
+                p = None
+            if not p or p.number in self.gone or p.queued_at != queued:
+                return None
+            suspects.append(p)
+        same = at and git("rev-parse", "-q", "--verify", f"{at}^{{tree}}", ok=True).stdout.strip() == tree(base)
+        return (suspects, run) if same and len(suspects) > 1 else None
+
+    def set_red(self, base, suspects, run):
+        msg = "queue: these are red together\n\n" + "".join(
+            f"Queue-Suspect: {p.number} {p.head} {p.queued_at}\n" for p in suspects)
+        msg += f"Queue-Base: {base}\nQueue-Run: {run}\n"
+        push(f"{commit(tree(base), [base], msg)}:refs/heads/queue/red")
+
+    def clear_red(self):
+        if git("rev-parse", "-q", "--verify", "refs/remotes/origin/queue/red", ok=True).returncode == 0:
+            push(":refs/heads/queue/red")
+
+    def alone(self, p, base):
+        return ALONE in p.labels or bool(git("diff", "--name-only", f"{base}...{p.head}", "--", *CI_PATHS))
+
+    # The groups already on their branches that still hold: every member
+    # queued with the same head, in the queue's order, on main as it is (or
+    # on the group in front). The first that does not ends them
+    def kept(self, have, prs, base, suspects):
+        order = {p.number: i for i, p in enumerate(prs)}
+        allowed = {p.number for p in suspects} if suspects else set(order)
+        groups, top, last = [], None, -1
+        for n in sorted((n for n in have if n in order), key=lambda n: order[n]):
+            members = []
+            for sha, h, ps in chain(have[n]):
+                p = prs[order[int(h["Queue-PR"])]] if int(h["Queue-PR"]) in order else None
+                if not (p and p.number in allowed and len(ps) == 2 and ps[1] == p.head
+                        and h.get("Queue-Head") == p.head and h.get("Queue-At") == p.queued_at):
+                    return groups
+                members.append((p, sha))
+                if ps[0] == top or (top is None and tree(ps[0]) == tree(base)):
+                    break
+            else:
+                return groups
+            members.reverse()
+            at = [order[p.number] for p, _ in members]
+            # alone in a group, the front of the queue, none skipped
+            if (members[-1][0].number != n or at != sorted(at) or at[0] <= last
+                    or (GROUP == 1 and at != [last + 1])):
+                return groups
+            groups.append(members)
+            top, last = have[n], at[-1]
+        return groups
+
+    # The next group on `parent`: up to GROUP of the waiting, in order
+    def build(self, waiting, parent, base, ahead):
+        members = []
+        for p in waiting:
+            if len(members) >= GROUP:
+                break
+            # never a head other than the one labelled, even when the push
+            # came between the label and this pass
+            labelled = self.head_at_label(p)
+            if labelled and labelled != p.head:
+                self.moved(p, labelled)
+                continue
+            git("fetch", "-q", "origin", f"refs/pull/{p.number}/head")
+            if git("rev-parse", "FETCH_HEAD") != p.head:
+                continue  # it moved since the listing: the next pass
+            if not WRITER and self.touches_workflows(base, p.head):
+                self.eject(p, "it changes .github/workflows, which GitHub's own token may not push or merge, "
+                              "and the queue has no QUEUE_TOKEN. Merge it the old way: up to date with main, "
+                              "its gates green.")
+                continue
+            alone = GROUP > 1 and self.alone(p, base)
+            if alone and members:
+                break
+            r = git("merge-tree", "--write-tree", "--no-messages", parent, p.head, ok=True)
+            if r.returncode:
+                # it conflicts with others of the queue, not with main: it
+                # waits for the next group
+                if GROUP > 1 and git("merge-tree", "--write-tree", "--no-messages", base, p.head,
+                                     ok=True).returncode == 0:
+                    log(f"#{p.number} does not merge cleanly with {named(ahead + members)}: it waits")
+                    continue
+                self.eject(p, f"it does not merge cleanly onto {BASE} and the pull requests queued before it "
+                              f"({named(ahead + members) or 'none'}).")
+                continue
+            t = r.stdout.split()[0]
+            msg = (f"queue: #{p.number} {p.title}\n\nQueue-PR: {p.number}\nQueue-Head: {p.head}\n"
+                   f"Queue-At: {p.queued_at}\nQueue-Base: {base}\n")
+            parent = commit(t, [parent, p.head], msg)
+            members.append((p, parent))
+            if alone:
+                break
+        return members
+
     # True while there is work in hand; a pull request taken out for a
     # failure has the ones behind it built again at once
     def once(self):
@@ -529,98 +662,108 @@ class Queue:
             if why:
                 self.eject(p, why)
         prs = [p for p in prs if p.number not in self.gone]
-        moved = False
-        for p in prs:
-            if p.number in have:
-                old = holds(have[p.number]).get("Queue-Head")
-                if old and old != p.head:
-                    self.moved(p, old)
-                    moved = True
+        by_number = {p.number: p for p in prs}
+        # a queued pull request whose head is not the one a queue commit holds
+        for n, q in have.items():
+            for i, (sha, h, _) in enumerate(chain(q)):
+                p = by_number.get(int(h["Queue-PR"]))
+                if (p and p.number not in self.gone and h.get("Queue-Head") != p.head
+                        and (i == 0 and p.number == n or h.get("Queue-At") == p.queued_at)):
+                    self.moved(p, h.get("Queue-Head", ""))
+        moved = bool(self.gone)
+        red = self.red(base, by_number)
         prs = [p for p in prs if p.number not in self.gone]
+        # a failed group is split: its front half is tested next, alone
+        suspects, red_run = red if red else ([], "")
+        half = suspects[:len(suspects) // 2]
 
-        # the combinations: what is on queue/<n> is kept while it still
-        # holds the same heads in the same order on a tree equal to main's
-        want, parent, keep = [], base, True
-        for p in prs:
-            if len(want) >= DEPTH:
+        # the groups: those on their branches that still hold are kept as
+        # they are (nothing joins a running group), then new ones built
+        groups = self.kept(have, prs, base, half)
+        held = {p.number for g in groups for p, _ in g}
+        waiting = [p for p in (half or prs) if p.number not in held]
+        new = []
+        before = set(self.gone)
+        while waiting and len(groups) < (1 if red else DEPTH):
+            ahead = [m for g in groups for m in g]
+            g = self.build(waiting, ahead[-1][1] if ahead else base, base, ahead)
+            if not g:
                 break
-            q = have.get(p.number)
-            if keep and q:
-                h = holds(q)
-                ps = parents(q)
-                first_ok = (ps[0] == want[-1][1]) if want else (tree(ps[0]) == tree(base))
-                if (len(ps) == 2 and ps[1] == p.head and h.get("Queue-Head") == p.head
-                        and h.get("Queue-At") == p.queued_at and first_ok):
-                    want.append((p, q))
-                    parent = q
-                    continue
-            keep = False
-            # never a head other than the one labelled, even when the push
-            # came between the label and this pass
-            labelled = self.head_at_label(p)
-            if labelled and labelled != p.head:
-                self.moved(p, labelled)
-                moved = True
-                continue
-            git("fetch", "-q", "origin", f"refs/pull/{p.number}/head")
-            if git("rev-parse", "FETCH_HEAD") != p.head:
-                continue  # it moved since the listing: the next pass
-            if not WRITER and self.touches_workflows(base, p.head):
-                self.eject(p, "it changes .github/workflows, which GitHub's own token may not push or merge, "
-                              "and the queue has no QUEUE_TOKEN. Merge it the old way: up to date with main, "
-                              "its gates green.")
-                continue
-            r = git("merge-tree", "--write-tree", "--no-messages", parent, p.head, ok=True)
-            if r.returncode:
-                self.eject(p, f"it does not merge cleanly onto {BASE} and the pull requests queued before it "
-                              f"({', '.join('#%d' % w[0].number for w in want) or 'none'}).")
-                continue
-            t = r.stdout.split()[0]
-            msg = (f"queue: #{p.number} {p.title}\n\nQueue-PR: {p.number}\nQueue-Head: {p.head}\n"
-                   f"Queue-At: {p.queued_at}\nQueue-Base: {base}\n")
-            q = commit(t, [parent, p.head], msg)
-            want.append((p, q))
-            parent = q
+            groups.append(g)
+            new.append(g)
+            used = {p.number for p, _ in g}
+            waiting = [p for p in waiting if p.number not in used and p.number not in self.gone]
+        moved = moved or bool(self.gone - before)
 
-        wanted = {p.number: q for p, q in want}
-        new = [(n, q) for n, q in wanted.items() if have.get(n) != q]
+        wanted = {g[-1][0].number: g[-1][1] for g in groups}
+        fresh = [(n, q) for n, q in wanted.items() if have.get(n) != q]
         stale = [n for n in have if n not in wanted]
         if not self.write:
-            self.show(want, base)
-            return bool(want), False
-        push(*[f"{q}:refs/heads/queue/{n}" for n, q in new], *[f":refs/heads/queue/{n}" for n in stale])
+            self.show(groups, base)
+            return bool(groups), False
+        push(*[f"{q}:refs/heads/queue/{n}" for n, q in fresh], *[f":refs/heads/queue/{n}" for n in stale])
         for n in stale:
             self.cancel(n)
-        for p, q in want:
-            if FAILED in p.labels:
-                self.unlabel(p, FAILED)
-        for n, q in new:
+        if not red:
+            self.clear_red()
+        for g in groups:
+            for p, _ in g:
+                if FAILED in p.labels:
+                    self.unlabel(p, FAILED)
+        for n, q in fresh:
             self.record(q, n, list(GATES))
 
-        # results, in order: merge the passing front, take out the first failure
-        passed, failed = [], False
-        for p, q in want:
-            state, detail = self.result(q, p.number)
-            log(f"#{p.number} queue/{p.number} {q[:12]}: {state} {detail or ''}")
+        # results, in order: merge the passing front, take out or split the
+        # first failure
+        failed = False
+        for g in groups:
+            last, q = g[-1]
+            state, detail = self.result(q, last.number)
+            log(f"{named(g)} queue/{last.number} {q[:12]}: {state} {detail or ''}")
             if state == "pending":
                 break
             if state == "nomachine":
-                self.eject(p, f"GitHub had no machine for some of its jobs, so it was not tested in full: {detail}\n\n"
-                              f"This is GitHub's capacity, not a failure of this pull request: no job that got a machine has "
-                              f"failed so far. Queue it again (tested commit {q}).")
+                for p, _ in g:
+                    self.eject(p, f"GitHub had no machine for some of its jobs, so it was not tested in full: {detail}\n\n"
+                                  f"This is GitHub's capacity, not a failure of this pull request: no job that got a machine has "
+                                  f"failed so far. Queue it again (tested commit {q}{self.with_others(g, p)}).")
+                self.clear_red()
                 failed = True
                 break
             if state == "fail":
-                # every combination before it passed: this pull request broke it
-                self.eject(p, f"the combination of {BASE} and the pull requests up to this one failed: {detail}\n\n"
-                              f"Tested commit {q}. Nothing is retried: a flaky test is a bug to fix first.")
-                self.cancel(p.number)
                 failed = True
+                if len(g) == 1:
+                    # every group before it passed: this pull request broke it
+                    self.eject(last, f"the combination of {BASE} and the pull requests up to this one failed: {detail}\n\n"
+                                     f"Tested commit {q}. Nothing is retried: a flaky test is a bug to fix first.")
+                    self.cancel(last.number)
+                    self.clear_red()
+                else:
+                    log(f"{named(g)} failed together: split")
+                    self.set_red(git("rev-parse", f"refs/remotes/origin/{BASE}"), [p for p, _ in g], detail)
+                    push(f":refs/heads/queue/{last.number}")
+                    self.cancel(last.number)
                 break
-            passed.append((p, q))
-        if passed:
-            self.land(passed)
-        return bool(want) or bool(stale), failed or moved
+            landed = self.land(g)
+            if red:
+                left = [p for p in suspects if p not in landed]
+                new_base = git("rev-parse", f"refs/remotes/origin/{BASE}")
+                if len(landed) == len(g) and len(left) == 1:
+                    # red with the others, and they passed without it
+                    self.eject(left[0], f"it failed in a group with {', '.join(f'#{p.number}' for p in suspects if p != left[0])}, "
+                                        f"which then passed and merged without it: {red_run}\n\nSo this one breaks "
+                                        f"{BASE} with them. Nothing is retried: a flaky test is a bug to fix first.")
+                    self.clear_red()
+                elif landed:
+                    self.set_red(new_base, left, red_run)
+                failed = True
+            if len(landed) < len(g):
+                break
+        return bool(groups) or bool(stale), failed or moved
+
+    def with_others(self, members, pr):
+        others = [(p, q) for p, q in members if p != pr]
+        return f", in one group with {named(others)}" if others else ""
 
     def cancel(self, n):
         runs = api(f"repos/{REPO}/actions/runs?branch=queue/{n}&event=workflow_dispatch&per_page=50")["workflow_runs"]
@@ -661,40 +804,60 @@ class Queue:
         r = git("merge-tree", "--write-tree", "--no-messages", cur, head, ok=True)
         return None if r.returncode else r.stdout.split()[0]
 
-    def land(self, passed):
+    # Merge a passed group in order; the pull requests merged. Each merge is
+    # the tree the queue built for it, and the last is the tree tested
+    def land(self, group):
+        top, tested = group[-1]
         start = remote_base()
         cur = start
         landed = []
-        for p, q in passed:
-            if tree(parents(q)[0]) != tree(cur):
-                log(f"#{p.number}: {BASE} moved under the queue; built again next pass")
-                break
+        # all as tested before any merges: one that changed takes nothing
+        # with it, the others are grouped again without it
+        if tree(parents(group[0][1])[0]) != tree(cur):
+            log(f"{named(group)}: {BASE} moved under the queue; built again next pass")
+            return landed
+        for p, _ in group:
             pr = api(f"repos/{REPO}/pulls/{p.number}")
             if pr["state"] != "open" or pr["head"]["sha"] != p.head or pr["base"]["ref"] != BASE:
                 log(f"#{p.number}: changed since it was tested; next pass")
+                return landed
+        detail = self.final[tested][1]
+        token = None
+        for i, (p, q) in enumerate(group):
+            if tree(parents(q)[0]) != tree(cur):
+                log(f"#{p.number}: {BASE} moved under the queue; built again next pass")
                 break
             if self.merge_tree(cur, p.head) != tree(q):
                 # the same trees merged from a different base: built again on
                 # main as it is, and tested again
                 log(f"#{p.number}: its merge onto {BASE} now is not the tree tested; built again")
-                push(f":refs/heads/queue/{p.number}")
+                push(f":refs/heads/queue/{top.number}")
                 break
-            detail = self.final[q][1]
             # what main's protection reads: a commit status from GitHub
             # Actions' own token, filed under no check suite (a check run
             # the API makes goes into the commit's oldest Actions suite, and
             # one in a workflow's superseded run is not seen: #392,
             # 2026-12-22). The check run stays, for the pull request's page
-            self.status(p, "success", f"tested as {q[:12]}, tree {tree(q)[:12]}", detail.split(", ")[0])
+            what = f"{BASE} at {cur} merged with this head is tree {tree(q)}"
+            if len(group) == 1:
+                title = f"tested as {q[:12]}, tree {tree(q)[:12]}"
+                summary = f"{what}, tested as {q} on queue/{top.number}: {detail}"
+            else:
+                title = f"tested in the group {tested[:12]}, tree {tree(tested)[:12]}"
+                summary = (f"{what}, step {i + 1} of {len(group)} of the group {named(group)}. The tree tested is "
+                           f"the group's last, {tree(tested)}, as {tested} on queue/{top.number}: {detail}")
+            self.status(p, "success", title, detail.split(", ")[0])
             check = api(f"repos/{REPO}/check-runs", "POST", {
                 "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "success",
-                "output": {"title": f"tested as {q[:12]}, tree {tree(q)[:12]}",
-                           "summary": f"{BASE} at {cur} merged with this head is tree {tree(q)}, "
-                                      f"tested as {q} on queue/{p.number}: {detail}"}})
+                "output": {"title": title, "summary": summary}})
+            # a merge by GitHub's own token starts no run on main: only the
+            # group's last merge may start them, on the tree tested
+            token = (WRITER or None) if i == len(group) - 1 else None
             try:
                 api(f"repos/{REPO}/pulls/{p.number}/merge", "PUT", {"merge_method": "merge", "sha": p.head},
-                    token=WRITER or None)
+                    token=token)
             except ApiError as e:
+                token = None
                 # the check must not outlive this attempt
                 self.withdraw(p, f"the merge failed: {e}")
                 log(f"#{p.number}: merge failed: {e}")
@@ -702,7 +865,7 @@ class Queue:
                     # GitHub did not count what the queue posted: trying
                     # again every pass would only repeat it (#392 did, 15
                     # times). A person merges the tested tree instead
-                    self.eject(p, f"its combination passed (queue/{p.number}, {q}, tree {tree(q)}), but "
+                    self.eject(p, f"its combination passed (queue/{top.number}, {q}, tree {tree(q)}), but "
                                   f"GitHub did not count the queue's `{CHECK}` and refused the merge: {e}. "
                                   f"Merge it by hand if {BASE} is still {cur}: that merge is the tree tested.")
                 break
@@ -719,13 +882,18 @@ class Queue:
                 raise Fatal(why)
             log(f"#{p.number} merged as {new} (check {check['id']})")
             self.unlabel(p, LABEL)
-            push(f":refs/heads/queue/{p.number}")
+            where = f"queue/{top.number} ({tested}): {detail.split(', ')[0]}"
+            self.comment(p, f"Merged. The queue tested this {'alone' if len(group) == 1 else f'in one group with {named([m for m in group if m[0] != p])}'} "
+                            f"on {where}")
             landed.append(p)
             cur = new
+        if len(landed) == len(group):
+            push(f":refs/heads/queue/{top.number}")
         # merges by GitHub's own token start no push runs: main's cache
         # builds are asked for here (no test runs on main)
         if landed and not WRITER:
             self.dispatch(cur, BASE, start, CACHES)
+        return landed
 
     # the combination's app run, or the pull request when there is none
     def status(self, p, state, why, url=None):
@@ -753,11 +921,12 @@ class Queue:
             if green:
                 self.withdraw(p, "a driver stopped between testing and merging; tested again")
 
-    def show(self, want, base):
+    def show(self, groups, base):
         print(f"{BASE} {base[:12]}")
-        for i, (p, q) in enumerate(want):
-            st, detail = self.result(q, p.number) if q else ("unbuilt", None)
-            print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
+        for i, g in enumerate(groups):
+            st, detail = self.result(g[-1][1], g[-1][0].number)
+            for p, _ in g:
+                print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
 
 
 def driver_waiting():
