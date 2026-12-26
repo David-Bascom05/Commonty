@@ -64,9 +64,9 @@ function searching(own) {
   Object.defineProperty(body, "lastChild", { get: () => body.children.at(-1) });
   body.children[1].classList.add = body.children[1].classList.remove = () => {};
   const ask = (a) => { asked.push(a); return Promise.resolve(a.do === "catalogueSuggest" ? { genres: [{ source: "made" }] } : { items: [] }); };
-  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fill", "recordCard", "ownOnly", `const search = { turn: 0, sources: null, names: [] }, view = { kind: "search" }, query = "rope", lib = {};
+  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fillFound", "ownOnly", `const search = { turn: 0, sources: null, names: [], items: [] }, view = { kind: "search" }, query = "rope", lib = {};
     ${cut("function fillSearch(")}
-    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => {}, () => ({}), () => own);
+    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => true, () => own);
   m(body);
   return asked;
 }
@@ -75,6 +75,32 @@ test("a search of one's own music alone asks no catalogue, and one of everything
   await settled(); await settled();
   assert.deepEqual(own.filter((a) => a.do === "catalogueSearch"), []);
   assert.equal(all.filter((a) => a.do === "catalogueSearch" && a.words === "rope").length, 2);
+});
+
+test("an album or artist of the library that a catalogue has too stands once in a search, as the person's own", () => {
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const lib = { songs: [], albums: [{ id: "a1", title: "Café Röd", artist: "Ann & Bo", tracks: ["s"] }], artists: [{ id: "r1", name: "Ann & Bo", tracks: ["s"] }],
+    saved: [{ source: "made", id: "2", title: "Ann Live", by: "Ann Other" }] };
+  const items = [{ source: "made", id: "1", title: "Cafe Rod", by: "ann bo" }, { source: "made", id: "2", title: "Ann Live", by: "Ann Other" }, { source: "made", id: "3", title: "Ann Sings", by: "Choir" }];
+  const found = (ownOnly, query = "ann") => {
+    const filled = [];
+    const body = { lastChild: { querySelector: () => null, replaceChildren() {} } };
+    const fill = (_, p) => { filled.push(p); };
+    const m = new Function("fill", "ownOnly", "query", "search", `const el = () => {}, markNow = () => {}, artOf = () => null, plural = (n, w) => n + " " + w, show = () => {}, albumItem = (a) => a;
+      const listCard = (key) => ({ name: key }), recordCard = (r) => ({ name: r.source + "/" + r.id }), card = listCard, shelfPart = (title, cards) => cards.length > 0 && { name: title, cards };
+      ${line("const says = ")}
+      ${line("const own = (list")}
+      ${line("const plain = ")}
+      ${cut("function fillFound(")}
+      return fillFound;`)(fill, () => ownOnly, query, { names: [], items });
+    if (!m(body, lib)) return null;
+    filled[0].find((p) => p.name === "cards").again({});
+    return { albums: filled[1].map((c) => c.name), artists: filled[0].find((p) => p.name === "Artists").cards.map((c) => c.name) };
+  };
+  assert.deepEqual(found(false).albums, ["a1", "made/2", "made/3"]);
+  assert.deepEqual(found(false).artists, ["r1", "maker:made/annother"]);
+  assert.deepEqual(found(true).albums, ["a1", "made/2"], "one's own music alone: nothing a catalogue answered");
+  assert.equal(found(true, "zzz"), null);
 });
 
 test("the queue never shows a song it has no name of, and draws each name as it comes", async () => {
@@ -369,4 +395,58 @@ test("a record whose source did not answer is asked for again by the page itself
   const gone = run(["that is not there any more", there]);
   await settled();
   assert.equal(gone.due.length, 0, "what is gone is not asked for again");
+});
+
+test("the large play button pauses what plays from its page, goes on with it, and starts it anew once it has ended", () => {
+  const page = node("div"), did = [];
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const m = new Function("el", "icon", "page", "did", `let status = null, starting = 0; const CSS = { escape: String }, toggle = () => { did.push("toggle"); };
+    ${line("const ofList =")}
+    ${line("const goesOn =")}
+    ${cut("function bigPlay(")}
+    ${text.slice(text.indexOf("const nowId ="), text.indexOf("function markNow("))}
+    return { bigPlay, ofList, set: (s) => { status = s; } };`)(el, (name) => el("span", { name }), page, did);
+  const to = { kind: "album", id: "a1" };
+  const b = m.bigPlay(m.ofList(["s1", "s2"], to), () => did.push("start"));
+  const at = (s) => { m.set(s); b.__mark(); did.length = 0; b.onclick(); return [b.ariaLabel, b.className.includes("playing"), did.join()]; };
+  const s = { track: "s1", ms: 900, playing: true, at: 0, order: [0, 1], from: { name: "Night Ferry", to } };
+  assert.deepEqual(at(null), ["Play", false, "start"]);
+  assert.deepEqual(at(s), ["Pause", true, "toggle"]);
+  assert.deepEqual(at({ ...s, playing: false }), ["Play", false, "toggle"]);
+  assert.deepEqual(at({ ...s, track: "s9" }), ["Play", false, "start"], "another song");
+  assert.deepEqual(at({ ...s, from: { name: "Sunday", to: { kind: "playlist", id: "p1" } } }), ["Play", false, "start"], "the same song, from a playlist");
+  assert.deepEqual(at({ ...s, from: null }), ["Pause", true, "toggle"], "nobody knows from where");
+  assert.deepEqual(at({ ...s, track: "s2", at: 1, ms: 0, playing: false }), ["Play", false, "start"], "played to its end");
+});
+
+// a podcast's heart: on at the press, before anything answered; refused, it goes back and says why
+test("a podcast is followed at the press, and the heart goes back when it is refused", async () => {
+  const asked = [], said = [];
+  let refuse = false, drawn = 0;
+  const ask = (a) => { asked.push(a.do); return a.do !== "podcasts" && refuse ? Promise.reject("no room") : Promise.resolve({ feeds: [] }); };
+  const heart = new Function("ask", "fail", "side", `let podcasts = [], lib = {}; const page = { isConnected: true }, whole = (l) => l, drawSide = side;
+    const sym = (label, icon, c, off, onclick, pressed) => ({ pressed, press: onclick });
+    ${cut("function followButton(")}
+    return followButton({ feed: "f", followed: false });`)(ask, (e) => said.push(e), () => { drawn++; });
+  heart.press();
+  assert.equal(heart.pressed, true, "at the press");
+  await settled();
+  assert.deepEqual([asked, drawn], [["podcastFollow", "podcasts"], 1]);
+  refuse = true;
+  heart.press();
+  assert.equal(heart.pressed, false);
+  await settled();
+  assert.deepEqual([heart.pressed, said], [true, ["no room"]]);
+});
+
+// where the names in the player lead, for what streams from a server or the Archive
+test("the player leads to a server's album and maker, and to an item of the Archive", () => {
+  const names = new Function(`const servers = [{ id: "v1" }]; ${cut("function names(")} return names;`)();
+  const album = { name: "Low Water", to: { kind: "serveralbum", id: "v1", album: "a" } };
+  assert.deepEqual(names({ podcast: { key: "v1\n2", show: "The Estuary" }, from: album }), { of: album, by: { name: "The Estuary", to: { kind: "server", id: "v1", query: "The Estuary" } } });
+  // the server was removed meanwhile: its maker leads nowhere
+  assert.equal(names({ podcast: { key: "v9\n2", show: "The Estuary" }, from: null }).by, null);
+  const item = { name: "Old reel", to: { kind: "archiveitem", id: "i1" } };
+  assert.deepEqual(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Radio" }, from: item }), { of: item, by: { name: "Radio", to: { kind: "archive", words: "Radio" } } });
+  assert.equal(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Old reel" }, from: item }).by, null, "an item without a maker is not named twice");
 });

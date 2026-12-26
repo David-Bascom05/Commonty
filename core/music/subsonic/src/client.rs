@@ -66,6 +66,8 @@ pub struct Song {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// its album's id there, when the server says it
+    pub album_id: Option<String>,
     pub track: Option<u32>,
     pub seconds: Option<u64>,
     pub bytes: Option<u64>,
@@ -101,7 +103,7 @@ pub fn response(answer: &str) -> Result<Value, String> {
 
 fn song(v: &Value) -> Option<Song> {
     if v["isDir"].as_bool() == Some(true) { return None; }
-    Some(Song { id: id(v)?, title: text(v, "title"), artist: text(v, "artist"), album: text(v, "album"), track: v["track"].as_u64().map(|n| n as u32),
+    Some(Song { id: id(v)?, title: text(v, "title"), artist: text(v, "artist"), album: text(v, "album"), album_id: v["albumId"].as_str().filter(|a| a.len() <= 200).map(str::to_string), track: v["track"].as_u64().map(|n| n as u32),
         seconds: v["duration"].as_u64(), bytes: v["size"].as_u64(), suffix: text(v, "suffix"), cover: v["coverArt"].as_str().filter(|c| c.len() <= 200).map(str::to_string) })
 }
 
