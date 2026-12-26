@@ -11,9 +11,9 @@ The TV must be on, and on the same network as your computer or phone.
 2. Click **Play on a TV** in the player. It shows only when a TV was found.
 3. If there are several, pick yours.
 
-Your device is now the remote: pause, jump and drag the bar as usual. The sound, **Speed** and **Subtitles** here do not reach the TV. To stop, click **Play on a TV** again. The film goes on here.
+Your device is now the remote: pause, jump and drag the bar. The time shown follows the TV, but the bar does not. The sound, **Speed** and **Subtitles** here do not reach the TV. To stop, click **Play on a TV** again. The film goes on here.
 
-Keep the player open while you watch. If you click **Close** first, the TV plays on, and Movies does not remember how far you got there. If Commonty locks, the film on the TV stops.
+Before you close the player, click **Play on a TV** again: only then does Movies remember how far you got. If you click **Close** first, the TV plays on. To stop it then, lock Commonty. If Commonty locks, the film on the TV stops.
 
 ## The first time with an AirPlay TV
 

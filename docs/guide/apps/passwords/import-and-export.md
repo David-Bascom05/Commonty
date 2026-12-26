@@ -14,23 +14,22 @@ First save them as a file in your old browser or password manager. It calls this
 5. Click **Show what would be added**, and check the count.
 6. Click the button with that count.
 
-Nothing is saved before the last step. Items you have already are left out. Then delete the file: anyone who opens it can read your passwords.
+Nothing is saved before the last step. Items you have already are left out, those in Trash too. The same login with another password is added as a second item. Then delete the file: anyone who opens it can read your passwords.
 
 It reads these files, up to 50 MB:
 
 - CSV from Chrome and other browsers, Firefox, Safari, 1Password, KeePassXC, LastPass, Dashlane and Bitwarden
-- Bitwarden's JSON and zip, 1Password's 1PUX, KeePass's KDBX, and Proton Pass's JSON, exported without encryption
+- Bitwarden's JSON and zip, 1Password's 1PUX, and KeePass's KDBX without a key file
+- Proton Pass's JSON, exported without encryption
 
 ## Save a copy
-
-On a computer with Linux or Windows:
 
 1. On the same page, type a password of 8 characters or more, if you want the file protected.
 2. Click **Export as JSON**, and choose where to save it.
 
 It has no attached files. For those, click **Export with attachments (zip)**. The zip is never protected, whatever you typed. Without protection, anyone who opens the file can read your passwords.
 
-What is in the Trash is left out.
+What is in the Trash is left out, and so are versions marked **Conflict**.
 
 ## If something goes wrong
 

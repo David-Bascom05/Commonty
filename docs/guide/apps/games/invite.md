@@ -31,7 +31,7 @@ Click **Remove** beside their name. They can no longer reach the server.
 
 - "no member has exactly that username. Guests are invited by link": check the spelling and the capitals. For someone who is not a member, see [Invite a guest](guests.md).
 - "this server's invite list has not reached this device yet": wait a little and try again.
-- "only the server's owner may": you are a manager. Ask the owner to invite them.
+- There is no field for a username: you are not the owner. Ask the owner to invite them.
 
 ## Related
 

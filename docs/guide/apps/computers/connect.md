@@ -36,7 +36,7 @@ To copy, mark text with the mouse and press `Ctrl+Shift+C`. To paste, press `Ctr
 
 ## From your own terminal
 
-Under **Connect** is the command, with a **Copy** button. These work too:
+Under **Connect** is the command, with a **Copy** button. It is on the computer's card too. These work as well:
 
 ```
 commonty computer list

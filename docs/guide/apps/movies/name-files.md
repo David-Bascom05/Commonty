@@ -33,7 +33,7 @@ Bonanza/Season 1/04 - The Paiute War.mkv
 
 ## Subtitles
 
-Give the subtitle file the same name as the video, in the same folder. Add the language as two or three letters.
+Give the subtitle file the same name as the video, in the same folder. Add the language as two or three letters, or in English.
 
 ```
 Charade (1963).en.srt
@@ -44,7 +44,7 @@ Charade (1963).en.srt
 - Video: `mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `ts`, `m2ts`, `mpg`, `mpeg`, `wmv`, `flv` and `ogv`.
 - Subtitles: `srt`, `vtt`, `ass` and `ssa`.
 
-MP4 files play on the most devices. See [Fix a film that does not play](formats.md).
+If one does not play, see [Fix a film that does not play](formats.md).
 
 ## Related
 

@@ -5,21 +5,21 @@ description: Your logins, cards and notes, behind your PIN, on every device you 
 
 ![Passwords: your items on the left, the open one on the right](item.png)
 
-Passwords keeps your logins and makes strong new ones. What you save is private to you. It is there on every device of yours, once you have set Passwords up on it.
+What you save is private to you. It is there on every device of yours, once you have set Passwords up on it.
 
 ## Set it up
 
 Do this once on each device where you want your passwords.
 
 1. Open **Passwords** from Home.
-2. Type your PIN.
+2. Type your PIN, if there is a field for it. Other devices use their own lock.
 3. Click **Set up**.
 
-While nothing is saved yet, it offers **Add a login**, **Import** and, for Linux only, **Fill in your browser**. Pick one: you can do the others later.
+While nothing is saved yet, it offers **Add a login**, **Import** and **Fill in your browser**. The last one works on Linux only: **Show me how** sets it up at once and [adds a certificate to your browsers](browser.md#in-commonty).
 
 ## Open it later
 
-Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. What you saved is under **All**, in the sidebar. You can [choose another time](settings.md#how-long-it-stays-open).
+Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, click **Unlock**, after your PIN if it asks for one. What you saved is under **All**, in the sidebar. You can [choose another time](settings.md#how-long-it-stays-open).
 
 ## What to do next
 

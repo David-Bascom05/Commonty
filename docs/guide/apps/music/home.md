@@ -20,7 +20,9 @@ A row shows only when there is something to put in it.
 
 - Point at a cover and click the play button on it to play at once. On a phone the button is always there.
 - Click the cover or the name of a record, album, artist or playlist to open it.
-- **Show all** beside a row's name opens the whole row. The arrows move along it.
+- Right-click a cover, or press it long, for [**Play next** and **Add to queue**](player.md#choose-what-comes-next).
+- The arrows beside a row's name move along it. On a phone, swipe.
+- **Show all**, where a row has it, opens more: the whole row of free records, or all your songs.
 
 The play button of what is playing becomes a pause button.
 

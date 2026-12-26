@@ -14,8 +14,8 @@ Before it stops, Commonty asks the game to save and says **Saving the world…**
 
 ## Asleep or stopped
 
-- Asleep: nobody had played for a while, so the server stopped by itself. It wakes when someone joins. It keeps its place on the box.
-- Stopped: someone clicked **Stop**. It stays off until the owner or a manager clicks **Start**.
+- Asleep: nobody had played for a while, so the server stopped by itself. It wakes when someone joins, or when the owner or a manager clicks **Start**. It keeps its place on the box.
+- Stopped: someone clicked **Stop**. Joining does not wake it. When the owner stopped it, only the owner can click **Start**. When a manager stopped it, a manager can too.
 
 Only some games sleep by themselves. [Its settings](settings.md#sleep) say which, and how long they wait.
 
@@ -27,10 +27,11 @@ What the box said last stays on the page: settings, mods and worlds. Click **Try
 
 ## If something goes wrong
 
-- **The game has not confirmed that it saved.** Click **Keep it running** to leave it on. The owner can also choose to go on anyway, but then what was played since the last save may be lost.
+- **The game has not confirmed that it saved.** Click **Keep it running** to leave it on. The owner can also click **Stop anyway** or **Restart anyway**, but then what was played since the last save may be lost.
 - **Saving the world…** takes too long: click **Don't wait**. You then get the same choice.
+- **The game has saved now, and stopped.** This comes when the game saved after all. Click **Stop** or **Restart** to go on, or **Keep it running**.
 - The server stopped by itself and says stopped, not asleep: someone may have taken back what they chipped in. See [Give a server memory and cores](chip-in.md).
-- It says failed, and what went wrong: the game did not start after several tries. Look in [the console](console.md) and [the settings](settings.md), then click **Start**.
+- It says failed, and what went wrong: the game did not start after several tries. Look in [the console](console.md). The owner then corrects the [settings](settings.md) and clicks **Save**, which starts the game again. **Start** alone does not.
 
 ## Related
 

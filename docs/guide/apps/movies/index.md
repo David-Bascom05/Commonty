@@ -15,7 +15,7 @@ Movies plays the video files you add to it. It remembers where you stopped, on e
 
 ## Find something
 
-**All** shows everything, with **Continue watching**, **Recently added** and **My list** above the rest. **Films** and **Shows** show only those, by name.
+**All** shows everything, with **Continue watching**, **Recently added** and **My list** above the rest. **Films** and **Shows** show only those, by name. At the top is what you watched last, or the newest title.
 
 ## What do you want to do?
 

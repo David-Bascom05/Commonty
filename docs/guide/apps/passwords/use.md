@@ -5,15 +5,17 @@ description: Get at a password, a one-time code or a card number.
 
 1. Open **Passwords** from Home, and unlock it if it asks.
 2. Click the item in the list. It is in order of name.
-3. Click **Copy** beside what you need, and paste it where it is asked for.
+3. Click **Copy** beside what you need, and paste it where it is asked for. A website and notes have no **Copy**: mark the text.
 
-To shorten the list, pick **All**, **Logins**, **Passkeys**, **Cards**, **Notes** or **Identities** in the sidebar, or a folder. Or type in the search above the list: press `/` to get there. The search looks only in what you picked.
+What you copied stays on the clipboard until you copy something else.
+
+To shorten the list, pick **All**, **Logins**, **Passkeys**, **Cards**, **Notes** or **Identities** in the sidebar, or a folder. Or type in the search above the list: press `/` to get there. The search looks at names, usernames and websites, and only in what you picked. Escape empties it.
 
 On a phone, the item takes the place of the list. Click **Back** to see the list again.
 
 ## See a password
 
-Click **Show**. **Hide** covers it again. The bar under a password shows how strong it is. The number and the security code of a card are covered in the same way.
+Click **Show**. **Hide** covers it again. The bar under a password shows how strong it is. The number and the security code of a card are covered in the same way, and so are the numbers of an identity's documents.
 
 ## Use a one-time code
 
@@ -21,7 +23,7 @@ The code changes by itself. The small ring beside it shows how much time this on
 
 ## Go to the website
 
-Click **Open site** beside the address. The site opens in your browser. Passwords does not fill anything in there: copy and paste, or on Linux [connect Bitwarden's extension](browser.md).
+Click **Open site** beside the address. It is there when the address starts with `https://` or `http://`. The site opens in your browser. Passwords does not fill anything in there: copy and paste, or on Linux [connect Bitwarden's extension](browser.md).
 
 ## Use the keys
 

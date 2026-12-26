@@ -11,18 +11,18 @@ Your choices are kept for all your devices. What is downloaded is only this devi
 
 ## Posters and details
 
-**Look up posters and details** asks TMDB, a film database, for pictures and descriptions. It sends a title and its year only. Switch it off to ask nothing. New titles then show a plain card with their name or a picture from the film.
+**Look up posters and details** asks TMDB, a film database, for pictures and descriptions. It sends a title and its year only. Switch it off to ask nothing. It is on until you do. New titles then show a plain card with their name or a picture from the film. Older ones lose their posters and details about 180 days after they were looked up.
 
 ## Subtitles
 
-- **Language**: a film that has this language starts with it on. **Off** starts without.
+- **Language**: a film that has text subtitles in this language starts with them on. **Off**, the first choice, starts without.
 - **Size**: **Small**, **Medium** or **Large**.
 
 ## Downloads
 
-- **Remove once watched**: a download goes when you have watched it, and more episodes of that show come. See [Let it look after a show](download.md#let-it-look-after-a-show).
-- **Episodes kept ahead**: how many.
-- **On this device**: how much is downloaded here. To remove some, open **Movies** and click **Downloads**.
+- **Remove once watched**: a download goes when you have watched it, and more episodes of that show come. It is off until you turn it on. See [Get the next episodes by themselves](download.md#get-the-next-episodes-by-themselves).
+- **Episodes kept ahead**: from 1 to 10. It starts at 2.
+- **On this device**: how much of your own library is downloaded here. To remove some, open **Movies** and click **Downloads**.
 
 ## Trash
 

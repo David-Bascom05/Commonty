@@ -22,7 +22,7 @@ Only the words you type are sent, not your name or account. The audio plays from
 ## If something goes wrong
 
 - **Nothing found.**: try fewer words.
-- **This item has no audio files we can play.**: go back to Music's Home and search for another.
+- **This item has no audio files we can play.**: click **Add music**, then **Internet Archive…**, and search for another.
 - The page says the Archive did not answer: check that you are online, then try again.
 
 ## Related

@@ -9,7 +9,7 @@ These run on the same computer as Commonty, and need it running and unlocked. Fi
 
 1. In Bitwarden, choose self-hosted as the server and paste the address from Commonty.
 2. Choose to log in with SSO. The identifier is `commonty`.
-3. In Commonty, type your PIN and click **Unlock**.
+3. In Commonty, click **Unlock**, after your PIN if it asks for one.
 
 ## The command line
 
@@ -22,11 +22,11 @@ bw config server https://your-address
 bw login --sso
 ```
 
-Then type your PIN in Commonty and click **Unlock**.
+Then click **Unlock** in Commonty, after your PIN if it asks for one.
 
 ## What they can do that Commonty cannot
 
-Make folders, show a login's older passwords, and change extra fields. A change on one side shows on the other, though an app may need to sync first.
+Make an empty folder, rename or delete a folder, show a login's older passwords, and change extra fields. A change on one side shows on the other, though an app may need to sync first.
 
 When an app wants to be sure it is you, Commonty shows a **Bitwarden verification code**. Type it into the app within five minutes.
 
@@ -39,12 +39,12 @@ All are signed out when Passwords closes.
 
 ## Stop using them
 
-On the same page, click **Remove** beside **Remove from this device**, and confirm. Your passwords stay in Commonty. Setting it up again gives a new address.
+On the same page, click **Remove** beside **Remove from this device**, and confirm. Your passwords stay in Commonty, and Passwords closes. Setting it up again gives a new address.
 
 ## If something goes wrong
 
 - Commonty names an app you did not open: click **Cancel** or **Deny**.
-- Removing fails with a note that Firefox is open: close Firefox and click **Remove** again.
+- Removing fails with a note that Firefox is open: close Firefox and click **Remove** again. If you left the page meanwhile, click **Set up** once more, then **Remove**.
 
 ## Related
 

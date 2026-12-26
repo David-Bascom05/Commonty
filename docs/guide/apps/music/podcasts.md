@@ -15,7 +15,7 @@ The podcast opens. Later you find it in **Your library**: pick podcasts at the t
 
 Open the podcast and click an episode.
 
-Music keeps your place while it is open on the screen, and all your devices know it. An episode you began says where you stopped and goes on from there. One you finished has a tick.
+Music keeps your place while it is open on the screen, and all your devices know it. An episode you began says where you stopped and goes on from there. One you finished has a tick, except in a narrow window.
 
 Episodes play from the podcast's own server, so you need to be online.
 

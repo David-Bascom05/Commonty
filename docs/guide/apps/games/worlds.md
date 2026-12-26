@@ -7,7 +7,7 @@ A server backs its world up by itself, every 15 minutes unless you change it in 
 
 ![A server's kept worlds](worlds.png)
 
-- **On the server**: the last few, on the box.
+- **On the server**: the last three, on the box.
 - **Kept**: the ones in the owner's own storage, which stay when the server is deleted. They are saved there while the owner's app is open and unlocked.
 
 ## Back up now
@@ -20,7 +20,7 @@ Open the server, click **Worlds**, then **Back up now**. The server must be runn
 2. Beside the date you want, click **Roll back to this**.
 3. Click **Roll back**, or **Keep it** to leave things as they are.
 
-The server restarts with that world, so everyone playing is put out. If it was off, the owner's click starts it. A manager must start it first. The world it had is kept as a backup first.
+The server restarts with that world, so everyone playing is put out. If it was stopped, the owner's click starts it. A manager can do this only while it runs. If it is asleep, click **Start** first. The world it had is kept as a backup first.
 
 ## Use a world from a deleted server
 

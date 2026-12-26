@@ -5,7 +5,7 @@ description: Game servers for you and your friends, running on Commonty's boxes.
 
 ![Games: your servers and the library](library.png)
 
-Games runs a server for a game you play together. You play in the game itself. Commonty runs the server and backs the world up.
+Games runs a server for a game you play together. Commonty runs the server and backs the world up.
 
 ## Your first server
 
@@ -14,7 +14,7 @@ Games runs a server for a game you play together. You play in the game itself. C
 3. [Connect from the game](connect.md).
 4. [Invite other members](invite.md).
 
-**My servers** at the top lists yours and those you were invited to, each with a word for its state. Click one to open it.
+**My servers** at the top lists yours and those you were invited to, each with a word for its state. Click one to open it. The search on Home finds your servers and games by name too.
 
 ## What do you want to do?
 

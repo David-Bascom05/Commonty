@@ -9,7 +9,7 @@ description: Keys that work while a film or an episode plays.
 | Left or Right arrow, J or L | Back or on 10 seconds |
 | Up or Down arrow | Louder or quieter |
 | M | Sound off or on |
-| C | Subtitles on or off |
+| C | Text subtitles on or off |
 | F | Whole screen, and back |
 | 0 to 9 | To that tenth of the film |
 | Home or End | To the beginning, or almost the end |
