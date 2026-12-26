@@ -200,9 +200,10 @@ export function view3d({ gone, turned }) {
     setTimeout(() => { if (!done && !lost && gl.getError() === gl.OUT_OF_MEMORY) gone("This file is too large to be drawn on this device."); }, 1500);
   }
 
-  // beside each other, or on a narrow page one above the other
+  // beside each other, or on a narrow page one above the other: as their names are
+  let wide = true;
   const panes = () => {
-    const n = shown.length, wide = box.w >= box.h * 1.1 || box.w >= 640;
+    const n = shown.length;
     return shown.map((s, i) => (wide ? { x: (box.w / n) * i, y: 0, w: box.w / n, h: box.h } : { x: 0, y: (box.h / n) * i, w: box.w, h: box.h / n }));
   };
   const aspect = () => { const p = panes()[0]; return p && p.h ? p.w / p.h : 1; };
@@ -365,6 +366,7 @@ export function view3d({ gone, turned }) {
     if (!w || !h) return;
     const was = aspect(), first = !box.w;
     box = { w, h };
+    wide = getComputedStyle(names).flexDirection !== "column";
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     cube.width = cube.height = Math.round(CUBE * dpr);
     // what was fitted stays fitted

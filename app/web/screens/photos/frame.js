@@ -75,25 +75,26 @@ export function carried(marks, src, from, to) {
       const [pw, ph] = [m.rect.w * a.w * grow, m.rect.h * a.h * grow];
       const w = (across ? ph : pw) / b.w, h = (across ? pw : ph) / b.h;
       n.rect = { x: o.x - w / 2, y: o.y - h / 2, w, h };
+      if (m.kind === "blur") {
+        n.size = wide(m.size);
+        // over all it hid, whatever the angle: as large as its turned corners reach
+        if (to.straighten !== from.straighten) {
+          const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => p({ x: m.rect.x + x * m.rect.w, y: m.rect.y + y * m.rect.h })), xs = c.map((q) => q.x), ys = c.map((q) => q.y);
+          n.rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        }
+      }
     }
     return n;
   });
 }
 
-const unit = (v) => Math.min(1, Math.max(0, v));
-// the marks as they are saved: every place in the picture, as the device asks
-export function inside(marks) {
-  const p = (q) => ({ x: unit(q.x), y: unit(q.y) });
+// the marks as they are saved: where they were drawn, in the crop or not (the
+// device cuts what older versions read, recipe.rs), no wider than the device
+// takes, and a blur never too weak to hide
+export function keptMarks(marks, crop) {
+  const most = 0.5 / (crop?.w ?? 1);
   return marks.map((m) => {
-    const n = { ...m };
-    if (m.width) n.width = Math.min(0.5, m.width);
-    if (m.points) n.points = m.points.map(p);
-    if (m.from) { n.from = p(m.from); n.to = p(m.to); }
-    if (m.at) { n.at = p(m.at); n.size = Math.min(0.5, m.size); }
-    if (m.rect) {
-      const w = Math.min(1, m.rect.w), h = Math.min(1, m.rect.h);
-      n.rect = { x: Math.min(1 - w, unit(m.rect.x)), y: Math.min(1 - h, unit(m.rect.y)), w, h };
-    }
-    return n;
+    if (m.kind === "blur") return { ...m, size: Math.min(most, Math.max(0.005, m.size)) };
+    return { ...m, ...(m.width ? { width: Math.min(most, m.width) } : {}), ...(m.size ? { size: Math.min(most, m.size) } : {}) };
   });
 }
