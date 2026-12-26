@@ -204,18 +204,26 @@ function make([m, s], list) {
     seen.observe(box);
     map.once("remove", () => { cancelAnimationFrame(soon); seen.disconnect(); });
     map.on("zoomend", () => { box.dataset.zoom = map.getZoom().toFixed(2); });
+    // the photos and the rest of the map after the land is on screen: what
+    // draws them takes a while to build, and would hold the first frame up
+    let whole = false;
+    const rest = () => {
+      if (whole || made !== this) return;
+      whole = true;
+      phase("photos");
+      clusters(map, this.places);
+      toPlanet(this, planet);
+    };
+    map.once("idle", rest); // also when no part of the land came
     const some = (e) => {
       if (!e.tile || e.sourceId === "photos") return;
       map.off("sourcedata", some);
       phase("tile");
-      map.once("render", () => { phase("drawn"); this.drawn = true; this.onDrawn?.(); setTimeout(() => { if (made === this) toPlanet(this, planet); }); });
+      map.once("render", () => { phase("drawn"); this.drawn = true; this.onDrawn?.(); setTimeout(rest); });
     };
     map.on("sourcedata", some);
     map.on("moveend", () => { if (!this.away && box.isConnected) last = { center: map.getCenter(), zoom: map.getZoom() }; });
-    map.once("style.load", () => {
-      phase("styled");
-      clusters(map, this.places);
-    });
+    map.once("style.load", () => phase("styled"));
     // the graphics card took its memory back: made anew at the next look
     map.getCanvas().addEventListener("webglcontextlost", () => { if (made === this && !box.isConnected) letMapGo(); });
   } };
