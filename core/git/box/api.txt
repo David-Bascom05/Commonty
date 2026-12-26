@@ -90,6 +90,8 @@ crate::public: pub async fn image(State(app): State<App>, Path((o, r)): Path<(St
 crate::public: pub async fn issue(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>) -> Response
 crate::public: pub async fn issues(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
 crate::public: pub async fn pull_diff(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>, headers: HeaderMap) -> Response
+crate::public: pub async fn stars(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
+crate::public: pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Response
 crate::public: pub fn blame_runs(out: &str) -> Vec<Value>
 crate::public: pub fn card(e: &Entry) -> Value
 crate::public: pub fn takes(e: &Entry) -> &'static str
@@ -146,6 +148,7 @@ crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub accounts: A
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub batches: Arc<Vec<String>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub recs: Arc<Vec<collab::Rec>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub shown: Arc<collab::Fold>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub stars: Arc<Vec<(String, Key)>>
 crate::talk: pub const ACCOUNT: &str
 crate::talk: pub const MOST_KEPT: usize
 crate::talk: pub const MOST_MARKS: usize

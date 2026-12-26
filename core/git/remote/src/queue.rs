@@ -92,17 +92,23 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
     let bare = local.bare(repo);
+    // a branch or tag that is gone has no workflow left to be wrong
+    let runs = crate::dispatch::Queue::at(&local.dir).runs();
+    for (gone, _, _) in pushed.iter().filter(|(_, _, after)| after == commonty_ci_workflow::event::ZERO) {
+        runs.looked(repo, gone, "", &[]);
+    }
     let mut events = crate::dispatch::push_events(&r, pushed, &bare, &local.username);
     for (dst, _, _, commit) in built {
         let on = Git::at(&bare).rev_parse(&format!("{commit}^1"))?;
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    raise_events(c, local, repo, &r, &bare, events, rerun)
+    raise_events(c, local, repo, &r, &bare, events, rerun, None)
 }
 
 /// The jobs `events` make, queued; how many are left to run (`jobs`)
-pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>) -> Result<usize, String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>) -> Result<usize, String> {
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -118,6 +124,7 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
         let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
         let d = crate::dispatch::Dispatch {
             pull: None,
+            once,
             repo: r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,
@@ -132,7 +139,9 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
         if rerun.map_or(event.name == "push", |all| !all) {
             queued.extend(prove(&held.runs(&event.sha, None), &specs, &queue)?);
         }
-        for (path, why) in failed.into_iter().chain(invalid) {
+        let invalid: Vec<(String, String)> = failed.into_iter().chain(invalid).collect();
+        queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
+        for (path, why) in invalid {
             eprintln!("git: {repo}: {path}: {why}");
         }
     }

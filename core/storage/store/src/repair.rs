@@ -1465,6 +1465,8 @@ pub fn run_box_names(
                             let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
                             if holds {
                                 quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                                // the box is back, not this piece alone
+                                frames.said(h.place, true);
                             }
                             holds
                         })

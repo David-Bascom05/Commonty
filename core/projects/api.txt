@@ -137,6 +137,7 @@ crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Def
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub format: Option<Format>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub issues: Vec<Incoming>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub labels: Vec<String>
+crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub more: bool
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub people: Vec<String>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub projects: Vec<String>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub skipped: Vec<String>
@@ -178,6 +179,7 @@ crate::import: pub const MAX_TITLE: usize
 crate::import: pub fn api_request(format: Format, repo: &str, token: &str, page: u32) -> Result<Request, String>
 crate::import: pub fn guess_columns(header: &[String]) -> BTreeMap<String, String>
 crate::import: pub fn read(format: Format, bytes: &[u8], columns: Option<&BTreeMap<String, String>>) -> Result<Found, String>
+crate::import: pub fn read_pages(format: Format, mut page: impl FnMut(u32) -> Result<Vec<Value>, String>) -> Result<Found, String>
 crate::inbox: impl Workspace
 crate::inbox: impl Workspace :: pub fn alarms(&self, now: i64) -> Value
 crate::inbox: impl Workspace :: pub fn database_rows(&self, team: &str) -> Vec<Value>
@@ -265,6 +267,7 @@ crate::links: pub struct NoGit
 crate::links: pub struct NoLibrary
 crate::links: pub trait GitView: Send + Sync
 crate::links: pub trait GitView: Send + Sync :: fn branches(&self, repo: &str) -> Vec<String>
+crate::links: pub trait GitView: Send + Sync :: fn here(&self) -> bool
 crate::links: pub trait GitView: Send + Sync :: fn issues(&self, repo: &str) -> Vec<GitIssue>
 crate::links: pub trait GitView: Send + Sync :: fn merged_into_default(&self, repo: &str, n: u64) -> bool
 crate::links: pub trait GitView: Send + Sync :: fn pull(&self, repo: &str, n: u64) -> Option<Pull>
@@ -275,6 +278,7 @@ crate::links: pub trait GitView: Send + Sync :: fn repos(&self) -> Vec<Repo>
 crate::links: pub trait GitView: Send + Sync :: fn version(&self) -> u64
 crate::links: pub trait Library: Send + Sync
 crate::links: pub trait Library: Send + Sync :: fn file_name(&self, file: &str, photo: bool) -> Option<String>
+crate::links: pub trait Library: Send + Sync :: fn here(&self) -> bool
 crate::links: pub trait Library: Send + Sync :: fn offer(&self) -> Vec<(String, String, String)>
 crate::links: pub trait Library: Send + Sync :: fn page_title(&self, page: &str) -> Option<String>
 crate::local: #[derive(Default)] pub struct LocalAccess
@@ -441,8 +445,10 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub members: Vec<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub name: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub order: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub resources: Vec<Resource>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub start: Option<Date>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub state: ProjectState
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub summary: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub target: Option<Date>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Relation
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Relation :: pub from: String
@@ -451,6 +457,13 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Relation :: pub lag: i32
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Relation :: pub team: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Relation :: pub to: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub at: i64
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub icon: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub id: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub more: serde_json::Map<String, serde_json::Value>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub title: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Resource :: pub url: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Role
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Role :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Role :: pub limits: Vec<Limit>
@@ -503,6 +516,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Defa
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub hide: Vec<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub layout: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub more: serde_json::Map<String, serde_json::Value>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub name: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub order: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub swimlane: String
@@ -580,13 +594,20 @@ crate::notify: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Seri
 crate::notify: #[derive(Debug, Clone, Default)] pub struct Seen
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct NoteState
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct NoteState :: pub archived: bool
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct NoteState :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct NoteState :: pub read: bool
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct NoteState :: pub snoozed: Option<i64>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub at: i64
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub muted: BTreeSet<Scope>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub off: BTreeSet<(Scope, NoteKind)>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub reach: BTreeMap<NoteKind, Reach>
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub at: i64
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub manual: bool
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub more: serde_json::Map<String, serde_json::Value>
+crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub on: bool
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Issue(String)
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Project(String)
@@ -598,19 +619,21 @@ crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub id: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub issue: Option<String>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub kind: NoteKind
+crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub popup: bool
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub project: Option<String>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub team: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub what: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub inbox: Vec<Note>
+crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub projects: BTreeMap<String, Sub>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub settings: Settings
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub state: BTreeMap<String, NoteState>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub subs: BTreeMap<String, Sub>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub timers: BTreeMap<String, (i64, Option<String>)>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub v: u32
-crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub views: BTreeMap<String, (i64, String, Option<crate::model::View>)>
+crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Personal :: pub views: BTreeMap<String, (i64, String, Option<View>)>
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub by: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub issue: String
@@ -619,10 +642,6 @@ crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub team: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub what: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub who: String
-crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub
-crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub at: i64
-crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub manual: bool
-crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub on: bool
 crate::notify: #[derive(Default)] pub struct MemoryFile(pub Option<Vec<u8>>)
 crate::notify: impl Default for Personal
 crate::notify: impl Personal
@@ -631,7 +650,9 @@ crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, 
 crate::notify: impl Personal :: pub fn merge(&mut self, other: &Personal)
 crate::notify: impl Personal :: pub fn push(&mut self, mut n: Note) -> bool
 crate::notify: impl Personal :: pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64)
+crate::notify: impl Personal :: pub fn set_shape(&mut self, place: &str, mut shape: View, now: i64) -> i64
 crate::notify: impl Personal :: pub fn set_sub(&mut self, issue: &str, on: bool, at: i64)
+crate::notify: impl Personal :: pub fn shapes(&self) -> impl Iterator<Item = (&str, i64, &View)>
 crate::notify: impl Personal :: pub fn shown(&self, now: i64, archived: bool) -> Vec<(&Note, NoteState)>
 crate::notify: impl Personal :: pub fn subscribed(&self, issue: &str) -> bool
 crate::notify: impl Personal :: pub fn take_preview(&self, me: &str, p: &Preview) -> Option<Reach>
@@ -644,6 +665,7 @@ crate::notify: impl Settings :: pub fn reach_of(&self, k: NoteKind) -> Reach
 crate::notify: pub const KINDS: [NoteKind; 10]
 crate::notify: pub const MAX_FILE: usize
 crate::notify: pub const MAX_NOTES: usize
+crate::notify: pub const MAX_SHAPES: usize
 crate::notify: pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview>
 crate::notify: pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Note>
 crate::notify: pub trait PersonalFile: Send
@@ -1007,6 +1029,7 @@ crate::workspace: impl Workspace :: pub fn settle(&mut self, now: i64) -> Result
 crate::workspace: impl Workspace :: pub fn team_meta(&self, t: usize) -> Value
 crate::workspace: impl Workspace :: pub fn tick(&mut self, now: i64)
 crate::workspace: pub const MAX_NAME: usize
+crate::workspace: pub const MAX_SUMMARY: usize
 crate::workspace: pub const MAX_TEXT: usize
 crate::workspace: pub const MAX_TITLE: usize
 crate::workspace: pub fn branch_name(form: &str, prefix: &str, n: Option<u64>, title: &str) -> String
@@ -1036,6 +1059,7 @@ crate::workspace::extras: impl Workspace :: pub fn export_team(&self, team: &str
 crate::workspace::extras: impl Workspace :: pub fn grant_money(&mut self, team: &str, access: Arc<dyn Access>, changes: Vec<crate::store::Change>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn holds_money(&self, team: &str) -> bool
 crate::workspace::extras: impl Workspace :: pub fn import_bytes(&mut self, team: &str, format: Format, bytes: &[u8], columns: Option<&Value>) -> Result<Value, String>
+crate::workspace::extras: impl Workspace :: pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String>
 crate::workspace::extras: impl Workspace :: pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn report(&self, a: &Value, now: i64) -> Result<Report, String>
 crate::zip: pub fn b64(data: &[u8]) -> String

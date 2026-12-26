@@ -16,7 +16,7 @@ const TABS = [["time", "Time"], ["money", "Money"], ["workload", "Workload"]];
 
 export async function load(p) {
   const tab = p.tab || "time";
-  if (tab === "money") return ask({ do: "money", team: p.team }).catch((e) => ({ denied: String(e) }));
+  if (tab === "money") return ask({ do: "money", team: p.team }).catch((e) => { if (x.meta(p.team)?.money === false) return { denied: true }; throw e; });
   if (tab === "workload") return ask({ do: "workload", team: p.team, weeks: 8 });
   return ask({ do: "time", team: p.team, by: p.by || "person" });
 }
@@ -38,11 +38,12 @@ export function draw(p, ans) {
 
 function timeTab(p, ans) {
   const week = ans.report.facts.find((f) => f[0] === "Hours")?.[1] ?? "0";
+  const people = new Set(ans.entries.map((e) => e.person)).size;
   const by = el("select", { ariaLabel: "By", onchange: (e) => x.moveTo({ ...p, by: e.target.value }) },
     ...[["person", "Person"], ["issue", "Issue"], ["project", "Project"], ["week", "Week"]].map(([v, t]) => el("option", { value: v, text: t, selected: (p.by || "person") === v })));
   return el("div", { className: "pj-grid" },
     el("div", { className: "pj-tile" }, el("h3", {}, "Logged", timer(ans.timer, () => again(p))), el("div", { className: "pj-big", text: `${week} h` }),
-      el("div", { className: "pj-quiet", text: `${ans.entries.length} entr${ans.entries.length === 1 ? "y" : "ies"} by ${new Set(ans.entries.map((e) => e.person)).size} people` })),
+      el("div", { className: "pj-quiet", text: `${ans.entries.length} entr${ans.entries.length === 1 ? "y" : "ies"} by ${people} ${people === 1 ? "person" : "people"}` })),
     el("div", { className: "pj-tile" }, el("h3", {}, "Hours by", by), reportView(ans.report, { bare: true })),
     el("div", { className: "pj-tile wide" }, el("h3", {}, "Entries", el("c-button", { label: "Log time", size: "small", onclick: () => logTime(p.team, null, ans.entries, () => again(p)) })),
       entries(ans.entries, () => again(p), true)));
@@ -60,21 +61,51 @@ export function timer(t, after) {
 async function stop(t, after) {
   t.running = false;
   x.draw();
-  try { const r = await ask({ do: "timerStop" }); toast(r.logged ? `${r.hours} h logged` : "Under a minute: nothing logged"); } catch (e) { fail(e); }
+  try { const r = await ask({ do: "timerStop" }); toast(r.logged ? said(r) : "Under a minute: nothing logged"); } catch (e) { notLogged(e, after); }
   after();
+}
+
+const said = (r) => `${r.hours} h logged${r.key ? ` on ${r.key}` : ""}${r.ran > r.hours ? `, the most at once: it ran ${r.ran} h` : ""}`;
+
+// one timer runs: the hours of the one before are logged as this one starts
+export async function startTimer(issue, after) {
+  try { const { was } = await ask({ do: "timerStart", issue }); toast(was?.logged ? `Timer started. ${said(was)}` : "Timer started"); } catch (e) { notLogged(e, after); }
+  after();
+}
+
+// refused, the timer runs on with its hours: only the person lets go of them
+async function notLogged(why, after) {
+  const t = await ask({ do: "timer" }).catch(() => null); // `why` is said below
+  if (!t?.running) { fail(why); return; }
+  const p = popup({ title: "Hours not logged", className: "small", body: el("div", { className: "pj-form" }, el("c-notice", { failure: why }), el("p", { text: `The timer on ${t.key ?? "an issue"} still runs.` })),
+    foot: [el("c-button", { label: "Stop without logging", variant: "danger", onclick: async () => {
+      p.close();
+      try { await ask({ do: "timerStop", drop: true }); } catch (e) { fail(e); }
+      after();
+    } }), el("c-button", { label: "Keep it running", autofocus: true, onclick: () => p.close() })] });
 }
 
 const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
 function entries(list, after, withIssue) {
   if (!list.length) return el("p", { className: "pj-none", text: "No time logged" });
-  return el("div", { className: "pj-tablebox" }, el("table", { className: "pj-table" },
-    el("thead", {}, el("tr", {}, ...["Day", "Who", ...(withIssue ? ["Issue"] : []), "Note"].map((h) => el("th", { scope: "col", text: h })), el("th", { scope: "col", className: "num", text: "Hours" }), el("th"))),
-    el("tbody", {}, ...list.slice(0, 300).map((e) => el("tr", {},
-      el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
-      withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
-      el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
-      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null))))));
+  const row = (e) => el("tr", {},
+    el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
+    withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
+    el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
+    el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null));
+  const body = el("tbody");
+  const more = el("c-button", { variant: "secondary", size: "small", onclick: () => grow() });
+  let shown = 0;
+  const grow = () => {
+    body.append(...list.slice(shown, shown + 300).map(row));
+    shown = Math.min(shown + 300, list.length);
+    if (shown < list.length) more.label = `Show more (${list.length - shown})`; else more.remove();
+  };
+  const box = el("div", { className: "pj-tablebox" }, el("table", { className: "pj-table" },
+    el("thead", {}, el("tr", {}, ...["Day", "Who", ...(withIssue ? ["Issue"] : []), "Note"].map((h) => el("th", { scope: "col", text: h })), el("th", { scope: "col", className: "num", text: "Hours" }), el("th"))), body), more);
+  grow();
+  return box;
 }
 
 // `list`: the entries shown, which hold the new one at once
@@ -114,12 +145,11 @@ export function issueSection(v) {
   return el("section", { className: "pj-issue-time" }, el("h3", { text: `Time · ${e.hours} h` }),
     el("div", { className: "pj-toolrow" },
       el("c-button", { label: "Log time", size: "small", variant: "secondary", onclick: () => logTime(r.team, r.id, e.time, () => x.refresh()) }),
-      el("c-button", { label: running ? "Stop timer" : "Start timer", size: "small", variant: "secondary", onclick: async () => {
+      el("c-button", { label: running ? "Stop timer" : "Start timer", size: "small", variant: "secondary", onclick: () => {
         if (running) { stop(e.timer, () => x.refresh()); return; }
         e.timer = { running: true, issue: r.id, key: r.key, seconds: 0 };
         x.draw();
-        try { await ask({ do: "timerStart", issue: r.id }); } catch (err) { fail(err); }
-        x.refresh();
+        startTimer(r.id, () => x.refresh());
       } }),
       running ? timer(e.timer, () => x.refresh()) : null),
     entries(e.time, () => x.refresh(), false));

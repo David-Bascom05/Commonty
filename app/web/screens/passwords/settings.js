@@ -8,7 +8,6 @@
 
 import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
-import { says } from "../../kit/failure.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
@@ -23,6 +22,15 @@ function section(title, body, ...buttons) {
 
 const rows = (...children) => el("div", { className: "rows" }, ...children);
 const sets = section;
+
+// entries that could not be saved before Passwords is turned off: it stays on unless the person says otherwise
+function wouldLose(n, lose) {
+  const many = n === 1 ? "1 entry" : `${n} entries`;
+  const box = popup({ title: `${many} not saved yet`, body: el("p", { text: `Turning Passwords off now would lose ${n === 1 ? "it" : "them"}. Open Passwords to save ${n === 1 ? "it" : "them"} first.` }),
+    foot: el("div", { className: "pw-ask" },
+      el("c-button", { label: "Open Passwords", onclick: () => { box.close(); go("passwords"); } }),
+      el("c-button", { label: `Turn off and lose ${many}`, variant: "danger", onclick: () => { box.close(); lose(); } })) });
+}
 
 const trustWords = (t) => ({
   trusted: "Trusted",
@@ -69,10 +77,11 @@ window.addEventListener("commonty-passwords-code", (e) => {
 export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
-  render() {
-    const body = el("div", { className: "pw-set" }, el("div", { className: "empty", text: "" }));
-    let page = "main";
+  render(p = {}) {
+    const body = el("div", { className: "pw-set" });
+    let page = ["apps", "import"].includes(p.page) ? p.page : "main";
     let last = null;
+    let emergency = null;
     const act = async (action, done) => {
       try { draw(await ask(action)); if (done) toast(done); }
       catch (e) { fail(e); }
@@ -123,6 +132,9 @@ export const passwordsSettings = {
       const imp = el("c-row", { icon: "upload", title: "Import and export", action: "Open" });
       imp.onaction = () => { page = "import"; draw(last); };
       list.push(imp);
+      const em = el("c-row", { icon: "person", title: "Emergency access", action: "Open" });
+      em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
+      list.push(em);
       const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list))];
       const here = [];
       if (s.open) {
@@ -133,8 +145,16 @@ export const passwordsSettings = {
       // the setting goes off and nothing runs here; the passwords stay in the account
       const off = el("c-row", { icon: "trash", title: "Turn off on this device", action: "Turn off", danger: true, confirm: "Turn Passwords off here? Your passwords stay in your account." });
       off.onaction = async () => {
-        try { await ask({ do: "turn", on: false }); toast("Turned off"); go("home"); }
-        catch (e) { fail(e); }
+        // what is being typed is asked about first; other unfinished entries the app saves by itself
+        if (!(await settleEdits())) return;
+        const turn = async (lose) => {
+          try {
+            const { unsaved } = await ask({ do: "turn", on: false, ...(lose && { lose }) });
+            if (unsaved) return wouldLose(unsaved, () => turn(unsaved));
+            toast("Turned off"); go("home");
+          } catch (e) { fail(e); }
+        };
+        await turn();
       };
       here.push(off);
       parts.push(sets("This device", rows(...here)));
@@ -237,45 +257,64 @@ export const passwordsSettings = {
         result.replaceChildren(...parts);
       };
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
-      const download = (r) => {
-        const url = URL.createObjectURL(new Blob([r.text], { type: "application/json" }));
-        const a = el("a", { href: url, download: "commonty-passwords.json" });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      };
-      const save = async () => {
-        try { await ask({ do: "export", password: take("export-password") || null }).then(download); }
-        catch (e) { fail(e); }
-      };
-      const saveZip = async () => {
+      // asked where it goes in the system's dialog, and written there by the app
+      const saved = async (action) => {
         try {
-          await ask({ do: "exportZip" }).then((r) => {
-            const bin = Uint8Array.from(atob(r.zip), (c) => c.charCodeAt(0));
-            const url = URL.createObjectURL(new Blob([bin], { type: "application/zip" }));
-            const a = el("a", { href: url, download: "commonty-passwords.zip" });
-            document.body.append(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
-          });
+          const r = await ask(action);
+          if (!r.saved) return;
+          exportPass.value = "";
+          toast(`Saved ${r.name}`);
         } catch (e) { fail(e); }
       };
+      const save = () => saved({ do: "export", password: exportPass.value || null });
+      const saveZip = () => saved({ do: "exportZip" });
       return [back,
         section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
           el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
         section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip })),
           el("p", { className: "meta", text: "Bitwarden's format. Without a password, and always in the zip, the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
     };
+    // Emergency access: who may get in and after how long, the requests to refuse
+    const emergencyPage = () => {
+      const back = head("Emergency access", "Passwords settings", () => { page = "main"; draw(last); });
+      if (!emergency.available) return [back, section("Emergency access", el("div", { className: "empty", text: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
+      const again = async (done) => { try { emergency = await ask({ do: "emergency" }); draw(last); if (done) toast(done); } catch (e) { fail(e); } };
+      const parts = [back];
+      if (emergency.requests.length) {
+        parts.push(section("Asking to get in", rows(...emergency.requests.map((q) => {
+          const r = el("c-row", { icon: "warn", title: `${q.grantee} asked for access`, meta: new Date(q.at).toLocaleString(), action: "Refuse", danger: true });
+          r.onaction = async () => { try { await ask({ do: "emergencyRefuse", id: q.grant }); await again("Refused"); } catch (e) { fail(e); } };
+          return r;
+        }))));
+      }
+      const days = (g) => `${g.waitDays} day${g.waitDays > 1 ? "s" : ""}`;
+      parts.push(section("May get in", emergency.grants.length ? rows(...emergency.grants.map((g) => {
+        const r = el("c-row", { icon: "person", title: g.grantee, meta: `After a wait of ${days(g)}`, action: "End", danger: true, confirm: `End ${g.grantee}'s access? What they were given stops working.` });
+        r.onaction = async () => { try { await ask({ do: "emergencyEnd", id: g.id }); await again("Ended"); } catch (e) { fail(e); } };
+        return r;
+      })) : el("div", { className: "empty", text: "Nobody" })));
+      const who = el("c-field", { id: "emergency-who", label: "Their username" });
+      const wait = el("c-select", { label: "Wait", options: [1, 3, 7, 14, 30, 90].map((d) => ({ value: String(d), label: `${d} day${d > 1 ? "s" : ""}` })), value: String(emergency.defaultWait) });
+      parts.push(section("Give access", el("div", { className: "rows-form" }, who, wait,
+        el("c-button", { label: "Give access", onclick: async () => {
+          if (!who.value.trim()) { fail("Say who"); return; }
+          try { await ask({ do: "emergencyGrant", grantee: who.value.trim(), waitDays: Number(wait.value) }); await again("Access given, after the wait"); } catch (e) { fail(e); }
+        } }))));
+      return parts;
+    };
     const draw = (s) => {
       last = s;
-      if (page === "apps" && !s.setUp) page = "main";
-      body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : main(s)));
+      if (page === "apps" && !s.setUp && s.supported) page = "main";
+      if (page === "emergency" && !emergency) page = "main";
+      body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : page === "emergency" ? emergencyPage() : main(s)));
     };
-    ask({ do: "status" }).then(draw).catch((e) => {
-      body.replaceChildren(says(el("div", { className: "empty" }), `Passwords could not be read: ${e}`));
-    });
+    // its name and the way back are there from the start, whatever comes of it
+    const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
+    const read = () => {
+      start();
+      ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
+    };
+    read();
     return body;
   },
 };

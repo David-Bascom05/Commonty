@@ -75,6 +75,14 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .repo-row p { margin: 0; font-size: 14px; color: var(--ink-2); }
 .repo-row .meta { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--ink-2); }
 .repo-row .meta:empty { display: none; }
+.git .stars { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.git .gbtn.star .n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.git .gbtn.star[aria-pressed="true"] .icon { color: var(--amber, var(--link)); }
+.git .orders { display: flex; gap: 16px; margin-left: auto; font-size: var(--t-sm); }
+.git .orders a { color: var(--ink-2); }
+.git .orders a[aria-current] { color: var(--ink); font-weight: 700; }
+.git .starred { margin-top: 32px; }
+.git .starred .head { flex-wrap: wrap; gap: 8px 20px; margin-bottom: 14px; }
 
 .git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
@@ -200,6 +208,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .clone-pop .wl { font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .clone-pop .url { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--bar); }
 .clone-pop .u { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
+.clone-pop .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .clone-pop .sq { width: 30px; height: 28px; border: 0; background: transparent; }
 .files-pop { right: 0; top: 42px; width: 380px; padding: 8px; }
 .fork-pop { right: 0; width: 320px; padding: 16px; gap: 12px; }
@@ -240,7 +249,7 @@ c-repohead .forked a { color: var(--link); }
 /* a file, the tree beside it */
 .git.with-tree { min-height: 100%; }
 .git .file-main { display: flex; flex-direction: row; gap: 0; padding: 0; min-height: 0; }
-.git .tree-side { width: 280px; flex-shrink: 0; border-right: 1px solid var(--line); background: var(--bar); }
+.git .tree-side { box-sizing: border-box; width: 280px; padding: 12px 8px; flex-shrink: 0; border-right: 1px solid var(--line); background: var(--bar); }
 .git .file-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 20px 32px 40px; }
 .git .opaque { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px; color: var(--ink-3); }
 .git .opaque .icon { width: 34px; height: 34px; }
@@ -301,6 +310,7 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .head c-badge { height: 22px; padding: 0 9px; }
 .git .rrow .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .rrow .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .rrow .by .why { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .rrow .id { font: 500 13px var(--mono); color: var(--link); }
 .git .rrow .outs { display: flex; flex-wrap: wrap; gap: 8px; }
 .git .rrow .out { font: 13px var(--mono); color: var(--link); background: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 2px 8px; cursor: pointer; text-decoration: none; }
@@ -536,9 +546,7 @@ c-repohead .forked a { color: var(--link); }
 
 /* Keys, and a repository's deploy keys (keys.js) */
 .git .keys, .git .keys-body, .git .key-form, .git .keys-top { display: flex; flex-direction: column; gap: 14px; }
-.git .keys { padding-top: 28px; }
 .git .keys-top { gap: 4px; }
-.git .keys-top h1 { font-size: var(--t-xl); font-weight: 700; letter-spacing: -0.01em; }
 .git .keys p.note { margin: 0; }
 .git .deploy-keys p.note { margin: 0; }
 .git .key-line, .git .key-repos { display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); font-weight: 600; }
@@ -562,6 +570,7 @@ c-repohead .forked a { color: var(--link); }
 .git .pull-file-row .dels { color: var(--del); font-weight: 600; }
 .git .pull-changes, .git .pull-file, .git .line-talk, .git .line-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .git .pull-changes { gap: 18px; }
+.git .pull-file { scroll-margin-top: 12px; }
 .git .line-talk .buttons, .git .line-form .buttons { display: flex; gap: 8px; }
 .git .line-form c-field { width: 100%; }
 .git .line-done summary { cursor: pointer; color: var(--ink-2); }

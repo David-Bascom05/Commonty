@@ -83,8 +83,11 @@ crate: #[derive(Debug, PartialEq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq)] pub enum Error :: NotFound(String)
 crate: impl Counted
 crate: impl Counted :: pub fn about(&self) -> About
+crate: impl Files<'_>
+crate: impl Files<'_> :: pub fn get(&self, path: &str, most: u64) -> R<Option<Vec<u8>>>
 crate: impl Repo
 crate: impl Repo :: pub fn about(&self, reference: Option<&str>, default_branch: &str) -> R<About>
+crate: impl Repo :: pub fn beside(&self, reference: Option<&str>, default_branch: &str) -> R<Files<'_>>
 crate: impl Repo :: pub fn between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)>
 crate: impl Repo :: pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob>
 crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
@@ -119,6 +122,8 @@ crate: pub fn clean_path(path: &str) -> R<Vec<String>>
 crate: pub fn language(path: &str) -> Option<&'static str>
 crate: pub fn unified(old: &str, new: &str) -> (Vec<Hunk>, u32, u32, bool)
 crate: pub mod search
+crate: pub struct Files<'a>
+crate: pub struct Files<'a> :: pub commit: String
 crate: pub struct Repo
 crate: pub use gix::ObjectId
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets
@@ -143,6 +148,7 @@ crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub name: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub owner: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub public: bool
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub stars: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub tags: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub topics: Vec<String>
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub updated: i64
@@ -190,6 +196,7 @@ crate::search: impl Index :: pub fn load_one(dir: &Path, owner: &str, name: &str
 crate::search: impl Index :: pub fn put(&mut self, ix: RepoIndex)
 crate::search: impl Index :: pub fn remove(&mut self, owner: &str, name: &str)
 crate::search: impl Index :: pub fn repos(&self, q: &str, page: usize, now: i64) -> RepoHits
+crate::search: impl Index :: pub fn repos_by(&self, q: &str, page: usize, now: i64, stars: bool) -> RepoHits
 crate::search: impl Index :: pub fn save(ix: &RepoIndex, dir: &Path) -> std::io::Result<()>
 crate::search: impl RepoIndex
 crate::search: impl RepoIndex :: pub fn build(repo: &Repo, card: Card, commit: gix::ObjectId) -> Result<RepoIndex, crate::Error>
