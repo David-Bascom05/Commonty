@@ -7,10 +7,10 @@ sign-in pages and build.rs, 24dcbe934). Read from the files, no evaluation, in
 seconds.
 
 - a package built through Cargo from rust.nix's cargoSource (app/package.nix,
-  app/android.nix, the Workers): every crate it builds (its `-p` crates, or the
-  crate it `cd`s into, and their path dependencies) has each file it compiles
-  in, outside cfg(test), and its build.rs, in the members' manifests, src/ and
-  benches/ or the list given to cargoSource;
+  app/android.nix) or `alone` (the Workers): every crate it builds (its `-p`
+  crates, or the crate it `cd`s into, and their path dependencies) has each
+  file it compiles in, outside cfg(test), and its build.rs, in the members'
+  manifests, src/ and benches/ or the list given to cargoSource;
 - a crate whose source a crate2nix package narrows (core/*/package.nix,
   app/package.nix's overrides): the same for that crate, in what it lists.
 
@@ -140,9 +140,9 @@ def problems(root):
         here = os.path.relpath(nf.parent, root)
         rel = lambda p: os.path.normpath(os.path.join(here, p))  # noqa: E731
         # Cargo builds from cargoSource: the crates it builds
-        for m in re.finditer(r"cargoSource\s*\[", text):
-            extra = [rel(p) for p in nix_list(text, m.end() - 1)]
-            built = set(re.findall(r'"-p"\s+"([\w-]+)"', text)) | set(re.findall(r"(?<![\w-])-p ([\w-]+)", text))
+        for m in re.finditer(r'cargoSource\s*\[|\.alone "([\w-]+)"', text):
+            extra = [] if m[1] else [rel(p) for p in nix_list(text, m.end() - 1)]
+            built = {m[1]} if m[1] else set(re.findall(r'"-p"\s+"([\w-]+)"', text)) | set(re.findall(r"(?<![\w-])-p ([\w-]+)", text))
             tested = set()
             t = re.search(r"cargoTestFlags\s*=\s*\[(.*?)\];", text, re.S)
             if t:
@@ -220,6 +220,10 @@ class NixSources(unittest.TestCase):
                 "app/package.nix: core/two/pages/a.html (core/two/src/lib.rs compiles it in) is not in its cargoSource list"])
             (t / "app/package.nix").write_text(nix.replace("./x", "./x ../core/two/build.rs ../core/two/pages"))
             self.assertEqual(problems(t), [])
+            # a Worker's: nothing beside its members' src/
+            (t / "core/one").mkdir()
+            (t / "core/one/worker.nix").write_text('src = (import ../rust.nix { }).alone "two";\n')
+            self.assertEqual([f.split(": ")[1].split(" ")[0] for f in problems(t)], ["core/two/build.rs", "core/two/pages/a.html"])
 
     # A package's source leaves a crate's tests/ out (cargoSource takes the
     # manifests, src/ and benches/), and Cargo reads every [[test]] a manifest
