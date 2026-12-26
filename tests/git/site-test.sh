@@ -7,10 +7,10 @@ set -eu
 here=$1 files=$2 chromium=$3
 export HOME=$PWD/home
 mkdir -p "$HOME"
-# the page's files, and the Markdown and dropdown tests beside them
+# the page's files, and the Markdown, dropdown and Site tab tests beside them
 cp -r "$files" served
 chmod -R u+w served
-cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" served/
+cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/sites.html" "$here/sites-test.js" served/
 python3 "$here/site.py" served 8771 &
 server=$!
 trap 'kill $server' EXIT
@@ -78,6 +78,9 @@ has markdown.html 'MARKDOWN OK'
 
 show /_/dropdowns.html dropdowns.html
 has dropdowns.html 'DROPDOWNS OK'
+
+show /_/sites.html sites.html
+has sites.html 'SITES OK'
 
 show /david/nothing-here missing.html
 has missing.html 'Not found'

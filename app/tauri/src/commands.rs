@@ -374,10 +374,19 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
+    let asked = action.clone();
     let action = commonty_app_git::git::action(action)?;
+    // a site's deployment, for the member's own browser: the address is made
+    // here, never one the window names
+    if let ("site", Some(repo), Some(id)) = (what.as_str(), asked["repo"].as_str(), asked["open"].as_str()) {
+        use tauri_plugin_opener::OpenerExt;
+        let address = commonty_app_git::sites::open(&device, repo, id)?;
+        app.opener().open_url(address, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
