@@ -187,6 +187,11 @@ test("CSV: quotes, line ends, what parts the cells", () => {
   assert.deepEqual(all(sheet('"never closed,1\n2')), [["never closed,1\n2"]]);
   assert.deepEqual(all(new Sheet(new Uint8Array(Buffer.from("\ufeffä,b\n1,2", "utf16le")), "csv"))[0], ["ä", "b"]);
   refused(() => sheet("\n\n"), /empty/);
+  // lines of notes before a table are none of its rows; one that names the columns is
+  const noted = sheet("# rings, for bores\r\n# units: mm\nsize,d1\n8,8.4\n");
+  assert.deepEqual([noted.notes, all(noted)], [["# rings, for bores", "# units: mm"], [["size", "d1"], ["8", "8.4"]]]);
+  assert.deepEqual(sheet("# one, two, three\na,b\n1,2\n").notes, ["# one, two, three"]);
+  for (const s of ["#,name\n1,a\n", "# id\n5\n", "# all\n# of it", "a,b\n# c,d\n"]) assert.deepEqual(sheet(s).notes, [], s);
   const { number } = shape([{ sheet: sheet("name,price,share\na,$1.50,3%\nb,2,4%\n") }], 3);
   assert.deepEqual(number, [false, true, true]);
 });

@@ -82,7 +82,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | Gerber (RS-274X, X2), a layer to a file | what is left of it after all that is drawn and wiped out, in the colour a board's layer has: macros, blocks, repeats, regions. The old ways that turn or invert a whole layer are refused | the same as KiCad's; more wiped out is less copper |
 | Excellon: .drl, .xln, .exc | holes, slots and milling, by tool: its width and how many, each to show or hide | the same |
 | DXF, as text | layers with their colours, those off in the file off here too; lines, bends, curves, hatching, blocks, dimensions, texts in our own strokes. What stands on a sheet of paper isn't shown, solids are counted beside the size | the same |
-| CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
+| CSV, TSV | rows and columns; the first row names them. Lines of notes before it, begun with #, stand whole above the table | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.

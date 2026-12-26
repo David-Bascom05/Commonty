@@ -132,6 +132,9 @@ test("what changed in each is told", () => {
 test("files that are not what their name says are refused", () => {
   const text = (s) => new TextEncoder().encode(s);
   for (const f of [gerber, drill, dxf]) for (const s of ["", "\n\n", "hello there\nthis is a text *\n", "ISO-10303-21;\nHEADER;\n", "\0\0\0\0", "{}"]) refused(() => f(text(s)));
+  // a layer without anything on it, or a board without holes, is one all the same
+  assert.equal(gerber(text("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nM02*\n")).plan.layers.every((l) => !l.from.n), true);
+  assert.equal(drill(text("M48\nMETRIC\n%\nG90\nM30\n")).plan.layers.every((l) => !l.from.n), true);
   refused(() => dxf(text("AutoCAD Binary DXF\r\n\u001a\0")), /binary/);
   refused(() => gerber(gbr("%ADD10C,1*%\nD10*\nQ1*")));
 });
