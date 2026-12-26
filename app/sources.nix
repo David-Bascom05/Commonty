@@ -16,6 +16,8 @@
   ./games/build.rs
   ./passwords/build.rs
   ./updater/build.rs
+  # the ggml engine's: the workspace names it; no phone build links it
+  ../core/ai/engine/build.rs
   ./tauri/tauri.conf.json
   ./tauri/capabilities
   ./tauri/icons
@@ -28,6 +30,8 @@
   ../fleet/fleet.json
   # the export renderer's font, compiled in (photos-render text.rs)
   ../core/photos/render/fonts
+  # the PDF library's stand-in fonts, compiled in (core/pdf fonts.rs)
+  ../core/pdf/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
   ../core/passwords/pages
   # named by the storage crate's manifest, so cargo wants the file

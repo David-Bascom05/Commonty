@@ -33,6 +33,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
@@ -45,7 +46,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
-import { holdsAny } from "./leaving.js";
+import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
@@ -102,7 +103,8 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own }
+// back(), onSearch(text) for a search of its own, unsaved() while it has changes
+// not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
@@ -124,6 +126,7 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
@@ -148,7 +151,7 @@ function syncMonty() {
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
-export function go(name, params = {}) {
+export function go(name, params = {}, sure = false) {
   let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
   if (screen.frame === "app" && !screenOn(screen.service)) {
@@ -156,6 +159,11 @@ export function go(name, params = {}) {
   }
   // a screen with something not saved asks first; a lock waits for nothing
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
+  if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
+    confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
+      onyes: async () => go(name, params, true) });
+    return;
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -220,7 +228,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -440,6 +448,9 @@ function renderBanner() {
   }
 }
 
+const unsaved = () => Boolean(current?.screen.unsaved?.());
+hold("screen", unsaved);
+
 // locking, closing or quitting while something is not saved. An entry or a Send in
 // Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
 // what Pages holds no page took, or a change in Files not made yet, goes only on the
@@ -451,21 +462,23 @@ async function askLeaving(what, go) {
     return;
   }
   const inPages = pagesScreens.holds();
-  if (!inPages && !filesStore.holds()) {
+  if (!inPages && !unsaved() && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
-    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
+  const [title, text] = inPages ? ["Something you typed is not saved", `Pages could not save it on this device. If you ${word} now, it is gone.`]
+    : unsaved() ? ["Your changes are not saved", `You changed something here and have not saved it. If you ${word} now, it is gone.`]
+      : ["Files is not done", `If you ${word} now, what is not done is left.`];
+  confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
@@ -498,7 +511,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -536,6 +549,11 @@ export function when(secs, withTime = true) {
   if (days === 1) return "Yesterday";
   if (days > 1 && days < 7) return write("weekday", d);
   return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
+}
+
+// a day and its time, for one thing looked at by itself
+export function moment(secs) {
+  return isToday(secs) ? when(secs) : `${when(secs)}, ${write("time", new Date(secs * 1000))}`;
 }
 
 export function isToday(secs) {

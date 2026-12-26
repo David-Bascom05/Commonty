@@ -612,6 +612,211 @@ fn screen_reads_and_writes() {
     assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
 }
 
+// A password changed on the screen: the one before stays with the entry, on
+// top of its older ones, whatever the page sends of them; no other change does that
+#[test]
+fn the_password_before_stays_with_the_entry() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let save = |item: &Value| api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    let older = |r: &Value| r["passwordHistory"].as_array().map(|l| l.iter().map(|h| h["password"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut r = save(&json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "one" } }));
+    assert!(older(&r).is_empty());
+    r["login"]["password"] = "two".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"]);
+    assert!(r["passwordHistory"][0]["lastUsedDate"].is_string() && r["login"]["passwordRevisionDate"].is_string());
+    r["name"] = "Bank 2".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"], "another change adds none");
+    r["login"]["password"] = "three".into();
+    r["passwordHistory"] = Value::Null;
+    r = save(&r);
+    assert_eq!(older(&r), ["two", "one"]);
+    r["login"]["password"] = "".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["three", "two", "one"], "taken out is a change too");
+    // in a shared folder the same
+    let fam = "11111111-aaaa-4aaa-8aaa-111111111111";
+    let share = |item: &Value| api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": item })).unwrap();
+    let mut s = share(&json!({ "type": 1, "name": "Hulu", "login": { "password": "h" } }));
+    s["login"]["password"] = "i".into();
+    assert_eq!(older(&share(&s)), ["h"]);
+}
+
+// Trash (passwords.md, Records in storage). `days` later is played by moving
+// what storage holds as far into the past
+const DAY: i64 = 86_400_000;
+
+fn trashed(store: &dyn Store, n: u32, days_ago: Option<i64>) -> String {
+    use commonty_passwords::vault::{iso, now_ms};
+    let (id, att) = (format!("{n:08}-0000-4000-8000-000000000000"), "ab".repeat(16));
+    let ago = |days: i64| iso(now_ms() - days * DAY);
+    let r = json!({ "id": id, "type": 1, "name": n.to_string(), "login": { "password": "p" }, "creationDate": ago(200), "revisionDate": ago(days_ago.unwrap_or(150)),
+        "deletedDate": days_ago.map(ago), "commontyAttachments": [{ "id": att, "fileName": "f", "size": 1 }] });
+    store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+    store.put(&format!("files/{id}/{att}"), b"x").unwrap();
+    id
+}
+
+fn days_pass(store: &dyn Store, days: i64) {
+    for s in store.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")) {
+        let mut v: Value = serde_json::from_slice(&s.bytes).unwrap();
+        for n in v["seen"].as_array_mut().unwrap() {
+            n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+        }
+        store.put(&s.name, v.to_string().as_bytes()).unwrap();
+    }
+}
+
+fn there(api: &commonty_passwords::api::Api) -> Vec<String> {
+    let mut n: Vec<String> = api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect();
+    n.sort();
+    n
+}
+
+fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    api.empty_trash(commonty_passwords::vault::now_ms());
+}
+
+// Threat: an update erases what was long in Trash. An entry 100 days in it is
+// there after the first opening, says its day, and goes 30 days later, its
+// files with it; what is not in Trash never goes
+#[test]
+fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    for (n, days) in [(1, Some(100)), (2, Some(31)), (3, None)] {
+        trashed(store.as_ref(), n, days);
+    }
+    let before = commonty_passwords::vault::now_ms();
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"]);
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let goes = |n: &str| items["items"].as_array().unwrap().iter().find(|r| r["name"] == n).unwrap()["goes"].as_i64();
+    assert!(goes("1").unwrap() >= before + 30 * DAY && goes("1").unwrap() < before + 31 * DAY);
+    assert_eq!(goes("3"), None);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"], "29 days later");
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert_eq!(there(&api), ["3"], "31 days later");
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    // no note is left of what is gone
+    opened_again(&api);
+    assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
+}
+
+// Moved to Trash after a note of it, or changed there, by a version that knows
+// nothing of notes: its days begin again. The later of the two dates counts
+#[test]
+fn what_an_older_version_does_in_trash_never_makes_it_go_sooner() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(100));
+    opened_again(&api);
+    days_pass(store.as_ref(), 31);
+    // out of Trash and in again on a device whose clock is 90 days behind
+    trashed(store.as_ref(), 1, Some(90));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"], "the note was of the time before");
+    days_pass(store.as_ref(), 31);
+    // out of Trash and in again, 5 days ago
+    trashed(store.as_ref(), 1, Some(5));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+    // noted, but in Trash only since 5 days by its own date
+    days_pass(store.as_ref(), 31);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+}
+
+// Threat: a wrong clock empties Trash. Moved there, or noted, on a device whose
+// clock says 2020: once a confirmed time is known, its 30 days begin then. A
+// note from the future is none either
+#[test]
+fn what_a_wrong_clock_wrote_never_makes_it_go_sooner() {
+    use commonty_passwords::vault::{now_ms, parse_iso};
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let now = now_ms();
+    let in_2020 = parse_iso("2020-01-01T00:00:00.000Z").unwrap();
+    let id = trashed(store.as_ref(), 1, Some((now - in_2020) / DAY));
+    trashed(store.as_ref(), 2, Some(1));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    for wrong in [in_2020, now + 60 * DAY] {
+        // each note as that clock would have written it
+        r["revisionDate"] = commonty_passwords::vault::iso(wrong).into();
+        store.put(&name, r.to_string().as_bytes()).unwrap();
+        for (n, id) in [("aaaaaaaa-0000-4000-8000-000000000000", &id), ("bbbbbbbb-0000-4000-8000-000000000000", &"00000002-0000-4000-8000-000000000000".to_string())] {
+            let of: Value = serde_json::from_slice(&store.get(&format!("items/{id}.json")).unwrap()).unwrap();
+            store.put(&format!("trash/{n}.json"), json!({ "id": n, "seen": [{ "item": id, "revisionDate": of["revisionDate"], "at": wrong }] }).to_string().as_bytes()).unwrap();
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "{wrong}");
+        let items = api.screen(&json!({ "do": "items" })).unwrap();
+        for i in items["items"].as_array().unwrap() {
+            let goes = i["goes"].as_i64().unwrap();
+            assert!(goes >= now + 30 * DAY && goes < now + 31 * DAY, "noted anew");
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "the next opening either");
+    }
+}
+
+// 60 days without a connection: what was noted before them goes when a
+// confirmed time is there again; what was moved to Trash meanwhile, noted by
+// nobody, is there and its 30 days begin
+#[test]
+fn after_sixty_days_offline_only_what_was_noted_before_goes() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(65));
+    opened_again(&api);
+    days_pass(store.as_ref(), 60);
+    trashed(store.as_ref(), 2, Some(59));
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert_eq!(there(&api), ["1", "2"], "opened while offline: nothing goes");
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert!(there(&api).is_empty());
+}
+
+// A date that cannot be read, and a note that cannot be written: it stays
+#[test]
+fn trash_that_cannot_be_dated_stays() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let id = trashed(store.as_ref(), 1, Some(100));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    r["deletedDate"] = "long ago".into();
+    store.put(&name, r.to_string().as_bytes()).unwrap();
+    for _ in 0..2 {
+        opened_again(&api);
+        days_pass(store.as_ref(), 40);
+    }
+    assert_eq!(there(&api), ["1"]);
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"][0]["goes"].is_null());
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for
@@ -1443,4 +1648,69 @@ fn attachments_from_the_screen() {
     let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
     assert!(gone["commontyAttachments"].is_null());
     assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+}
+
+// unfinished entries (draft.rs): kept as they are typed, over a lock, a draft for each entry and for each new
+// entry, sealed as a whole under a key made from the entries' own, never in the vault's storage and nowhere in
+// the app's folder in the clear
+#[test]
+fn unfinished_entries_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let dir = d.host.icons.dir.lock().unwrap().clone().unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).is_err(), "closed: nothing is read");
+    assert!(api.draft(&dir, &json!({ "do": "draftKeep", "name": "n1", "item": { "type": 1, "name": "Bank" } })).is_err(), "closed: nothing is kept");
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    let bytes = keys.to_bytes();
+    api.open(keys, None).unwrap();
+    let mail = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Mail", "login": { "username": "ana", "password": "old" } } })).unwrap();
+    let id = mail["id"].as_str().unwrap().to_string();
+    // typing two new entries, and changing an existing one; a field the code does not know rides along
+    api.draft(&dir, &json!({ "do": "draftKeep", "name": "first-new", "item": { "type": 1, "name": "Half done", "login": { "username": "bo", "password": "correct horse battery" } } })).unwrap();
+    api.draft(&dir, &json!({ "do": "draftKeep", "name": "second-new", "item": { "type": 2, "name": "Second one", "notes": "another typed note" } })).unwrap();
+    api.draft(&dir, &json!({ "do": "draftKeep", "name": id, "item": { "id": id, "type": 1, "folderId": "folder-77aa", "name": "Mail", "mysteryField": "zz-secret-in-an-unknown-field", "login": { "username": "ana", "password": "second typed pass" } } })).unwrap();
+    // the vault holds only the saved entry; no storage file holds a draft
+    assert_eq!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().len(), 1);
+    // the app's whole folder, every file's bytes and every name: nothing typed, no id, no field name
+    let mut all = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(p) = stack.pop() {
+        for e in std::fs::read_dir(&p).unwrap().flatten() {
+            all.extend(e.file_name().to_string_lossy().as_bytes());
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else if let Ok(b) = std::fs::read(e.path()) {
+                all.extend(b);
+            }
+        }
+    }
+    for word in ["correct horse battery", "second typed pass", "Half done", "another typed note", "zz-secret-in-an-unknown-field", "mysteryField", "folder-77aa", "folderId", &id] {
+        assert!(!all.windows(word.len()).any(|w| w == word.as_bytes()), "{word} is in the clear in the app's folder");
+    }
+    // a lock in the middle of typing: Passwords closes; the next opening, with the same keys, has all three
+    api.close();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).is_err(), "locked: nothing is read");
+    api.open(commonty_passwords::keys::DeviceKeys::from_bytes(&bytes).unwrap(), None).unwrap();
+    let back = api.draft(&dir, &json!({ "do": "draftRead" })).unwrap();
+    let drafts = back["drafts"].as_array().unwrap();
+    assert_eq!(drafts.len(), 3);
+    assert!(drafts.iter().any(|x| x["name"] == id.as_str() && x["item"]["mysteryField"] == "zz-secret-in-an-unknown-field" && x["item"]["login"]["password"] == "second typed pass"));
+    assert!(drafts.iter().any(|x| x["name"] == "first-new" && x["item"]["name"] == "Half done"));
+    // the entry is deleted for good elsewhere: its draft is still whole, what was typed is not lost
+    api.screen(&json!({ "do": "purge", "id": id })).unwrap();
+    assert_eq!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 3);
+    // discarding one leaves the others
+    api.draft(&dir, &json!({ "do": "draftDrop", "name": "first-new" })).unwrap();
+    assert_eq!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 2);
+    api.draft(&dir, &json!({ "do": "draftDrop", "name": id })).unwrap();
+    api.draft(&dir, &json!({ "do": "draftDrop", "name": "second-new" })).unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().is_empty());
+    // the keys of another opening open nothing, and do not remove what is not theirs
+    api.draft(&dir, &json!({ "do": "draftKeep", "name": "again", "item": { "type": 1, "name": "again" } })).unwrap();
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().is_empty());
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::from_bytes(&bytes).unwrap(), None).unwrap();
+    assert_eq!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 1, "it was not removed by another key");
 }

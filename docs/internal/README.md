@@ -28,6 +28,13 @@ Code, tests and OS use the same areas.
     `testing` (tests only: `commonty-test-agent`, answering for devices
     whose keys are in files).
     [Git](../design/git.md).
+  - `ai/`: Commonty AI ([ai](../design/ai.md)). `runtime` (`commonty-ai-runtime`):
+    the local-model runtime shared with Dictation: the signed model list,
+    the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
+    llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
+    (`commonty-ai-device`): models on this device, in a process of their own.
+    `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
+    shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
     `resolve.py` makes `core/src/catalogue.json` (every recipe) from Pelican's eggs and
     `curated.json` (what eggs do not say: ports, memory, world folders, mods,
@@ -123,7 +130,9 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `long-lists`       | Files' and Mail's long lists in Chromium: only the rows near the view laid out, all of them to find and focus |
+| `ai`               | AI: the runtime, routing, providers, chat, rules, allowance, the endpoint |
 | `app-states`       | An app's pages in Chromium, filled, empty, refused and not answered yet, at three sizes: nothing blank, cut off or over anything else |
+| `kit-picker`       | The kit's picker in Chromium: beside what was pressed, inside a 900x600 window and a phone's, by keyboard, 1,000 entries |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |

@@ -37,6 +37,11 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
+        # what fetch.sh fetched, on a machine that built the program below
+        found = {f for f in found if not f.startswith("core/shapes/forgecad/")} - {"core/shapes/forgecad"}
+        # the one program with a lock file of its own: it is made of ForgeCAD's
+        # crates, fetched only by who builds it (docs/design/previews.md, STEP)
+        found -= {"core/shapes/program"}
         self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
@@ -136,6 +141,8 @@ KEEPS = {
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
+    "app/ai/src/lib.rs": (["AI", "ONE"], "ONE no: a turn; AI: the answers being written, saved as a lock ends them, and the endpoint"),
+    "app/ai/src/local.rs": (["L"], "no: the engine's process, ended at a lock with the words in it, this computer's graphics card and the model being downloaded"),
     # what stays after a lock
     "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
                                    "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),
@@ -188,7 +195,7 @@ class Threads(unittest.TestCase):
 
 
 class Rule(unittest.TestCase):
-    PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
+    PLACED = {"plan": layers.RULES, "store": layers.CORE, "viewer": layers.SHARED, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
 
     def wrong(self, a, b):
@@ -197,7 +204,7 @@ class Rule(unittest.TestCase):
         return got[0] == [(a, b, "ships")], got[1] == [(a, b, "tests")]
 
     def test_nothing_uses_what_is_above_it(self):
-        up = ["plan", "store", "device", "mail", "window"]
+        up = ["plan", "store", "viewer", "device", "mail", "window"]
         for i, low in enumerate(up):
             for high in up[i + 1:]:
                 self.assertEqual(self.wrong(low, high), (True, True), (low, high))
@@ -207,6 +214,15 @@ class Rule(unittest.TestCase):
         self.assertEqual(self.wrong("mail", "photos"), (True, True))
         self.assertEqual(self.wrong("photos", "mail"), (True, True))
         self.assertEqual(self.wrong("mail-ui", "mail"), (False, False))
+
+    def test_a_shared_viewer_is_below_the_apps_and_knows_none(self):
+        # app -> shared -> core, never back: an app may use it, it may use core, it uses no app and not the device
+        self.assertEqual(self.wrong("mail", "viewer"), (False, False))
+        self.assertEqual(self.wrong("photos", "viewer"), (False, False))
+        self.assertEqual(self.wrong("viewer", "store"), (False, False))
+        self.assertEqual(self.wrong("viewer", "mail"), (True, True))
+        self.assertEqual(self.wrong("viewer", "device"), (True, True))
+        self.assertEqual(self.wrong("store", "viewer"), (True, True))
 
     def test_a_test_fleet_is_for_tests(self):
         for a in ("store", "mail", "window"):
@@ -218,6 +234,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(layers.layer("core/storage/net"), layers.CORE)
         self.assertEqual(layers.layer("core/git/testing"), layers.TESTS)
         self.assertEqual(layers.layer("app/music"), "music")
+        self.assertEqual(layers.layer("app/shared/pdf"), layers.SHARED)
         self.assertIsNone(layers.layer("core/new"))
         self.assertIsNone(layers.layer("core/storages/x"))
 

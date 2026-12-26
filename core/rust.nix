@@ -46,6 +46,15 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # what a member's build needs beside its source: crate name -> attributes
+  needs = {
+    # the ggml engine builds its vendored source with CMake, which configures
+    # nothing by itself (core/ai/engine/build.rs)
+    commonty-ai-engine = {
+      nativeBuildInputs = [ pkgs.cmake ];
+      dontUseCmakeConfigure = true;
+    };
+  };
   # what os/ installs on a box
   shipped = [
     "commonty"
@@ -159,6 +168,7 @@ in
           // lib.optionalAttrs (lib.hasSuffix "-worker" name) {
             features = lib.remove "library" (attrs.features or [ ]);
           }
+          // needs.${name} or { }
         ) dirs;
       cargo = import ../Cargo.nix {
         inherit pkgs rootFeatures;

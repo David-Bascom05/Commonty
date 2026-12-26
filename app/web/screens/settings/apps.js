@@ -1,7 +1,8 @@
 // Settings, Apps (docs/design/app.md, Apps): each app on or off for the
 // person, on every device of the account; and, for an organisation the
 // person manages, shown or hidden in its space for everyone in it. Off
-// hides it and stops its background work; nothing is deleted
+// hides it and stops its background work; nothing is deleted. AI is not
+// here: it is turned on and off in the app itself
 "use strict";
 
 import { el } from "../../kit/dom.js";
@@ -91,7 +92,7 @@ export function appsTab() {
   const apps = built();
   running().then((r) => { still = r; }).catch(() => {});
   const mine = section("Your apps", el("div", { className: "card rows" },
-    ...apps.map((a) => item(a, mineOn(a.key), askMine, (on, how) => changeMine(a, on, how)))));
+    ...apps.filter((a) => !a.always).map((a) => item(a, mineOn(a.key), askMine, (on, how) => changeMine(a, on, how)))));
   // the organisations this person manages: the apps of their spaces
   const spaces = spaceList().filter((s) => s.id && s.canHide).map((s) => section(`In ${s.title}`, el("div", { className: "card rows" },
     ...apps.filter((a) => SPACE_APPS.includes(a.key) && s.sections.includes(a.key)).map((a) =>

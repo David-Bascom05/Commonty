@@ -14,6 +14,7 @@ mod headless;
 mod leaving;
 mod livecheck;
 mod oslock;
+mod pdf;
 mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
@@ -35,11 +36,13 @@ mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
 mod walk_pages;
+mod walk_pdf;
 mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod walk_ai;
 mod save;
 mod walk_movies;
 mod walk_music;
@@ -86,6 +89,8 @@ fn handler() -> Handler {
         commands::status,
         commands::list_things,
         commands::open_thing,
+        commands::open_pdf,
+        commands::open_mail_pdf,
         commands::unlock,
         commands::lock,
         commands::leave,
@@ -114,11 +119,13 @@ fn handler() -> Handler {
         commands::movies,
         commands::music,
         commands::pages,
+        commands::pdf,
         commands::apps,
         commands::emoji,
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
         commands::crash,
         commands::buckets,
         commands::git_keys,
@@ -342,6 +349,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
+        .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
+            }
+            pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
+        })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -475,6 +490,7 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            services::tell_ai(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
