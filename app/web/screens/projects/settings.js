@@ -10,6 +10,7 @@ import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
+let git = false; // whether the app has Git's records to follow
 const metas = new Map();
 let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
@@ -17,7 +18,7 @@ let root = null;
 let go = null; // to another page of the app
 let form = null; // the New issue form, for a template
 // a lock: what was read goes
-export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
+export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
@@ -49,6 +50,7 @@ function body() {
   if (!teams.length) return [...out, el("p", { className: "pj-set-none", text: "No teams yet" })];
   if (!m) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   const manage = ["manage", "owner"].includes(m.rung);
+  const others = m.people.length > 1; // who may do what is asked only with somebody else in the team
   const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
     onchange: (e) => set(m.id, "name", e.target.value) });
   const scale = el("select", { ariaLabel: "Estimates", disabled: !manage, onchange: (e) => set(m.id, "estimates", e.target.value) },
@@ -71,10 +73,10 @@ function body() {
       row("Name", name),
       row("Prefix", el("code", { text: m.prefix })),
       row("Estimates", scale),
-      row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
-      row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))),
+      ...(others ? [row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
+      row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))] : [])),
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
-    section("Git", ...(follows.get(m.id) ? [
+    git ? section("Git", ...(follows.get(m.id) ? [
       ["pushed", "A branch pushed or a draft opened starts the issue"],
       ["review", "Review asked for moves it to In review"],
       ["merged", "Merged into the default branch completes it"],
@@ -82,7 +84,7 @@ function body() {
       follows.get(m.id)[step] = on;
       try { follows.set(m.id, await ask({ do: "setGitFollow", team: m.id, step, on })); } catch (e) { fail(e); }
       draw();
-    }))) : [])),
+    }))) : [])) : null,
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
@@ -90,10 +92,10 @@ function body() {
       () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
     section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
       addLine("New template", () => template(m))),
-    section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
+    others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
     ...extraSections(m, manage, section, row, draw, load),
     section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }))));
-  return out;
+  return out.filter(Boolean);
 }
 
 // a template made, changed or deleted, shown at once
@@ -102,7 +104,7 @@ function template(m, was) {
     const kept = m.issueTemplates;
     m.issueTemplates = list;
     draw();
-    ask({ do: "issueTemplate", team: m.id, id: was?.id, ...action }).catch((e) => { m.issueTemplates = kept; fail(e); }).then(load);
+    ask({ do: "issueTemplate", team: m.id, id: was?.id, ...action }).catch((e) => { m.issueTemplates = kept; fail(e); }).then(() => load());
   };
   const others = (m.issueTemplates ?? []).filter((x) => x !== was);
   form(m, was, (name, issue) => send([...others, { ...was, name, ...issue }], { name, issue }), () => send(others, { deleted: true }));
@@ -117,11 +119,12 @@ function draw() {
   root.replaceChildren(...body());
 }
 
-export async function load() {
+// `id`: the team asked for, which the page drawn may not have said yet
+export async function load(id = picked) {
   try {
     const h = await ask({ do: "home" });
     teams = h.teams;
-    const id = picked;
+    git = !!h.links?.git;
     if (teams.some((t) => t.id === id)) {
       const [m, f] = await Promise.all([ask({ do: "team", team: id }), ask({ do: "gitFollow", team: id })]);
       metas.set(id, m);

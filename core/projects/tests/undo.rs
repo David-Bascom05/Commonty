@@ -270,3 +270,25 @@ fn what_another_device_changed_since_stays() {
     assert!(desk.handle(&json!({ "do": "undo" }), NOW).unwrap_err().contains("another device"));
     assert_eq!(desk.teams[0].team.issue(&a).unwrap().title, "Phone's");
 }
+
+#[test]
+fn a_deleted_project_leaves_its_issues_and_comes_back_whole() {
+    let access = access();
+    let mut w = device("a", &access);
+    let t = id(ask(&mut w, json!({ "do": "newTeam", "name": "Home", "prefix": "HOME" })));
+    let p = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "Garden" })));
+    let m = id(ask(&mut w, json!({ "do": "milestone", "project": p, "name": "Spring" })));
+    let i = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Dig", "project": p })));
+    ask(&mut w, json!({ "do": "set", "ids": [i], "field": "milestone", "value": m }));
+    let row = |w: &mut Workspace| { let v = ask(w, json!({ "do": "issue", "id": i })); (v["issue"]["project"].clone(), v["issue"]["milestone"].clone()) };
+    let named = |w: &mut Workspace| ask(w, json!({ "do": "list", "team": t, "group": "project" }))["groups"][0]["name"].clone();
+    assert_eq!(row(&mut w), (json!(p), json!(m)));
+    ask(&mut w, json!({ "do": "setProject", "id": p, "field": "deleted" }));
+    assert_eq!(row(&mut w), (Value::Null, Value::Null), "the issue stays, in no project");
+    assert!(ask(&mut w, json!({ "do": "team", "team": t }))["projects"].as_array().unwrap().is_empty());
+    assert_eq!(named(&mut w), json!("No project"));
+    assert!(w.handle(&json!({ "do": "project", "id": p }), NOW).is_err());
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(row(&mut w), (json!(p), json!(m)));
+    assert_eq!(named(&mut w), json!("Garden"));
+}

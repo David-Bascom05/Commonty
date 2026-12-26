@@ -1,0 +1,14 @@
+{
+  "colour": {
+    "app/web/screens/mail/mail.css": 4
+  },
+  "dropped": {
+    "app/web/screens/mail/mail.js": 1
+  },
+  "made": {
+    "app/web/screens/mail/mail.js": 10
+  },
+  "size": {
+    "app/web/screens/mail/mail.css": 31
+  }
+}
