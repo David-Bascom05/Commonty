@@ -1791,9 +1791,9 @@ const hostOf = (v, aside) => ({
     // (the menu again once they are read)
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
     const them = named(who ?? [], q.query, only === "people" ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    const days = sign === "@" && !only ? daysFor(q.query).map((d, i) => ({ group: i ? null : "Dates", icon: "clock", day: d.value, label: d.label, hint: d.hint, from: q.from, to: at })) : [];
+    const days = sign === "@" && !only ? daysFor(q.query).map((d, i) => ({ group: i ? null : "Dates", icon: "clock", hosts: true, day: d.value, label: d.label, hint: d.hint, from: q.from, to: at })) : [];
     const words = q.query.trim();
-    const make = only !== "people" && words && !days.length ? [{ group: "New", icon: "plus", make: words, label: `New page "${words}"`, hint: "inside this one", from: q.from, to: at }] : [];
+    const make = only !== "people" && words && !days.length ? [{ group: "New", icon: "plus", hosts: true, make: words, label: `New page "${words}"`, hint: "inside this one", from: q.from, to: at }] : [];
     const hits = only === "people" ? them : [...days, ...them, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !them.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
     // (nothing is called so: the words may go on, and a command stand in them)
     if (hits.length || sign === "[") hits.push(...make);

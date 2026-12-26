@@ -1099,7 +1099,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
-    if (k.link || k.person) { host.choose(k, b, mirror); return; }
+    if (k.link || k.person || k.hosts) { host.choose(k, b, mirror); return; } // (`hosts`: another thing only the host can do)
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }
     if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
