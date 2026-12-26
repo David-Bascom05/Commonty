@@ -249,7 +249,7 @@ fn an_account_that_may_only_read_changes_nothing() {
     let reader = ask("reader", vec![me]);
     assert_eq!(reader.get(&name).unwrap(), b"hers");
     assert_eq!(reader.get_range(&name, 1, 2).unwrap(), b"er");
-    assert_eq!(reader.list("o/").unwrap(), [name.clone()]);
+    assert_eq!(reader.list("o/").unwrap(), std::slice::from_ref(&name));
     assert_eq!(reader.delete(&name).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
     assert_eq!(reader.put(&name, b"another's").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
     assert_eq!(store.get(&name).unwrap(), b"hers");
