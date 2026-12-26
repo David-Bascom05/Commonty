@@ -381,7 +381,9 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub edited: bool
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub issue: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub reactions: Vec<(String, Vec<String>)>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub text: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Comment :: pub to: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle :: pub end: Date
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Cycle :: pub id: String
@@ -722,10 +724,14 @@ crate::reports: pub fn rate_on(rates: &[Rate], person: &str, day: Date) -> Optio
 crate::reports: pub fn team(team: &Team, today: Date) -> Report
 crate::reports: pub fn time(entries: &[TimeEntry], by: &str, label: &dyn Fn(&str, &TimeEntry) -> String) -> Report
 crate::reports: pub struct History
+crate::rules: pub const MOST_REACTIONS: usize
+crate::rules: pub const REACT: &str
 crate::rules: pub fn comment_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn current_cycle(team: &Team, today: Date) -> Option<Cycle>
 crate::rules: pub fn cycle_id(team: &str, start: Date) -> String
 crate::rules: pub fn due_occurrences(team: &Team, today: Date) -> Vec<(String, Template, Date, crate::store::Stamp)>
+crate::rules: pub fn emoji(s: &str) -> bool
+crate::rules: pub fn emojis(v: &serde_json::Value) -> Vec<String>
 crate::rules: pub fn issue_id(creator: &str, nonce: &str) -> String
 crate::rules: pub fn latest_occurrence(t: &Template, today: Date) -> Option<Date>
 crate::rules: pub fn made_id(label: &str, parts: &[&str]) -> String

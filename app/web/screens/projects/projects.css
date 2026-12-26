@@ -242,7 +242,13 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-act-line time, .pj-comment time { margin-left: 6px; color: var(--ink-off); font-size: 12px; }
 .pj-comment { border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s2) var(--s3); background: var(--paper); }
 .pj-comment .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-size: 13px; }
-.pj-comment .who .pj-x { margin-left: auto; }
+.pj-comment .who .gap { flex: 1; }
+.pj-comment .who :is(.pj-react, .pj-answer):hover { color: var(--accent); }
+.pj-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: var(--s2) 0 0 32px; }
+.pj-reacts button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); color: var(--ink-3); font: 600 12px var(--sans); cursor: pointer; }
+.pj-reacts button:hover { background: var(--panel); } .pj-reacts button[aria-pressed="true"] { border-color: var(--accent); background: var(--pick); color: var(--ink); }
+.pj-thread .pj-answers { list-style: none; margin: var(--s2) 0 0 32px; padding: 0; } .pj-answers .pj-comment { padding: var(--s2) 0 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; }
+.pj-comment > .pj-comment-box { margin-left: 32px; } .pj-comment-box .foot { display: flex; gap: var(--s2); }
 .pj-comment .edited { font-size: 11px; color: var(--ink-off); }
 .pj-comment .pj-written, .pj-comment p.gone { margin: var(--s1) 0 0 32px; }
 .pj-comment p.gone { color: var(--ink-off); font-style: italic; }
@@ -348,7 +354,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-issue-head, .pj-project .pj-bar { column-gap: var(--s1); }
   .pj-cols { grid-auto-columns: 86vw; scroll-snap-type: x mandatory; }
   .pj-cell-col, .pj-colhead { scroll-snap-align: start; }
-  .pj-issue { padding: var(--s3); }
+  /* the last button of the page clear of the round one over it */
+  .pj-issue { padding: var(--s3) var(--s3) 84px; }
   .pj-issue-cols { grid-template-columns: 1fr; }
   .pj-issue-main { padding-left: 0; }
   /* its symbols on a few lines, the title in view under them */
