@@ -21,7 +21,8 @@ const READ = {
 const TURN = 24; // ms of drawing, then a look at what is asked by now
 const FIRST = 250; // ms, then what there is of a first picture is shown
 const RED = "#d64545", GREEN = "#2f9e5f";
-let files = {}, turn = 0, colours = {};
+let files = {}, colours = {};
+const turns = {}; // the last one asked for of each side: one side's look never ends the other's
 
 const joined = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
@@ -40,7 +41,7 @@ serve(Object.keys(READ), ({ kind, name, old, now }) => {
   const about = (f) => f && { box: f.plan.box, page: f.page ?? null, cut: f.cut ?? f.plan.box, left: f.plan.left, sheets: f.sheets ?? [], found: f.found ?? [], count: f.count ?? null, unit: f.unit ?? "mm" };
   postMessage({ is: "drawing", ground: one.ground, layers: [...layers.values()], box: all.map((f) => f.plan.box).filter((b) => Number.isFinite(b[0])).reduce(joined), old: about(files.old), now: about(files.now), changed: files.old && files.now ? files.now.other.includes(1) || files.old.other.includes(1) : null });
 }, async (ask) => {
-  const mine = ++turn, off = new Set(ask.off), view = ask.view, on = (l) => l.of.some((n) => !off.has(n)) || !files.now?.layers;
+  const mine = turns[ask.of] = (turns[ask.of] ?? 0) + 1, off = new Set(ask.off), view = ask.view, on = (l) => l.of.some((n) => !off.has(n)) || !files.now?.layers;
   const c = new OffscreenCanvas(view.w, view.h), q = c.getContext("2d", { alpha: false });
   q.fillStyle = ask.ground;
   q.fillRect(0, 0, view.w, view.h);
@@ -62,7 +63,7 @@ serve(Object.keys(READ), ({ kind, name, old, now }) => {
     void _;
     if (performance.now() - began < TURN) continue;
     await new Promise((r) => setTimeout(r, 0));
-    if (mine !== turn && !ask.whole) { c.width = c.height = 1; return; }
+    if (mine !== turns[ask.of] && !ask.whole) { c.width = c.height = 1; return; }
     if (ask.whole && performance.now() - since > FIRST) { since = performance.now(); const part = await createImageBitmap(c); postMessage({ is: "seen", of: ask.of, no: ask.no, view, whole: true, part: true, picture: part }, [part]); }
     began = performance.now();
   }
