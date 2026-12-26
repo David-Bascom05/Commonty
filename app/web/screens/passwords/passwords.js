@@ -419,7 +419,7 @@ function detail(page, r) {
   back.classList.add("pw-tolist");
   return el("div", { className: "pw-item" }, back,
     el("div", { className: "pw-ihead" }, tile(r, true),
-      el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,

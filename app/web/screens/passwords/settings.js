@@ -240,22 +240,25 @@ export const passwordsSettings = {
             run(mapping);
           } }));
       };
+      const some = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : null;
       const show = (p) => {
         columns.hidden = true;
-        const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, p.logins ? `${p.logins} logins` : null, p.notes ? `${p.notes} notes` : null, p.cards ? `${p.cards} cards` : null, p.identities ? `${p.identities} identities` : null, p.passkeys ? `${p.passkeys} passkeys` : null, p.files ? `${p.files} attachments` : null].filter(Boolean);
+        const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, some(p.logins, "login", "logins"), some(p.notes, "note", "notes"), some(p.cards, "card", "cards"), some(p.identities, "identity", "identities"), some(p.passkeys, "passkey", "passkeys"), some(p.files, "attachment", "attachments")].filter(Boolean);
         const parts = [el("c-row", { icon: "check", title: p.format, meta: bits.join(" · ") })];
         if (p.names.length) parts.push(el("p", { className: "meta", text: p.names.join(", ") + (p.count > p.names.length ? ", …" : "") }));
         if (p.folders.length) parts.push(el("p", { className: "meta", text: `Folders: ${p.folders.join(", ")}` }));
-        if (p.skippedCount) parts.push(el("details", {}, el("summary", { text: `${p.skippedCount} could not be read` }), el("ul", {}, ...p.skipped.map((t) => el("li", { text: t })))));
-        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async () => {
+        parts.push(left(p.skippedCount, "could not be read", p.skipped));
+        parts.push(el("c-button", { label: p.count ? `Add ${some(p.count, "item", "items")}` : "Nothing to add", disabled: !p.count, onclick: async () => {
           try {
             const r = await ask({ do: "importRun", token: p.token, into: into.value || null });
-            result.replaceChildren(el("c-row", { icon: "check", title: `Added ${r.added} items`, meta: r.failedCount ? `${r.failedCount} could not be added` : r.files ? `${r.files} attachments` : "" }));
-            toast(`Added ${r.added} items`);
+            result.replaceChildren(el("c-row", { icon: "check", title: `Added ${some(r.added, "item", "items") ?? "nothing"}`, meta: some(r.files, "attachment", "attachments") ?? "" }), left(r.failedCount, "could not be added", r.failed));
+            toast(`Added ${some(r.added, "item", "items") ?? "nothing"}`);
           } catch (e) { fail(e); }
         } }));
         result.replaceChildren(...parts);
       };
+      // what does not come in, each with why
+      const left = (n, what, list) => n ? el("details", {}, el("summary", { text: `${n} ${what}` }), el("ul", {}, ...(list ?? []).map((t) => el("li", { text: t })))) : "";
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
       // asked where it goes in the system's dialog, and written there by the app
       const saved = async (action) => {
