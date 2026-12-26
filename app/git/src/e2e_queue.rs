@@ -302,9 +302,16 @@ fn a_pull_requests_diff_and_line_conversations() {
     let diff = ask(&w, json!({ "do": "pullDiff", "repo": "garden", "number": n }));
     assert!(diff["diff"].as_str().unwrap().contains("+Beans in rows, a hand apart."), "{diff}");
     assert_eq!(diff["truncated"], false);
+    // and file by file, as a commit's page has it, with the two commits it lies between
+    let file = &diff["files"][0];
+    assert_eq!((diff["files"].as_array().unwrap().len(), file["path"].as_str(), file["status"].as_str()), (1, Some("docs/beans.md"), Some("added")), "{diff}");
+    assert_eq!(file["hunks"][0]["lines"][0]["text"], "Beans in rows, a hand apart.");
+    let shown = ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }));
+    assert_eq!((&diff["head"], &diff["from"]), (&shown["revisions"][0]["head"], &shown["revisions"][0]["base"]));
     ask(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "path": "docs/beans.md", "line": 1, "text": "How far?" }));
     let first = ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }))["comments"][0].clone();
     assert_eq!((first["line"]["path"].as_str(), first["line"]["line"].as_u64()), (Some("docs/beans.md"), Some(1)), "{first}");
+    assert_eq!(first["line"]["old"], false);
     let id = first["id"].as_str().unwrap().to_string();
     ask(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": id, "text": "A hand." }));
     ask(&w, json!({ "do": "setIssue", "repo": "garden", "number": n, "field": "resolve", "key": id, "value": "on" }));

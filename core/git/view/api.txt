@@ -84,6 +84,7 @@ crate: impl Counted
 crate: impl Counted :: pub fn about(&self) -> About
 crate: impl Repo
 crate: impl Repo :: pub fn about(&self, reference: Option<&str>, default_branch: &str) -> R<About>
+crate: impl Repo :: pub fn between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)>
 crate: impl Repo :: pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob>
 crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
 crate: impl Repo :: pub fn commit_count(&self, commit: ObjectId) -> R<usize>

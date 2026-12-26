@@ -514,6 +514,13 @@ the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
+In the app a pull request's Files shows its change as a commit's page does,
+all files or one alone (`/pull/<n>/files?file=`), and a line's number opens a
+comment under it. A conversation stands under its line only on the revision it
+was written on; one of an earlier revision, or of a line not shown, stands
+below the file and names its line. A file with a viewer of its own
+(`host.changed`) opens in it, before and after, as in a commit.
+
 `concurrency` groups, of a workflow or of a job, work as on GitHub: one of a
 group runs, one more waits and takes the place of any that waited before, and
 `cancel-in-progress` stops the running one, the new one starting once its boxes
@@ -575,7 +582,7 @@ checked against it: unknown ones and missing required ones are refused. In
 `inputs`, a boolean or a number is one; in `github.event.inputs`, text.
 
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use
-without the app unlocked. Line conversations have no screen.
+without the app unlocked.
 
 #### Git over HTTP, on this computer
 

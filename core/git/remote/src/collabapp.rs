@@ -210,6 +210,7 @@ fn comment_json(c: &collab::Comment, names: &BTreeMap<Key, String>) -> Value {
             "rev": rev,
             "path": at.as_ref().map(|p| text(&p.path)),
             "line": at.as_ref().map(|p| p.line),
+            "old": at.as_ref().map(|p| !p.new_side),
             "reply": reply.map(|r| hex(&collab::key_of(&r))),
         })),
         "reactions": c.reactions.iter().map(|(e, w)| json!({ "kind": e, "count": w.len() })).collect::<Vec<_>>(),
