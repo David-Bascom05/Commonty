@@ -1017,6 +1017,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if name == "walk-world" {
+        // played before the world is held: a drag takes seconds, and the page
+        // asks for its photos meanwhile
+        #[cfg(target_os = "linux")]
+        if let Some(acts) = value["hand"].as_array() {
+            crate::frametest::hand(&acts.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>())?;
+        }
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.sync_holds = value["syncHolds"].as_bool().unwrap_or(w.sync_holds);
@@ -1088,6 +1094,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         if let Some(n) = value["uploadsWaiting"].as_u64() {
             w.uploads = (n, value["uploadsError"].as_str().map(String::from));
+        }
+        if let Some(on) = value["photosMany"].as_bool() {
+            PHOTOS_MANY.store(on, Ordering::SeqCst);
         }
         if let Some(on) = value["photosNoPlaces"].as_bool() {
             PHOTOS_NO_PLACES.store(on, Ordering::SeqCst);
@@ -1235,6 +1244,8 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 // small page helpers the steps use: click by text or selector, type, and the world changed
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
+// a person's pointer, wheel and keys on Photos (walk_photos.js)
+const HANDS: &str = include_str!("walk_photos.js");
 
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
@@ -1412,10 +1423,16 @@ fn desktop() -> Vec<Step> {
         s("PhotoArrows", "(async () => { window.__arrows = -1; const m = await import('./app.js'); m.go('photo', { view: 'timeline', month: 202512, id: (202512).toString(16).padStart(32, '0') + (20).toString(16).padStart(32, '0') }); while (document.querySelectorAll('.ph-step:not([hidden])').length < 2 || !document.querySelector('.ph-stage img')) await new Promise((done) => setTimeout(done, 10)); const rest = document.querySelectorAll('.ph-left.awake').length; document.querySelector('.ph-stage').dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true })); window.__arrows = document.querySelectorAll('.ph-left.awake .ph-step').length - rest; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); })()", "=window.__arrows === 2 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         // zoomed where it was double-clicked: the original's own pixels, one
         // for one, in pieces, none larger than one; 0 fits it again
-        s("PhotoZoom", "(async () => { window.__zoomed = ''; const b = document.querySelector('.ph-stage').getBoundingClientRect(); document.querySelector('.ph-stage').dispatchEvent(new MouseEvent('dblclick', { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true })); const pieces = () => [...document.querySelectorAll('.ph-deep img')]; for (let i = 0; i < 500 && !(document.querySelector('.ph-much')?.textContent === '100 %' && pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0)); i++) await new Promise((done) => setTimeout(done, 10)); window.__zoomed = `${document.querySelector('.ph-much')?.textContent}, ${pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513) ? 'pieces' : 'no pieces'}`; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = window.__zoomed) === '100 %, pieces' && (() => { const p = document.querySelector('.ph-pic').getBoundingClientRect(), t = document.querySelector('.ph-stage').getBoundingClientRect(); return p.width <= t.width + 1 && p.height <= t.height + 1; })()"),
+        s("PhotoZoom", "(async () => { window.__zoomed = ''; const b = document.querySelector('.ph-stage').getBoundingClientRect(); document.querySelector('.ph-stage').dispatchEvent(new MouseEvent('dblclick', { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true })); const pieces = () => [...document.querySelectorAll('.ph-deep img')]; for (let i = 0; i < 500 && !(document.querySelector('.ph-much')?.textContent === '100 %' && pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0)); i++) await new Promise((done) => setTimeout(done, 10)); window.__zoomed = `${document.querySelector('.ph-much')?.textContent}, ${pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513) ? 'pieces' : 'no pieces'}, ${((off) => (off < 0.05 ? 'one for one' : `not one for one: ${off.toFixed(3)} of a pixel off`))(Math.max(...pieces().map((p) => { const r = p.getBoundingClientRect(), d = devicePixelRatio, on = (n) => Math.abs(n - Math.round(n)); return Math.max(Math.abs(r.width * d - p.naturalWidth), Math.abs(r.height * d - p.naturalHeight), on(r.left * d), on(r.top * d)); })))}`; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = window.__zoomed) === '100 %, pieces, one for one' && document.querySelector('.ph-much').textContent === 'Fit' && (() => { const p = document.querySelector('.ph-pic').getBoundingClientRect(), t = document.querySelector('.ph-stage').getBoundingClientRect(); return p.width <= t.width + 1 && p.height <= t.height + 1; })()"),
         // all the way in by Ctrl and the wheel, then dragged across: the
         // window holds the pieces in sight and no more, and never stands still
-        s("PhotoZoomFar", "(async () => { window.__far = null; const st = document.querySelector('.ph-stage'), r = st.getBoundingClientRect(), at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }, much = () => parseInt(document.querySelector('.ph-much').textContent.replace(/\\D/g, '')), frame = () => new Promise(requestAnimationFrame), pieces = () => [...document.querySelectorAll('.ph-deep img')]; let last = performance.now(), gap = 0, most = 0; const beat = async () => { await frame(); const n = performance.now(); gap = Math.max(gap, n - last); last = n; most = Math.max(most, pieces().length); }; for (let i = 0; i < 200 && much() < 400; i++) { st.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: -20, ctrlKey: true })); await beat(); } const far = much(); const touch = (type, x, y) => st.dispatchEvent(new PointerEvent(type, { ...at, clientX: at.clientX + x, clientY: at.clientY + y, pointerId: 1, pointerType: 'mouse', button: 0 })); for (let k = 0; k < 6; k++) { touch('pointerdown', 300, 0); for (let i = 1; i <= 30; i++) { touch('pointermove', 300 - 20 * i, 0); await beat(); } touch('pointerup', -300, 0); } for (let i = 0; i < 500 && !(pieces().length && pieces().every((p) => p.naturalWidth > 0)); i++) await beat(); window.__far = { far, most, gap: Math.round(gap), sharp: pieces().length > 0 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513), still: document.querySelector('.ph-stage').classList.contains('zoomed') }; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = JSON.stringify(window.__far)) && window.__far?.far >= 400 && window.__far.sharp && window.__far.still && window.__far.most <= 40 && window.__far.gap < 250 && !document.querySelector('.ph-stage.zoomed')"),
+        s("PhotoZoomFar", "(async () => { window.__far = null; const st = document.querySelector('.ph-stage'), r = st.getBoundingClientRect(), at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }, much = () => parseInt(document.querySelector('.ph-much').textContent.replace(/\\D/g, '')) || 0, frame = () => new Promise(requestAnimationFrame), pieces = () => [...document.querySelectorAll('.ph-deep img')]; let last = performance.now(), gap = 0, most = 0; const beat = async () => { await frame(); const n = performance.now(); gap = Math.max(gap, n - last); last = n; most = Math.max(most, pieces().length); }; for (let i = 0; i < 200 && much() < 400; i++) { st.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: -20, ctrlKey: true })); await beat(); } const far = much(); const touch = (type, x, y) => st.dispatchEvent(new PointerEvent(type, { ...at, clientX: at.clientX + x, clientY: at.clientY + y, pointerId: 1, pointerType: 'mouse', button: 0 })); for (let k = 0; k < 6; k++) { touch('pointerdown', 300, 0); for (let i = 1; i <= 30; i++) { touch('pointermove', 300 - 20 * i, 0); await beat(); } touch('pointerup', -300, 0); } for (let i = 0; i < 500 && !(pieces().length && pieces().every((p) => p.naturalWidth > 0)); i++) await beat(); window.__far = { far, most, gap: Math.round(gap), sharp: pieces().length > 0 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513), still: document.querySelector('.ph-stage').classList.contains('zoomed') }; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = JSON.stringify(window.__far)) && window.__far?.far >= 400 && window.__far.sharp && window.__far.still && window.__far.most <= 40 && window.__far.gap < 250 && !document.querySelector('.ph-stage.zoomed')"),
+        // a touchpad's pinch, as the window gets it (PINCHES): the photo is
+        // twice as large, on its bar too, and the page is as it was
+        #[cfg(target_os = "linux")]
+        s("PhotoPinch", PINCH, PINCHED),
+        #[cfg(target_os = "linux")]
+        s("PhotoPinchBar", PINCH, PINCHED),
         // the details are under the photo, which fills the window
         s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight; })()"),
         // a video from the grid: playing from this device's opening seconds
@@ -2666,15 +2683,55 @@ fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str
     steps
 }
 
+// where there is an X server to play them, the steps by hand
+#[cfg(not(target_os = "android"))]
+fn with_hands(steps: Vec<Step>) -> Vec<Step> {
+    #[cfg(target_os = "linux")]
+    return with_orgs(steps, "VideoOpen", HANDS_ON);
+    #[cfg(not(target_os = "linux"))]
+    steps
+}
+
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    in_sections(with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
+    in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
 }
 
 #[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
     in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE)
 }
+
+/// Photos as David used it (2026-12-25), by the X server's own pointer and
+/// keys (walk_photos.js): + and - there while the photo is zoomed or the
+/// pointer is on it, Escape out of an open photo from every state, and the
+/// scroll bar dragged through 20,000 photos. Before the walk's `VideoOpen`
+#[cfg(target_os = "linux")]
+const HANDS_ON: &[(&str, &str, &str)] = &[
+    ("PhotoButtonsStay", "window.__h = null; window.__hands.buttons(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoButtonsStayZoomed", "window.__h = null; window.__hands.buttons(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoWheel", "window.__h = null; window.__hands.wheel().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR),
+    ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
+    ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
+    ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${document.querySelector('.ph-count').textContent}, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && document.querySelector('.ph-count').textContent.replace(/\\D/g, '') === '3600' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
+    // a photo open again, as the steps after these find it
+    ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
+];
+#[cfg(target_os = "linux")]
+const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
+#[cfg(target_os = "linux")]
+const BAR: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0";
+// the share of the screen's photos drawn while it is dragged: 3 to 6 % and 41
+// to 52 % with a read a tile, 14 to 28 % and 78 to 95 % by the screen's sheet,
+// on an idle machine and on one with every core taken
+#[cfg(target_os = "linux")]
+const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 10";
+#[cfg(target_os = "linux")]
+const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
 /// shell (signing up, Home, locking) and one section a service. A step is
@@ -2779,6 +2836,18 @@ fn projects_popup(st: &Step) -> bool {
     st.name.starts_with("Projects") && (st.expect.contains("=__w.popped(") || st.expect.contains(".c-veil .c-popup"))
 }
 
+// fitted, then what the pinch makes of the photo and of the page, then fitted
+// again; twice as large once ten events are in
+#[cfg(target_os = "linux")]
+const PINCH: &str = "(async () => { const key = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })), wide = () => document.querySelector('.ph-pic').getBoundingClientRect().width; window.__pinched = ''; key(); const one = wide(); for (let i = 0; i < 300 && !(wide() / one > 1.995); i++) await new Promise((done) => setTimeout(done, 10)); await new Promise((done) => setTimeout(done, 100)); window.__pinched = `${(wide() / one).toFixed(2)} times, the page ${visualViewport.scale}`; key(); })()";
+#[cfg(target_os = "linux")]
+const PINCHED: &str = "=(window.__note = window.__pinched) === '2.00 times, the page 1' && !document.querySelector('.ph-stage.zoomed')";
+
+// the steps with a touchpad's pinch, and where on the page: on the photo, on
+// the bar over it
+#[cfg(target_os = "linux")]
+const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPinchBar", 640.0, 90.0)];
+
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
@@ -2876,7 +2945,7 @@ pub fn run(app: tauri::AppHandle) {
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
-             {HELPERS}{SCROLL_KIT}{LAYOUT}", home = HOME
+             {HELPERS}{SCROLL_KIT}{LAYOUT}{HANDS}", home = HOME
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -2908,6 +2977,10 @@ pub fn run(app: tauri::AppHandle) {
                 *GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(on_page(st.act));
+                }
+                #[cfg(target_os = "linux")]
+                if let Some((_, x, y)) = PINCHES.iter().find(|(n, _, _)| *n == st.name) {
+                    crate::pinch::play(w.app_handle(), *x, *y, 2.0);
                 }
                 // a selector that must match, or after "=" an expression that must hold
                 let check = match st.expect.strip_prefix('=') {
@@ -3020,16 +3093,17 @@ fn verdict(value: &Value) {
 
 // Photos' made-up library: 12 months of 300 photos, enough to fling through,
 // and a few real pictures the `photo:` scheme answers with
-const PHOTO_MONTHS: u32 = 12;
-const PER_MONTH: u32 = 300;
+// a year of 300 photos a month; with `photosMany`, ten of 167: 20,040
+static PHOTOS_MANY: AtomicBool = AtomicBool::new(false);
+fn months_and_each() -> (u32, u32) { if PHOTOS_MANY.load(Ordering::SeqCst) { (120, 167) } else { (12, 300) } }
 fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) }
 // the newest month's photos: more as the walk's import brings them
-fn month_count(k: u32) -> u32 { if k == 0 { PER_MONTH + IMPORTED.load(Ordering::SeqCst) } else { PER_MONTH } }
+fn month_count(k: u32) -> u32 { let each = months_and_each().1; if k == 0 { each + IMPORTED.load(Ordering::SeqCst) } else { each } }
 fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
-    json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": month_count(k) })).collect::<Vec<_>>())
+    json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k) })).collect::<Vec<_>>())
 }
 fn walk_month(m: u32) -> Value {
-    let n = if m == 202512 { month_count(0) } else { PER_MONTH };
+    let n = month_count(u32::from(m != 202512));
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
         "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
         "tile": !no_tile(m, i) })).collect::<Vec<_>>())
@@ -3369,10 +3443,11 @@ fn walk_pictures() {
 }
 
 // the original the walk zooms into: 50 megapixels, as today's phones make,
-// and larger than walk_month's record of it, so 100 % is the file's own
+// of the screen picture's shape, and larger than walk_month's record of it, so
+// 100 % is the file's own
 fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
     static D: std::sync::OnceLock<Result<commonty_photos_render::Deep, String>> = std::sync::OnceLock::new();
-    D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8160, 6120, 90))).as_ref().map_err(Clone::clone)
+    D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8640, 5760, 90))).as_ref().map_err(Clone::clone)
 }
 
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
@@ -3407,6 +3482,11 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
+        }
+        // a screen of tiles as one small picture, as photos.rs makes it
+        "gs" => {
+            let tiles: Vec<_> = rest.split('-').map(|id| photo(&format!("/walk/g/{id}")).ok().map(|t| t.0)).collect();
+            Ok((commonty_photos_render::sheet(&tiles)?, "image/jpeg", false))
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
         "d" => {
@@ -3460,7 +3540,7 @@ mod sections {
     // section has steps, and the sections together are the whole walk
     #[test]
     fn the_sections_split_the_whole_walk() {
-        let desktop = with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP);
+        let desktop = with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP);
         let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
         for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
             assert_eq!(table[0].1, "shell", "a walk starts in the shell");

@@ -71,6 +71,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!((f.width(), f.height()) == (133, 100) && keep);
     for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
+    // a screen of them as one small picture, never kept, only by this
+    // opening's token, and never a list longer than a screen
+    let (sheet, kind, keep) = pic("gs", &format!("{id}-{secret}")).unwrap();
+    let s = image::load_from_memory(&sheet).unwrap();
+    assert!((s.width(), s.height()) == (192, 96) && kind == "image/jpeg" && !keep);
+    assert!(laptop.photo_bytes(&format!("/{}/gs/{id}", "0".repeat(32))).is_err());
+    for bad in [String::new(), "x".into(), format!("{id}-"), vec![id.as_str(); 161].join("-")] { assert!(pic("gs", &bad).is_err()); }
     // zoomed into: the original's own pixels, piece by piece, until it is left
     assert!(pic("d/0/0-0", &id).is_err(), "no piece before it is asked for");
     assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap(), serde_json::json!({ "width": 320, "height": 240 }));
@@ -144,7 +151,8 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
-    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    for size in ["g", "g2", "gs", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    assert!(pic("gs", &format!("{id}-{secret}")).is_err(), "a sheet with a hidden photo among others");
     // asked ahead while closed, it is never made for later
     ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
     // open: there, never kept by the window's cache; Empty Trash with it in

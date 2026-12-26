@@ -242,7 +242,8 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
-run_case walk 1300 1400x900
+# Photos' buttons, keys and scroll bar by xdotool, read as core X events
+GDK_CORE_DEVICE_EVENTS=1 run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 # UI_AGENT=0: a walk split over machines runs it on one of them

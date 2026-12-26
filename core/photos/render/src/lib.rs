@@ -139,6 +139,34 @@ pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     jpeg(&fitted, 92)
 }
 
+/// A side of one picture on a `sheet`, in pixels.
+pub const SHEET_CELL: u32 = 96;
+/// Pictures side by side on a `sheet`.
+pub const SHEET_ACROSS: u32 = 8;
+/// The most pictures on one `sheet`.
+pub const SHEET_MOST: usize = 160;
+
+/// Small square tiles as one JPEG, `SHEET_ACROSS` to a row in the order
+/// given: a whole screen of the grid in one read and one decode, while the
+/// scroll bar is dragged (photos.md, Browsing). One that is missing or
+/// cannot be read leaves its place grey.
+pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
+    if tiles.is_empty() || tiles.len() > SHEET_MOST { return Err("no such sheet".into()); }
+    let small = |t: &Option<Vec<u8>>| resize(&decode(t.as_ref()?).ok()?.into_rgb8(), SHEET_CELL, SHEET_CELL, None).ok();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4);
+    let cells: Vec<Option<RgbImage>> = std::thread::scope(|s| {
+        let parts: Vec<_> = tiles.chunks(tiles.len().div_ceil(threads)).map(|c| (c.len(), s.spawn(move || c.iter().map(small).collect::<Vec<_>>()))).collect();
+        parts.into_iter().flat_map(|(n, p)| p.join().unwrap_or_else(|_| vec![None; n])).collect()
+    });
+    let across = (tiles.len() as u32).min(SHEET_ACROSS);
+    let mut out = RgbImage::from_pixel(across * SHEET_CELL, (tiles.len() as u32).div_ceil(SHEET_ACROSS) * SHEET_CELL, image::Rgb([225, 228, 226]));
+    for (i, cell) in cells.iter().enumerate() {
+        let i = i as u32;
+        if let Some(c) = cell { image::imageops::replace(&mut out, c, i64::from(i % SHEET_ACROSS * SHEET_CELL), i64::from(i / SHEET_ACROSS * SHEET_CELL)); }
+    }
+    jpeg(&out, 80)
+}
+
 /// A made-up picture, for tests and the UI walk: a gradient in one shade,
 /// with fine grain so it is as much work to decode as a photo.
 pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8> {

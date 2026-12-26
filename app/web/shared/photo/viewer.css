@@ -12,7 +12,9 @@
 .ph-stage.panning { cursor: grabbing; }
 .ph-pic { position: absolute; }
 .ph-pic > img { width: 100%; height: 100%; display: block; }
-.ph-deep { position: absolute; inset: 0; overflow: hidden; }
+/* its pieces are ordered among themselves (look.js) and never over anything
+   else: without this they covered the bar and + and - once they had loaded */
+.ph-deep { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
 .ph-deep img { position: absolute; }
 /* close in, one of the photo's pixels is a square */
 .ph-pic.pixels img { image-rendering: pixelated; }
@@ -22,9 +24,13 @@
 .ph-step.ph-next { left: auto; right: 16px; transform: scaleX(-1); }
 .ph-step[hidden], .ph-zoom[hidden] { display: none; }
 .ph-zoom { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; border-radius: var(--r); }
-.ph-left.awake :is(.ph-step, .ph-zoom), .ph-step:focus-visible, .ph-zoom:focus-within { opacity: 1; pointer-events: auto; }
+.ph-left.awake .ph-step, .ph-step:focus-visible, .ph-zoom:focus-within { opacity: 1; pointer-events: auto; }
+/* + and - stay for as long as the photo is zoomed or the pointer is on it (not
+   asked of `hover: hover`: WebKitGTK does not say it has a pointer) */
+.ph-stage.zoomed ~ .ph-zoom, .ph-left:hover > .ph-zoom { opacity: 1; pointer-events: auto; }
 .ph-much { min-width: 58px; height: 44px; border: 0; background: transparent; color: #fff; font: 600 14px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; }
-.ph-waits:not(:empty) { padding-left: 14px; font-size: 13px; color: var(--head-ink); }
+/* over the buttons, never beside them: they would move from under the pointer */
+.ph-waits:not(:empty) { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r); background: var(--ph-shade); white-space: nowrap; font-size: 13px; color: var(--head-ink); }
 .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; pointer-events: auto; }
 .ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
 .ph-info { min-height: 45%; background: var(--paper); color: var(--ink); }

@@ -91,9 +91,11 @@ export const photo = {
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
+    const close = () => go("photos", { view, at: photos.lastScroll });
     const eye = viewer({
+      close,
       actions: [
-        act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
+        act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
