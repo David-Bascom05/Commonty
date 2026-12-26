@@ -212,7 +212,7 @@ fn the_walks_world_opens_a_large_one_before_its_copy_is_whole() {
     let w = World::at(tmp.path(), "david").unwrap();
     let ask = |v: Value| w.run(act(&v)).unwrap();
     let began = Instant::now();
-    w.push_large("first-workshop", mb, 131).unwrap();
+    w.push_large("first-workshop", mb, 5000, 131).unwrap();
     println!("pushed {mb} MB in {:.1?}", began.elapsed());
     commonty_git::app::tell_moved("first-workshop");
     assert!(w.local().cold("first-workshop"));
@@ -232,10 +232,25 @@ fn the_walks_world_opens_a_large_one_before_its_copy_is_whole() {
     assert!(w.local().cold("first-workshop"), "the page waited for the whole copy");
     BOX_RATE.store(0, Relaxed);
     BOX_MS.store(0, Relaxed);
-    assert_eq!(got[3]["text"], "# Workshop\n\nBuild 4\n");
-    assert_eq!(got[2]["commits"].as_array().unwrap().len(), 5);
+    assert_eq!(got[3]["text"], "# Workshop\n\nBuild 4999\n");
+    assert_eq!(got[2]["commits"][0]["summary"], "Build 4999");
     // a model kept as a Git LFS object, once the copy is there
     let model = ask(json!({ "do": "bytes", "repo": "first-workshop", "path": "models/post-130.stl" }));
     println!("page {page:.1?}, a model after {:.1?}: {model:.60}", began.elapsed());
     assert!(model["size"].as_u64().unwrap() > 1000, "{model}");
+}
+
+/// A large repository made on another device: the fresh look lists it at
+/// once and answers, and never waits for its first copy
+#[test]
+fn a_fresh_look_lists_a_large_one_before_its_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 12 MiB on a line of 4 MiB a second
+    let mut c = new_device(tmp.path(), 1, 6, 2 << 20, Some(4 << 20), 2);
+    let local = Local::new(&tmp.path().join("two/git"), "maria");
+    let began = Instant::now();
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    let took = began.elapsed();
+    assert_eq!(list[0]["name"], "first-garden");
+    assert!(took < Duration::from_millis(1500), "the list came after {took:?}");
 }

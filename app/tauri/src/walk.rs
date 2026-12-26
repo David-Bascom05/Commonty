@@ -875,7 +875,13 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
         }
         a => {
             let w = walk_git()?;
-            w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a))
+            let listed = matches!(a, commonty_git::app::Action::Refresh { repo: None });
+            let said = w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a));
+            // the first copies behind the list, as the app makes them (git.rs, copies_behind)
+            if listed {
+                std::thread::spawn(move || w.copies());
+            }
+            said
         }
     }
 }
@@ -1191,12 +1197,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part_branch(repo, "taller")?;
             commonty_git::app::tell_moved(repo);
         }
-        // a large one, with 131 models kept as Git LFS objects; WALK_GIT_MB
+        // a large one, with 5000 commits and 131 models kept as Git LFS objects; WALK_GIT_MB
         // makes it as large as people have
         if let Some(repo) = value["gitLarge"].as_str() {
             let mb = std::env::var("WALK_GIT_MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
             let began = std::time::Instant::now();
-            walk_git()?.push_large(repo, mb, 131)?;
+            walk_git()?.push_large(repo, mb, 5000, 131)?;
             eprintln!("walk:   {repo}: {mb} MB and 131 models pushed in {} s", began.elapsed().as_secs());
             commonty_git::app::tell_moved(repo);
         }
@@ -1342,7 +1348,7 @@ const HELPERS: &str = "window.__w = {\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
-  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 4, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
+  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 5, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4999', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
     const o = new MutationObserver(() => { for (const [k, there] of Object.entries(at)) if (!(k in l) && there()) l[k] = Math.round(performance.now() - t); if (Object.keys(l).length === 3) { o.disconnect(); this.world({ gitWhole: name }).then((w) => { l.whole = w.whole; }); } });\
     o.observe(document.body, { childList: true, subtree: true, characterData: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
@@ -2055,7 +2061,7 @@ fn desktop() -> Vec<Step> {
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
         s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
         // the account's own year: this one repository's, and the way back to it
-        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note)')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=(window.__note = `${window.__year}: ${document.querySelector('.git-profile .year-card')?.textContent.slice(0, 200)}`) && document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note, .icon)')].map((r) => r.textContent).join() === 'garden'"),
         s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
@@ -2122,9 +2128,8 @@ fn desktop() -> Vec<Step> {
         s("GitPartPullOverlay", "__w.click('.pull-file c-preview [role=tab]', 'Overlay')", "=!document.querySelector('.pull-file c-preview .pv-keys').hidden && document.querySelector('.pull-file c-preview .pv-keys').textContent === 'AddedRemoved'"),
         // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
         // its files, newest commit and README before its copy is whole
-        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
+        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40 })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
         s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
-        s("GitLargeRestart", "__w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })", ".git-home .repo-row"),
         s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
         s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0 }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
         s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),

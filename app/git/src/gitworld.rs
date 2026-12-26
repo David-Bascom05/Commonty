@@ -118,6 +118,17 @@ impl World {
         self.root.join("storage")
     }
 
+    /// The first copies a fresh look left out, one after another
+    pub fn copies(&self) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let Ok(_one) = ONE.try_lock() else { return };
+        for repo in self.local().uncopied() {
+            if let Err(e) = self.run(Action::Repo { repo: repo.clone() }) {
+                eprintln!("walk: git: {repo} not fetched: {e}");
+            }
+        }
+    }
+
     /// A read of a repository's front page whose copy is not here yet: the
     /// copy is made `behind` and the page answered from what has come of it,
     /// as the app does it (git.rs, first_copy); None: `run` answers
@@ -257,17 +268,18 @@ impl World {
         self.push_file(repo, branch, "part.stl", &taller)
     }
 
-    /// A repository as large as `mb` MB of files that do not compress, in
-    /// some commits, and `large` 3D models kept as Git LFS objects
-    pub fn push_large(&self, repo: &str, mb: usize, large: usize) -> Result<(), String> {
+    /// A repository as large as `mb` MB of files that do not compress, with
+    /// `commits` commits over the last year and `large` 3D models kept as Git
+    /// LFS objects
+    pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String> {
+        use std::io::Write;
         let io = |e: std::io::Error| e.to_string();
         let work = self.root.join(format!("work-{repo}"));
-        std::fs::create_dir_all(work.join("models")).map_err(io)?;
-        std::fs::create_dir_all(work.join("assets")).map_err(io)?;
+        std::fs::create_dir_all(&work).map_err(io)?;
         self.stock_git(&work, &["init", "--quiet", "--initial-branch=main"])?;
         // bytes nothing shrinks: no time spent trying
         self.stock_git(&work, &["config", "core.compression", "0"])?;
-        std::fs::write(work.join(".gitattributes"), "*.stl filter=lfs diff=lfs merge=lfs -text\n").map_err(io)?;
+        let mut pointers = Vec::new();
         {
             let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
             ordered(&c.owner());
@@ -278,21 +290,51 @@ impl World {
                 std::fs::write(&object, part(Some(10.0 + i as f32))).map_err(io)?;
                 let (oid, size) = commonty_git::area::sha256_file(&object)?;
                 area.lfs_put(&oid, &object)?;
-                std::fs::write(work.join(format!("models/post-{i:03}.stl")), format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")).map_err(io)?;
+                pointers.push(format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n"));
             }
             area.done()?;
             std::fs::remove_file(&object).map_err(io)?;
         }
+        // its history, as `git fast-import` reads it
+        let stream = self.root.join("stream");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&stream).map_err(io)?);
+        let file = |out: &mut std::io::BufWriter<std::fs::File>, path: &str, bytes: &[u8]| -> std::io::Result<()> {
+            write!(out, "M 100644 inline {path}\ndata {}\n", bytes.len())?;
+            out.write_all(bytes)?;
+            out.write_all(b"\n")
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
-        let commits = 5;
+        let (mut assets, mut models) = (0, pointers.iter().enumerate());
         for n in 0..commits {
-            for f in 0..(mb / commits).max(1) {
-                let bytes: Vec<u8> = (0..1 << 17).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
-                std::fs::write(work.join(format!("assets/{n}-{f}.bin")), bytes).map_err(io)?;
-            }
-            std::fs::write(work.join("README.md"), format!("# Workshop\n\nBuild {n}\n")).map_err(io)?;
-            self.stock_git(&work, &["add", "-A"])?;
-            self.stock_git(&work, &["commit", "--quiet", "-m", &format!("Build {n}")])?;
+            let at = now - (commits - 1 - n) as u64 * (300 * 86400 / commits as u64);
+            let message = format!("Build {n}");
+            (|| {
+                write!(out, "commit refs/heads/main\ncommitter {0} <{0}@commonty.org> {at} +0000\ndata {1}\n{message}\n", self.username, message.len())?;
+                if n == 0 {
+                    file(&mut out, ".gitattributes", b"*.stl filter=lfs diff=lfs merge=lfs -text\n")?;
+                }
+                while assets < mb * (n + 1) / commits {
+                    let bytes: Vec<u8> = (0..1 << 17).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
+                    file(&mut out, &format!("assets/{assets}.bin"), &bytes)?;
+                    assets += 1;
+                }
+                for (i, pointer) in models.by_ref().take(large.div_ceil(commits)) {
+                    file(&mut out, &format!("models/post-{i:03}.stl"), pointer.as_bytes())?;
+                }
+                file(&mut out, &format!("src/part{}.rs", n % 200), format!("// made by build {n}\npub const HEIGHT: u32 = {};\n", n * 7 % 1000).as_bytes())?;
+                if n + 1 == commits || n % 50 == 0 {
+                    file(&mut out, "README.md", format!("# Workshop\n\nBuild {n}\n").as_bytes())?;
+                }
+                writeln!(out)
+            })().map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        drop(out);
+        let done = Command::new("git").current_dir(&work).args(["fast-import", "--quiet"]).stdin(std::fs::File::open(&stream).map_err(io)?).output().map_err(io)?;
+        std::fs::remove_file(&stream).map_err(io)?;
+        if !done.status.success() {
+            return Err(format!("git fast-import: {}", String::from_utf8_lossy(&done.stderr)));
         }
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, "main"])
