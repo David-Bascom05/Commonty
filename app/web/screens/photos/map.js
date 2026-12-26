@@ -72,7 +72,7 @@ function clusters(map, places) {
     clusterMaxZoom: 16,
     data: {
       type: "FeatureCollection",
-      features: places.map(([id, lat, lon, taken]) => ({ type: "Feature", properties: { id, taken }, geometry: { type: "Point", coordinates: [lon, lat] } })),
+      features: places.map(([id, lat, lon, taken, month]) => ({ type: "Feature", properties: { id, taken, month }, geometry: { type: "Point", coordinates: [lon, lat] } })),
     },
   });
   map.addLayer({ id: "photo-clusters", type: "circle", source: "photos", filter: ["has", "point_count"],
@@ -83,16 +83,16 @@ function clusters(map, places) {
   map.addLayer({ id: "photo-one", type: "circle", source: "photos", filter: ["!", ["has", "point_count"]],
     paint: { "circle-color": GREEN, "circle-radius": 8, "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
   const source = map.getSource("photos");
-  const open = (ids) => go("photo", { id: ids[0], view: "timeline", tapped: performance.now() });
+  const open = (p) => go("photo", { id: p.id, month: p.month, view: "timeline", tapped: performance.now() });
   map.on("click", "photo-clusters", async (e) => {
     const f = e.features[0];
     const id = f.properties.cluster_id;
     const zoom = await source.getClusterExpansionZoom(id);
     if (zoom <= map.getMaxZoom() && zoom > map.getZoom()) { map.easeTo({ center: f.geometry.coordinates, zoom }); return; }
     const leaves = await source.getClusterLeaves(id, Infinity, 0);
-    open(leaves.sort((a, b) => b.properties.taken - a.properties.taken).map((l) => l.properties.id));
+    open(leaves.sort((a, b) => b.properties.taken - a.properties.taken)[0].properties);
   });
-  map.on("click", "photo-one", (e) => open([e.features[0].properties.id]));
+  map.on("click", "photo-one", (e) => open(e.features[0].properties));
   for (const layer of ["photo-clusters", "photo-one"]) {
     map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });

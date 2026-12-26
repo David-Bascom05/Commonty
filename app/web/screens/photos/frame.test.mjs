@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as frame from "./frame.js";
 import { left, toSource, fromSource, pixelAt, carried } from "./frame.js";
 
+const inside = frame.inside ?? ((m) => m);
 const plain = { turns: 0, flip: false, straighten: 0, crop: null };
 const src = { w: 400, h: 300 };
 const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
@@ -48,4 +50,19 @@ test("marks stay on what they mark, and come back as they were", () => {
   near(there[1].rect.w * 300, 0.4 * 300); near(there[1].rect.h * 400, 0.3 * 400);
   const back = carried(there, src, quarter, plain);
   near(back[1].rect.x, 0.2); near(back[0].to.y, 0.6); near(back[0].width, 0.01);
+});
+
+test("marks near an edge come back as they were from an angle they stood outside at", () => {
+  const marks = [{ kind: "arrow", from: { x: 0.02, y: 0.02 }, to: { x: 0.98, y: 0.5 }, width: 0.3 }, { kind: "rect", rect: { x: 0.01, y: 0.01, w: 0.95, h: 0.9 }, width: 0.01 }, { kind: "text", text: "a", at: { x: 0.99, y: 0.99 }, size: 0.4 }];
+  const tilted = { ...plain, straighten: 20 };
+  const there = carried(marks, src, plain, tilted), back = carried(there, src, tilted, plain);
+  near(back[0].from.x, 0.02); near(back[0].from.y, 0.02); near(back[0].to.x, 0.98); near(back[0].width, 0.3);
+  for (const k of ["x", "y", "w", "h"]) near(back[1].rect[k], marks[1].rect[k]);
+  near(back[2].at.x, 0.99); near(back[2].size, 0.4);
+  // what is saved is inside the picture, as the device asks
+  const unit = (v) => v >= 0 && v <= 1;
+  const [arrow, rect, text] = inside(there);
+  assert.ok([arrow.from.x, arrow.from.y, arrow.to.x, arrow.to.y, text.at.x, text.at.y, ...Object.values(rect.rect)].every(unit), JSON.stringify([arrow, rect, text]));
+  assert.ok(rect.rect.x + rect.rect.w <= 1 + 1e-9 && arrow.width <= 0.5 && text.size <= 0.5);
+  assert.deepEqual(inside(marks), marks);
 });

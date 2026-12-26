@@ -5,22 +5,21 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { iconButton } from "./parts.js";
-import { look, deep, fitted } from "./look.js";
+import { iconButton, arrows } from "./parts.js";
+import { look, deep, fitted, called, onPixel } from "./look.js";
 
-// how long the arrows and the zoom buttons stay once the pointer rests
+// how long the arrows stay once the pointer rests (the zoom buttons stay: viewer.css)
 const REST = 2000;
 
 // `actions`: the bar's buttons, around its "Details" one ("details" in the
-// list). `step(way)`: the one beside it asked for. `again(id)`: its picture
+// list). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
-export function viewer({ actions, step, again, original, letGo }) {
+export function viewer({ actions, step, close, again, original, letGo }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
-  const back = iconButton("Previous", "back", () => side(-1), { className: "ph-step" });
-  const on = iconButton("Next", "back", () => side(1), { className: "ph-step ph-next" });
+  const [back, on] = arrows(side);
   const much = el("button", { type: "button", className: "ph-much", title: "Fit to the window (0)", onclick: () => eye.fit() });
   const waits = el("span", { className: "ph-waits", role: "status" });
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
@@ -35,14 +34,19 @@ export function viewer({ actions, step, again, original, letGo }) {
   let shown = null;
   const eye = look(stage, {
     swipe: (way) => step(way),
+    // its bar and buttons are over the photo: a pinch on them is the photo's
+    over: left,
+    there: () => Boolean(shown),
+    // its details are under it: the wheel goes down to them, and up again
+    below: (down) => down || root.scrollTop > 0,
     drawn(l) {
       if (!shown) return;
       const v = l.view;
-      const px = (n) => (v.s === 1 ? Math.round(n * devicePixelRatio) / devicePixelRatio : n);
-      shown.box.style.cssText = `left:${px(v.x)}px;top:${px(v.y)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
+      shown.box.style.cssText = `left:${onPixel(v.x, devicePixelRatio)}px;top:${onPixel(v.y, devicePixelRatio)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
       const percent = l.percent();
       shown.box.classList.toggle("pixels", percent >= 200);
-      much.textContent = `${percent} %`;
+      much.textContent = called(v.s, percent);
+      much.title = v.s === 1 ? `${percent} % of its own size` : "Fit to the window (0)";
       shown.layer.hidden = v.s === 1;
       if (v.s === 1) return;
       sharpen(shown);
@@ -56,7 +60,9 @@ export function viewer({ actions, step, again, original, letGo }) {
     s.asked = true;
     const late = setTimeout(() => { if (shown === s) waits.textContent = "Loading the original"; }, 150);
     original(s.id).then((o) => {
-      if (shown !== s) return;
+      // left meanwhile: said again now that it is there, for the device may
+      // have heard the first word before it began
+      if (shown !== s) { if (shown?.id !== s.id || !shown.asked) letGo(s.id); return; }
       s.sharp = deep(s.layer, o.url);
       eye.known({ w: o.w, h: o.h });
     }, () => { /* no original this device can draw: the screen's picture stays */ }).finally(() => { clearTimeout(late); if (shown === s) waits.textContent = ""; });
@@ -84,11 +90,24 @@ export function viewer({ actions, step, again, original, letGo }) {
   });
   seen.observe(stage);
 
-  // the arrows and the zoom buttons: there while the pointer moves
+  // the arrows: there while the pointer moves
   let rest = 0;
   const wake = () => { left.classList.add("awake"); clearTimeout(rest); rest = setTimeout(() => left.classList.remove("awake"), REST); };
   left.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") wake(); });
   left.addEventListener("pointerleave", () => left.classList.remove("awake"));
+  // Escape: out of the photo, whatever has the focus and however it is looked
+  // at. Heard before the page's others, so an open menu or question, which it
+  // closes, is still seen to be open; not for a key held down since the
+  // editor, nor one that ends a video's full screen
+  const out = (k) => {
+    if (k.key !== "Escape" || k.repeat || k.isComposing || document.fullscreenElement || k.target.closest?.("c-header input")
+      || document.querySelector(".c-veil, [role=menu]:not([hidden])")) return;
+    k.preventDefault();
+    // words being written are kept, as when their field is left
+    if (info.contains(document.activeElement)) document.activeElement.blur();
+    close();
+  };
+  document.addEventListener("keydown", out, true);
   const keys = (k) => {
     if (k.ctrlKey || k.metaKey || k.altKey || k.target.closest?.("input, textarea, select, [contenteditable], .c-veil")) return;
     const f = { ArrowRight: () => side(1), ArrowLeft: () => side(-1), i: toDetails, I: toDetails,
@@ -125,7 +144,7 @@ export function viewer({ actions, step, again, original, letGo }) {
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
     empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
-    leave() { document.removeEventListener("keydown", keys); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); gone(); shown = null; },
+    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); gone(); shown = null; },
   };
   return api;
 }
