@@ -469,8 +469,15 @@ keeps Owner.
   person's is read again and written once more. A space sends 10 seconds after
   the first word, since each turn asks the users Worker several things. An app from before this
   lists the objects in the space's Files under `.commonty/pages/`. Not yet:
-  a page of its own people, comments for those who may only comment, files in
-  a shared page.
+  comments for those who may only comment, files in a shared page.
+- As built, one page and its people (`share` there, `pages_whole.rs`): the page
+  goes with all in it, its comments and its history into a shared content of its
+  own under the person's own access record, whole on the disk there before it is
+  deleted among the private ones. Its ids stay, so links to it hold. A grant on
+  that one content is what lets a person in, to read or to write. What another
+  device of the owner's wrote in it before it heard is taken over at its next
+  sync. Taken back from everybody it stands among the private ones again, and
+  stays where it is stored. A page inside a shared one has that one's people.
 - Writes are checked twice. A box takes a write only with a ticket
   (shared-content.md, rule 6); comment access gets a ticket only for
   `pages/<doc>/c/` objects, a second change to rule 6. Every device takes
@@ -1234,7 +1241,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 123 are the same, 30 differ, 144 are missing. A pull request that closes
+297 lines: 126 are the same, 30 differ, 141 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1417,7 +1424,7 @@ then the rest from the top.
 | When it was changed last and by whom | missing |  |
 | New page offers a template, a table, an import | missing |  |
 | Star for the favourites | missing |  |
-| Share button | missing |  |
+| Share button | same |  |
 
 ### The page's menu
 
@@ -1458,7 +1465,7 @@ then the rest from the top.
 | Menu on a page: rename, duplicate, copy link, move, delete | same |  |
 | Favourites | missing |  |
 | Recent pages | missing |  |
-| Shared | differs | the section is there, nothing can come into it yet |
+| Shared | same |  |
 | A section for each team space | missing |  |
 | Sections folded, moved and hidden | missing |  |
 | Sorted by last change | missing |  |
@@ -1510,10 +1517,10 @@ then the rest from the top.
 
 | In Notion | Here | |
 |---|---|---|
-| Share with people: full, edit, comment, view | missing |  |
+| Share with people: full, edit, comment, view | differs | edit and view; not yet to comment, nor full access |
 | Share with a space | differs | a page made in the space is its people's; one's own page cannot be moved there yet |
 | Passed on to the pages inside, or cut off | missing |  |
-| Change and take away access | missing |  |
+| Change and take away access | same |  |
 | Ask for access | missing |  |
 | Link for anyone, with an end | missing |  |
 | Publish as a site | missing |  |

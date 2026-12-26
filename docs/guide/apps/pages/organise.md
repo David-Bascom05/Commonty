@@ -30,6 +30,16 @@ Type in **Search pages** at the top and press Enter. Click a result to open it.
 
 - A note says changes from another device could not be taken: open it to read which.
 
+## Share a page with someone
+
+1. Open the page and click **Share**.
+2. Type the person's username.
+3. Choose **Can edit** or **Can view**, then click **Invite**.
+
+The pages inside it are shared with it. The page moves to **Shared** in your list, and appears there for the other person too. To change what someone may do, or to choose **Remove**, open **Share** again.
+
+Pictures and files in the page stay yours: others see only their names.
+
 ## Share pages with your family or organization
 
 1. In the list of pages, point at the name of your family or organization.

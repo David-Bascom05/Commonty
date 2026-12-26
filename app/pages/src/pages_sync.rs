@@ -205,7 +205,7 @@ pub struct Syncing {
     numbered: bool,
     // others' changes too many for the journal: no edit is kept before the
     // documents are whole
-    base_unkept: bool,
+    pub(super) base_unkept: bool,
     // the journal on the disk lacks something
     unkept: bool,
     // see `read_own_first`
@@ -219,8 +219,8 @@ pub struct Syncing {
     refused: usize,
     own_seq: HashMap<DocId, u64>,
     // devices whose updates were taken in each document
-    writers: HashMap<DocId, HashSet<DeviceKey>>,
-    snap_writers: HashMap<DocId, HashSet<DeviceKey>>,
+    pub(super) writers: HashMap<DocId, HashSet<DeviceKey>>,
+    pub(super) snap_writers: HashMap<DocId, HashSet<DeviceKey>>,
     // compaction: objects and bytes written since this device's last snapshot
     since: HashMap<DocId, (usize, u64)>,
     snap_seq: HashMap<DocId, u64>,
@@ -228,6 +228,9 @@ pub struct Syncing {
     snaps: HashMap<DocId, Vec<(u64, u64)>>,
     deleted_upto: HashMap<DocId, u64>,
     pub(super) snapshot_due: HashSet<DocId>,
+    // documents taken in from other pages (`take_in`), with who wrote in them: all of it goes
+    // out in snapshots, as those devices' own objects are not here
+    pub(super) arrived: HashMap<DocId, HashSet<DeviceKey>>,
     // how many changes of a removed device's this device's snapshots hold
     snapped_to: HashMap<(DocId, DeviceKey), i32>,
     // refused as too late, with what it brings: nothing to say once that has come another way
@@ -262,6 +265,8 @@ struct Saved {
     missed: Vec<String>,
     #[serde(default)]
     snapped_to: Vec<(String, String, i32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    arrived: Vec<(String, Vec<String>)>,
     resume: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     icons: Vec<String>,
@@ -391,7 +396,7 @@ impl Pages {
 
     /// Whether anything of this device's has not gone to storage
     pub fn unsent(&self) -> bool {
-        self.all_ids().iter().any(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0)))
+        !self.sync.arrived.is_empty() || self.all_ids().iter().any(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0)))
     }
 
     /// Writes to storage when a flush is due (two idle seconds, ten while
@@ -469,10 +474,12 @@ impl Pages {
         for id in self.all_ids() {
             let (count, bytes) = self.sync.since.get(&id).copied().unwrap_or((0, 0));
             let grown = layout::should_compact(count, bytes);
-            if !(grown || self.sync.snapshot_due.contains(&id)) { continue; }
+            let arrived = self.sync.arrived.get(&id).cloned();
+            if !(grown || arrived.is_some() || self.sync.snapshot_due.contains(&id)) { continue; }
             let Some(d) = self.doc_ref(&id) else { continue };
             let mut of = removed.clone();
             if grown { of.push(me); }
+            for w in arrived.into_iter().flatten() { if !of.contains(&w) { of.push(w); } }
             // its first history is not here: others write it
             let body = if d.shortened() { None } else { Some(d.snapshot().map_err(err)?) };
             let mut last = None;
@@ -499,6 +506,7 @@ impl Pages {
             if let Some(n) = last.filter(|_| of.contains(&me)) { self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0))); }
             self.sync.since.insert(id, (0, 0));
             self.sync.snapshot_due.remove(&id);
+            self.sync.arrived.remove(&id);
         }
         // the update objects of this device's that an old enough snapshot covers
         for (id, list) in self.sync.snaps.clone() {
@@ -833,6 +841,7 @@ impl Pages {
         s.deleted_upto = self.sync.deleted_upto.iter().map(|(i, c)| (hex(i), *c)).collect();
         s.missed = self.sync.missed.iter().cloned().collect();
         s.snapped_to = self.sync.snapped_to.iter().map(|((i, d), c)| (hex(i), dev_hex(d), *c)).collect();
+        s.arrived = self.sync.arrived.iter().map(|(i, w)| (hex(i), w.iter().map(dev_hex).collect())).collect();
         s.resume = self.prefs.resume;
         s.icons = self.prefs.icons.clone();
         s.shortcuts = self.prefs.shortcuts;
@@ -875,6 +884,7 @@ impl Pages {
             for (i, c) in s.snaps { self.sync.snaps.insert(id(&i)?, c); }
             for (i, c) in &s.deleted_upto { self.sync.deleted_upto.insert(id(i)?, *c); }
             self.sync.missed = s.missed.into_iter().collect();
+            for (i, w) in &s.arrived { self.sync.arrived.insert(id(i)?, w.iter().filter_map(|w| unhex32(w)).collect()); }
             // Before 3 a page too large for one object was written without its history: again, in several
             let large: HashSet<&String> = s.pages.iter().filter(|(_, b)| s.repair < 3 && b.len() / 4 * 3 > MAX_UPDATE).map(|(i, _)| i).collect();
             for (i, d, c) in s.snapped_to.iter().filter(|x| !large.contains(&x.0)) { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }

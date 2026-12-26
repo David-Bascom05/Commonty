@@ -13,7 +13,7 @@ import { el, icon } from "../../kit/dom.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import "../../shared/kit/tones.js";
-import { invoke, go, here, fail, size, toast } from "../../app.js";
+import { invoke, go, here, fail, size, status, toast } from "../../app.js";
 import { currentSpace, spaceList } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
@@ -1087,7 +1087,7 @@ function sidebar(page, spaces) {
         if (key === "shared" && !top.length) continue;
         parts.push(el("div", { className: "pgroup" },
           el("div", { className: "pghead", dataset: { section } }, el("span", { text: title }),
-            key === "shared" || top.some((n) => n.reads) ? null : el("span", { className: "pgacts" },
+            key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION) ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
@@ -1224,19 +1224,50 @@ async function commentsPanel(block = null) {
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
 const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
+
+// Who has the page, and asking others in. The first time it goes among the shared ones, and
+// is read anew there
+async function sharePage(page, at) {
+  const node = tree.find((n) => n.id === page), space = spaceList().find((s) => s.id === node.section)?.title;
+  try {
+    await flush();
+    const [{ popover }, { sharePanel }] = await Promise.all([import("../../kit/popover.js"), import("./share.js")]);
+    const has = space ? { space, people: [], manage: false } : await ask({ do: "people", page });
+    const top = has.manage ? topOf(page) : page, over = tree.find((n) => n.id === top);
+    // what stands inside a page that is shared goes with it
+    if (over.id !== page && over.section === "shared") { sharePage(top, at); return; }
+    const files = view?.mirror.id === page && view.mirror.blocks.some((b) => b.photo || b.file || b.type === "file" || b.type === "photo");
+    const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", className: "pages-pop", find: () => document.querySelector(".pages-screen .pshare-open"),
+      body: sharePanel(page, has, { ask, fail, known: () => people.load(spacesOf()), needsPin: () => Boolean(status?.needsPin),
+        note: files ? "Pictures and files in this page stay yours: others see their names only." : "",
+        copy: () => copyAddress(page),
+        done: (now, words) => {
+          toast(words);
+          const moved = (node.section === PRIVATE_SECTION) === now.people.length > 1;
+          if (moved) { p?.close(); go("pages", { page: shown, focus: false }); }
+        } }) });
+  } catch (e) { fail(e); }
+}
+const topOf = (page) => { let n = tree.find((x) => x.id === page); while (n?.parent) n = tree.find((x) => x.id === n.parent); return n?.id ?? page; };
+
 // what can be done with a page, and who has it
 // (one beside a table opens as a full page for what stands beside a page itself)
 function menuOf(page, spaces, aside = false) {
+  const wrap = menuItems(page, spaces, aside), node = tree.find((n) => n.id === page);
+  if (!aside && node && !node.row) wrap.prepend(el("button", { type: "button", className: "pshare-open", ariaHasPopup: "dialog", onclick: (e) => sharePage(page, e.currentTarget) }, "Share"));
+  return wrap;
+}
+function menuItems(page, spaces, aside) {
   const node = tree.find((n) => n.id === page);
   const space = spaces.find((s) => s.id === node?.section)?.title;
   const words = node?.kind !== "database";
   const at = () => sheets().find((v) => v.mirror.id === page);
   if (node?.reads) return pageMenu([
-    { note: `Shared with ${space ?? "you"}, only to read`, icon: "team" }, "-",
+    { note: space ? `Shared with ${space}, only to read` : `Shared by ${node.by}, only to read`, icon: "team" }, "-",
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   return pageMenu([
-    !aside && { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, !aside && "-",
+    !aside && { note: space ? `Shared with ${space}` : node?.by ? `Shared by ${node.by}` : node?.with ? `Shared with ${node.with} ${node.with === 1 ? "person" : "people"}` : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, !aside && "-",
     words && { label: "Undo", icon: "undo", run: () => turnBack("undo", at()) },
     words && { label: "Redo", icon: "redo", run: () => turnBack("redo", at()) },
     words && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel().catch(fail) },

@@ -31,8 +31,17 @@ fn write(d: &Device, page: &str, text: &str) -> Result<Value, String> {
 }
 fn tree(d: &Device) -> Vec<Value> { d.pages(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().clone() }
 
-#[test]
-fn a_familys_pages_are_read_and_written_by_its_people() {
+// two people's devices, unlocked, in one family; `reach` lets a device know the boxes
+struct Two<'a> {
+    ann: &'a Device,
+    ravi: &'a Device,
+    reach: &'a dyn Fn(&Device),
+    org: &'a dyn Fn(Value) -> Value,
+    family: String,
+    ravis: String,
+}
+
+fn two(then: impl FnOnce(Two)) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -89,56 +98,128 @@ fn a_familys_pages_are_read_and_written_by_its_people() {
     // as at every sync of the app: from it on his device can be given the keys
     ravi.shared_maintenance().unwrap();
 
+    then(Two { ann: &ann, ravi: &ravi, reach: &reach, org: &org, family, ravis });
+}
+
+#[test]
+fn a_familys_pages_are_read_and_written_by_its_people() { two(|Two { ann, ravi, reach, org, family, ravis }| {
     // ann makes a page; it is in the family's section, on her device at once
     let page = ann.pages(&json!({ "do": "add_page", "section": family })).unwrap()["id"].as_str().unwrap().to_string();
     ann.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": "Holiday" }] })).unwrap();
-    write(&ann, &page, "Tickets").unwrap();
-    let mine = tree(&ann);
+    write(ann, &page, "Tickets").unwrap();
+    let mine = tree(ann);
     assert!(mine.iter().any(|n| n["id"] == *page && n["section"] == *family && n["title"] == "Holiday"), "{mine:?}");
-    shared::all(&ann).unwrap();
+    shared::all(ann).unwrap();
 
     // ravi finds it, reads it and writes in it
-    shared::all(&ravi).unwrap();
-    let his = tree(&ravi);
+    shared::all(ravi).unwrap();
+    let his = tree(ravi);
     assert!(his.iter().any(|n| n["id"] == *page && n["section"] == *family && n["title"] == "Holiday"), "{his:?}");
-    assert!(lines(&ravi, &page).contains(&"Tickets".to_string()));
+    assert!(lines(ravi, &page).contains(&"Tickets".to_string()));
 
     // both write before either hears of the other: every word stays, on both
-    write(&ann, &page, "from ann").unwrap();
-    write(&ravi, &page, "from ravi").unwrap();
-    std::thread::scope(|s| { s.spawn(|| shared::all(&ann).unwrap()); s.spawn(|| shared::all(&ravi).unwrap()); });
-    shared::all(&ann).unwrap();
-    shared::all(&ravi).unwrap();
-    for d in [&ann, &ravi] {
+    write(ann, &page, "from ann").unwrap();
+    write(ravi, &page, "from ravi").unwrap();
+    std::thread::scope(|s| { s.spawn(|| shared::all(ann).unwrap()); s.spawn(|| shared::all(ravi).unwrap()); });
+    shared::all(ann).unwrap();
+    shared::all(ravi).unwrap();
+    for d in [ann, ravi] {
         let l = lines(d, &page);
         for word in ["Tickets", "from ann", "from ravi"] { assert!(l.contains(&word.to_string()), "{word}: {l:?}"); }
     }
-    assert_eq!(lines(&ann, &page), lines(&ravi, &page));
+    assert_eq!(lines(ann, &page), lines(ravi, &page));
 
     // typed and locked before it was sent: it goes out after the unlock
-    write(&ravi, &page, "typed late").unwrap();
+    write(ravi, &page, "typed late").unwrap();
     ravi.lock(Why::Asked);
     ravi.unlock(Some(PIN)).unwrap();
-    reach(&ravi);
-    assert!(lines(&ravi, &page).contains(&"typed late".to_string()));
-    shared::all(&ravi).unwrap();
-    shared::all(&ann).unwrap();
-    assert!(lines(&ann, &page).contains(&"typed late".to_string()));
+    reach(ravi);
+    assert!(lines(ravi, &page).contains(&"typed late".to_string()));
+    shared::all(ravi).unwrap();
+    shared::all(ann).unwrap();
+    assert!(lines(ann, &page).contains(&"typed late".to_string()));
 
     // the person's own pages are not the family's
     let own = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
-    shared::all(&ann).unwrap();
-    shared::all(&ravi).unwrap();
-    assert!(!tree(&ravi).iter().any(|n| n["id"] == *own));
+    shared::all(ann).unwrap();
+    shared::all(ravi).unwrap();
+    assert!(!tree(ravi).iter().any(|n| n["id"] == *own));
 
     // one who may only read is told so, and changes nothing
     org(json!({ "do": "setRole", "id": family, "person": ravis, "role": "guest", "pin": PIN }));
     org(json!({ "do": "grant", "id": family, "who": { "person": ravis }, "rung": "read", "at": { "service": "files" }, "pin": PIN }));
-    let _ = shared::all(&ravi);
-    assert_eq!(write(&ravi, &page, "not mine to write"), Err("You can read this page, not change it".into()));
+    let _ = shared::all(ravi);
+    assert_eq!(write(ravi, &page, "not mine to write"), Err("You can read this page, not change it".into()));
 
     // and one who is taken out no longer has them in the list
     org(json!({ "do": "remove", "id": family, "person": ravis, "pin": PIN }));
-    let _ = shared::all(&ravi);
-    assert!(!tree(&ravi).iter().any(|n| n["section"] == *family));
-}
+    let _ = shared::all(ravi);
+    assert!(!tree(ravi).iter().any(|n| n["section"] == *family));
+}) }
+
+#[test]
+fn a_page_of_ones_own_is_shared_with_a_person_and_taken_back() { two(|Two { ann, ravi, reach, ravis, .. }| {
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    let inside = id(ann.pages(&json!({ "do": "add_page", "parent": page })).unwrap());
+    let other = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    ann.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": "Recipe" }] })).unwrap();
+    write(ann, &page, "Flour").unwrap();
+    write(ann, &inside, "Yeast").unwrap();
+    write(ann, &other, "Not yours").unwrap();
+    ann.pages(&json!({ "do": "comment_add", "page": page, "text": "More salt?" })).unwrap();
+    let was = lines(ann, &page);
+
+    // nobody of that name, and nobody twice: the page is where it was
+    assert!(ann.pages(&json!({ "do": "share", "page": page, "name": "nobody", "pin": PIN })).is_err());
+    assert_eq!(tree(ann).iter().find(|n| n["id"] == *page).unwrap()["section"], "private");
+
+    let has = ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    assert_eq!(has["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["rung"].as_str().unwrap())).collect::<Vec<_>>(), [("ann", "owner"), ("ravi", "write")]);
+    // still hers, whole, once, under Shared, and nothing of it among the deleted ones
+    let hers = tree(ann);
+    assert_eq!(hers.iter().filter(|n| n["id"] == *page).map(|n| n["section"].as_str().unwrap()).collect::<Vec<_>>(), ["shared"]);
+    assert_eq!(hers.iter().find(|n| n["id"] == *inside).unwrap()["parent"], json!(page));
+    assert_eq!(hers.iter().find(|n| n["id"] == *other).unwrap()["section"], "private");
+    assert_eq!(lines(ann, &page), was);
+    assert_eq!(ann.pages(&json!({ "do": "deleted", "section": "private" })).unwrap()["pages"], json!([]));
+
+    // he has it, with what stands in it and what was said on it, and nothing else of hers
+    ravi.shared_maintenance().unwrap();
+    ann.shared_maintenance().unwrap();
+    shared::all(ann).unwrap();
+    ravi.shared_maintenance().unwrap();
+    shared::all(ravi).unwrap();
+    let his = tree(ravi);
+    assert!(his.iter().any(|n| n["id"] == *page && n["section"] == "shared" && n["by"] == "ann" && n["title"] == "Recipe"), "{his:?}");
+    assert_eq!(lines(ravi, &page), was);
+    assert!(lines(ravi, &inside).contains(&"Yeast".to_string()));
+    assert!(ravi.pages(&json!({ "do": "comment_list", "page": page })).unwrap().to_string().contains("More salt?"));
+    assert!(!his.iter().any(|n| n["id"] == *other));
+    assert!(ravi.pages(&json!({ "do": "share", "page": page, "name": "david", "pin": PIN })).is_err());
+
+    // both write at once
+    write(ann, &page, "from ann").unwrap();
+    write(ravi, &page, "from ravi").unwrap();
+    std::thread::scope(|s| { s.spawn(|| shared::all(ann).unwrap()); s.spawn(|| shared::all(ravi).unwrap()); });
+    shared::all(ann).unwrap();
+    shared::all(ravi).unwrap();
+    for d in [ann, ravi] { for w in ["Flour", "from ann", "from ravi"] { assert!(lines(d, &page).contains(&w.to_string()), "{w}"); } }
+
+    // locked and opened again it is the same
+    ann.lock(Why::Asked);
+    ann.unlock(Some(PIN)).unwrap();
+    reach(ann);
+    assert_eq!(lines(ann, &page), lines(ravi, &page));
+    assert_eq!(tree(ann).iter().filter(|n| n["id"] == *page).count(), 1);
+
+    // only to read, then not at all
+    ann.pages(&json!({ "do": "share", "page": page, "person": ravis, "rung": "read", "pin": PIN })).unwrap();
+    let _ = shared::all(ravi);
+    assert_eq!(write(ravi, &page, "no more"), Err("You can read this page, not change it".into()));
+    let left = ann.pages(&json!({ "do": "unshare", "page": page, "person": ravis, "pin": PIN })).unwrap();
+    assert_eq!(left["people"].as_array().unwrap().len(), 1);
+    let _ = shared::all(ravi);
+    assert!(!tree(ravi).iter().any(|n| n["id"] == *page));
+    assert_eq!(tree(ann).iter().find(|n| n["id"] == *page).unwrap()["section"], "private");
+}) }

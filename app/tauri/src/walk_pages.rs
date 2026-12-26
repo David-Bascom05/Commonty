@@ -12,6 +12,8 @@ use std::sync::Mutex;
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static READS: AtomicBool = AtomicBool::new(false);
+// the one page shared with people here: (page, [(name, rung)])
+static WITH: Mutex<Option<(String, Vec<(String, String)>)>> = Mutex::new(None);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -201,6 +203,24 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;
             return Ok(json!({ "name": name, "file": file_path(action["page"].as_str().unwrap_or_default(), &format!("{id}.png"))? }));
         }
+        "people" | "share" | "unshare" => {
+            let page = id(&json!({ "id": action["page"] }));
+            let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
+            let name = action["name"].as_str().or(action["person"].as_str()).unwrap_or_default().to_string();
+            let mut l = with.take().filter(|w| w.0 == page).map(|w| w.1).unwrap_or_default();
+            if action["do"] != "people" {
+                if action["do"] == "share" && !["lingyun", "ravi"].contains(&name.as_str()) { *with = Some((page, l)); return Err(format!("Nobody here is called {name}")); }
+                match l.iter().position(|(n, _)| *n == name) {
+                    Some(i) if action["do"] == "unshare" => { l.remove(i); }
+                    Some(i) => l[i].1 = action["rung"].as_str().unwrap_or("write").into(),
+                    None => l.push((name, action["rung"].as_str().unwrap_or("write").into())),
+                }
+            }
+            let mut all = vec![json!({ "key": "david", "name": "david", "me": true, "rung": "owner" })];
+            all.extend(l.iter().map(|(n, r)| json!({ "key": n, "name": n, "me": false, "rung": r })));
+            *with = Some((page, l));
+            return Ok(json!({ "people": all, "manage": true }));
+        }
         "files" => {
             let of = p.files_of(action["page"].as_str().unwrap_or_default())?;
             return Ok(json!({ "files": of.into_iter().map(|n| json!({ "name": n, "state": "here" })).collect::<Vec<_>>() }));
@@ -209,6 +229,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     }
     let mut out = p.handle(action)?;
     if action["edits"][0]["do"] == "put_back_row" && LOST.swap(false, Ordering::SeqCst) { out["lost"] = json!([action["edits"][0]["row"]]); }
+    if let Some((page, l)) = WITH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|w| action["do"] == "open" && !w.1.is_empty()) {
+        for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["id"] == **page) { n["section"] = json!("shared"); n["with"] = json!(l.len()); }
+    }
     if action["do"] == "open" && READS.load(Ordering::SeqCst) {
         for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["section"] != "private") { n["reads"] = json!(true); }
     }

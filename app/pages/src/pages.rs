@@ -1234,6 +1234,8 @@ mod copy;
 mod columns;
 #[path = "pages_move.rs"]
 mod moving;
+#[path = "pages_whole.rs"]
+mod whole;
 #[path = "pages_files.rs"]
 mod files;
 #[path = "pages_button.rs"]
