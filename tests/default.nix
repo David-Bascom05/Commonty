@@ -1028,6 +1028,26 @@ in
         cat log
         mv log $out
       '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window =
+    pkgs.runCommand "previews-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # without a system font a file's text is there, but not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        mkdir -p window web/preview
+        cp ${./window/corner.mjs} window/corner.mjs
+        cp ${./window/previews.mjs} window/previews.mjs
+        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
+        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
+        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # a tooltip in a real Chromium: only of what is cut off, never the system's
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window =
