@@ -19,7 +19,7 @@ const ANSWERS = {
   activity: { days: [[20000, 1]], contributors: [{ name: "ann", commits: 1 }] }, accountActivity: { repos: [{ name: "garden", days: [[20000, 1]] }], elsewhere: 0 },
   actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },
-  blame: { runs: [] }, contributors: { total: 1, contributors: [{ name: "ann", commits: 1, last: 1 }] }, watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
+  blame: { runs: [] }, contributors: { total: 1, contributors: [{ name: "ann", commits: 1, last: 1 }] }, watch: { level: "all" },
   searchRepos: { hits: [repo], total: 1 }, searchCode: { hits: [], total: 0 },
 };
 const data = new Proxy({}, {
@@ -29,7 +29,7 @@ const data = new Proxy({}, {
     return structuredClone(ANSWERS[name] ?? null);
   },
 });
-const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, redirect: () => {}, toast: () => {}, fail: () => {} };
+const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, keysOf: () => document.createElement("div"), redirect: () => {}, toast: () => {}, fail: () => {} };
 
 const git = {
   name: "git",
@@ -39,7 +39,7 @@ const git = {
   // the header's search box, on every screen, opens the search
   roots: [to.home(), to.search("water")],
   pages: [
-    to.home(), to.search("water"), to.newRepo(), to.notifications(), to.keys(), to.profile("ann"), to.repo("ann", "garden"),
+    to.home(), to.search("water"), to.newRepo(), to.notifications(), to.profile("ann"), to.repo("ann", "garden"),
     to.tree("ann", "garden", "", "src"), to.blob("ann", "garden", "", "README.md"), to.commits("ann", "garden"), to.commit("ann", "garden", id),
     to.branches("ann", "garden"), to.tags("ann", "garden"), to.activity("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
     to.settings("ann", "garden", "keys"), to.settings("ann", "garden", "danger"), to.actions("ann", "garden"), to.releases("ann", "garden"),
@@ -61,11 +61,11 @@ const theirs = {
 const phone = {
   ...git, name: "git, reading only",
   render: (href) => render(href, { ...host, readOnly: true }),
-  pages: git.pages.filter((h) => !["settings", "new", "newPull", "keys"].includes(parse(h).view)),
+  pages: git.pages.filter((h) => !["settings", "new", "newPull"].includes(parse(h).view)),
 };
 
 // git.commonty.org, where nobody is signed in
-const APP_ONLY = ["new", "notifications", "keys", "settings", "activity", "images"];
+const APP_ONLY = ["new", "notifications", "settings", "activity", "images"];
 const site = {
   ...git, name: "git.commonty.org",
   render: (href) => render(href, siteHost({ ...host, web: true, me: () => "" })),

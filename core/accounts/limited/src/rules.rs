@@ -29,6 +29,11 @@ pub struct Reach {
     /// A whole name, or a start followed by `*` (`*` alone is all). None: no
     /// part, so only what is asked of the thing as a whole.
     pub parts: Vec<String>,
+    /// What is done unasked here, where that is not the key's own level: a
+    /// key for two services may ask in one and not in the other. A build
+    /// from before this refuses the whole list, and widens nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
 }
 
 /// A range of client addresses.
@@ -70,7 +75,8 @@ pub struct Grant {
     pub reach: Vec<Reach>,
     /// Actions' ids, in order.
     pub actions: Vec<String>,
-    /// Which of them are done unasked (cli.md, Levels).
+    /// Which of them are done unasked (cli.md, Levels), where what is reached
+    /// has no level of its own: never less careful than any that has.
     pub level: Level,
     /// Where the level says ask: refuse instead, for a key whose holder
     /// should never put a question to the person.
@@ -89,6 +95,7 @@ pub enum Malformed {
     Name,
     Reach,
     Actions,
+    Level,
     Life,
     From,
 }
@@ -101,7 +108,52 @@ fn pattern_ok(p: &str) -> bool {
     !p.is_empty() && p.len() <= MAX_PATTERN && !p.as_bytes()[..p.len() - 1].contains(&b'*')
 }
 
+/// What a new key gets in one service: one form's answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub reach: Vec<Reach>,
+    pub actions: Vec<String>,
+    pub level: Level,
+    pub max_bytes: u64,
+}
+
 impl Grant {
+    /// One key of these parts, each held to its own level.
+    pub fn of(name: &str, parts: Vec<Part>, life: u64, now: u64) -> Grant {
+        let level = parts.iter().map(|p| p.level).min().unwrap_or(Level::Ask);
+        let differ = parts.iter().any(|p| p.level != level);
+        let mut actions: Vec<String> = parts.iter().flat_map(|p| p.actions.clone()).collect();
+        actions.sort();
+        Grant {
+            name: name.into(),
+            actions,
+            level,
+            no_asking: false,
+            made: now,
+            ends: now.saturating_add(life),
+            from: Vec::new(),
+            max_bytes: parts.iter().map(|p| p.max_bytes).max().unwrap_or(0),
+            reach: parts
+                .into_iter()
+                .flat_map(|p| p.reach.into_iter().map(move |r| Reach { level: differ.then_some(p.level), ..r }))
+                .collect(),
+        }
+    }
+
+    /// Whether it names `thing` of `service`.
+    pub fn names(&self, service: &str, thing: &Thing) -> bool {
+        self.reach.iter().any(|r| r.service == service && r.thing == *thing)
+    }
+
+    /// Without `thing`, and without the actions that then reach nothing.
+    /// None: nothing is left of it.
+    pub(crate) fn without(&self, service: &str, thing: &Thing) -> Option<Grant> {
+        let mut left = self.clone();
+        left.reach.retain(|r| r.service != service || r.thing != *thing);
+        left.actions.retain(|id| action(id).is_some_and(|(s, _)| left.reach.iter().any(|r| r.service == s.id)));
+        (!left.reach.is_empty() && !left.actions.is_empty()).then_some(left)
+    }
+
     /// Whether it may be made. An action or service this build does not know
     /// is refused, never ignored.
     pub fn check(&self) -> Result<(), Malformed> {
@@ -122,6 +174,9 @@ impl Grant {
             || !self.actions.iter().all(reached)
         {
             return Err(Malformed::Actions);
+        }
+        if self.reach.iter().any(|r| r.level.is_some_and(|l| l < self.level)) {
+            return Err(Malformed::Level);
         }
         if self.ends <= self.made || self.ends - self.made > MAX_LIFE {
             return Err(Malformed::Life);
@@ -214,11 +269,13 @@ pub fn decide(grant: &Grant, req: &Request, now: &Now) -> Result<Verdict, Refuse
     if !grant.actions.iter().any(|a| a == req.action.id) || !req.service.actions.contains(req.action) {
         return Err(Refused::Action);
     }
-    if !grant.reach.iter().any(|r| reaches(r, req)) {
+    // of several that match, the most careful
+    let levels: Vec<Level> = grant.reach.iter().filter(|r| reaches(r, req)).map(|r| r.level.unwrap_or(grant.level)).collect();
+    if levels.is_empty() {
         return Err(Refused::Reach);
     }
-    let asks = grant.level.asks(req.action.risky);
-    if !grant.level.permits(req.action.writes) || (asks && grant.no_asking) {
+    let asks = levels.iter().any(|l| l.asks(req.action.risky));
+    if levels.iter().any(|l| !l.permits(req.action.writes)) || (asks && grant.no_asking) {
         return Err(Refused::Level);
     }
     if req.action.stores && req.adds > 0 && now.stored.saturating_sub(req.frees).saturating_add(req.adds) > grant.max_bytes {

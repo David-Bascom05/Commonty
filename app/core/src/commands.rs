@@ -45,7 +45,7 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "crash",
     "buckets",
-    "git_keys",
+    "api_keys",
     "git_save",
     "projects",
     "passwords",

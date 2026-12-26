@@ -2,12 +2,14 @@
 // member's repositories from the app's `git` command
 "use strict";
 
+import { el } from "../../kit/dom.js";
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
 import { preview, changed } from "../../shared/preview/preview.js";
+import { keyList } from "../../shared/keys/keys.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
@@ -26,8 +28,6 @@ function redraw() {
   if (view) view.scrollTop = top;
 }
 const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
-// this device's keys for programs (Keys, a repository's deploy keys)
-own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
@@ -40,7 +40,9 @@ const host = {
   get readOnly() { return Boolean(status?.gitReadOnly); },
   me,
   get data() { return own; },
-  go: (href) => go("git", { to: href }),
+  go: (href) => (href === to.keys() ? go("settings", { tab: "keys" }) : go("git", { to: href })),
+  // the keys that reach a repository, with New key
+  keysOf: (repo) => keyList({ repo }),
   // the same page at its canonical address, with no new step back
   redirect: (href) => { walked.replacing(); go("git", { to: href }); },
   canBack: () => walked.length > 0,
@@ -61,6 +63,11 @@ export const git = {
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
     const next = p.to ?? "/";
+    // an address from before the keys were in Settings
+    if (next === to.keys()) {
+      queueMicrotask(() => go("settings", { tab: "keys" }));
+      return el("div", {});
+    }
     const place = walked.arrive(at, next, shown);
     at = next;
     shown = render(at, host);

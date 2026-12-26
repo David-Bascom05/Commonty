@@ -11,7 +11,7 @@ import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
-import { programsTab } from "./programs.js";
+import { keyList } from "../../shared/keys/keys.js";
 import { montyTab } from "./monty.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
@@ -651,6 +651,7 @@ const FIND = {
   device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
     ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
   network: () => [["Forwards", "port localhost"], ["Join through the system", "vpn"]],
+  keys: () => [["New key", "programs s3 buckets git repositories access token secret deploy"]],
   developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services", ["Claim ticket for an install stick", "box"]],
 };
 
@@ -673,18 +674,19 @@ export const settings = {
     if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "person" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
-    if (status.account) tabs.push({ key: "programs", label: "Programs", icon: "key" });
+    if (status.account) tabs.push({ key: "keys", label: "API keys", icon: "key" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
-    let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    // the keys' name until 0.14
+    let tab = (p.tab === "programs" ? "keys" : p.tab) ?? lastTab;
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "network", "keys", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, keys: () => el("c-sections", { className: "tab" }, el("section", { className: "sect wide" }, keyList())), admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("c-settings", { className: "settings", sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
       onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },
