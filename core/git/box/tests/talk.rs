@@ -454,6 +454,9 @@ fn the_owner_merges_a_pull_request() {
     std::fs::create_dir_all(p("home")).unwrap();
     let storage = p("laptop");
     let (mut c, _) = Client::init(&storage, "laptop").unwrap();
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    // git in a terminal checks the numbers with it too, as with the app
+    std::fs::write(storage.join("names-key"), hex(names_key.verifying_key().as_bytes())).unwrap();
     c.add_box(&p("box"), "r", "h", "box").unwrap();
     c.sync().unwrap();
     drop(c);
@@ -468,7 +471,6 @@ fn the_owner_merges_a_pull_request() {
     sh(&w, "git", &["add", "-A"]);
     sh(&w, "git", &["commit", "-q", "-m", "First"]);
     sh(&w, "git", &["push", "-q", "commonty://ann/demo", "main"]);
-    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
     let ann = Local::new(&p("ann-git"), "ann").with_counter(Arc::new(Numbers(names_key.clone(), std::sync::Mutex::new(0))), Some(names_key.verifying_key().to_bytes()));
     for (i, method) in ["squash", "merge", "rebase"].iter().enumerate() {
         let branch = format!("b{i}");
@@ -505,6 +507,25 @@ fn the_owner_merges_a_pull_request() {
         sh(&w, "git", &["fetch", "-q", "commonty://ann/demo", "main"]);
         assert!(sh(&w, "git", &["show", "FETCH_HEAD:", "--name-only"]).contains(&format!("{branch}.txt")), "{method}");
     }
+
+    // rules that take a squash alone: the page says which way is taken, and
+    // that it is ready by that way
+    let mut c = Client::open(&storage).unwrap();
+    let set = serde_json::json!({ "name": "main", "enforcement": "active", "include": ["main"],
+        "rules": [{ "type": "pullRequest", "approvals": 0, "dismissStale": false, "codeOwners": false, "lastPush": false, "resolved": false, "methods": ["merge", "squash"] }, { "type": "linearHistory" }] });
+    ann.run(&mut c, Action::RulesetSave { repo: "demo".into(), set: serde_json::from_value(set).unwrap() }).unwrap();
+    drop(c);
+    sh(&w, "git", &["checkout", "-q", "-B", "only", "FETCH_HEAD"]);
+    std::fs::write(w.join("only.txt"), "more\n").unwrap();
+    sh(&w, "git", &["add", "-A"]);
+    sh(&w, "git", &["commit", "-q", "-m", "Add only"]);
+    sh(&w, "git", &["push", "-q", "commonty://ann/demo", "only"]);
+    let mut c = Client::open(&storage).unwrap();
+    let n = ann.run(&mut c, Action::NewPull { repo: "demo".into(), title: "Only".into(), body: String::new(), base: "main".into(), head: "only".into(), draft: false }).unwrap()["number"].as_u64().unwrap();
+    let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+    assert_eq!((&v["merge"]["ready"], &v["merge"]["ways"]), (&serde_json::json!(true), &serde_json::json!([{ "way": "squash", "why": [] }])), "{v}");
+    assert!(ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "merge".into() }).is_err());
+    ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: "squash".into() }).unwrap();
 }
 
 struct Numbers(ed25519_dalek::SigningKey, std::sync::Mutex<u64>);
