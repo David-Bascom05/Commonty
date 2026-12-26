@@ -84,14 +84,28 @@ crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub delete: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub force: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub names: Vec<String>
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub packages: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub pulls: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub releases: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub workflows: bool
+crate::keys: #[derive(Debug, Default, Deserialize)] pub struct Repos :: pub write: bool
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action
-crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool, pulls: bool, releases: bool, packages: bool, workflows: bool, ends: Option<u64>}
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, buckets: Option<Buckets>, repos: Option<Repos>, ends: Option<u64>}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::keys: #[derive(Debug, Deserialize)] pub struct Buckets
+crate::keys: #[derive(Debug, Deserialize)] pub struct Buckets :: pub asks: bool
+crate::keys: #[derive(Debug, Deserialize)] pub struct Buckets :: pub may: BucketMay
+crate::keys: #[derive(Debug, Deserialize)] pub struct Buckets :: pub names: Vec<String>
+crate::keys: #[derive(Debug, Deserialize)] pub struct Buckets :: pub under: String
 crate::keys: impl<H: Holds> Own<H>
 crate::keys: impl<H: Holds> Owner for Own<H>
-crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::keys: pub fn act<H: Holds>(held: &H, s3: u16, git: u16, action: Action) -> Result<Value, String>
 crate::keys: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::keys: pub use commonty_git_keys::server::PORT
 crate::local: impl OfSitting for Handing

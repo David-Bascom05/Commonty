@@ -484,7 +484,7 @@ fn the_s3_address_answers_only_while_unlocked() {
     crate::buckets::save_sealed(&device, &crate::buckets::state_name(&device, "buckets").unwrap(), &old).unwrap();
 
     let view = act(&device, 0, Action::List {}).unwrap();
-    assert_eq!(view["keys"][0]["name"], "nightly", "{view}");
+    assert_eq!(crate::buckets::keys(&device).unwrap().keys()[0].1.name, "nightly");
     let at: std::net::SocketAddr = view["address"].as_str().unwrap().strip_prefix("http://").unwrap().parse().unwrap();
     std::net::TcpStream::connect(at).unwrap();
 

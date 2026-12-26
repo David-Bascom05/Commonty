@@ -644,8 +644,11 @@ import Passwords
 #print axioms Accounts.Limited.maker_cannot_widen
 #print axioms Accounts.Limited.ended
 #print axioms Accounts.Limited.narrower
+#print axioms Accounts.Limited.taken_out
 #print axioms Accounts.Limited.reads_only
 #print axioms Accounts.Limited.only_all_unasked
+#print axioms Accounts.Limited.own_level_only
+#print axioms Accounts.Limited.more_careful
 #print axioms Accounts.Limited.no_change_widens
 #print axioms Accounts.Limited.cancelled_stays_gone
 

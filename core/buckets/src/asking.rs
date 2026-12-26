@@ -71,13 +71,17 @@ impl Asks {
         self.queue.answer(id, yes, now)
     }
 
-    /// Forgets the questions and the yeses of every key `keeps` does not name.
-    pub fn keep_only(&mut self, keeps: impl Fn(&str) -> bool) {
-        let gone: Vec<String> = self.put.keys().chain(self.yes.keys()).map(|a| a.0.clone()).filter(|k| !keeps(k)).collect();
-        for key in &gone {
-            self.queue.stop(key);
-        }
-        self.put.retain(|a, _| keeps(&a.0));
-        self.yes.retain(|a, _| keeps(&a.0));
+    /// Forgets the questions and the yeses `keeps` does not hold with: of a
+    /// key, about a bucket.
+    pub fn keep_only(&mut self, keeps: impl Fn(&str, &[u8; 32]) -> bool) {
+        let queue = &mut self.queue;
+        self.put.retain(|a, id| {
+            let kept = keeps(&a.0, &a.2);
+            if !kept {
+                queue.close(*id);
+            }
+            kept
+        });
+        self.yes.retain(|a, _| keeps(&a.0, &a.2));
     }
 }

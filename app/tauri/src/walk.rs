@@ -522,13 +522,20 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
-        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
-            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
-            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
-            "actions": ["get", "head", "list", "put"] }] })),
-        "git_keys" => Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": null, "keys": [{
-            "id": "CMNTYEXAMPLE", "name": "Build server", "repos": ["garden"], "ends": 1_800_000_000u64, "lastUsed": null,
-            "actions": ["create-branch", "fetch", "push"] }] })),
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "public": {}, "not_sent": null,
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }] })),
+        "api_keys" => {
+            let key = |id: &str, name: &str, buckets: Value, repos: Value| {
+                json!({ "id": id, "name": name, "made": 1_790_000_000u64, "ends": 1_800_000_000u64, "lastUsed": null, "buckets": buckets, "repos": repos })
+            };
+            let bucket = json!({ "names": ["my-backups"], "reach": 1, "under": ["*"], "asks": true, "actions": ["bucket.add", "bucket.delete", "bucket.find", "bucket.list", "bucket.overwrite", "bucket.read"] });
+            let repo = json!({ "names": ["garden"], "reach": 1, "under": ["*"], "asks": false, "actions": ["repo.create-branch", "repo.fetch", "repo.push"] });
+            let made = matches!(args["action"]["do"].as_str(), Some("key" | "replace")).then(|| {
+                json!({ "key": { "id": "CMNTYEXAMPLE", "secret": "cmty_example" }, "s3": "http://127.0.0.1:41731", "git": "http://127.0.0.1:41732/ann/" })
+            });
+            Ok(json!({ "buckets": ["my-backups"], "repos": ["garden"], "made": made, "keys": [
+                key("CMNTYEXAMPLE", "Backups", bucket.clone(), Value::Null), key("CMNTYEXAMPLF", "Build server", bucket, repo)] }))
+        }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -2012,6 +2019,11 @@ fn desktop() -> Vec<Step> {
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
+        // a key: the one form, opened from the bucket with it switched on; its
+        // secret once
+        s("ApiKeyNew", "__w.click('.buckets .key-list c-button button', 'New key')", "=document.querySelector('.key-form c-toggle button[aria-label=\"my-backups\"]')?.ariaChecked === 'true' && document.querySelector('.key-form c-toggle button[aria-label=\"garden\"]')?.ariaChecked === 'false'"),
+        s("ApiKeyMade", "__w.type('.key-form c-field input', 'Backups'); __w.click('.c-popup-foot c-button button', 'Make key')", "=document.querySelectorAll('.key-made section').length === 2 && document.querySelector('.key-made').textContent.includes('cmty_example')"),
+        s("ApiKeyDone", "__w.click('.c-popup-foot c-button button', 'Done')", "=!document.querySelector('.key-made') && !!document.querySelector('.buckets')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
@@ -2146,6 +2158,7 @@ fn desktop() -> Vec<Step> {
         s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
+        s("SettingsApiKeys", "__w.click('c-sidenav button', 'API keys')", "=document.querySelectorAll('.settings .key-list c-row').length === 2 && document.querySelector('c-settings .page-title').textContent === 'API keys'"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),

@@ -15,7 +15,7 @@ class RepoHead extends Kit {
         link(links.repo ?? "#", { className: "repo", text: this.opt("repo", "") }),
         el("c-badge", { text: pub ? "Public" : "Private", tone: pub ? "green" : "amber" })),
       about ? el("p", { className: "about", text: about }) : null,
-      el("nav", { className: "tabs", role: "tablist", ariaLabel: "Repository" },
+      el("nav", { className: "tabs", role: "tablist", ariaLabel: "Repository", dataset: { sideways: "" } },
         (this._tabs ?? []).map((t) => link(t.href, { role: "tab", ariaSelected: String(t.key === this.opt("active")) },
           el("span", { text: t.label }), t.count ? el("span", { className: "count", text: t.count.toLocaleString("en-US") }) : null))),
     ].filter(Boolean));

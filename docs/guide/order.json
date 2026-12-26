@@ -14,6 +14,7 @@
   { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
   { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
   { "title": "Developers", "groups": [
+    { "title": "API keys", "pages": ["developers/api-keys"] },
     { "title": "CI", "pages": ["developers/ci/failures"] }
   ] }
 ]

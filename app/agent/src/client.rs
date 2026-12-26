@@ -38,7 +38,7 @@ impl Client {
     pub fn connect(service: Service) -> Result<Client, String> {
         if service == Service::Git {
             if let Ok(key) = std::env::var(keyed::KEY) {
-                let address = std::env::var(keyed::ADDRESS).map_err(|_| format!("set {} too, as Git, Keys shows it", keyed::ADDRESS))?;
+                let address = std::env::var(keyed::ADDRESS).map_err(|_| format!("set {} too, as Settings, API keys shows it", keyed::ADDRESS))?;
                 return Ok(Client::keyed(address, key));
             }
         }

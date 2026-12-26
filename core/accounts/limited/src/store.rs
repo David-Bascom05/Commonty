@@ -6,6 +6,7 @@
 use crate::list::{Auth, Change, Entry, Head, KeyList, Seen};
 use crate::rules::Grant;
 use crate::token;
+use commonty_accounts_core::access::Thing;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -155,11 +156,14 @@ impl Store {
         self.change(|next| next.keys.apply(&Change::Cancel { id: id.into() }, now).map_err(|e| format!("{e:?}")))
     }
 
-    /// Stops every key `pick` says yes to.
-    pub fn stop_where(&self, pick: impl Fn(&Grant) -> bool, now: u64) -> Result<(), String> {
+    /// Takes a thing that is gone out of every key that reaches it: a key keeps
+    /// the rest, and one left with nothing goes.
+    pub fn unreach(&self, service: &str, thing: &Thing, now: u64) -> Result<(), String> {
         self.change(|next| {
-            let gone: Vec<String> = next.keys.keys.iter().filter(|(_, e)| pick(&e.grant)).map(|(id, _)| id.clone()).collect();
-            gone.into_iter().try_for_each(|id| next.keys.apply(&Change::Cancel { id }, now).map_err(|e| format!("{e:?}")))
+            let of: Vec<String> = next.keys.keys.iter().filter(|(_, e)| e.grant.names(service, thing)).map(|(id, _)| id.clone()).collect();
+            of.into_iter().try_for_each(|id| {
+                next.keys.apply(&Change::Unreach { id, service: service.into(), thing: *thing }, now).map_err(|e| format!("{e:?}"))
+            })
         })
     }
 
