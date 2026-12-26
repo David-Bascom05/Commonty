@@ -361,6 +361,33 @@ same as a VM test; its first run on a machine with KVM is still to come.
 
 The cookie is David's to decide; no site goes live before.
 
+## Switching it on
+
+Off now: `fleet/fleet.json` has no top-level `sitesDomain`, no box's facts name
+`sites`, and the controller has no `sites_under`. (`compute.sitesDomain` there
+is an older line nothing reads.) In this order, each step after the one before:
+
+1. Both groups in main: this one, then suspending, box checks, the tunnel, own
+   domains and the list of all sites.
+2. The box release made from that, the first after 0.49 with both groups, on
+   every box; its CI images are built anew (guest protocol 5).
+3. The app's release from the same main, so that every device reads the records.
+4. `sites-whole` and `sites-speed` green on that release's commit.
+5. **David:** a domain only for sites, not `commonty.org` nor under it, at
+   Cloudflare, and entered in the Public Suffix List (the cookie, Threats).
+6. **David:** an address for reports with someone who reads it (abuse@, the
+   report page), and an admin who has suspended a test site once.
+7. **David:** the controller's deploy with a Cloudflare key for that zone alone
+   and `sites_under` naming the domain: it makes the tunnel and the wildcard.
+8. The boxes' facts name `sites` with the domain; two boxes of different homes
+   answer for a test site through the tunnel, and one taken out loses the key.
+9. Top-level `sitesDomain` in `fleet/fleet.json`, and an app release with it: only
+   now does the app offer a site. One site of David's first, then everyone.
+10. Own domains later, by themselves: **David** turns Cloudflare for SaaS on,
+    which asks for a way to pay.
+
+Off again: `sitesDomain` out, then `sites` out of the facts; the files stay.
+
 ## Built and not yet
 
 Built: everything under From a push to a page, On a box and Serving, and
