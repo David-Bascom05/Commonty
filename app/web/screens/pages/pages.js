@@ -21,8 +21,9 @@ import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/pick
 import { ownImage, picture } from "../../shared/emoji/own.js";
 import { KINDS, LINES, found, shortcut } from "./kinds.js";
 import { around, carried, cut, marked, under, runsOf, toTell, turned, typed } from "./marks.js";
-import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, commandAsked, emojiAsked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
+import { drawable, picker } from "./move.js";
 import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
 import { lines, place, step as cellStep, tableEl } from "./table.js";
@@ -586,17 +587,7 @@ function childrenOf(parent, section) {
 function sideRow(n, depth, page, redraw) {
   const kids = childrenOf(n.id, n.section);
   const isOpen = open.has(n.id);
-  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", dataset: { page: n.id }, draggable: n.section !== "shared",
-    ondragstart: (e) => { e.dataTransfer.setData("text/x-commonty-page", n.id); e.dataTransfer.effectAllowed = "move"; },
-    ondragover: (e) => { if (e.dataTransfer.types.includes("text/x-commonty-page")) { e.preventDefault(); row.classList.add("over"); } },
-    ondragleave: () => row.classList.remove("over"),
-    ondrop: async (e) => {
-      row.classList.remove("over");
-      const id = e.dataTransfer.getData("text/x-commonty-page");
-      if (!id || id === n.id) return;
-      e.preventDefault();
-      try { await ask({ do: "move_page", page: id, parent: n.id }); open.add(n.id); go("pages", { page }); } catch (err) { fail(err); }
-    }, ariaLevel: String(depth + 1),
+  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", dataset: { page: n.id }, ariaLevel: String(depth + 1),
     ariaExpanded: kids.length ? String(isOpen) : undefined, ariaCurrent: n.id === page ? "page" : undefined },
   el("button", { type: "button", className: "twist", ariaLabel: isOpen ? "Collapse" : "Expand", hidden: !kids.length,
     onclick: () => { isOpen ? open.delete(n.id) : open.add(n.id); redraw(); } }, icon("back", 14)),
@@ -604,7 +595,21 @@ function sideRow(n, depth, page, redraw) {
     n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", 16), el("span", { className: "label", text: n.title || "Untitled", title: n.title || "Untitled" })),
   el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${n.title || "Untitled"}`,
     onclick: () => newPage(n.id, n.section) }, icon("plus", 14)));
+  if (n.section !== "shared") drawable(row, (to) => {
+    if (to.dataset.page) movePage(n.id, to.dataset.page, page);
+    else if (to.dataset.section === n.section) movePage(n.id, null, page);
+  });
   return [row, ...(isOpen ? kids.flatMap((k) => sideRow(k, depth + 1, page, redraw)) : [])];
+}
+
+// inside another page, or to the top of its section
+async function movePage(id, parent, page) {
+  try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
+}
+async function choosePlace(page, space) {
+  const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,
+    icon: (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16)),
+    pick: (to) => { p.close(); movePage(page, to, page); } }) });
 }
 
 async function newPage(parent, section) {
@@ -628,15 +633,7 @@ function sidebar(page, spaces) {
         const top = childrenOf(null, section);
         if (key === "shared" && !top.length) continue;
         parts.push(el("div", { className: "pgroup" },
-          el("div", { className: "pghead",
-            ondragover: (e) => { if (key !== "shared" && e.dataTransfer.types.includes("text/x-commonty-page")) e.preventDefault(); },
-            ondrop: async (e) => {
-              const id = e.dataTransfer.getData("text/x-commonty-page");
-              const n = tree.find((x) => x.id === id);
-              if (!id || key === "shared" || !n || n.section !== section) return;
-              e.preventDefault();
-              try { await ask({ do: "move_page", page: id }); go("pages", { page }); } catch (err) { fail(err); }
-            } }, el("span", { text: title }),
+          el("div", { className: "pghead", dataset: { section } }, el("span", { text: title }),
             key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
@@ -753,6 +750,7 @@ function menuOf(page, spaces) {
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
     words && { label: "History", icon: "clock", run: () => historyPopup(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
+    node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
     node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
@@ -931,11 +929,12 @@ async function pageInside(b, mirror, kind) {
 
 // the page goes to Deleted, with its way back there
 async function removeLine(b, mirror) {
+  const gone = goneWords(tree, b.page, b.title);
   mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
   send({ do: "delete_block", block: b.id });
   redrawBlocks(mirror, null, 0);
   await flush();
-  toast(`${b.title || "Untitled"} is in Deleted`, "", async () => {
+  toast(gone, "", async () => {
     try { await ask({ do: "put_back", page: b.page }); } catch (e) { fail(e); return; }
     if (here() === "pages") { pages.changed(["pages"]); if (shown === mirror.id) takeIn(); }
   });
