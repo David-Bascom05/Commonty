@@ -927,6 +927,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -1001,6 +1005,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet

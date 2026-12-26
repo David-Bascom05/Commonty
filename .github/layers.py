@@ -38,6 +38,8 @@ LAYERS = {
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
@@ -75,6 +77,8 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",

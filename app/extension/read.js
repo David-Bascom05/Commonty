@@ -4,10 +4,16 @@
 {
 const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
 const SKIP = new Set(["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio", "range", "color"]);
+// a field in a closed shadow root is before a person's eyes like any other
+const rootIn = (e) => (globalThis.commonty?.rootIn ?? ((o) => o.shadowRoot))(e);
 const MOST = 200; // fields looked at on one page
 
-// drawn, with a size, not see-through, nor moved out of the page. Its box
-// and its ancestors' styles, read once each
+// cut off to nothing: the ways to keep a field in the page and out of sight
+const cut = (e, s) => /^inset\((50|[6-9]\d|100)%/.test(s.clipPath) || /^rect\((0px,? ?){4}\)$|^rect\(1px,? 1px,? 1px,? 1px\)$/.test(s.clip)
+  || ([s.overflowX, s.overflowY].some((o) => o === "hidden" || o === "clip") && s.display !== "contents" && s.display !== "inline" && (e.clientWidth < 2 || e.clientHeight < 2));
+
+// drawn, with a size, not see-through, nor moved out of the page or cut off.
+// Its box and its ancestors' styles, read once each
 function shown(e, view, seen) {
   const r = e.getBoundingClientRect();
   if (r.width < 8 || r.height < 8 || r.right + view.scrollX <= 0 || r.bottom + view.scrollY <= 0) return false;
@@ -15,12 +21,38 @@ function shown(e, view, seen) {
     let ok = seen.get(at);
     if (ok === undefined) {
       const s = view.getComputedStyle(at);
-      ok = !(s.display === "none" || Number(s.opacity) < 0.1 || (at === e && s.visibility !== "visible"));
+      ok = !(s.display === "none" || Number(s.opacity) < 0.1 || (at === e && s.visibility !== "visible") || cut(at, s));
       seen.set(at, ok);
     }
     if (!ok) return false;
   }
   return true;
+}
+
+/** Whether a person can see `e`, more strictly than `shown`: not faded, cut
+ *  off or under something else. `ours(x)`: the menu, which may lie over it */
+function clear(e, ours = () => false) {
+  const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
+  let [left, top, right, bottom, seen] = [r.left, r.top, r.right, r.bottom, 1];
+  if (!shown(e, view, new Map())) return false;
+  for (let at = e; at; at = at.parentElement ?? at.getRootNode().host) {
+    const s = view.getComputedStyle(at);
+    seen *= Number(s.opacity);
+    if (seen < 0.4 || s.clipPath !== "none" || (s.clip && s.clip !== "auto") || (s.maskImage ?? "none") !== "none" || /opacity|blur/.test(s.filter)) return false;
+    // cut off by what it is in; the page itself scrolls
+    if (at !== e && at !== document.body && at !== document.documentElement) {
+      const b = at.getBoundingClientRect(), cuts = (o) => o === "hidden" || o === "clip";
+      if (cuts(s.overflowX)) [left, right] = [Math.max(left, b.left), Math.min(right, b.right)];
+      if (cuts(s.overflowY)) [top, bottom] = [Math.max(top, b.top), Math.min(bottom, b.bottom)];
+    }
+  }
+  if (right - left < 8 || bottom - top < 8) return false;
+  // past the side the page scrolls to, nobody gets
+  if (left + view.scrollX >= Math.max(document.documentElement.scrollWidth, view.innerWidth)) return false;
+  const x = (left + right) / 2, y = (top + bottom) / 2;
+  if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return true; // to be scrolled to
+  const over = e.getRootNode().elementsFromPoint(x, y).find((o) => !ours(o));
+  return over === e;
 }
 
 function label(e) {
@@ -63,7 +95,8 @@ function read(root) {
   const walk = (r) => {
     for (const e of r.querySelectorAll("*")) {
       if (elements.length >= MOST) return;
-      if (e.shadowRoot) walk(e.shadowRoot);
+      const inner = e.localName === "input" ? null : rootIn(e);
+      if (inner) walk(inner);
       else if (e.localName === "input" ? !SKIP.has(e.type) : e.localName === "select" || e.localName === "textarea") elements.push(e);
     }
   };
@@ -79,5 +112,5 @@ function read(root) {
   });
   return { fields, at: (id) => elements[id] };
 }
-globalThis.commonty = { ...globalThis.commonty, read };
+globalThis.commonty = { ...globalThis.commonty, read, clear };
 }

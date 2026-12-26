@@ -16,9 +16,9 @@ const words = (s) => new RegExp(s, "iu");
 // hand. Short words stand alone (\b), so "pin" is not found in "shipping"
 const W = {
   user: words("user.?name|user.?id|login.?(id|name)|\\blogin\\b|\\buser\\b|account.?(name|id|number)|member.?(id|number)|customer.?(id|number)|benutzer|anmeldename|kennung|kundennummer|identifiant|utilisateur|usuario|utente|utilizador|gebruikers|käyttäjä|användar|uživatel|użytkownik|пользовател|логин|ユーザー|用户名|帳號|账号|아이디"),
-  email: words("e.?mail|courriel|correo|почт|メール|邮箱|電子郵件|이메일"),
+  email: words("بريد|ایمیل|ईमेल|e.?posta|אימייל|דוא.?ל|ηλεκτρονικ|อีเมล|e.?mail|courriel|correo|почт|メール|邮箱|電子郵件|이메일"),
   phone: words("phone|mobile|\\btel\\b|telefon|téléphone|teléfono|cellulare|電話|手机"),
-  password: words("pass.?(word|wort|phrase|code)|\\bpwd\\b|\\bpass\\b|kennwort|mot.?de.?passe|contraseña|senha|wachtwoord|lösenord|heslo|hasło|пароль|パスワード|密码|密碼|비밀번호"),
+  password: words("كلمة.{0,2}(المرور|السر)|رمز عبور|पासवर्ड|parola|şifre|סיסמה|סיסמא|κωδικός|รหัสผ่าน|mật.?khẩu|kata.?sandi|salasana|adgangskode|passord|jelszó|pass.?(word|wort|phrase|code)|\\bpwd\\b|\\bpass\\b|kennwort|mot.?de.?passe|contraseña|senha|wachtwoord|lösenord|heslo|hasło|пароль|パスワード|密码|密碼|비밀번호"),
   fresh: words("\\bnew|create|choose|\\bset\\b|neues|nouveau|nueva|nuova|nova|nieuw|новый|新しい|新密码"),
   again: words("confirm|repeat|re.?(type|enter)|again|verify.?pass|wiederhol|bestätig|confirme[rz]|répét|repet|conferma|herhaal|повтор|確認|确认"),
   old: words("current|\\bold\\b|existing|aktuelles|altes|actuel|actual|attuale|huidig|текущ|現在|当前"),
@@ -27,10 +27,10 @@ const W = {
   notCode: words("post.?(al|leit)|\\bzip\\b|plz|promo|coupon|discount|voucher|gift|referral|invit|country|area.?code|gutschein|captcha|\\bsort.?code|swift|\\bbic\\b"),
   notUser: words("search|suche|recherche|buscar|cerca|captcha|coupon|promo|voucher|newsletter|subscribe|comment|message|subject|\\burl\\b|website"),
   search: words("^\\s*(search|suche|recherche|buscar|cerca|go)\\s*$|^q(uery)?$"),
-  signin: words("sign.?in|log.?[io]n|anmelden|einloggen|(se.)?connecte|connexion|iniciar.?sesi|entrar|acced|accedi|inloggen|войти|ログイン|登录|登入|로그인"),
-  signup: words("sign.?up|register|create.{0,12}account|join|get.?started|registrieren|konto.?(erstellen|anlegen)|inscri|s'inscrire|crear.{0,8}cuenta|registr|criar.?conta|зарегистр|登録|注册|가입"),
+  signin: words("تسجيل.الدخول|دخول|ورود|लॉग.?इन|साइन.?इन|giriş|oturum.aç|כניסה|התחבר|σύνδεση|เข้าสู่ระบบ|đăng.?nhập|masuk|zaloguj|přihlásit|logga.in|log.ind|logg.inn|kirjaudu|bejelentkez|увійти|sign.?in|log.?[io]n|anmelden|einloggen|(se.)?connecte|connexion|iniciar.?sesi|entrar|acced|accedi|inloggen|войти|ログイン|登录|登入|로그인"),
+  signup: words("إنشاء.?حساب|kaydol|üye.ol|הרשמה|εγγραφή|đăng.?ký|daftar|zarejestruj|registrovat|skapa.?konto|opret|opprett|rekisteröi|regisztr|sign.?up|register|create.{0,12}account|join|get.?started|registrieren|konto.?(erstellen|anlegen)|inscri|s'inscrire|crear.{0,8}cuenta|registr|criar.?conta|зарегистр|登録|注册|가입"),
   change: words("change|update|save|reset|ändern|speichern|modifier|enregistrer|cambiar|guardar|cambia|salva|wijzig|изменить|変更|修改"),
-  next: words("^\\s*(next|continue|weiter|suivant|continuer|siguiente|continuar|avanti|continua|volgende|verder|далее|次へ|下一步|다음)"),
+  next: words("^\\s*(التالي|متابعة|بعدی|आगे|devam|ileri|הבא|המשך|επόμενο|συνέχεια|ถัดไป|tiếp|lanjut|berikutnya|dalej|další|pokračovat|nästa|fortsätt|næste|fortsæt|neste|fortsett|seuraava|jatka|tovább|далі|next|continue|weiter|suivant|continuer|siguiente|continuar|avanti|continua|volgende|verder|далее|次へ|下一步|다음)"),
   mailing: words("subscribe|newsletter|notify.?me|keep.?me.?(posted|updated)|abonnieren|s'abonner|suscri|iscriviti|waitlist|send.?me"),
   cardNumber: words("card.?(number|no\\b|num)|\\bcc.?(num|number|no)\\b|\\bpan\\b|kartennummer|num[ée]ro.?de.?(la.?)?carte|número.?de.?(la.?)?tarjeta|numero.?(della.?)?carta|kaartnummer|カード番号|卡号"),
   cardCode: words("\\bcv[cvn]2?\\b|\\bcsc\\b|\\bcid\\b|card.?(verification|security|code)|security.?code|prüf(ziffer|nummer)|cryptogramme|código.?de.?seguridad|セキュリティコード|安全码"),
@@ -144,10 +144,13 @@ function one(group) {
 
   if (secrets.length) {
     const isNew = (k) => k.role === "newPassword" || (k.role === "password" && k.sure < 3 && (W.fresh.test(k.all) || W.again.test(k.all)));
+    // some call the password of a sign-in a new one, to keep it from being
+    // filled: what its button and its words say counts
+    const signsIn = (k) => W.signin.test(buttons) && !W.signup.test(buttons) && !W.change.test(buttons) && !W.fresh.test(k.all) && !W.again.test(k.all);
     const isOld = (k) => (k.role === "password" && k.sure === 3) || (!isNew(k) && W.old.test(k.all));
     let old = [], fresh = [];
     if (secrets.length === 1) {
-      if (isNew(secrets[0]) || (!isOld(secrets[0]) && (wantsUp || persons.length >= 2))) fresh = secrets;
+      if ((isNew(secrets[0]) && !(persons.length === 0 && signsIn(secrets[0]))) || (!isOld(secrets[0]) && (wantsUp || persons.length >= 2))) fresh = secrets;
       else old = secrets;
     } else if (secrets.length === 2) {
       const [a, b] = secrets;
@@ -203,5 +206,9 @@ function find(fields) {
   }
   return [...groups.values()].flatMap(one);
 }
-globalThis.commonty = { ...globalThis.commonty, find };
+// Whether a button's words are those that send a login or go to its next
+// step, and not another way in ("Sign in with ...")
+const OTHER = words("google|apple|facebook|microsoft|github|linkedin|\\bsso\\b|passkey|single.?sign|(sign.?in|log.?in|continue).{0,3}with|magic|qr|e.?mail.{0,12}(link|code)|forgot|vergessen|oublié|olvid");
+const sends = (s) => (W.signin.test(s) || W.next.test(s)) && !OTHER.test(s);
+globalThis.commonty = { ...globalThis.commonty, find, sends };
 }

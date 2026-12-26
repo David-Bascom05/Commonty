@@ -5,7 +5,11 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+#[cfg(desktop)]
+pub mod clipboard;
 mod commands;
+#[cfg(desktop)]
+mod copying;
 mod page_export;
 mod doortest;
 mod explain;
@@ -29,6 +33,7 @@ mod webdata;
 mod walk_org;
 mod walk_files;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -42,6 +47,7 @@ mod walk_save;
 mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod walk_ai;
 mod save;
 mod walk_movies;
 mod walk_music;
@@ -124,12 +130,14 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
         commands::crash,
         commands::buckets,
         commands::git_keys,
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
     ]);
@@ -488,6 +496,7 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            services::tell_ai(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -703,6 +712,9 @@ pub fn run() {
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
+                // a password copied goes with the app
+                #[cfg(desktop)]
+                clipboard::take();
             }
         });
 }
