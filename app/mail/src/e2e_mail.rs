@@ -40,6 +40,11 @@ use zeroize::Zeroizing;
 mod sending;
 // what is kept here and cannot be read, or does not open
 mod unread;
+// the first words in the list
+mod words;
+// how long it all takes with a large mailbox, asked for by hand
+mod scale;
+
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
     fn test_box_fetch(&self, dir: &Path) -> usize;
@@ -280,11 +285,11 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
     ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
     full.crash_after(0);
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     full.disarm();
     ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert_eq!(m["noReply"], "Commonty does not currently support replying to this address");
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     assert!(ann.things().unwrap().iter().all(|t| !t.name.starts_with("mail/")), "the inbox's files stay in the inbox");
@@ -305,7 +310,20 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["from"], "ann");
     assert_eq!(e["member"], true);
     assert_eq!(e["canReply"], true);
-    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap();
+    // a look for mail that finds none does nothing again until the list changes
+    let seen = |d: &Device| {
+        let s = d.this_sitting().unwrap();
+        d.with_client(|c| Ok(s.memory(|m: &mut crate::lists::SeenThrough| m.is(c)).unwrap())).unwrap()
+    };
+    assert_eq!(bob.take_in_mail().unwrap(), 0);
+    assert!(seen(bob));
+    // opened quietly: while a sync has the client, and nothing is written
+    let quiet = Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true };
+    let m = bob.with_client_lent(|_| bob.mail(&quiet)).unwrap();
+    assert_eq!(m["entry"]["read"], false);
+    assert!(seen(bob), "nothing of the list changed");
+    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap();
+    assert!(!seen(bob), "marked read: looked through again");
     assert_eq!(m["noReply"], Value::Null);
     assert!(m["text"].as_str().unwrap().contains("thursday at noon?"));
 
@@ -314,8 +332,16 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let copy = &sent["entries"][0];
     assert_eq!((copy["to"].as_str(), copy["sent"].as_bool(), copy["member"].as_bool()), (Some("bob"), Some(true), Some(true)));
     assert_eq!(copy["read"], true);
-    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into() }).unwrap();
+    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    // what she wrote is no spam: refused, and her filter learns nothing of it
+    let learnt = || ann.with_client(crate::lists::filter_of).unwrap();
+    let before = learnt();
+    let mark = Mail::Mark { id: copy["id"].as_str().unwrap().into(), read: None, spam: Some(true) };
+    assert!(ann.mail(&mark).is_err_and(|e| e.contains("you sent")));
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    assert_eq!(learnt(), before);
+    assert_eq!(list(ann, MailFilter { sent: true, ..MailFilter::default() })["entries"][0]["spam"], false);
     assert!(list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().all(|e| e["sent"] == false));
 
     // with files: picked (here, named by the test), sealed whole with the
@@ -376,7 +402,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
     assert_eq!(e["attachments"], 2);
     let bid = e["id"].as_str().unwrap().to_string();
-    let m = bob.mail(&Mail::Open { id: bid.clone() }).unwrap();
+    let m = bob.mail(&Mail::Open { id: bid.clone(), quietly: false }).unwrap();
     assert_eq!(m["attachments"][0]["name"], "report.pdf");
     assert_eq!(m["attachments"][0]["size"], 300_000);
     assert_eq!(m["attachments"][1]["name"], "notes é.txt");
@@ -385,6 +411,13 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // looked at: the same bytes, in pieces
+    let look = |index, from| bob.mail(&Mail::Look { id: bid.clone(), index, from });
+    let piece = |v: &Value| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v["data"].as_str().unwrap()).unwrap();
+    let first = look(0, 0).unwrap();
+    assert_eq!((first["size"].as_u64(), piece(&first)), (Some(300_000), std::fs::read(&saved).unwrap()));
+    assert_eq!(piece(&look(0, 299_998).unwrap()), std::fs::read(&saved).unwrap()[299_998..]);
+    assert!(look(0, 900_000).unwrap()["data"] == "" && look(2, 0).is_err());
     // by subject: "lunch" may share its second, and ties go by random id
     let copies = list(ann, MailFilter { sent: true, ..MailFilter::default() });
     let copy = copies["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap();
@@ -414,7 +447,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["from"], "support@bank.example");
     assert_eq!(e["spoofed"], true);
     let hid = e["id"].as_str().unwrap().to_string();
-    let m = ann.mail(&Mail::Open { id: hid.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: hid.clone(), quietly: false }).unwrap();
     let frame = m["html"].as_str().unwrap();
     // the message's own: none of it; the one script is the app's click script
     let body = &frame[frame.find("<body>").unwrap()..];
@@ -466,7 +499,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         std::fs::write(place.join(format!("{id}.{}", bytes.len())), &bytes).unwrap();
         let before = list(ann, MailFilter::default())["entries"].as_array().unwrap().len();
         assert_eq!(before, 1);
-        let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+        let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
         assert!(m["text"].as_str().unwrap().contains("welcome ann"));
         assert!(!place.join(format!("{id}.{}", bytes.len())).exists(), "the duplicate is dropped");
     }
@@ -479,11 +512,36 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
     assert_eq!(list(ann, MailFilter::default())["entries"].as_array().unwrap().len(), 0);
     assert_eq!(list(ann, MailFilter { spam: true, ..MailFilter::default() })["entries"].as_array().unwrap().len(), 2);
-    ann.mail(&Mail::Label { id: id.clone(), label: "orders".into(), on: true }).unwrap();
+    // (one that is gone is passed over)
+    ann.mail(&Mail::Label { ids: vec!["0".repeat(32), id.clone()], label: "orders".into(), on: true }).unwrap();
     assert_eq!(
         list(ann, MailFilter { spam: true, label: Some("orders".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(),
         1
     );
+
+    // several at once: archived, out of the inbox, and back
+    let ids = vec![id.clone(), "0".repeat(32)];
+    let all = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived });
+    let count = |f: MailFilter| list(ann, f)["entries"].as_array().unwrap().len();
+    all(Some(false), Some(true)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() }), count(MailFilter { spam: true, ..MailFilter::default() })), (0, 1, 1));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["orders"]), "archived is no label to pick");
+    let found = |text: &str| list(ann, MailFilter { text: Some(text.into()), ..MailFilter::default() })["entries"].clone();
+    assert_eq!(found("welcome ann")[0]["id"], json!(id), "a search finds what was archived");
+    assert_eq!(found("thursday at noon")[0]["sent"], true, "and what was sent");
+    all(None, Some(false)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
+    // a person's own label of that name is a label as any other, typed with a space too
+    let own = |on| ann.mail(&Mail::Label { ids: vec![id.clone()], label: " archived".into(), on }).unwrap();
+    own(true);
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["archived", "orders"]));
+    all(None, Some(true)).unwrap();
+    own(false);
+    assert_eq!(count(MailFilter { archived: true, ..MailFilter::default() }), 1, "taking the label off leaves it in the Archive");
+    all(None, Some(false)).unwrap();
+    all(Some(true), None).unwrap();
 
     // aliases: made, listed, switched off
     let made = ann.mail(&Mail::MakeAlias { name: "shop.x7f2".into() }).unwrap();
@@ -507,6 +565,29 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 
     ann.mail(&Mail::SwitchAlias { name: "shop.x7f2".into(), on: false }).unwrap();
     assert_eq!(ann.mail(&Mail::Aliases).unwrap()[0]["on"], false);
+
+    // answered: one conversation, her own message in it
+    let answer = Mail::Send { to: "ann".into(), subject: "Re: lunch".into(), body: "noon it is\n\n> thursday at noon?".into(), confirm: None, files: vec![], draft: None };
+    bob.mail(&answer).unwrap();
+    assert_eq!(ann.test_box_fetch(ann_box), 1);
+    let l = list(ann, MailFilter::default());
+    let row = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Re: lunch").unwrap();
+    let whole = row["conversation"].clone();
+    assert_eq!((whole.as_array().unwrap().len(), &whole[1]), (2, &row["id"]));
+    let open = |id: &Value| ann.mail(&Mail::Open { id: id.as_str().unwrap().into(), quietly: true }).unwrap();
+    let m = open(&row["id"]);
+    assert_eq!((&m["entry"]["conversation"], m["conversation"].as_array().unwrap().len()), (&whole, 1));
+    assert_eq!((&m["conversation"][0]["entry"]["sent"], m["conversation"][0]["start"].as_str()), (&json!(true), Some("thursday at noon?")));
+    assert_eq!(open(&whole[0])["conversation"][0]["start"], "noon it is", "without what it quotes");
+    // archived whole; her own message is under Sent as before, and no filter
+    // learns from it when a spam mark is taken back
+    let ids: Vec<String> = serde_json::from_value(whole).unwrap();
+    let mark = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived }).unwrap()["ids"].clone();
+    assert_eq!(mark(None, Some(true)), json!([row["id"]]));
+    assert_eq!(mark(None, Some(true)), json!([]), "nothing left to undo");
+    assert_eq!(mark(None, Some(false)), json!([row["id"]]));
+    assert_eq!(mark(Some(true), None), json!([row["id"]]));
+    assert_eq!(mark(Some(false), None), json!([row["id"]]));
 
     // an older mail key of bob's, signed as it was then, replayed after a newer one: refused
     {
@@ -821,7 +902,7 @@ fn mail_taken_in_on_a_full_disk_is_all_listed_once_there_is_room() {
         let entries = l["entries"].as_array().unwrap();
         assert_eq!(entries.len() as u64, n + 1, "write {n}: {l}");
         for e in entries {
-            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap_or_else(|err| panic!("write {n}: {err}"));
+            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap_or_else(|err| panic!("write {n}: {err}"));
             assert!(m["text"].as_str().unwrap().contains("casino"));
         }
     }
