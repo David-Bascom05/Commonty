@@ -26,8 +26,9 @@ door, no second list of what is allowed. **An exception to a rule** in
 browser alone, one site and one login at a time.
 
 - The extension asks "what fits this site?" and gets titles and user names.
-  After a press it gets the values for that one form. Passkeys are signed,
-  codes made and copies put on the clipboard in the app.
+  After a press it gets the values for that one form. Passkeys are signed
+  and codes made in the app. A new password is made there too; the popup shows
+  it, and copies it or puts it in the page's field for one.
 - **App closed**: the popup says so. **Passwords closed**: a press opens it in
   the app. **Locked**: after a press on Unlock, the app's
   own window asks for the PIN; the browser never does. Locking the app ends

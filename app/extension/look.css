@@ -12,6 +12,21 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 #find { display: block; width: calc(100% - 24px); margin: 12px 12px 4px; height: 40px; padding: 0 12px; font: inherit; color: inherit; background: #fff; border: 1px solid #C4CAD2; border-radius: 9px; }
 #find[hidden] { display: none; }
 #find:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
+#gen { padding: 14px 12px; display: grid; gap: 12px; }
+#gen[hidden], #foot[hidden], #put[hidden], .popup #list[hidden] { display: none; }
+#pw { font-size: 16px; overflow-wrap: anywhere; min-height: 50px; padding: 12px; border: 1px solid #C4CAD2; border-radius: 9px; }
+#gen label { display: flex; align-items: center; gap: 10px; }
+#gen input { accent-color: #1D5C42; }
+#gen input:focus-visible { outline: 3px solid #E0A21B; outline-offset: 2px; }
+#length { flex: 1; min-width: 0; }
+#long { min-width: 2ch; text-align: right; }
+.kinds { display: flex; gap: 24px; }
+.kinds input { width: 18px; height: 18px; margin: 0; }
+#said { margin: 0; min-height: 21px; font-size: 14px; color: #4A524D; }
+.does-it { display: flex; justify-content: flex-end; gap: 8px; }
+#foot { border-top: 1px solid #E3E6E1; padding: 6px; }
+#foot button { width: 100%; padding: 9px 10px; border-radius: 9px; color: #1D4470; font-weight: 600; }
+#foot button:hover { background: #E3ECF5; }
 .does { color: #1D4470; font-weight: 600; font-size: 13.5px; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 9px; }
 .row:hover, .row.on, .popup header button:hover { background: #E3ECF5; }

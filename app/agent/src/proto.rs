@@ -424,7 +424,12 @@ pub enum Request {
     },
     /// a new strong password
     #[serde(rename = "passwords.make")]
-    PasswordsMake { length: u32, symbols: bool },
+    PasswordsMake {
+        length: u32,
+        symbols: bool,
+        #[serde(default = "yes")]
+        digits: bool,
+    },
     /// one just made was put in a form: the app keeps it a while on this
     /// device, for the login may never be saved. Nothing is answered
     #[serde(rename = "passwords.used")]
@@ -619,6 +624,10 @@ fn action_uses(u: &str) -> Result<(), String> {
                 && !r.starts_with(['-', '/'])
         });
     if ok { Ok(()) } else { Err(format!("{u:?}: not owner/repo@ref")) }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn plain(s: &str, most: usize) -> bool {

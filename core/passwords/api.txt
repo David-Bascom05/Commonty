@@ -369,7 +369,7 @@ crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
 crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
-crate::made: pub fn password(length: usize, symbols: bool) -> String
+crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
 crate::recent: pub const MOST: usize
 crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
 crate::recent: pub fn any(dir: &Path) -> bool

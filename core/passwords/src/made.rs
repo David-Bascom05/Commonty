@@ -22,11 +22,11 @@ fn below(n: usize) -> usize {
 }
 
 /// A password of `length` characters, without letters that look alike; at
-/// least one of each kind asked for, as many sites want. Symbols can be left
-/// out for a site that takes none
-pub fn password(length: usize, symbols: bool) -> String {
+/// least one of each kind asked for, as many sites want. Digits and symbols can
+/// be left out for a site that takes none
+pub fn password(length: usize, digits: bool, symbols: bool) -> String {
     let length = length.clamp(*LENGTHS.start(), *LENGTHS.end());
-    let kinds: Vec<&[u8]> = [UPPER, LOWER, DIGITS].into_iter().chain(symbols.then_some(SYMBOLS)).collect();
+    let kinds: Vec<&[u8]> = [Some(UPPER), Some(LOWER), digits.then_some(DIGITS), symbols.then_some(SYMBOLS)].into_iter().flatten().collect();
     let all = kinds.concat();
     // made again until each kind is in it, so none has a place of its own
     loop {
@@ -45,16 +45,17 @@ mod tests {
     fn each_kind_is_in_it_and_no_two_are_alike() {
         let mut seen = std::collections::HashSet::new();
         for i in 0..2000 {
-            let p = password(20, i % 2 == 0);
+            let p = password(20, i % 3 != 0, i % 2 == 0);
             assert_eq!(p.len(), 20);
-            for k in [UPPER, LOWER, DIGITS] {
+            for k in [UPPER, LOWER] {
                 assert!(p.bytes().any(|c| k.contains(&c)), "{p}");
             }
+            assert_eq!(p.bytes().any(|c| DIGITS.contains(&c)), i % 3 != 0, "{p}");
             assert_eq!(p.bytes().any(|c| SYMBOLS.contains(&c)), i % 2 == 0, "{p}");
             assert!(!p.contains(['0', 'O', '1', 'l', 'I']), "{p}");
             assert!(seen.insert(p));
         }
-        assert_eq!((password(0, true).len(), password(9999, true).len()), (8, 64));
+        assert_eq!((password(0, true, true).len(), password(9999, false, false).len()), (8, 64));
     }
 
     // every character comes, about as often as another
