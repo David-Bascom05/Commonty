@@ -19,15 +19,16 @@ fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
     }
 }
 
-// f's content, how many of its versions are kept, what else is listed, the
-// folders' settings and which devices are gone for good
-type Seen = (Option<Vec<u8>>, usize, usize, Vec<(String, (u64, u64))>, Vec<(String, Policy)>, usize);
+// f's content, how many of its versions are kept, the files and folders
+// listed, the folders' settings and which devices are gone for good
+type Seen = (Option<Vec<u8>>, usize, Vec<String>, Vec<(String, (u64, u64))>, Vec<(String, Policy)>, usize);
 
 fn seen(c: &Client) -> Seen {
     let kept = c.versions_of("f").iter().filter(|v| !c.is_forgotten(v.id)).count();
     let ratios = c.cat.ratios.iter().map(|s| (s.folder.clone(), s.value)).collect();
     let keep = c.cat.keep.iter().map(|s| (s.folder.clone(), s.value)).collect();
-    (c.get("f").ok(), kept, c.list().len(), ratios, keep, c.cat.retired.len())
+    let names = c.list().into_iter().map(|l| l.name).chain(c.folders().into_iter().map(|f| f + "/")).collect();
+    (c.get("f").ok(), kept, names, ratios, keep, c.cat.retired.len())
 }
 
 type Change = fn(&mut Client) -> Result<(), commonty_storage::Error>;
@@ -108,6 +109,27 @@ fn a_purge_told_as_failed_never_happens() {
 #[test]
 fn a_save_told_as_failed_is_not_there() {
     at_every_step(|c| c.put("f", b"two").map(drop));
+}
+
+#[test]
+fn a_rename_told_as_failed_leaves_both_names_as_they_were() {
+    at_every_step(|c| c.rename("f", "g").map(drop));
+    at_every_step(|c| c.rename("f", "other").map(drop));
+    at_every_step(|c| c.rename_all(&[("f".into(), "in/f".into()), ("other".into(), "in/other".into())]).map(drop));
+}
+
+#[test]
+fn a_folder_and_a_deletion_of_many_told_as_failed_are_not_there() {
+    at_every_step(|c| c.make_folder("empty").map(drop));
+    at_every_step(|c| c.delete_all(&["f".into(), "other".into()]).map(drop));
+}
+
+#[test]
+fn versions_put_back_told_as_failed_are_not_there() {
+    at_every_step(|c| {
+        let old = c.versions_of("other").first().map(|v| v.id).unwrap();
+        c.restore_all(&[("f".into(), old), ("third".into(), old)]).map(drop)
+    });
 }
 
 #[test]
