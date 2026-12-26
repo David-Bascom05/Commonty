@@ -1154,7 +1154,8 @@ stable, and changes are noted here.
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
-    holds about 150 grants before it needs pages.
+    holds about 150 grants; it becomes one record a server (games.md, How
+    a guest's device reaches its server).
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.
