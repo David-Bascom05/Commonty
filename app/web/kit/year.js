@@ -2,7 +2,7 @@ import { Kit, el, prop } from "./dom.js";
 import { adopt } from "./style.js";
 
 // A year as a calendar, a square a day: `days` [[days since 1970, how many]],
-// `one` and `many` what is counted ("commit", "commits"). Its squares are
+// `word` and `many` what is counted ("commit", "commits"). Its squares are
 // deeper the more there were, and say the day and the number under the mouse;
 // the months in words are under it, for who cannot tell the squares apart
 adopt("year", `
@@ -27,7 +27,7 @@ const said = (day, how) => new Date(day * DAY).toLocaleDateString("en-US", { tim
 
 class Year extends Kit {
   build() {
-    const one = this.opt("one", "item"), many = this.opt("many", `${one}s`);
+    const one = this.opt("word", "item"), many = this.opt("many", `${one}s`);
     const words = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
     const today = this.opt("today", Math.floor(Date.now() / DAY));
     // Sunday first; 1970 began on a Thursday
@@ -68,5 +68,5 @@ class Year extends Kit {
     requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
   }
 }
-prop(Year, "days", "one", "many", "today");
+prop(Year, "days", "word", "many", "today");
 customElements.define("c-year", Year);
