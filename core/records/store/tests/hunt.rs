@@ -343,3 +343,93 @@ fn a_folder_that_lacks_a_file_is_recovered() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A log recovered from is closed below what it had sent, so a sync makes a
+/// change again; joined with one the app made just before, it goes under a
+/// number the read copy had followed already, and is never shown
+#[test]
+fn what_a_sync_makes_again_is_shown() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (at, home) = (d.path().join("a"), d.path().join("home"));
+    let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
+    for i in 0..5 {
+        add(&mut a, &format!("song {i}"));
+    }
+    for _ in 0..3 {
+        let _ = a.checkpoint(&boxes);
+        sync(&mut c, &boxes, DAY);
+        sync(&mut a, &boxes, DAY);
+    }
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
+    let before = d.path().join("before");
+    copy_dir(&d.path().join("box"), &before);
+    let late = add(&mut a, "sent and not read by c");
+    sync(&mut a, &boxes, DAY);
+    drop(a);
+    damage(&at);
+    drop(Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap());
+    // the box answers c with what it had before, for half a year
+    let older = DirStore::create_local(&before).unwrap();
+    sync(&mut c, &[&older], 200 * DAY);
+    add(&mut c, "c goes on");
+    for _ in 0..3 {
+        c.checkpoint(&[&older]).unwrap();
+    }
+    copy_dir(&before.join("records"), &d.path().join("box/records"));
+    let mut wrong = Vec::new();
+    for calls in 1..80 {
+        copy(&at, &home);
+        let there = d.path().join(format!("box{calls}"));
+        copy_dir(&d.path().join("box"), &there);
+        let place = DirStore::create_local(&there).unwrap();
+        let mut a = open(&home, 11);
+        a.store().unwrap().replica.spare_pages = 0;
+        let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
+        let done = a.syncer().unwrap().sync_at(&[&going], 200 * DAY).is_ok();
+        let _ = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "meanwhile");
+        });
+        let after: Vec<_> = (0..3).map(|_| a.syncer().unwrap().sync_at(&[&place], 200 * DAY).map_err(|e| e.to_string())).collect();
+        a.refresh().unwrap();
+        assert!(after[2].is_ok(), "{after:?}");
+        let held = !a.store().unwrap().replica.cells().record("notes", &late).is_empty();
+        let shown = a.text(&T, late, A);
+        drop(a);
+        let again = open(&home, 11).text(&T, late, A);
+        if !held || shown.is_none() || again.is_none() {
+            wrong.push(format!("the network gone after {calls} calls: held {held}, shown {shown:?}, shown once opened again {again:?}"));
+        }
+        if done {
+            break;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The app counts right after a sync on another thread moved it to a new log
+#[test]
+fn a_count_before_the_app_has_looked() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
+    let song = add(&mut a, "song");
+    a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+    for _ in 0..2 {
+        sync(&mut a, &boxes, DAY);
+        sync(&mut c, &boxes, DAY);
+    }
+    a.edit(&T, |e| e.count(song, PLAYS, 10)).unwrap();
+    sync(&mut c, &boxes, 200 * DAY);
+    a.syncer().unwrap().sync_at(&boxes, 200 * DAY).unwrap();
+    a.edit(&T, |e| e.count(song, PLAYS, 100)).unwrap();
+    a.edit(&T, |e| e.count(song, PLAYS, 1000)).unwrap();
+    for _ in 0..2 {
+        sync(&mut a, &boxes, 200 * DAY);
+        sync(&mut c, &boxes, 200 * DAY);
+    }
+    assert_eq!((a.total(&T, song, PLAYS), c.total(&T, song, PLAYS)), (1111, 1111));
+}
