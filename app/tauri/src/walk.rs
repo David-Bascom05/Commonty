@@ -4182,7 +4182,7 @@ mod sections {
         }
         // the player's window and the other one together too
         let names = |steps: Vec<Step>| steps.iter().map(|st| st.name).collect::<Vec<_>>();
-        let whole = || with_orgs(super::desktop(), "Locked", crate::walk_org::DESKTOP);
+        let whole = || with_orgs(with_hands(super::desktop()), "Locked", crate::walk_org::DESKTOP);
         let (apart, only) = (names(player_part(whole(), "apart")), names(player_part(whole(), "only")));
         for st in &desktop {
             assert!(apart.contains(&st.name) != only.contains(&st.name) || !st.name.starts_with("Player"), "{} is walked in one of the two", st.name);
