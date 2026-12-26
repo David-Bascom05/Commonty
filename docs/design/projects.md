@@ -371,6 +371,9 @@ links         Git links, page links, attachments (Integrations)
   that, and nothing is asked of the web. What can be done to a resource is
   behind one symbol. A project's head also says how it goes, as its last
   update does; a press there begins the next one.
+- In Settings a label, a template, a field and a recurring issue take one line
+  each: its mark, its name, and a symbol for what can be done to it. What is
+  taken from every issue is asked about first.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
