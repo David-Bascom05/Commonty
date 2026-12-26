@@ -6,7 +6,7 @@ use commonty_storage::keys::Keys;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn devices(n: usize) -> (TempDir, Vec<Client>) {
+pub(crate) fn devices(n: usize) -> (TempDir, Vec<Client>) {
     let dir = TempDir::new().unwrap();
     let store = Arc::new(MemStore::new(1 << 40));
     let (mut first, rk) = Client::init(&dir.path().join("0"), "d0").unwrap();
@@ -25,7 +25,7 @@ fn devices(n: usize) -> (TempDir, Vec<Client>) {
     (dir, out)
 }
 
-fn sync(d: &mut [Client]) {
+pub(crate) fn sync(d: &mut [Client]) {
     for _ in 0..2 {
         for c in d.iter_mut() {
             c.sync().unwrap();
@@ -37,12 +37,12 @@ fn tick(c: &mut Client) {
     c.clock = c.clock.map(|t| t + 1);
 }
 
-fn raw(n: u32) -> Vec<u8> {
+pub(crate) fn raw(n: u32) -> Vec<u8> {
     format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: message {n}\r\n\r\nbody {n}\r\n").into_bytes()
 }
 
 // a message taken in: its file and its entry
-fn take(c: &mut Client, n: u32) -> Entry {
+pub(crate) fn take(c: &mut Client, n: u32) -> Entry {
     let body = raw(n);
     let mut e = rebuilt(format!("{n:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(n), &body, "ann@commonty.org", &spam::Filter::default());
     (e.read, e.unverified) = (false, false);
@@ -62,7 +62,7 @@ fn edit(c: &mut Client, id: &str, f: impl Fn(&mut Entry)) {
 }
 
 // as app-v0.12 and v0.46 write: the current version alone, an unreadable one as empty
-fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
+pub(crate) fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
     let mut index = c.get(INDEX).ok().and_then(|b| Index::decode(&b)).unwrap_or_default();
     f(&mut index);
     c.clock = c.clock.map(|t| t + 100);
@@ -215,10 +215,11 @@ fn a_deleted_message_does_not_come_back_by_a_merge() {
 fn the_filter_keeps_both_devices_marks() {
     let (_dir, mut d) = devices(2);
     let train = |c: &mut Client, text: &str, is: bool| {
-        let (mut f, from) = read_filter(c).unwrap();
+        let from: Merged<Training> = merged::read(c, FILTER).unwrap();
+        let mut f = from.value.clone().map(|f| f.0).unwrap_or_default();
         f.train(text, is);
         tick(c);
-        write_filter(c, &from, &f).unwrap();
+        merged::write(c, FILTER, &from, &Training(f.clone())).unwrap();
     };
     train(&mut d[0], "free prize", true);
     sync(&mut d);
@@ -278,9 +279,8 @@ fn fifty_thousand_messages_read_and_mark_quickly() {
 }
 
 fn index_at(c: &Client) -> Result<Index, String> {
-    let mut index = read_index(c)?.0;
-    without_deleted(c, &mut index);
-    Ok(index)
+    let (index, _) = read_index(c)?;
+    Ok(Index { entries: index.entries.into_iter().filter(|e| !gone(c, e)).collect() })
 }
 
 // the newest list not readable here (only on another device): this device's
@@ -301,7 +301,7 @@ fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
     assert!(!said.contains("mail/") && !said.contains(&first.hash), "{said}");
     let mut new = first.clone();
     (new.id, new.received) = ("new".into(), 9);
-    hold(&d[0], &file, [new]);
+    assert!(hold(&d[0], &file, [new]));
     assert_eq!(shown(&d[0], &file).0.entries.len(), 2);
     assert!(caught_up(&mut d[0], &file).is_err());
     assert_eq!(d[0].get(INDEX).unwrap(), b"not here yet", "not written over");
@@ -311,4 +311,219 @@ fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
     assert_eq!(caught_up(&mut d[0], &file).unwrap().0.entries.len(), 2);
     assert_eq!(index_at(&d[0]).unwrap().entries.len(), 2);
     assert!(load_last(&d[0], &file).pending.is_empty());
+}
+
+// what came in while the list could not be read shows at the next look, also
+// after looks that found nothing waiting
+#[cfg(unix)]
+#[test]
+fn what_is_held_shows_though_the_list_is_in_memory() {
+    crate::register();
+    let tmp = TempDir::new().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let file = tmp.path().join("last");
+    let entry = |n: u32| rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
+    let ids = || here(&d, &file).unwrap().0.0.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>().len();
+    change(&d, |i| { i.add(entry(1)); Ok(()) }).unwrap();
+    assert_eq!((ids(), ids()), (1, 1));
+    assert!(Arc::ptr_eq(&here(&d, &file).unwrap().0, &here(&d, &file).unwrap().0), "read again with nothing changed");
+    d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(2)])); Ok(()) }).unwrap();
+    assert_eq!((ids(), ids()), (2, 2));
+    change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = true; Ok(()) }).unwrap();
+    let list = here(&d, &file).unwrap().0;
+    assert_eq!((list.0.entries.len(), list.0.entries.iter().filter(|e| e.read).count()), (2, 2));
+    d.lock(commonty_app_core::lock::Why::Asked);
+    assert!(here(&d, &file).is_err());
+}
+
+// a look says which versions the sealed copy holds, and nothing where the next
+// look must open it again: it could not be written, something is held in it, or
+// the list shown is the copy itself
+#[test]
+fn a_look_says_what_the_sealed_copy_holds() {
+    let (dir, mut d) = devices(1);
+    let entry = take(&mut d[0], 1);
+    let c = &d[0];
+    let file = dir.path().join("last");
+    let look = |file: &Path| show(c, file, read_index(c).map(|r| Arc::new(List(r.0)))).2;
+    assert_eq!(look(&dir.path().join("no folder/last")), None);
+    for _ in 0..2 {
+        assert_eq!(look(&file), Some(heads(c)));
+        assert_eq!(load_last(c, &file).at, heads(c));
+    }
+    assert_eq!(show(c, &file, Err(BEHIND.into())).2, None);
+    let mut last = load_last(c, &file);
+    last.pending.push(entry);
+    save_last(c, &file, &last);
+    assert_eq!(look(&file), None);
+}
+
+// the sealed copy, shown while the list cannot be read, follows it behind the
+// window, and what is held in it stays
+#[cfg(unix)]
+#[test]
+fn the_sealed_copy_follows_the_list() {
+    crate::register();
+    let tmp = TempDir::new().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let file = tmp.path().join("last");
+    let entry = |n: u32| rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
+    let copy = || d.with_client(|c| Ok(load_last(c, &file))).unwrap();
+    for n in 1..6 {
+        change(&d, |i| { i.add(entry(n)); Ok(()) }).unwrap();
+        here(&d, &file).unwrap();
+    }
+    // into storage, as the app's uploader does: none runs here
+    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while copy().index.entries.len() < 5 {
+        assert!(std::time::Instant::now() < end, "{} of 5 in the copy", copy().index.entries.len());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        here(&d, &file).unwrap();
+    }
+    // held while copies are written: never lost to one
+    for n in 6..12 {
+        change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = n % 2 == 0; Ok(()) }).unwrap();
+        here(&d, &file).unwrap();
+        d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(n)])); Ok(()) }).unwrap();
+        assert_eq!(here(&d, &file).unwrap().0.0.entries.len(), n as usize);
+    }
+    assert_eq!(copy().pending.len(), 6);
+}
+
+// a mailbox of `n` messages, the newest first; the message `deep` alone says
+// "needle", and only in its text
+fn mailbox(c: &mut Client, n: u32, deep: u32) -> Index {
+    let entries = (0..n)
+        .rev()
+        .map(|i| {
+            let body = if i == deep { b"Subject: x\r\n\r\nneedle\r\n".to_vec() } else { raw(i) };
+            let mut e = rebuilt(format!("{i:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(i), &body, "ann@commonty.org", &spam::Filter::default());
+            (e.read, e.unverified) = (false, false);
+            if n < 1000 {
+                c.put(&message_file(&e), &body).unwrap();
+            }
+            e
+        })
+        .collect();
+    let index = Index { entries };
+    let (_, from) = read_index(c).unwrap();
+    write_index(c, &from, &index).unwrap();
+    index
+}
+
+#[test]
+fn a_page_of_a_large_mailbox_is_a_page() {
+    let (_dir, mut d) = devices(1);
+    let index = mailbox(&mut d[0], 50_000, 0);
+    let all = Filter::default();
+    let (mut after, mut seen, mut pages) = (None, BTreeSet::new(), 0);
+    loop {
+        let page = page(&d[0], &index, None, &all, None, after.as_deref(), Some(10_000));
+        assert_eq!(page.bodies, 0, "a list reads no message");
+        assert!(page.entries.len() <= 10_000);
+        seen.extend(page.entries.iter().map(|e| e.id.clone()));
+        pages += 1;
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!((seen.len(), pages), (50_000, 5));
+    // a search gives up after its share of texts, however many there are
+    let found = page(&d[0], &index, None, &all, Some("needle"), None, Some(100));
+    assert_eq!((found.bodies, found.entries.len()), (BODIES, 0));
+    assert!(found.next.is_some());
+}
+
+#[test]
+fn a_search_goes_on_page_by_page_to_the_oldest_message() {
+    let (_dir, mut d) = devices(1);
+    let index = mailbox(&mut d[0], 700, 3);
+    let all = Filter::default();
+    let (mut after, mut found, mut bodies) = (None, Vec::new(), Vec::new());
+    loop {
+        let page = page(&d[0], &index, None, &all, Some("Needle"), after.as_deref(), Some(100));
+        found.extend(page.entries.iter().map(|e| e.id.clone()));
+        bodies.push(page.bodies);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, [format!("{:032x}", 3)]);
+    assert_eq!(bodies, [BODIES, BODIES, 100], "each text once");
+    // asked for all at once (no screen), all are read
+    assert_eq!(page(&d[0], &index, None, &all, Some("needle"), None, None).bodies, 700);
+}
+
+#[test]
+fn a_deleted_message_is_not_shown_or_counted() {
+    let (_dir, mut d) = devices(1);
+    let (kept, deleted) = (take(&mut d[0], 1), take(&mut d[0], 2));
+    edit(&mut d[0], &kept.id, |e| e.labels.push("both".into()));
+    edit(&mut d[0], &deleted.id, |e| e.labels.extend(["both".into(), "only".into()]));
+    tick(&mut d[0]);
+    d[0].delete(&message_file(&deleted)).unwrap();
+    let (index, _) = read_index(&d[0]).unwrap();
+    assert_eq!(index.entries.len(), 2, "the list still names it");
+    let ids = |f: &Filter| page(&d[0], &index, None, f, None, None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&Filter::default()), std::slice::from_ref(&kept.id));
+    assert_eq!(unread(&d[0], &index), 1);
+    assert_eq!(labels(&d[0], &index), ["both"]);
+}
+
+// one member, one subject: one conversation, both ways. A subject without its
+// "Re:" begins another; other people's, outside mail's and spam stay out
+#[test]
+fn a_conversation_is_one_row_with_all_its_messages() {
+    let (_dir, d) = devices(1);
+    let entry = |n: u32, sent: bool, who: &str, subject: &str| {
+        let mut e = rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
+        (e.received, e.member, e.sent, e.read, e.subject, e.spam) = (n as u64, true, sent, true, subject.into(), None);
+        (e.from, e.to) = if sent { ("ann".into(), who.into()) } else { (who.into(), "ann".into()) };
+        e
+    };
+    let mut index = Index::default();
+    let mut outside = entry(8, false, "bob", "Re: lunch");
+    outside.member = false;
+    let mut spam = entry(9, false, "bob", "Re: lunch");
+    spam.spam = Some(true);
+    for e in [
+        entry(1, true, "bob", "lunch"), entry(2, false, "bob", "Re: lunch"), entry(3, false, "cy", "Re: lunch"), entry(4, true, "bob", "RE: Re:  Lunch"),
+        entry(5, false, "bob", "re: lunch"), entry(6, false, "bob", "lunch"), entry(7, true, "bob", "Re: lunch"), outside, spam, entry(10, false, "bob", ""), entry(11, false, "bob", "Re: "),
+    ] {
+        index.add(e);
+    }
+    let threads = Threads::new(&index);
+    let short = |e: &&Entry| u64::from_str_radix(&e.id, 16).unwrap();
+    let with = |n: usize| threads.with(index.entries.iter().find(|e| short(e) == n as u64).unwrap()).iter().map(short).collect::<Vec<_>>();
+    assert_eq!((with(1), with(5)), (vec![1, 2, 4, 5], vec![1, 2, 4, 5]));
+    assert_eq!(with(7), [6, 7]);
+    for alone in [3, 8, 9, 10, 11] {
+        assert!(with(alone).is_empty(), "{alone}");
+    }
+    let shown = |f: &Filter, limit: usize| {
+        let (mut all, mut after) = (vec![], None::<String>);
+        loop {
+            let p = page(&d[0], &index, Some(&threads), f, None, after.as_deref(), Some(limit));
+            all.extend(p.entries.iter().map(short));
+            after = p.next;
+            if after.is_none() {
+                return all;
+            }
+        }
+    };
+    // the other side's clock is behind: its answer seems the older one
+    let mut skewed = Index::default();
+    skewed.add(entry(700, true, "bob", "tea"));
+    skewed.add(entry(650, false, "bob", "Re: tea"));
+    assert_eq!(Threads::new(&skewed).with(&skewed.entries[0]).len(), 2);
+    // a page of any size: a conversation is not shown again further down
+    for limit in [1, 2, 3, 100] {
+        assert_eq!(shown(&Filter::default(), limit), [11, 10, 8, 6, 5, 3], "{limit} a page");
+        assert_eq!(shown(&Filter { sent: true, ..Filter::default() }, limit), [7, 4]);
+    }
 }

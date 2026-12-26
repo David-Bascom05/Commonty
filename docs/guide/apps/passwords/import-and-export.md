@@ -8,7 +8,7 @@ description: Bring passwords from a browser or another password manager, and sav
 First save them as a file in your old browser or password manager. It calls this export.
 
 1. Open **Passwords** from Home, and unlock it.
-2. Click **Passwords settings**, at the bottom. Beside **Import and export**, click **Open**.
+2. Open the menu at the top right, then **Passwords settings**. Beside **Import and export**, click **Open**.
 3. Choose the file. If it has a password of its own, type that below it.
 4. To keep them together, type the name of a folder.
 5. Click **Show what would be added**, and check the count.

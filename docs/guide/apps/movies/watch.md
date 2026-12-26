@@ -15,9 +15,15 @@ For a show, the button names the episode you are up to. To play another, pick th
 
 ## In the player
 
-Move the mouse to show the controls. Click the picture to pause or play, and double-click it for the whole screen. **−10** and **+10** jump ten seconds. Drag the bar to go anywhere. **Close** at the top leaves the player.
+![The player while a film plays](player.png)
+
+Move the mouse to show the controls. Click the picture to pause or play, and double-click it for the whole screen. **Back 10 seconds** and its twin jump ten seconds. Drag the bar to go anywhere. **Close** at the top leaves the player.
 
 When an episode ends, the player stops. Click **Close**, and the show's button names the next episode.
+
+Pause to see what you are watching.
+
+![A paused film, with its name, year and length](player-paused.png)
 
 ## Pick up where you stopped
 

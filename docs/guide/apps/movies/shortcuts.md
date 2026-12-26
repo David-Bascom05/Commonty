@@ -3,11 +3,19 @@ title: Use the player's keys
 description: Keys that work while a film or an episode plays.
 ---
 
-- Space or K: play or pause
-- Left and right arrows: back or on 10 seconds
-- F: whole screen, and back
-- M: sound off or on
-- Escape: close the subtitles menu, leave the whole screen, or close the player, whichever comes first
+| Key | Does |
+|---|---|
+| Space or K | Play or pause |
+| Left or Right arrow, J or L | Back or on 10 seconds |
+| Up or Down arrow | Louder or quieter |
+| M | Sound off or on |
+| C | Subtitles on or off |
+| F | Whole screen, and back |
+| 0 to 9 | To that tenth of the film |
+| < or > | Slower or faster |
+| , or . | One picture back or on, while paused |
+| I | Picture in picture, where your computer has it |
+| Escape | Close the open menu, leave the whole screen, or close the player, whichever comes first |
 
 When you have clicked the bar or the volume, the arrow keys move that instead.
 

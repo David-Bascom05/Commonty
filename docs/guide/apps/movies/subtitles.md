@@ -5,7 +5,7 @@ description: Choose a language and a size, and add subtitle files with your film
 
 ## While you watch
 
-1. Click **CC** in the player.
+1. Click **Subtitles** in the player.
 2. Pick a language, or **Off**.
 3. Beside **Size**, pick **S**, **M** or **L**.
 
@@ -24,7 +24,7 @@ A language marked as a picture is drawn into the film as it is converted. The fi
 
 ## If something goes wrong
 
-- There is no **CC** button: the film has no subtitles Movies can show. Put a subtitle file beside the video, [named like it](name-files.md#subtitles), then [remove the film](remove.md) and add it again.
+- There is no **Subtitles** button: the film has no subtitles Movies can show. Put a subtitle file beside the video, [named like it](name-files.md#subtitles), then [remove the film](remove.md) and add it again.
 - A language is called Subtitles and a number: the file did not say which language it is.
 
 ## Related

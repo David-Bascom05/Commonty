@@ -7,11 +7,11 @@ description: Get at a password, a one-time code or a card number.
 2. Click the item in the list on the left. It is in order of name.
 3. Click **Copy** beside what you need, and paste it where it is asked for.
 
-To shorten the list, click **Logins**, **Cards**, **Notes**, **Identities** or **Passkeys** above it. Only the kinds you have are there. **All items** brings everything back.
+To shorten the list, pick **All**, **Logins**, **Passkeys**, **Cards**, **Notes** or **Identities** in the sidebar, or a folder. Or type in the search above the list: press `/` to get there.
 
 ## See a password
 
-Click **Reveal**. **Hide** covers it again. The security code of a card has **Reveal** too, but no **Copy**.
+Click **Show**. **Hide** covers it again. The security code of a card has **Show** too, but no **Copy**.
 
 ## Use a one-time code
 
@@ -23,7 +23,7 @@ Click **Open** beside the address. The site opens in your browser. Passwords doe
 
 ## If something goes wrong
 
-- An item is not in the list: click **All items**. If you added it on another device, open Commonty there so it can send it.
+- An item is not in the list: pick **All**. If you added it on another device, open Commonty there so it can send it.
 - An identity shows only its name and notes: see the rest in a [Bitwarden app](bitwarden-apps.md).
 - An item has the badge **Conflict**: [it was changed on two devices](change-and-delete.md#when-an-item-says-conflict).
 
