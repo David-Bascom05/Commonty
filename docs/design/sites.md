@@ -188,7 +188,8 @@ does.
   signed placement, for any may be a door. The files go first, so no door sends
   a visitor to a box that has none.
 - **The program** looks at the spaces every 5 seconds. It holds no key and
-  keeps nothing: after a restart it reads the same again. It serves a label
+  keeps only how often each site was opened: after a restart it reads the rest
+  again. It serves a label
   only for the account whose username is in it, what one of that account's
   devices signed, at most 100 sites and 64 MiB of file lists a member.
 - The store keeps this program a queue of its own, with one worker
@@ -283,6 +284,20 @@ one.
   theirs is on.
 - A box's owner can ignore the list, as they can change any page (A box is not
   trusted). What stops that is not sending visitors to the box.
+
+## Visits
+
+The Site tab says how often the site's pages were opened today, in 7 days and
+in 30. Each box counts what it served, and a member's device adds the boxes up;
+one that does not answer is said to be missing.
+
+- **Counted** is a page that a browser opened: the request says it navigates
+  (`Sec-Fetch-Mode`), and it is no preview and not fetched ahead. Programs, and
+  the looks devices take at sites, are not. Kept are numbers by site and day
+  for 30 days, never who.
+- **Who reads them:** the box's storage gives a member's device that member's
+  own (`core/storage/net/src/site_visits.rs`), and nobody another's.
+- **A box may lie** about them. Nothing is decided by them.
 
 ## Speed
 

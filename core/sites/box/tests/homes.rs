@@ -320,6 +320,45 @@ async fn a_suspended_site_is_gone_from_every_box_within_the_minute() {
     eprintln!("gone from all three after {:?}, at a tenth of the times", from.elapsed());
 }
 
+// A box counts the pages browsers opened there, by whose site it is, and goes
+// on with the numbers after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_tells_a_member_how_often_their_site_was_opened() {
+    use commonty_storage_net::site_visits::{self, All};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 2).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    let open = async |h: &Home, more: &str| h.get(&format!("blog--ann.sites.example{more}"), "/").await;
+    let browser = "\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document";
+    assert!(open(&all[0], browser).await.ends_with("hello"));
+    // by the other box's door: still this box that answers, and counts
+    assert!(open(&all[1], browser).await.ends_with("hello"));
+    open(&all[0], "").await;
+    open(&all[0], &format!("{browser}\r\nSec-Purpose: prefetch")).await;
+    all[0].get(&format!("blog--ann.sites.example{browser}"), "/nothing").await;
+
+    let here = all[0].shown.visits();
+    let ann = hex::encode(public(ANN));
+    assert_eq!(here.keys().collect::<Vec<_>>(), [&ann]);
+    assert_eq!(here[&ann][SITE].values().sum::<u64>(), 2, "programs, pages fetched ahead and pages that are not there are no visits");
+    assert!(all[1].shown.visits().is_empty(), "it holds none");
+    let at = site_visits::file(&all[0].doors);
+    std::fs::write(&at, serde_json::to_vec(&here).unwrap()).unwrap();
+    assert_eq!(site_visits::read(&all[0].doors, &public(ANN)), here[&ann]);
+    assert!(site_visits::read(&all[0].doors, &public(BOB)).is_empty());
+
+    let again = Shown::new(all[0].store.clone(), "sites.example", vec![]);
+    again.count_on(&at);
+    again.look(&members());
+    assert_eq!(again.visits(), here);
+    // taken down, nothing of it is told any more
+    all[0].given(ANN).remove(SITE).unwrap();
+    all[0].look();
+    assert_eq!(all[0].shown.visits(), All::new());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_across_parts_arrives_whole() {
     use commonty_buckets::public::{checked, Body, Request};

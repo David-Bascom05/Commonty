@@ -522,6 +522,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let made = crate::walk_passwords::passwords(&args["action"])?;
             crate::walk_save::save(crate::save::of_passwords(&args["action"]).unwrap_or_default(), &crate::save::bytes_of(&made)?, "PasswordsSaveDialog")
         }
+        // counted by boxes, which the walk has none of
+        "git_site" if args["action"]["visits"] == true => Ok(json!({ "today": 12, "week": 340, "month": 1234, "away": 1 })),
         "git" | "git_save" | "git_site" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
         }),
@@ -2645,6 +2647,7 @@ fn desktop() -> Vec<Step> {
         s("GitSiteQueued", "__w.world({ gitQueued: 'garden', page: 'The first page' })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Queued' && !document.querySelector('.site-address c-button')"),
         s("GitSiteBuilding", "__w.world({ gitBuilds: true })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Building'"),
         s("GitSiteLive", "__w.world({ gitSite: 'garden' })", "=!document.querySelector('.site-building') && document.querySelector('.site-address c-button')?.label === 'Visit' && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
+        s("GitSiteVisits", "0", "=document.querySelector('.site-visits')?.textContent.includes((1234).toLocaleString()) && document.querySelector('.site-visits').textContent.includes('1 box did not answer')"),
         s("GitSiteNext", "__w.world({ gitSite: 'garden', page: 'The second page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/Live,The first page/'"),
         s("GitSiteLog", "__w.click('.site-row .outs button', 'Build log')", "=document.querySelector('.site-row .run-log pre')?.textContent === 'built: The second page'"),
         s("GitSiteBackAsked", "__w.click('.site-row c-button button', 'Go back to this')", "=document.querySelector('.c-popup h2')?.textContent === 'Go back to this?'"),
