@@ -15,8 +15,8 @@ const PLAIN = new Set(("a an and any are as at be been before but by can could d
 const ASKS = /^(how|what|why|which|when|where|can|could|do|does|is|are|will|should|help|explain|teach)\b|\?\s*$/i;
 
 // one form for a word's endings: albums, sharing and shared meet album and share
-const stem = (w) => w.replace(/ies$/, "y").replace(/(ing|ed|es|s|e)$/, "").replace(/(.)\1$/, "$1");
-const wordsOf = (text) => text.toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !PLAIN.has(w)).map((w) => (w.length > 3 ? stem(w) : w));
+const stem = (w) => (w.length > 3 ? w.replace(/ies$/, "y").replace(/(ing|ed|es|s|e)$/, "") : w).replace(/(.)\1$/, "$1");
+const wordsOf = (text) => text.toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !PLAIN.has(w)).map(stem);
 
 // what each page is about: its title most, then its app and what it says of itself, then its headings, and least what is written on it
 function about(pages) {

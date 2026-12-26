@@ -71,7 +71,7 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,

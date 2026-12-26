@@ -79,6 +79,7 @@ FILES = {
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
+    "app/web/monty/tours.test.mjs": ("tests/default.nix", "web/monty/tours.test.mjs"),
     "app/web/monty/places.test.mjs": ("tests/default.nix", "web/monty/places.test.mjs"),
     "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),

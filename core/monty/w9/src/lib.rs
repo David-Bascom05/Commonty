@@ -207,6 +207,7 @@ pub fn settings() -> Manifest {
         vec![
             control("settings.apps-list", "settings.apps", "The list of apps with a switch each"),
             control("settings.add-box-button", "settings.hardware", "Add a box"),
+            control("settings.add-device-button", "settings.account", "Add a device"),
         ],
         vec![Action {
             id: "settings.app-switch".into(),
@@ -232,6 +233,17 @@ pub fn settings() -> Manifest {
                     point("settings.add-box-button", "Press Add a box"),
                     wait_click("settings.add-box-button"),
                     say("Follow the steps on screen. When the box shows in the list, it is part of your account."),
+                ],
+            ),
+            routine(
+                "settings.add-device",
+                "Add a device",
+                "Walk through signing in a new phone or computer",
+                vec![
+                    go("settings.account"),
+                    point("settings.add-device-button", "Press Add a device"),
+                    wait_click("settings.add-device-button"),
+                    say("Open Commonty on the new device and follow its steps. When it shows in the list, it is signed in."),
                 ],
             ),
             routine(
@@ -277,19 +289,9 @@ pub fn devices() -> Manifest {
             place("devices.add-passkey", "Add a passkey", "Add a passkey as a way to sign in", &["passkey"], "add-passkey", None),
             place("devices.add-key", "Add a security key", "Add a hardware security key as a way to sign in", &["security key", "yubikey"], "add-key", None),
         ],
-        vec![control("devices.add-button", "devices.this", "Add a device")],
         vec![],
-        vec![routine(
-            "devices.add-device",
-            "Add a device",
-            "Walk through signing in a new phone or computer",
-            vec![
-                go("devices.this"),
-                point("devices.add-button", "Press Add a device"),
-                wait_click("devices.add-button"),
-                say("Open Commonty on the new device and follow its steps. When it shows in the list, it is signed in."),
-            ],
-        )],
+        vec![],
+        vec![],
     )
 }
 
