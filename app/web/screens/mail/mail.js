@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
@@ -478,22 +479,25 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
 let writing = null;
 // the last save of the screen left, waited for before a draft is read again
 let settling = Promise.resolve();
-// what was typed and is not saved yet: said until it is
+// what was typed and is not saved yet: said until it is, but not on the lock
+// screen; it is tried again there too, and said again once unlocked
 let banner = null;
 function unsaved(why) {
   banner?.remove();
-  // said only while the app is open: a lock or a sign-out takes it away
-  const open = status?.setUp && status.unlocked && !status.needsLock;
-  banner = why === null || !open ? null : el("c-notice", { tone: "warn", className: "mail-unsaved", role: "alert" });
-  if (banner) banner.failure = `This draft is not saved yet (${why}). Trying again…`;
+  banner = why === null || !status.unlocked || !status.setUp || status.needsLock ? null
+    : el("c-notice", { className: "mail-unsaved", failure: failure(`This draft is not saved yet. Trying again: ${why}`) });
   if (banner) document.body.append(banner);
 }
+window.addEventListener("commonty-locked", () => unsaved(null));
 // hidden, or closing: what was typed is saved at once
 const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 window.addEventListener("pagehide", flush);
-window.addEventListener("commonty-locked", () => unsaved(null));
 window.addEventListener("commonty-closing", flush);
+
+// whose words are being saved: they go with a sign-out, a lock keeps them
+let person = {};
+window.addEventListener("commonty-locked", () => { if (!status.setUp) person = {}; });
 
 export const compose = {
   frame: "app",
@@ -519,7 +523,9 @@ export const compose = {
       const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
       return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
     };
+    const whose = person;
     const write = async ({ draft, at }) => {
+      if (whose !== person) return;
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
       const now = mine.hurry || mine.closed || writing !== mine;
@@ -541,7 +547,7 @@ export const compose = {
       } catch (e) {
         mine.failed = true;
         unsaved(String(e));
-        if (!mine.closed) keeper.changed();
+        if (!mine.closed && whose === person) keeper.changed();
       }
     };
     const keeper = keeps(() => ({ draft: text(), at: place() }), write);
