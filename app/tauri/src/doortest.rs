@@ -319,7 +319,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "export_signs", "export_place", "export_open", "export_show", "open_link", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
-            "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
+            "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
             "add_table", "add_col", "open_row", "copy_blocks", "fill", "move_row", "move_col",
             "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
         ]),
@@ -356,9 +356,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("music", &[
             "open", "refresh", "status", "play", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
-            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
+            "prefs", "radio", "remove", "restore", "trash", "emptyTrash", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
-            "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "cataloguePlay",
+            "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "podcastCover", "serverCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "catalogueWarm", "cataloguePlay",
             "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
         ]),
         ("movies", &[

@@ -388,7 +388,6 @@ pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(n
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::cell::RefCell;
 
     type Step = Box<dyn FnOnce()>;
@@ -403,7 +402,7 @@ mod tests {
     // the device stand-in is Unix-only (commonty_app_device::testing)
     #[cfg(unix)]
     mod with_a_device {
-        use super::*;
+        use super::{super::*, *};
         use commonty_app_device::testing::{alone, PIN};
 
         fn waiting(dir: &Path) -> (Device, String, String) {

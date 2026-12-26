@@ -49,7 +49,8 @@ impl Export {
         if p.exists() { Ok(p) } else { Err(format!("{} is not there any more", file_name(&p))) }
     }
 
-    /// Where the last one went: the next dialog begins there
+    /// Where the last one went: the next dialog begins there (a phone's begins where it likes)
+    #[cfg(any(test, not(target_os = "android")))]
     pub fn folder(&self) -> Option<PathBuf> {
         self.saved.as_ref().and_then(|p| p.parent().map(Path::to_path_buf))
     }
