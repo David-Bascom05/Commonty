@@ -262,6 +262,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMe
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub attachments: Vec<crate::message::Part>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub blocked: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub conversation: Vec<MailTurn>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub emoji: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub entry: MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub html: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub links: Vec<String>
@@ -556,18 +557,23 @@ crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub attachments: Vec<Part>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub blocked: usize
+crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub emoji: Vec<String>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub html: Option<String>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub links: Vec<String>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub note: Option<String>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub parts: Vec<TextPart>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub text: String
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart
+crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart :: pub emoji: Option<usize>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart :: pub link: Option<usize>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct TextPart :: pub text: String
 crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Attached
 crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Attached :: pub bytes: Vec<u8>
 crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Attached :: pub mime: String
 crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Attached :: pub name: String
+crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Picture
+crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Picture :: pub name: String
+crate::message: #[derive(Debug, Clone, PartialEq)] pub struct Picture :: pub png: Vec<u8>
 crate::message: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Part
 crate::message: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Part :: pub ext: String
 crate::message: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Part :: pub index: usize
@@ -581,7 +587,7 @@ crate::message: pub const FRAME_SCRIPT: &str
 crate::message: pub const FRAME_SCRIPT_HASH: &str
 crate::message: pub const MOST: usize
 crate::message: pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)>
-crate::message: pub fn compose(from: &str, to: &str, subject: &str, date: u64, body: &str, files: &[Attached], id: &str) -> Result<Vec<u8>, String>
+crate::message: pub fn compose(from: &str, to: &str, subject: &str, date: u64, body: &str, files: &[Attached], emoji: &[Picture], id: &str) -> Result<Vec<u8>, String>
 crate::message: pub fn count_attachments(raw: &[u8]) -> u32
 crate::message: pub fn decode_header(value: &str) -> String
 crate::message: pub fn display_name(from: &str) -> String
@@ -598,6 +604,7 @@ crate::message: pub fn spoofed(name: &str, address: &str) -> bool
 crate::message: pub fn text_links(text: &str) -> Vec<String>
 crate::message: pub fn text_of(raw: &[u8]) -> String
 crate::message: pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>)
+crate::message: pub fn with_emoji(text: &str, names: &[&str]) -> (Vec<TextPart>, Vec<String>)
 crate::names: pub const KEEPS: &[(&str, &[&str])]
 crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
 crate::names: pub fn keeper(name: &str) -> Option<&'static str>

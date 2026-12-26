@@ -329,11 +329,14 @@ fn shop_mail() -> String {
         .into()
 }
 
+// an own emoji of the walk's people
+const SUN: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAZ0lEQVR42u3XyxEAEAxFUZUoW506oAKfRCJveJmxvmdFpMQRTi25zU5I1BWjjZsgTuNHCKu4CmEdFyG84lsI7/gS8TfgVnyIIIAAAsIBvAkhAOHPMcRCArGSQSylEGs5xMcE4mv29HTJ9G2rDqsvfAAAAABJRU5ErkJggg==";
+
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().find(|e| e["id"] == id).ok_or("no such message")?;
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
-            "Hi!\n\nI put the whole album in Files, the lake ones came out really well.\n\nWant to pick the best few for the frame?".to_string(),
+            "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
             None,
             vec![],
             0,
@@ -357,13 +360,15 @@ fn opened(id: &str) -> Result<Value, String> {
         first["sent"] = json!(true);
         earlier.push(json!({ "entry": first, "start": "Did the box arrive?" }));
     }
-    // text mail as the inbox splits it: the page draws only these
+    // text mail as the inbox splits it: the page draws only these. The sender's
+    // own emoji are in the message
     let mut parts = vec![];
     if html.is_none() {
-        (parts, links) = message::text_parts(&text);
+        (parts, links) = message::with_emoji(&text, &["sun"]);
     }
+    let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "blocked": blocked, "conversation": earlier,
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -1545,7 +1550,7 @@ fn desktop() -> Vec<Step> {
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
-        s("MailRead", "const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click()", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
+        s("MailRead", "const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click()", "=document.querySelector('.reader .text-body .ownemoji')?.naturalWidth === 32 && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
         s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
@@ -1569,6 +1574,9 @@ fn desktop() -> Vec<Step> {
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
+        // the person's own emoji: offered first, put at the cursor, drawn under the text
+        // (in one step: the picker closes when the window loses the focus)
+        s("MailEmoji", "(async () => { const p = document.createElement('canvas'); p.width = p.height = 64; const c = p.getContext('2d'); c.fillStyle = '#c33'; c.beginPath(); c.arc(32, 32, 26, 0, 7); c.fill(); await window.__TAURI__.core.invoke('emoji', { action: { do: 'add', name: 'mail_ball', base64: p.toDataURL('image/png').split(',')[1] } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); __w.click('.compose .foot button', 'Emoji'); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico[title=mail_ball]'); if (b?.querySelector('img')) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; go(60); })()", "=!document.querySelector('.icopick') && document.querySelector('.compose textarea').value === ':mail_ball:' && document.querySelector('.pictured .ownemoji')?.naturalWidth === 64"),
         // typed, left for Home, and Mail brings it back where it was
         s("MailDraftKept", "{ const t = document.querySelector('.compose textarea'); t.value = 'half a sentence'; t.dispatchEvent(new Event('input')); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600) }", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),

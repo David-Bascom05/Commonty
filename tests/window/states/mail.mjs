@@ -20,6 +20,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
+    emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
@@ -484,6 +485,17 @@ await look({
       // several people: said at once, and nobody is sent it
       await p.run(`document.querySelector("#compose-to").value = "bob, carol"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose")?.textContent.includes("goes to one member") && !window.__mail.some((a) => a.do === "send" && a.to.includes("carol"))`, "several people are not answered at once");
+      // the person's own emoji: picked into the text at the cursor, and drawn under it
+      const drawn = `[...document.querySelectorAll(".pictured .ownemoji")].map((i) => i.title).join()`;
+      await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "hello there"; b.setSelectionRange(5, 5); [...document.querySelectorAll(".compose .foot button")].find((x) => x.textContent.trim() === "Emoji").click(); })()`);
+      await see(`document.querySelector(".icopick section[aria-label=Yours] .ico[title=cat] img")`, "the person's own emoji are not offered");
+      await p.run(`document.querySelector(".icopick .ico[title=cat]")?.click()`);
+      await see(`document.querySelector("#compose-body").value === "hello :cat: there" && ${drawn} === "cat"`, "an own emoji is not put into the mail");
+      // as the app reads them: none in a link, a quoted line or behind a letter
+      for (const [text, its] of [["a:cat: 10:30: http://a.example/:cat: :\\n> :cat:", ""], [":x :dog::cat: :dog:", "dog,cat"], ["", ""]]) {
+        await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "${text}"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await see(`${drawn} === "${its}"`, `the emoji of "${text}" are not "${its}"`);
+      }
       // the narrowest phones name what is written, also while it is sent
       if (width < 720) {
         await p.resize(360, 740);

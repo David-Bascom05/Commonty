@@ -260,7 +260,7 @@ fn composed_with_attachments_reads_back() {
         Attached { name: "../photo é.png".into(), mime: mime_for("photo.PNG").into(), bytes: PIXEL.to_vec() },
         Attached { name: "big.bin".into(), mime: mime_for("big.bin").into(), bytes: (0..1_000_000u32).map(|i| i as u8).collect() },
     ];
-    let raw = compose("ann@commonty.org", "bob@commonty.org", "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, "abc").unwrap();
+    let raw = compose("ann@commonty.org", "bob@commonty.org", "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, &[], "abc").unwrap();
     let text = String::from_utf8_lossy(&raw);
     assert!(text.contains("Message-ID: <abc@commonty>"), "{text}");
     assert!(!text.contains("Subject: Fotos für"), "the subject is encoded");
@@ -283,12 +283,12 @@ fn composed_with_attachments_reads_back() {
 fn oversized_attachments_refused() {
     let big = Attached { name: "big".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 19 << 20] };
     assert!(!fits(std::slice::from_ref(&big), ""));
-    let err = compose("a@commonty.org", "b@commonty.org", "x", 0, "", &[big], "i").unwrap_err();
+    let err = compose("a@commonty.org", "b@commonty.org", "x", 0, "", &[big], &[], "i").unwrap_err();
     assert!(err.contains("25 MB"), "{err}");
     let ok = Attached { name: "ok".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 18 << 20] };
     assert!(fits(std::slice::from_ref(&ok), "hello"));
-    assert!(compose("a@commonty.org", "b@commonty.org", "x", 0, "hello", &[ok], "i").unwrap().len() <= MOST);
-    assert!(compose("a@commonty.org", "b@commonty.org", "x\r\nBcc: c@d", 0, "", &[], "i").is_err());
+    assert!(compose("a@commonty.org", "b@commonty.org", "x", 0, "hello", &[ok], &[], "i").unwrap().len() <= MOST);
+    assert!(compose("a@commonty.org", "b@commonty.org", "x\r\nBcc: c@d", 0, "", &[], &[], "i").is_err());
 }
 
 #[test]
@@ -465,5 +465,54 @@ fn a_message_never_brings_a_script() {
         assert_eq!(values(body(&s), "data-link"), (0..s.links.len()).map(|i| i.to_string()).collect::<Vec<_>>(), "{p}");
         assert!(names.iter().filter(|n| n.starts_with("data-")).all(|n| n == "data-link"), "{p}: {names:?}");
         assert!(s.links.iter().all(|l| l == "https://ok.example/"), "{p}: {:?}", s.links);
+    }
+}
+
+fn cat() -> Picture {
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &128u32.to_be_bytes(), &128u32.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    Picture { name: "größe_cat".into(), png }
+}
+
+// the text stays words for programs that show text, the picture is in the
+// message itself, and it is no attachment
+#[test]
+fn a_persons_own_emoji_goes_inside_the_message() {
+    let body = "Hi  <you> :größe_cat:\nx:größe_cat: 10:30:45 http://a.example/:größe_cat:\n> :größe_cat:";
+    let file = Attached { name: "a.txt".into(), mime: "text/plain".into(), bytes: b"x".to_vec() };
+    for files in [vec![], vec![file]] {
+        let raw = compose("a@commonty.org", "b@commonty.org", "x", 0, body, &files, &[cat()], "i").unwrap();
+        let m = parse(&raw).unwrap();
+        assert_eq!(m.body_text(0).unwrap().replace("\r\n", "\n").trim_end(), body);
+        let html = m.body_html(0).unwrap();
+        assert_eq!(html.matches("<img src=\"cid:").count(), 1, "{html}");
+        assert!(html.contains("Hi&nbsp; &lt;you&gt; ") && html.contains("alt=\":größe_cat:\""), "{html}");
+        // as another program reads it: the HTML asks for a part that is there
+        let elsewhere = String::from_utf8_lossy(&raw).replace("<i@commonty>", "<i@else.example>");
+        let other = show(elsewhere.as_bytes());
+        assert!(other.html.unwrap().contains("src=\"data:image/png;base64,") && other.blocked == 0 && other.attachments.len() == files.len() && other.emoji.is_empty());
+        // here: text, with the picture in its line
+        let shown = show(&raw);
+        assert!(shown.html.is_none() && shown.emoji.len() == 1 && shown.emoji[0].starts_with("data:image/png;base64,"));
+        assert_eq!(shown.parts.iter().filter(|p| p.emoji == Some(0)).map(|p| p.text.as_str()).collect::<Vec<_>>(), [":größe_cat:"]);
+        assert_eq!(shown.parts.iter().map(|p| p.text.as_str()).collect::<String>().replace("\r\n", "\n").trim_end(), body);
+        assert_eq!((shown.links.len(), shown.attachments.len(), count_attachments(&raw) as usize), (1, files.len(), files.len()));
+        if !files.is_empty() { assert_eq!(attachment(&raw, shown.attachments[0].index).unwrap().2, b"x"); }
+    }
+}
+
+#[test]
+fn a_mail_without_emoji_is_plain_text_as_before() {
+    let raw = compose("a@commonty.org", "b@commonty.org", "x", 0, "at 10:30: :nobody:", &[], &[], "i").unwrap();
+    let said = String::from_utf8(raw.clone()).unwrap();
+    assert!(!said.contains("multipart") && !said.contains("text/html"), "{said}");
+    let shown = show(&raw);
+    assert!(shown.emoji.is_empty() && shown.parts.iter().all(|p| p.emoji.is_none()));
+}
+
+#[test]
+fn names_between_colons_are_found_by_one_rule() {
+    let of = |t: &str| with_emoji(t, &["cat", "30"]).0.iter().map(|p| format!("{}{}", p.text, p.emoji.map_or(String::new(), |i| format!("={i}")))).collect::<Vec<_>>().join("|");
+    for (text, parts) in [("", ""), (":cat:", ":cat:=0"), (":cat::cat:!", ":cat:=0|:cat:=0|!"), ("a :dog:cat: b", "a :dog:cat: b"), (":x :cat:", ":x |:cat:=0"), ("at 10:30:45", "at 10:30:45"), ("(:30:)", "(|:30:=1|)"), (":cat", ":cat"), ("> :cat:\n:cat:", "> :cat:\n|:cat:=0"), ("::cat::", ":|:cat:=0|:"), ("> see http://a.example :cat:\nhttp://b.example/:cat: :cat:", "> see |http://a.example| :cat:\n|http://b.example/:cat|: |:cat:=0")] {
+        assert_eq!(of(text), parts, "{text}");
     }
 }
