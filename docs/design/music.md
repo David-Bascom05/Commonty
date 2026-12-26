@@ -721,7 +721,9 @@ keeping and leaving out what is down is done once for all of them
   its audio, much of which was put there by people with no right to. What
   is for noncommercial use alone is left out (`NONCOMMERCIAL`): the Archive
   counts access only subscribers have as commercial. The licence is read
-  again from the item before it is opened.
+  again from the item before it is opened. An item found on the page
+  Internet Archive… (Add music) that has such a licence opens as a record,
+  so it can be saved and put in playlists; any other only plays there.
 - **Radio Browser** is written and tested, and switched off (`PLAYS_LIVE`):
   the player reads files that have an end. Stations over https only; no
   station's own picture is asked for, which would show the member's address
