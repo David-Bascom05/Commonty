@@ -4,7 +4,7 @@
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No};
 use commonty_accounts_limited::rules::Now;
 use commonty_accounts_limited::service;
-use commonty_accounts_limited::services::{Actions, Repository};
+use commonty_accounts_limited::services::Actions;
 use commonty_accounts_limited::testing::{conformance, Trial, THING};
 
 service! {
@@ -38,13 +38,21 @@ fn an_undeclared_service_can_hold_no_key() {
     conformance::<Music>(handler);
 }
 
+// every declared service takes keys, so one that does not is made up here
+service! {
+    Quiet = "quiet", thing "library", access None, places [Device], served false,
+    {
+        Look = "look", "Look", Read, Thing, writes false, stores false, risky false;
+    }
+}
+
 #[test]
 fn an_unserved_service_is_refused_whatever_the_key() {
     let list = Default::default();
     let seen = Default::default();
     let checker = Checker { place: commonty_accounts_limited::services::Place::Device, list: &list, seen: &seen, space: None };
-    let ask = Ask { key: "x", action: Repository::Fetch, thing: THING, part: "", adds: 0, frees: 0 };
+    let ask = Ask { key: "x", action: Quiet::Look, thing: THING, part: "", adds: 0, frees: 0 };
     let now = Now { time: 1, addr: None, maker: commonty_accounts_limited::rules::Maker::Own, stored: 0 };
-    assert!(!Repository::SERVICE.served);
+    assert!(!Quiet::SERVICE.served);
     assert_eq!(check(&checker, &ask, &now).unwrap_err(), No::NotServed);
 }
