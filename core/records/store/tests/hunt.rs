@@ -562,3 +562,149 @@ fn after_an_agreement(blind: bool) -> String {
     let shows = |db: &mut Db| db.list(&T, 100).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>().join(" ");
     format!("a: {}; b: {}; {:?} {:?}", shows(&mut a), shows(&mut b), first.map_err(|e| e.to_string()), then.map_err(|e| e.to_string()))
 }
+
+/// A member claims more of b's changes than b has sent. The network goes while
+/// b reads that, b writes on, and joins its changes at the next sync
+#[test]
+fn a_member_who_claims_what_was_never_sent_takes_no_ones_changes() {
+    let wrong: Vec<_> = (0..40).filter_map(|calls| {
+        let (honest, lied) = (after_a_claim(calls, 0), after_a_claim(calls, 2));
+        assert_eq!(honest, (Some("five".into()), Ok(())), "with every member honest");
+        (lied != honest).then_some((calls, lied))
+    }).collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+fn after_a_claim(calls: i64, more: u64) -> (Option<String>, Result<(), String>) {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut b, mut h) = (open(&d.path().join("b"), 12), open(&d.path().join("h"), 13));
+    let song = add(&mut b, "one");
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut h, &boxes, days(1));
+    }
+    let (log, of_b, head, sent) = {
+        let (store, of_b) = (h.store().unwrap(), b.store().unwrap().log());
+        let log = store.log();
+        (log, of_b, store.replica.applied().get(&log).copied().unwrap_or_default(), store.replica.applied()[&of_b].count)
+    };
+    b.edit(&T, |e| e.put(song, A, "two")).unwrap();
+    b.edit(&T, |e| e.put(song, A, "three")).unwrap();
+    let plain = commonty_records::Batch { log, n: head.count, num: 1000, prev: head.last, seen: vec![(of_b, sent + more)], ack: None, ops: Vec::new() }.encode();
+    let sealed = commonty_records::Seal::seal(&keys(13), &log, head.count, &plain);
+    place.put(&commonty_records_store::envelope::tagged(&keys(13).batch_name(&log, head.count), &sealed), &sealed).unwrap();
+    let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
+    let _ = b.syncer().unwrap().sync_at(&[&going], days(1));
+    b.edit(&T, |e| e.put(song, A, "four")).unwrap();
+    for _ in 0..3 {
+        let _ = b.syncer().unwrap().sync_at(&boxes, days(1));
+    }
+    let again = b.edit(&T, |e| e.put(song, A, "five")).map_err(|e| e.to_string());
+    b.refresh().unwrap();
+    (b.text(&T, song, A), again)
+}
+
+/// A checkpoint made before anything is written, and a device that joins
+/// later: what is written can still settle
+#[test]
+fn a_checkpoint_of_nothing_stops_no_later_one() {
+    assert!(settles(false), "without it");
+    assert!(settles(true), "after a checkpoint of nothing");
+}
+
+fn settles(of_nothing: bool) -> bool {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    sync(&mut a, &boxes, days(1));
+    sync(&mut b, &boxes, days(1));
+    if of_nothing {
+        a.checkpoint(&boxes).unwrap();
+    }
+    sync(&mut b, &boxes, days(1));
+    sync(&mut a, &boxes, days(1));
+    let mut c = open(&d.path().join("c"), 13);
+    for round in 0..4 {
+        for db in [&mut a, &mut b, &mut c] {
+            add(db, &round.to_string());
+            sync(db, &boxes, days(1));
+        }
+        a.checkpoint(&boxes).unwrap();
+        for db in [&mut b, &mut c, &mut a] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    [&a, &b, &c].iter().all(|db| db.store().unwrap().replica.settled().is_some_and(|c| c.frontier.values().map(|h| h.count).sum::<u64>() > 0))
+}
+
+/// The disk has no room for the journal's joined form (a small note still
+/// fits), the sync goes on, and the app is opened again: every change counts,
+/// once, here and on another device
+#[test]
+fn a_journal_that_could_not_be_joined() {
+    assert_eq!(joined_with_room(true), "a: 3 plays, nothing waiting; c: 3 plays", "with room");
+    assert_eq!(joined_with_room(false), "a: 3 plays, nothing waiting; c: 3 plays", "without");
+}
+
+fn joined_with_room(room: bool) -> String {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let at = d.path().join("a");
+    let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
+    let song = add(&mut a, "song");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+    }
+    for _ in 0..3 {
+        a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+    }
+    let log = a.store().unwrap().log();
+    let next = at.join(format!("journal-{}.next", commonty_storage::stripe::hex(&log)));
+    if !room {
+        fs::create_dir(&next).unwrap();
+    }
+    let _ = a.syncer().unwrap().sync_at(&boxes, days(1));
+    drop(a);
+    if !room {
+        fs::remove_dir(&next).unwrap();
+    }
+    let mut a = open(&at, 11);
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+    }
+    let waiting = if a.unsent().is_empty() { "nothing waiting".to_string() } else { format!("{} waiting for the person", a.unsent().len()) };
+    format!("a: {} plays, {waiting}; c: {} plays", a.total(&T, song, PLAYS), c.total(&T, song, PLAYS))
+}
+
+/// Something deleted is put back on one device while another cleans up: it is
+/// back whole, on both
+#[test]
+fn what_is_put_back_is_whole() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    let note = add(&mut a, "a long note");
+    let all = |a: &mut Db, b: &mut Db| {
+        for _ in 0..2 {
+            sync(b, &boxes, days(1));
+            sync(a, &boxes, days(1));
+        }
+    };
+    all(&mut a, &mut b);
+    a.edit(&T, |e| e.delete(note)).unwrap();
+    a.checkpoint(&boxes).unwrap();
+    all(&mut a, &mut b);
+    // on b, not yet sent
+    b.edit(&T, |e| e.restore(note)).unwrap();
+    assert_eq!(b.text(&T, note, A).as_deref(), Some("a long note"));
+    a.checkpoint(&boxes).unwrap();
+    all(&mut a, &mut b);
+    assert_eq!((a.text(&T, note, A).as_deref(), b.text(&T, note, A).as_deref()), (Some("a long note"), Some("a long note")));
+}

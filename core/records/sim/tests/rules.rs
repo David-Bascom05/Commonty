@@ -333,3 +333,20 @@ fn what_replaces_a_value_unseen_reads_the_same_in_any_order() {
     let cp = a.make_checkpoint().unwrap();
     assert!(b.verify(&cp) && c.verify(&cp));
 }
+
+/// A member says it has seen more of a device's log than was ever sent. The
+/// device joins its unsent batches into fewer: what it confirmed still shows,
+/// and it goes on writing
+#[test]
+fn a_member_who_claims_what_was_never_sent_takes_no_ones_changes() {
+    let acc = access(&[B, H]);
+    let mut b = device(B, &acc);
+    put(&mut b, "f", "one");
+    put(&mut b, "f", "two");
+    Liar::new(H).say(5, &[(B, 2)], None, vec![op("g", "h's")], &mut [&mut b]);
+    put(&mut b, "f", "three");
+    assert_eq!(value(&b, "f").as_deref(), Some("three"));
+    b.gather(0);
+    assert_eq!(value(&b, "f").as_deref(), Some("three"), "joined, it shows less than it had confirmed");
+    put(&mut b, "f", "four");
+}
