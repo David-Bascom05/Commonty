@@ -375,6 +375,8 @@ fn the_sealed_copy_follows_the_list() {
         change(&d, |i| { i.add(entry(n)); Ok(()) }).unwrap();
         here(&d, &file).unwrap();
     }
+    // into storage, as the app's uploader does: none runs here
+    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while copy().index.entries.len() < 5 {
         assert!(std::time::Instant::now() < end, "{} of 5 in the copy", copy().index.entries.len());
