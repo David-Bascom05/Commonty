@@ -118,6 +118,17 @@ fn a_repository_opens_cold_from_its_copy_without_storage() {
 // device kept beside it (its records, the tips it saw) stays
 #[test]
 fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
+    // whether a copy is read is told for the whole process, and the other
+    // tests here read theirs: this one runs in a process of its own
+    const ALONE: &str = "COMMONTY_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let me = concat!(module_path!(), "::a_copy_taken_away_for_room_comes_back_whole_from_storage");
+        let name = me.split_once("::").unwrap().1;
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(ALONE, "1").output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let w = World::at(tmp.path(), "david").unwrap();
     for r in ["old-orchard", "new-orchard"] {
@@ -131,19 +142,13 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     // the newer one read last: the one kept (by the use stamps' order alone)
     ask(&w, json!({ "do": "tree", "repo": "new-orchard" }));
     assert!(commonty_git::mirrors::held(&dirs) > 0);
-    // a trim waits for no reader: while another test (as another window
-    // call) reads a copy it does nothing, and the next one goes on, as the
-    // app's trim after each Git call does
-    let t = std::time::Instant::now();
-    while commonty_git::mirrors::trim(&dirs, 0) == 0 {
-        assert!(t.elapsed() < std::time::Duration::from_secs(30), "no trim found the copies free");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    // one trim: every answer above let its copy go before it came back
+    assert!(commonty_git::mirrors::trim(&dirs, 0) > 0, "a copy was still in use after the answers");
     assert!(!local.bare("old-orchard").exists(), "the least recently used copy went");
     assert!(local.bare("new-orchard").join("HEAD").exists(), "the copy just used stays");
     assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
-    // nothing of Git's in memory (as after a lock, or another test's
-    // forget_all), the kept list gone: the copy opened first is not the list
+    // nothing of Git's in memory, as after a lock, the kept list gone: the
+    // copy opened first is not the list
     commonty_git::app::forget_all(u64::MAX);
     local.forget_cards();
     // read again: mirrored from storage, as pushed
