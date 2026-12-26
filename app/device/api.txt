@@ -438,6 +438,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(S
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool, space: Option<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Place { id: String, to: crate::shared::To }
 crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gone>, folders: Vec<String> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Readers { names: Vec<String>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
@@ -810,6 +811,21 @@ crate::shared: impl Going
 crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub use placed::To
+crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To
+crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Again
+crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Mine
+crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: None
+crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Now
+crate::shared::placed: impl Device
+crate::shared::placed: impl Device :: pub fn space_place(&self, id: &str, to: To) -> Result<(), String>
+crate::shared::placed: impl OfSitting for Known
+crate::shared::placed: impl std::io::Read for Kept<'_>
+crate::shared::waiting: impl Device
+crate::shared::waiting: impl Device :: pub fn space_things(&self, record: &str) -> Result<Vec<Thing>, String>
+crate::shared::waiting: impl Device :: pub fn space_view(&self, name: &str, thing: Option<&str>) -> Result<View, String>
+crate::shared::waiting: impl Device :: pub fn spaces_or_last(&self, answer: Result<serde_json::Value, String>) -> Result<serde_json::Value, String>
+crate::shared::waiting: impl OfSitting for Seen
 crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound

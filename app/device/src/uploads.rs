@@ -454,6 +454,13 @@ impl Taken {
     }
 }
 
+impl Device {
+    /// What is kept for the shared spaces goes on being sent
+    pub(crate) fn shared_send(&self) {
+        if let Some(s) = self.this_sitting() { give(&s); }
+    }
+}
+
 // what is kept for a shared space goes out, behind the rest; what cannot now
 // goes with the shared spaces' own rounds
 fn give(s: &Sitting) {
@@ -548,6 +555,7 @@ impl Device {
         if let Some(c) = self.uploads_cut.lock().unwrap_or_else(|e| e.into_inner()).take() {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
+        u["waits"] = json!(self.space_waits()?);
         u["down"] = self.downloads()?;
         Ok(u)
     }
@@ -959,7 +967,7 @@ mod tests {
         std::fs::write(&at, vec![1u8; 6 << 20]).unwrap();
         // opened, and held before it is read
         queue(&d, |q| q.paused = true).unwrap();
-        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), 6 << 20)).unwrap();
+        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), None, 6 << 20)).unwrap();
         d.uploads_go().unwrap();
         until("opened", || d.uploads().unwrap()["items"][0]["state"] == "sending");
         std::thread::sleep(Duration::from_millis(300));
@@ -1002,7 +1010,7 @@ mod tests {
     #[test]
     fn a_pause_is_no_part_of_the_time_left_and_each_upload_counts_its_own() {
         let mut q = Queue::default();
-        q.put(Source::Path("a".into()), "a".into(), 1_000_000);
+        q.put(Source::Path("a".into()), "a".into(), None, 1_000_000);
         q.items[0].state = State::Sending;
         // paused for eight seconds after 1000 bytes
         q.pause(true);

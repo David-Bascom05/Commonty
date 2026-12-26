@@ -8,8 +8,8 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["files"], settings: {}, account: { username: "ann" },
       filesFolder: { path: "/home/ann/Commonty", mounted: full(), problem: window.__mode === "empty" ? "not-empty" : null } }),
-    apps: () => ({ apps: {}, running: {} }), org: () => [],
-    files: (a) => ({ list: { things: some([{ name: deep + "/report.pdf", size: 1.2e6, time: now - 9e5 }, { name: "Work/notes.txt", size: 300, time: now - 90 },
+    apps: () => ({ apps: {}, running: {} }), org: (a) => (window.__space && a.do === "spaces" ? { current: "x", spaces: [{ id: null, title: "ann", sections: ["files"] }, { id: "x", title: "acme", sections: ["files"] }] } : []),
+    files: (a) => (a.do === "list" && window.__space ? { list: { folders: [], things: [{ namespace: "aa", name: "plan.txt", size: 20, time: now - 90 }, { namespace: "bb", name: "plan.txt", size: 30, time: now - 80 }, { name: "tickets.txt", size: 9, time: now, unsent: true }] } } : { list: { things: some([{ name: deep + "/report.pdf", size: 1.2e6, time: now - 9e5 }, { name: "Work/notes.txt", size: 300, time: now - 90 },
       { name: "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever-and-ever.tar.gz", size: 5e9, time: now },
       ...Array.from({ length: window.__many ?? 0 }, (_, i) => ({ name: "z" + i + ".txt", size: 9, time: now }))]), folders: some(["Empty/"]), apps: [] },
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: full() ? 2 : 0,
@@ -19,6 +19,7 @@ const APP = `(() => {
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "open_thing") window.__opened?.push(args.namespace);
     if (["files", "open_thing"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
@@ -45,6 +46,14 @@ await look({
   // the way back stands where nothing could be read, and Try again asks again
   also: async (p, mode) => {
     if (mode === "full") {
+      // a shared space: what is not sent yet says so; two items' files of one
+      // name are two rows, and the one pressed is the one opened, by its id
+      const space = await p.run(`Promise.all([import("./app.js"), import("./space.js"), import("./screens/files/store.js")]).then(async ([m, s, store]) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__opened = [];
+        window.__space = true; Object.assign(m.status, { organisations: true }); await s.loadSpaces(); m.go("files", {}); await store.read(); await wait();
+        const rows = [...document.querySelectorAll(".fs-row")], said = rows.map((r) => r.querySelector(".when").textContent === "Not sent yet").join();
+        rows.find((r) => r.dataset.id === "bb/plan.txt")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await wait();
+        window.__space = false; await s.pickSpace(null); await wait(); return [rows.length, said, window.__opened.join()].join(" "); })`);
+      if (space !== "3 false,false,true bb") return [`a shared space shows: ${space}`];
       // scrolled to its end, the list leaves its last row clear of Monty
       const under = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__many = 60; document.documentElement.classList.add("monty-out");
         const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await wait(); m.go("files", {}); await wait();

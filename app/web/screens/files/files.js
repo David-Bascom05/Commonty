@@ -91,8 +91,8 @@ export const files = {
     // files are added to what is open: one's own, or a space one may add to
     const adds = !key || currentSpace()?.adds === true;
     // two in Trash may have one name
-    // a photo may be called as one of the person's own files is
-    const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
+    // a photo may be called as one of the person's own files is; two shared items may hold one name
+    const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.namespace ? `${t.namespace}/${t.name}` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let history = null; // { of, list }: the versions of the one picked
@@ -346,20 +346,20 @@ export const files = {
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null),
-        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time) : "" }),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time) : "" }),
         el("span", { className: "sz", text: t.folder && !t.count ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
         nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
-      t.up ? said(t.up) : null);
+      t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t)]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t)]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));

@@ -56,6 +56,8 @@ pub enum Action {
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
+    /// a save whose file in a shared space is gone, and where it goes
+    Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
     Pause { on: bool },
     /// one, or none for all not in yet
@@ -441,6 +443,10 @@ impl Device {
             Action::Who { items, space } => return self.space_who(items, space),
             Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
+            Action::Place { id, to } => {
+                self.space_place(id, *to)?;
+                return self.uploads();
+            }
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
             Action::Stop { id } => return self.upload_stop(*id),

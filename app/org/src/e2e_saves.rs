@@ -4,7 +4,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
-use commonty_accounts::transport::Http;
+use commonty_accounts::transport::{Answer, Http, Transport};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
@@ -17,6 +17,7 @@ use commonty_app_keystore::FileStore;
 use commonty_app_device::testing::{box_gate, place_id, runtime};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -25,6 +26,19 @@ fn a_shared_save_on(kind: Kind) {
 }
 
 fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
+    a_shared_save_and_again(kind, |ann, id, _, _| then(&ann, id));
+}
+
+// the way to the users service, as it is with the network gone
+struct Cut(Http, Arc<AtomicBool>);
+impl Transport for Cut {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if self.1.load(SeqCst) { Err("no network".into()) } else { self.0.call(method, path, body) }
+    }
+}
+
+// `then` gets the device, how to start it anew on its folder, and the cut
+fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn() -> Device, &AtomicBool)) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -43,11 +57,12 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
 
     let dir = tmp.path().join("ann");
-    let ann = Device::with_parts(
+    let cut = Arc::new(AtomicBool::new(false));
+    let start = || Device::with_parts(
         &dir,
         Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
         Config {
-            transport: Arc::new(Http::new(&url)),
+            transport: Arc::new(Cut(Http::new(&url), cut.clone())),
             owner: Some(owner_key),
             admins: vec![admin_public.clone()],
             boxes: vec![],
@@ -63,6 +78,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
         None,
         None,
     );
+    let ann = start();
     let secret = new_secret().unwrap();
     users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
     ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
@@ -104,7 +120,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
         let said: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
         assert!(said["roots"].as_array().is_some_and(|r| !r.is_empty()), "an empty list kept: {}", list.display());
     }
-    then(&ann, &id);
+    then(ann, &id, &start, &cut);
 }
 
 // Files still waiting to be sent (saved offline, or refused at the time) go
@@ -119,6 +135,251 @@ fn a_save_sends_what_waits_and_itself() {
         let mut names: Vec<_> = ann.shared_things(id).unwrap().into_iter().map(|t| t.name).collect();
         names.sort();
         assert_eq!(names, ["a.txt", "b.txt", "c.txt", "now.txt", "plan.txt"]);
+    });
+}
+
+// Saved with no connection: in the space's list at once, over the list as it
+// was, marked, and open to read; after a restart too; and sent once it is back
+#[test]
+fn a_save_with_no_connection_shows_at_once_and_after_a_restart() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        let into = |d: &Device| d.set_setting("space", &json!(id)).unwrap();
+        let list = |d: &Device| {
+            let mut l: Vec<_> = d.things().unwrap().into_iter().map(|t| (t.name, t.unsent)).collect();
+            l.sort();
+            l
+        };
+        let is = |l: &[(&str, bool)]| l.iter().map(|(n, u)| (n.to_string(), *u)).collect::<Vec<_>>();
+        let until = |d: &Device, what: &[(&str, bool)]| {
+            let began = std::time::Instant::now();
+            while list(d) != is(what) {
+                assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", list(d));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        };
+        let text = |d: &Device, name: &str| d.space_view(name, d.things().unwrap().iter().find(|t| t.name == name).unwrap().namespace.as_deref()).unwrap().text;
+        into(&ann);
+        let spaces = |d: &Device| d.org(&Org::Spaces).unwrap();
+        let known = spaces(&ann);
+        assert_eq!((known["spaces"].as_array().map(Vec::len), known["current"].as_str()), (Some(2), Some(id)));
+        assert_eq!(list(&ann), is(&[("plan.txt", false)]));
+
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "trip/tickets.txt", b"two tickets").unwrap();
+        let with = [("plan.txt", false), ("trip/tickets.txt", true)];
+        assert_eq!(list(&ann), is(&with));
+        assert_eq!(text(&ann, "trip/tickets.txt").as_deref(), Some("two tickets"));
+
+        // neither the list nor what waits is to be read off the disk
+        let on_disk: Vec<_> = files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared")).collect();
+        assert!(on_disk.iter().any(|p| p.to_string_lossy().contains("shared/lists")));
+        for p in on_disk {
+            let bytes = std::fs::read(&p).unwrap();
+            for word in ["tickets", "plan.txt"] {
+                assert!(!bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word} in {}", p.display());
+            }
+        }
+
+        // locked, nothing of it is shown
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        assert!(ann.things().is_err());
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(spaces(&ann), known, "the space is there to open");
+        assert_eq!(list(&ann), is(&with));
+        assert_eq!(text(&ann, "trip/tickets.txt").as_deref(), Some("two tickets"));
+
+        // back: the boxes are reached again, as the unlock's sync does it
+        cut.store(false, SeqCst);
+        ann.with_client_mut(|c| {
+            ann.net.connect(c);
+            Ok(())
+        })
+        .unwrap();
+        ann.shared_save_file(id, "after.txt", b"after").unwrap();
+        until(&ann, &[("after.txt", false), ("plan.txt", false), ("trip/tickets.txt", false)]);
+    });
+}
+
+// A save made with no connection, whose file was meanwhile renamed to `now`, or
+// deleted if that is none; `then` has the device with the save held
+type Held<'a> = &'a dyn Fn(&Device, &str, serde_json::Value);
+fn a_save_whose_file_is_lost(now: Option<&str>, then: Held<'_>) {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.shared_save_file(id, "trip/plan.txt", b"as it was").unwrap();
+        let thing = ann.things().unwrap().into_iter().find(|t| t.name == "trip/plan.txt" && !t.unsent).unwrap().namespace.unwrap();
+        // read here with it, as the screen does
+        within("the list has it", || ann.space_things(id).unwrap().iter().any(|t| t.name == "trip/plan.txt" && !t.unsent));
+
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "trip/plan.txt", b"changed offline").unwrap();
+        ann.shared_save_file(id, "trip/plan.txt", b"changed twice").unwrap();
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]), "its file is there, as far as is known");
+
+        // back, and before anything is sent the file is lost to somebody else
+        cut.store(false, SeqCst);
+        reached(&ann);
+        let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing };
+        ann.with_shared(of, true, |c| {
+            match now {
+                Some(to) => c.rename("trip/plan.txt", to)?,
+                None => c.remove("trip/plan.txt")?,
+            }
+            c.commit().map(|_| ())
+        })
+        .unwrap();
+        // another file saved now is held up by none of it
+        ann.shared_save_file(id, "after.txt", b"after").unwrap();
+        let waits = ann.uploads().unwrap()["waits"].clone();
+        assert_eq!(waits.as_array().map(Vec::len), Some(1), "one, however often it was saved: {waits}");
+        let w = &waits[0];
+        assert_eq!((&w["space"], &w["name"], &w["now"]), (&json!(id), &json!("trip/plan.txt"), &json!(now)));
+        let there = there(&ann, id);
+        assert!(there.iter().any(|n| n == "after.txt"), "{there:?}");
+        assert!(!there.iter().any(|n| n.starts_with("trip/plan.txt")), "nothing written unasked: {there:?}");
+
+        // restarted, with no connection: it is there still, and to be read
+        cut.store(true, SeqCst);
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(ann.uploads().unwrap()["waits"], waits);
+        let t = ann.things().unwrap().into_iter().find(|t| t.name == "trip/plan.txt" && t.unsent).unwrap();
+        assert_eq!(ann.space_view(&t.name, t.namespace.as_deref()).unwrap().text.as_deref(), Some("changed twice"));
+        cut.store(false, SeqCst);
+        reached(&ann);
+        then(&ann, id, waits[0]["id"].clone());
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]));
+        // answered twice, by two windows: nothing more
+        place(&ann, &waits[0]["id"], "none").unwrap();
+    });
+}
+
+fn place(d: &Device, id: &serde_json::Value, to: &str) -> Result<serde_json::Value, String> {
+    d.files(&serde_json::from_value(json!({ "do": "place", "id": id, "to": to })).unwrap())
+}
+
+// the boxes are reached again, as the unlock's sync does it
+fn reached(d: &Device) {
+    d.with_client_mut(|c| {
+        d.net.connect(c);
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn within(what: &str, f: impl Fn() -> bool) {
+    let began = std::time::Instant::now();
+    while !f() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(20), "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+// the names on the boxes
+fn there(d: &Device, id: &str) -> Vec<String> {
+    let mut l: Vec<_> = d.shared_things(id).unwrap().into_iter().map(|t| t.name).collect();
+    l.sort();
+    l
+}
+
+fn reads(d: &Device, id: &str, name: &str) -> Option<String> {
+    let t = d.shared_things(id).unwrap().into_iter().find(|t| t.name == name)?;
+    d.shared_view(name, t.namespace.as_deref()).unwrap().text
+}
+
+#[test]
+fn a_save_whose_file_was_deleted_meanwhile_waits_for_the_person() {
+    a_save_whose_file_is_lost(None, &|ann, id, held| {
+        assert!(place(ann, &held, "now").is_err(), "it has no other name");
+        assert_eq!(ann.uploads().unwrap()["waits"][0]["id"], held, "it waits still");
+        place(ann, &held, "again").unwrap();
+        within("saved there again, as saved last", || reads(ann, id, "trip/plan.txt").as_deref() == Some("changed twice"));
+        assert_eq!(there(ann, id), ["after.txt", "plan.txt", "trip/plan.txt"]);
+    });
+    a_save_whose_file_is_lost(None, &|ann, id, held| {
+        ann.save_file("plan.txt", b"my own").unwrap();
+        place(ann, &held, "mine").unwrap();
+        let mine = |name: &str| ann.with_client(|c| c.get(name).map_err(|e| e.to_string())).unwrap();
+        assert_eq!((mine("plan.txt"), mine("plan (2).txt")), (b"my own".to_vec(), b"changed twice".to_vec()));
+        assert_eq!(there(ann, id), ["after.txt", "plan.txt"]);
+    });
+    a_save_whose_file_is_lost(None, &|ann, id, held| {
+        place(ann, &held, "none").unwrap();
+        ann.shared_save_file(id, "last.txt", b"last").unwrap();
+        assert_eq!(there(ann, id), ["after.txt", "last.txt", "plan.txt"]);
+        assert!(!ann.things().unwrap().iter().any(|t| t.unsent), "nothing of it is left");
+    });
+}
+
+#[test]
+fn a_save_whose_file_was_renamed_meanwhile_waits_for_the_person() {
+    a_save_whose_file_is_lost(Some("trip/route.txt"), &|ann, id, held| {
+        assert_eq!(reads(ann, id, "trip/route.txt").as_deref(), Some("as it was"));
+        place(ann, &held, "now").unwrap();
+        within("a new version of the renamed one", || reads(ann, id, "trip/route.txt").as_deref() == Some("changed twice"));
+        assert_eq!(there(ann, id), ["after.txt", "plan.txt", "trip/route.txt"]);
+    });
+    a_save_whose_file_is_lost(Some("trip/route.txt"), &|ann, id, held| {
+        place(ann, &held, "again").unwrap();
+        within("beside the renamed one", || reads(ann, id, "trip/plan.txt").as_deref() == Some("changed twice"));
+        assert_eq!(reads(ann, id, "trip/route.txt").as_deref(), Some("as it was"));
+    });
+}
+
+// The file is there and nobody touched it: saved over with no connection it
+// is one file with what was saved last, and no copy beside it
+#[test]
+fn a_save_over_a_file_with_no_connection_is_its_next_version() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.things().unwrap();
+        cut.store(true, SeqCst);
+        for (name, text) in [("plan.txt", "one"), ("plan.txt", "two"), ("new.txt", "one"), ("new.txt", "two")] {
+            ann.shared_save_file(id, name, text.as_bytes()).unwrap();
+        }
+        cut.store(false, SeqCst);
+        reached(&ann);
+        ann.shared_save_file(id, "after.txt", b"after").unwrap();
+        within("all of it is sent", || {
+            ann.shared_save_file(id, "after.txt", b"after").unwrap();
+            !ann.things().unwrap().iter().any(|t| t.unsent)
+        });
+        assert_eq!(there(&ann, id), ["after.txt", "new.txt", "plan.txt"]);
+        assert_eq!((reads(&ann, id, "plan.txt").as_deref(), reads(&ann, id, "new.txt").as_deref()), (Some("two"), Some("two")));
+    });
+}
+
+// Out of the organisation, its space's list goes from the device; while no
+// one can be asked, it stays
+#[test]
+fn the_list_of_a_space_goes_with_the_membership() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        assert_eq!(ann.things().unwrap().len(), 1);
+        let lists = || files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.ends_with(format!("shared/lists/{id}.sealed"))).count();
+        assert_eq!(lists(), 1);
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        // made, though what is shown of it after is refused to one who left
+        let _ = org(json!({ "do": "leave", "id": id }));
+        assert_eq!(org(json!({ "do": "spaces" })).unwrap()["spaces"].as_array().map(Vec::len), Some(1), "out of it");
+        cut.store(true, SeqCst);
+        for _ in 0..5 {
+            let _ = ann.things();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(lists(), 1, "no answer is not a no");
+        cut.store(false, SeqCst);
+        let began = std::time::Instant::now();
+        while lists() > 0 {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "the list stayed");
+            let _ = ann.things();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(ann.things().is_err());
     });
 }
 

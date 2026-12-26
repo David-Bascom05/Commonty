@@ -377,6 +377,9 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
+    /// saved in a shared space on this device, and not sent yet
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unsent: bool,
 }
 
 /// One thing, decrypted for the window to show and nothing else
