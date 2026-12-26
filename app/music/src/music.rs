@@ -1276,6 +1276,8 @@ mod tests {
         w
     }
 
+    // the device's stand-in is Unix's alone
+    #[cfg(unix)]
     #[test]
     fn a_radio_is_given_more_songs_behind_and_a_queue_chosen_since_is_left_alone() {
         use crate::catalogue::mix::{near, Dice, Pick, Pool};
