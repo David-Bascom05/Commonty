@@ -415,6 +415,21 @@ mod tests {
     // as people have it until the new form is agreed on: what is stored holds
     // only what earlier versions store too
     #[test]
+    fn what_friends_keeps_is_no_file_of_the_persons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        put(&d, &kept);
+        put(&d, &["mine.txt"]);
+        assert_eq!(all(&d), ["mine.txt"]);
+        for n in kept {
+            assert!(ask(&d, json!({ "do": "rename", "name": n, "to": "x" })).is_err(), "{n}");
+            assert!(ask(&d, json!({ "do": "delete", "names": [n] })).is_err(), "{n}");
+            assert_eq!(d.get_file(n).unwrap(), n.as_bytes());
+        }
+    }
+
+    #[test]
     fn without_arranging_only_files_and_deletions_are_stored() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());

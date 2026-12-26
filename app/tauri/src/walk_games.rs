@@ -306,6 +306,10 @@ impl Source for Stand {
         vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
     }
 
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        if crate::walk_people::blocked("sam") { vec![SAM] } else { vec![] }
+    }
+
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
         if thing.ends_with(":midgard") {
             let names = self.members();
@@ -323,6 +327,8 @@ impl Source for Stand {
     fn members(&self) -> BTreeMap<String, String> {
         let mut m = self.names();
         m.insert(hex::encode([9u8; 32]), "kim".into());
+        // walk_people.rs's cleo
+        m.insert("cc".repeat(32), "cleo".into());
         m
     }
 

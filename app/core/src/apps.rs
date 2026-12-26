@@ -97,11 +97,14 @@ pub struct Order {
     pub at: u64,
 }
 
-/// An order as the window sends it: known apps only, each once
+/// Home's tile that is no app to turn off: Friends (docs/design/people.md)
+pub const FRIENDS: &str = "friends";
+
+/// An order as the window sends it: known apps and Friends only, each once
 pub fn order_of(keys: &[String], at: u64) -> Order {
     let mut out: Vec<String> = Vec::new();
     for k in keys {
-        if known(k) && !out.contains(k) {
+        if (known(k) || k == FRIENDS) && !out.contains(k) {
             out.push(k.clone());
         }
     }
@@ -191,6 +194,12 @@ mod tests {
         }
         assert!(!own_file(&format!("music/t/{id}/a")) && !own_file(&format!("music/t/{id}.mp3")));
         assert!(hidden_from_files("mail/index.json") && hidden_from_files(FILE));
+    }
+
+    #[test]
+    fn friends_keeps_its_place_on_home_and_is_no_app() {
+        assert_eq!(order_of(&["friends".into(), "mail".into(), "friends".into()], 1).keys, ["friends", "mail"]);
+        assert!(!known(FRIENDS), "nothing to turn off in Settings, Apps");
     }
 
     #[test]
