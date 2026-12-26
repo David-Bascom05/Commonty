@@ -19,10 +19,12 @@ crate: impl Games :: pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut(
 crate: impl Games :: pub fn slot(&self) -> Option<Counted<impl FnMut()>>
 crate: impl OneAtATime
 crate: impl OneAtATime :: pub fn take(self: &Arc<Self>, id: &str, wait: Duration) -> Option<Held>
+crate: impl Printed
 crate: impl<F: FnMut()> Drop for Counted<F>
 crate: pub const AT_ONCE: usize
 crate: pub const COPY_MAX: u64
 crate: pub const LINE_MAX: u64
+crate: pub const NOT_UP: &str
 crate: pub const PIECE: u64
 crate: pub const WATCH_EVERY: Duration
 crate: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
