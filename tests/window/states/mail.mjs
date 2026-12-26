@@ -29,7 +29,7 @@ const APP = `(() => {
       window.__mail.push(args.action);
       // one act that fails, or that is answered only when the check says so
       if (window.__fails === args.action.do) return Promise.reject(window.__why);
-      if (window.__held === args.action.do) return new Promise((answer) => { window.__answer = () => answer(structuredClone(answers.mail(args.action))); });
+      if (window.__held === args.action.do) return new Promise((answer, refuse) => { window.__answer = (why) => (why ? refuse(why) : answer(structuredClone(answers.mail(args.action)))); });
       if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
     }
@@ -210,6 +210,31 @@ await look({
         await open1();
         await answer();
       }
+      await writes("the whole answer");
+      // a slow line: it says that it is sending, and the text stands
+      const slowly = () => p.run(`window.__held = "send"; [...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
+      await slowly();
+      await see(`document.querySelector(".reply .send button")?.disabled && document.querySelector(".reply .send").textContent === "Sending" && document.querySelector(".reply textarea").readOnly`, "a mail being sent does not say so");
+      // left while it is sent: the person stays where they went, and hears of it
+      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
+      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run("window.__held = null; window.__answer()");
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.trim().startsWith("Sent"))`, "a mail sent after its screen was left is not said to be");
+      await pause();
+      if (!await p.run(`Boolean(document.querySelector(".addresses"))`)) found.push("a mail sent late takes the person off the screen they went to");
+      await mail();
+      await open1();
+      await answer();
+      await writes("the whole answer");
+      await slowly();
+      await see(`document.querySelector(".reply textarea").readOnly`, "a mail being sent can be typed in");
+      await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
+      await see(`document.querySelector(".addresses")`, "Addresses does not open");
+      await p.run(`window.__held = null; window.__answer("the line is down")`);
+      await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the line is down"))`, "a mail that was not sent, its screen left, is not said to be");
+      await mail();
+      await open1();
+      await answer();
       await writes("the whole answer");
       await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`window.__mail.some((a) => a.do === "send" && a.to === "bob" && a.body === "the whole answer") && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");

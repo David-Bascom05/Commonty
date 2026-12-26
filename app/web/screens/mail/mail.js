@@ -979,8 +979,10 @@ function writer(p, over, under = false) {
       mine.closed = true;
       await keeper.stop();
       unsaved(null);
+      const here = writing === mine;
       await forgetOpen();
-      over();
+      // sent after the person went elsewhere: they stay there
+      if (here && writing === mine) over();
     };
     const close = async () => {
       await atOnce();
@@ -992,7 +994,9 @@ function writer(p, over, under = false) {
     const sendAs = async (confirmed) => {
       problem.hidden = true;
       confirm.hidden = true;
-      send.disabled = true;
+      // a slow line: it says that it is sending, and what is being sent stands
+      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; };
+      still(true);
       try {
         await atOnce();
         const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
@@ -1009,10 +1013,12 @@ function writer(p, over, under = false) {
           await done();
         }
       } catch (e) {
+        // left meanwhile: said where the person is now, and the draft is kept
+        if (writing !== mine) { fail(e); return; }
         problem.tone = "warn";
         problem.failure = e;
         problem.hidden = false;
-      } finally { send.disabled = false; }
+      } finally { still(false); }
     };
     send.addEventListener("click", () => {
       if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
