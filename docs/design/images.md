@@ -404,7 +404,7 @@ Computers, Images (a view beside the computers list):
   computers' NixOS, one definition with `use: [ci, computers]`),
   `commonty`, `ubuntu-slim`, `ubuntu-full`, `android`, `windows-lean`.
   The bare `windows` image stays an internal base. Until the system account
-  can be made (ci.md, Not yet), they are signed by the fleet's admin key,
+  can be made (ci.md, The basic actions), they are signed by the fleet's admin key,
   as public fleet files are (storage.md).
 - Their definitions are YAML files in `core/ci/workflow/src/fleet/` (the
   repository keeps no top-level `.commonty`; inside the crate, so its tests

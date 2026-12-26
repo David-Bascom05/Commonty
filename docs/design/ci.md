@@ -4,7 +4,8 @@ For the checks and release gate of Commonty itself, see
 [Repository CI](repository-ci.md).
 
 Status: designed 2026-12-05 (David, in conversation) and partly built (Built
-and not yet, at the end). Open questions are listed near the end.
+and not yet; what is missing, in order, in the section after it). Open questions
+are listed near the end.
 
 This page covers running members' workflows for their repositories on
 Commonty Git (git.md): builds, tests, releases, packages and deploys, like
@@ -1693,25 +1694,121 @@ Built (`core/ci`, `os/services/ci`):
   `ubuntu-24.04` and GitHub's emulator action (their sections above). Run
   with tests and the pinned engine; not yet on a real box.
 
-Not yet:
+- Runs: concurrency groups of a workflow and of a job, a workflow started by
+  hand, schedules, a commit's workflows run again (`commonty git rerun`), and
+  environments with their branches, secrets and the owner's approval of each
+  run (git.md, Programs and Environments).
 
-- OIDC tokens on queued jobs; stopping a job sent by hand.
-- Private jobs on a pinned box: it has no owner key to take a job with
-  until it is claimed by its console code.
-- A page in the app for sending a private job (the `control` command's
-  `runJob` and `collectJobs` do it); deleting a run's log by anyone with
-  Write, not just the owner's devices.
-- Triggers wired to the records that raise them (the dispatcher);
-  publishing the core actions under the `commonty` account (`commonty` is a
-  reserved username no one can claim, so the system's own account needs a
-  way to be made; until then `actions/checkout` cannot be pinned); boxes signing
-  check records with their identity key and storing them beside the
-  repository's records; the cache service jobs talk to while they run
-  (the store below is the device's side); uploading release files from the
-  app's page (the `commonty git release` command does).
-- Packages for stock clients on the device: private packages read, and any
-  package published, by `npm`, `pip`/`twine`, `cargo` and `docker`
-  themselves rather than through `commonty git` (it needs an endpoint on the
-  device those clients talk to, and its sign-in: undecided); a job reading
-  its owner's private packages; packages not in a repository; runner images
-  as packages (Runner images).
+Not yet: the next section.
+
+## Beside GitHub Actions, Forgejo Actions and Woodpecker
+
+What a member who comes from one of them misses, in the order it is built,
+each its own small change. "Release" is what must go out before a member has
+it: the app, a box release (with the runner images built again where the guest
+changes), or the controller. Nothing here has run on a real box yet; the
+proofs named are tests on made-up repositories.
+
+### 1. An ordinary project, from push to green check
+
+- There: every part by itself, each with its test. The VM tests run one small
+  job with a shell step and an upload.
+- Missing: a test of the whole way with the workflows people have (Rust, Node,
+  a job in a container, Windows). A workflow that uses `actions/checkout`
+  queues nothing today: it stands for `commonty/checkout`, which no account
+  publishes (5). `windows-lean` has run no ordinary workflow.
+- A person sees: they push, and the commit gets its check, with no change to
+  the workflow.
+- Release: none for the test; each mend says its own.
+- Proof: a VM test with such a repository, from the push to the check read
+  back on the device, and the same for Windows.
+
+### 2. A run's page
+
+- There: a list of runs, a line for each job that has ended, its log and
+  files to download, its summary; a run still going as one line.
+- Missing: a page for a run with its jobs and their steps, how long each took,
+  the log on the page, open at the step that failed, with search; the log
+  growing while the job runs; **Stop**; **Run again**, of everything, of what
+  failed or of one job. Running again is a command only and takes a whole
+  commit; stopping a run by hand does not exist.
+- A person sees: what they see on GitHub, on the page of the run.
+- Release: the app; the growing log also a box release. It uses the live log
+  built for sites, for every job, and has none of its own.
+- Proof: the page's tests and the window's walk, and a VM test that reads a
+  log while its job still runs.
+
+### 3. Pushes and schedules while no device is open
+
+- There: the device that pushed raises the run, and schedules run while one of
+  the owner's devices has the app open; a time missed is run once, late.
+- Missing: jobs that wait on others, and schedules, go no further while every
+  device is closed.
+- A person sees: the nightly run is there in the morning.
+- Release: the app, a box release, the controller.
+- Not decided. A box never gets to read a private repository for this, so it
+  is about keys and is proposed before it is built. A public repository has
+  nothing to hide from a box and may go first.
+- Proof: a VM test with the device shut down before the time comes, and one
+  that the box cannot open the private repository.
+
+### 4. A job's own token
+
+- There: nothing; a job is given no `GITHUB_TOKEN`.
+- Missing: a token for that one job, from its `permissions:`, for releases,
+  comments and checks. A fork's job gets none, it never merges or approves,
+  and it ends with the job.
+- A person sees: a release workflow makes its release; a comment by a job says
+  which run wrote it.
+- Release: the app and a box release.
+- Proof: what a token may do and what it is refused, one test each, and that
+  it stands in no log or file kept.
+
+### 5. The basic actions
+
+- There: `commonty/checkout` in `core/ci/actions`; the engine's own answer for
+  `upload-artifact`, `download-artifact` and `cache`; everything else copied
+  from GitHub on first use.
+- Missing: checkout, cache, the artifact actions and `setup-*` as part of
+  Commonty, pinned by its release, so that no `commonty` account is needed and
+  nothing is fetched from GitHub for them.
+- A person sees: nothing; the workflow works on the first push.
+- Release: the app and a box release.
+- Proof: the test of 1, with GitHub out of reach.
+
+### 6. Packages by the usual programs
+
+- There: a public repository's packages read by npm, pip, cargo and container
+  programs; publishing with `commonty git package-publish`.
+- Missing: publishing with `npm publish`, `cargo publish`, `twine` and
+  `docker push`, and reading a private repository's, with an API key; a job
+  reading its owner's private packages.
+- A person sees: the lines to copy on the Packages page, with a key made there.
+- Release: the app.
+- Proof: the stock programs against the device, as
+  `core/git/box/tests/packages.rs` does against a box.
+
+### 7. A Mac job
+
+- There: `macos-latest` is a known label, with no machine behind it.
+- Missing: an answer. The job waits for a machine that never comes, and its
+  run says "Running".
+- A person sees: at once, that Commonty has no Mac to run it, and the other
+  jobs go on.
+- Release: the app.
+- Proof: a test that the job ends at the push, with why.
+
+### After these
+
+- OIDC tokens: the issuer and the grant are built, but a job that asks for one
+  is not sent.
+- `on:` events beyond `push`, `pull_request`, `merge_group`, `schedule` and
+  `workflow_dispatch`: read and filtered, but nothing raises `release`,
+  `workflow_run`, `issues` or a pull request's labels.
+- Private jobs on a pinned box: it has no owner key to take a job with until
+  it is claimed by its console code.
+- Deleting a run's log by anyone with Write, not just the owner's devices.
+- The cache service jobs talk to while they run (the records in storage are
+  the device's side); a public or Windows job has no cache.
+- Uploading release files from the app's page (`commonty git release` does).
+- Packages not in a repository; runner images as packages (Runner images).

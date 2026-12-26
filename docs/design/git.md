@@ -1322,29 +1322,32 @@ none of them ran a job on a box.
 | `workflow_dispatch` of a workflow, with inputs | works | `a_workflow_is_started_by_hand_with_its_inputs` |
 | Jobs on `ubuntu-24.04` | partly | your boxes, or others for a public job with no secret; only the slim image is on any box, not the full one |
 | Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
-| Jobs on macOS | missing | no runner; the job is held |
+| Jobs on macOS | missing | no runner; the job waits and does not say why (ci.md) |
 | `needs`, `if`, matrix, `fail-fast`, `max-parallel`, outputs | works | `core/ci/workflow/src/graph.rs` tests, `one_job_one_leg_with_needs_filled_in` |
-| `concurrency` and `cancel-in-progress` | missing | ignored: an older run goes on |
-| Stopping a run by hand (`stop.py`) | missing | no command |
+| `concurrency` and `cancel-in-progress` | works | `a_concurrency_group_runs_one_and_keeps_the_newest_waiting`, `a_jobs_concurrency_group_holds_only_that_job`; not across two devices |
+| Stopping a run by hand (`stop.py`) | missing | no command and no button; a newer run of its group stops it |
 | Re-running | works, a commit's workflows | `a_commit_runs_again_what_did_not_pass_or_all_of_it`; not one job alone |
 | Third-party actions, pinned by commit | works | `actions_imported_and_pinned` |
+| `actions/checkout` | missing | it stands for `commonty/checkout`, which no account publishes yet; a workflow that uses it is not started and says why |
 | The repository's own composite actions (`./.github/actions/`) | unknown | the engine takes the path (`unpinned_or_expression_actions_do_not_resolve_implicitly`); no job was run |
 | Artifacts between a run's jobs | works | `what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends` |
 | Build caches | works in storage | `releases_and_caches_in_storage` |
 | Repository secrets, held to branches and workflows | works, your boxes | `secrets_stay_the_owners_and_follow_their_repository`, `a_secret_is_held_to_its_branches_and_workflows` |
-| Environments (`release`) and their secrets | missing | such a job is not sent |
-| A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command; OIDC jobs are not sent either |
+| Environments (`release`), their secrets and approval | works, your boxes | `a_job_of_an_environment_is_sent_only_as_its_rules_say`; the owner alone approves |
+| A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command (ci.md, A job's own token); OIDC jobs are not sent either |
 | Releases with notes and files | works | `releases_and_caches_in_storage`, `core/git/box/tests/releases.rs` |
 | Release files and artifacts up to 20 GB | unknown | the code sets no cap; never tried at that size |
 | Build attestations (`attest-build-provenance`) | missing | a check says which box ran a job, not what a file was built from |
 | Pull requests, issues and reviews by programs (`gh pr`, `gh issue`) | works on your computer | `commonty pr` and `issue`; `app/git/src/e2e_queue.rs` |
-| Stock git from a program with its own password | missing | the `git` command works for your own programs only; no password of a program's own |
+| Stock git from a program with its own password | works on your computer | a limited key: `core/git/keys/tests/git.rs` |
 | Waiting for checks | works | `a_waiting_program_is_woken_by_a_push` |
 | GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
-In the order they block: environments and tokens,
-so no release; `concurrency`; macOS; the scripts that call GitHub.
+In the order they block: `actions/checkout`, so nearly every workflow; a job's
+token, so no release; macOS; the scripts that call GitHub. What is built next,
+and in which order, is in ci.md (Beside GitHub Actions, Forgejo Actions and
+Woodpecker).
 
 ## The way in
 
