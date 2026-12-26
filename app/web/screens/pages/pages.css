@@ -339,6 +339,7 @@
 .pages-screen .hitem[aria-pressed="true"] { background: var(--picked); }
 .pages-screen .hfoot { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pages-screen .hfoot[hidden], .pages-screen .pbody[hidden] { display: none; }
+.pages-screen .pthen .txt:empty::after { content: "\200b"; } /* an empty line is as high as it was */
 .pages-screen .pthenbare { visibility: hidden; }
 .pages-screen .pthen .pinset .pititle { margin-bottom: 10px; }
 .pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); }

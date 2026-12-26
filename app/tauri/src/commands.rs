@@ -956,35 +956,46 @@ fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value
 // each file as it is on this device: those before one that cannot be read are in the page
 #[cfg(not(target_os = "android"))]
 fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) -> Result<serde_json::Value, String> {
+    Ok(page_files_read(paths, |name, f| device.page_file_add(page, name, f)))
+}
+
+/// Each of `paths` read, and given to `add` by its name
+#[cfg(not(target_os = "android"))]
+pub(crate) fn page_files_read(paths: Vec<std::path::PathBuf>, mut add: impl FnMut(&str, &mut std::fs::File) -> Result<serde_json::Value, String>) -> serde_json::Value {
     let mut files = vec![];
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let one = || {
+        let mut one = || {
             if path.is_dir() { return Err("a folder cannot be put into a page".to_string()); }
             let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            device.page_file_add(page, &name, &mut f)
+            add(&name, &mut f)
         };
         match one() {
             Ok(f) => files.push(f),
-            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{name}: {e}") })),
+            Err(e) => return serde_json::json!({ "files": files, "failed": format!("{name}: {e}") }),
         }
     }
-    Ok(serde_json::json!({ "files": files }))
+    serde_json::json!({ "files": files })
 }
 
 // `only`: the kind asked for, shown first in the dialog
 #[cfg(not(target_os = "android"))]
 fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
-    use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
+    page_files_from(device, page, page_files_ask(app, only))
+}
+
+/// The system's own dialog, and the files the person chose in it
+#[cfg(not(target_os = "android"))]
+pub(crate) fn page_files_ask(app: &tauri::AppHandle, only: &str) -> Vec<std::path::PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
     let mut dialog = app.dialog().file().set_title("Add files to the page");
     if let Some((name, endings)) = commonty_app_pages::attach::endings(only) {
         // (a camera writes its endings in capitals, and some systems tell the two apart)
         let both: Vec<String> = endings.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
         dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
     }
-    let picked = dialog.blocking_pick_files();
-    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+    dialog.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect()
 }
 
 #[cfg(target_os = "android")]

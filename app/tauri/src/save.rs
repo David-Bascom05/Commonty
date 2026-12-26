@@ -14,6 +14,7 @@ pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write
         use tauri::Manager;
         use tauri_plugin_dialog::DialogExt;
         let mut dialog = app.dialog().file().set_title("Save").set_file_name(&name);
+        if let Some(dir) = crate::page_export::begins(app) { dialog = dialog.set_directory(dir); }
         if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }
         let Some(place) = dialog.blocking_save_file() else { return Ok(json!({ "saved": false })) };
         let place = place.into_path().map_err(|e| format!("Nothing can be saved in that place: {e}"))?;

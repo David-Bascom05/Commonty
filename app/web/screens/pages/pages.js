@@ -195,6 +195,10 @@ function drawTaken(v, data) {
   if (same) { ed.drawContents(mirror); return; }
   ed.closeMenu();
   ed.redraw(mirror, place && on, place);
+  const put = v.under && mirror.blocks.find((b) => b.name === v.under);
+  if (!put) return;
+  v.under = null;
+  if (document.activeElement === document.body || ed.body.contains(document.activeElement)) ed.below(put);
 }
 
 // Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y: the last step this device made in the open
@@ -1381,12 +1385,14 @@ async function pickFile(b, mirror) {
     const q = find.value.trim().toLowerCase();
     const hits = things.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 100);
     list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
+      const first = !b.name;
       b.name = t.name;
       b.namespace = t.namespace ?? null;
       mirror.v.send({ do: "set_prop", block: b.id, key: "name", value: t.name });
       mirror.v.send({ do: "set_prop", block: b.id, key: "namespace", value: b.namespace });
       p.close();
       mirror.v.ed.redraw(mirror, null, 0);
+      if (first) mirror.v.ed.below(b);
     } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
   };
   find.oninput = draw;
@@ -1400,10 +1406,12 @@ async function pickPhoto(b, mirror) {
   try { await photosReady(); open = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }); } catch (e) { fail(e); return; }
   const entries = (open.first?.entries ?? []).filter((e) => e.id).slice(0, 120);
   const grid = el("div", { className: "ppick" }, ...(entries.length ? entries.map((e) => el("button", { type: "button", className: "ppicktile", ariaLabel: "Use this photo", onclick: () => {
+    const first = !b.photo;
     b.photo = e.id;
     mirror.v.send({ do: "set_prop", block: b.id, key: "photo", value: e.id });
     p.close();
     mirror.v.ed.redraw(mirror, null, 0);
+    if (first) mirror.v.ed.below(b);
   } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
   const p = await atLine(b, mirror, "Choose a photo", grid);
 }
@@ -1606,19 +1614,21 @@ const hostOf = (v, aside) => ({
   },
   drawn: () => v.marked?.(),
   // "@" or "[[" and a page's name
-  offers(text, at) {
+  offers(text, at, of) {
     const q = asked(text, at);
-    if (!q) return q;
-    const sign = text.slice(q.from, q.from + 1), who = sign === "@" ? people.now() : [];
+    if (!q) { v.asks = null; return q; }
+    // (a command asked for one of the two: only those)
+    if (of) v.asks = { of, from: q.from };
+    const only = v.asks?.from === q.from ? v.asks.of : null;
+    const sign = text.slice(q.from, q.from + 1), who = sign === "@" && only !== "pages" ? people.now() : [];
     // (the menu again once they are read)
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
-    const only = v.who === q.from;
-    const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
+    const them = named(who ?? [], q.query, only === "people" ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
+    const hits = only === "people" ? them : [...them, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !them.length ? null : "Pages", link: n.id, label: `${signOf.word(n)}${n.title || "Untitled"}`, mark: n.own && (() => signOf.image(n)), hint: "", from: q.from, to: at }))];
     // (nothing is called so: the words may go on, and a command stand in them)
     return hits.length ? { query: q.query, hits } : null;
   },
-  choose: (k, b, mirror) => (k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to)),
+  choose: (k, b, mirror) => { v.asks = null; return k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to); },
   async useOwn(id, mirror) {
     // this page has it already
     const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
@@ -1633,7 +1643,7 @@ const hostOf = (v, aside) => ({
     moveout: moveOut,
     // "@" as if typed, and only people behind it
     // (the spaces may be read only after the page)
-    get person() { return spacesOf().length ? (b) => { v.who = v.ed.putHere(b, "@"); v.ed.ask(); } : undefined; },
+    get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
