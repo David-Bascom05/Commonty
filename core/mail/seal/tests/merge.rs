@@ -1,6 +1,6 @@
 // The inbox list's merge (index.rs): any two or three devices' changes, in
 // any order and repeated.
-use commonty_mail::index::{Entry, Index};
+use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::summary::Checks;
 use proptest::prelude::*;
 use std::time::Instant;
@@ -144,4 +144,19 @@ fn fifty_thousand_messages_merge_quickly() {
     assert!(!out.is_empty());
     // unoptimised test builds: the release build is several times faster
     assert!(took.as_secs() < 10, "{took:?}");
+}
+
+// Every message is in one folder, whatever was marked of it: what the member
+// sent stays in Sent
+#[test]
+fn every_message_is_in_one_folder() {
+    let mut entries = Vec::new();
+    for (sent, spam) in [(false, None), (false, Some(true)), (false, Some(false)), (true, None), (true, Some(true)), (true, Some(false))] {
+        entries.push(Entry { sent, spam, ..entry(entries.len() as u32) });
+    }
+    let index = Index { entries };
+    let folder = |sent, spam| index.list(&Filter { sent, spam, ..Filter::default() });
+    let (inbox, sent, spam) = (folder(false, false), folder(true, false), folder(false, true));
+    assert_eq!((inbox.len(), sent.len(), spam.len()), (2, 3, 1));
+    assert!(sent.iter().all(|e| e.sent));
 }
