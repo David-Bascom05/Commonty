@@ -66,7 +66,7 @@ impl SharedGitExt for Device {
             let local = commonty_git::app::Local::new(&dir, &username).within({
                 let sitting = self.this_sitting();
                 move || sitting.as_ref()?.stands()
-            });
+            }).with_pieces(crate::local::pieces(self));
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
             local.run(&mut storage, action)
         })
@@ -104,7 +104,7 @@ impl SharedGitExt for Device {
         }
         let name = match &action {
             Action::Repo { repo } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
-            | Action::Blob { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. } | Action::Archive { repo, .. }
+            | Action::Blob { repo, .. } | Action::Bytes { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. } | Action::Archive { repo, .. }
             | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
             | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
             | Action::DeleteBranch { repo, .. } => repo,
