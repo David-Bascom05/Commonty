@@ -12,6 +12,7 @@ crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struc
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub backups: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub error: Option<String>
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub mods: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub plan: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub players: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub settings: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub status: Value
