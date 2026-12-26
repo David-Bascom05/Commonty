@@ -81,6 +81,9 @@ pub struct Inner {
     // the last sync that took in what the others wrote (`view_age`): when it
     // began, by this device's clock; 0 when not read from the disk yet
     pub(crate) heard: u64,
+    // when the newest sync began in which every box answered and every other
+    // device's catalog was read, and in which sitting (`heard_whole`)
+    pub(crate) heard_whole: Option<(u64, std::time::Instant)>,
     // when a sync last ended, whatever it brought; 0 for none since the start
     ended: u64,
     // whether that one ended well
@@ -643,6 +646,7 @@ impl Device {
                 settings,
                 synced: 0,
                 heard: 0,
+                heard_whole: None,
                 ended: 0,
                 network: None,
                 seen: seen.clone(),
@@ -1392,7 +1396,7 @@ impl Device {
         steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
-        let asked = now();
+        let (asked, began) = (now(), std::time::Instant::now());
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
@@ -1407,6 +1411,7 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
+                    self.note_heard_whole(whole, began);
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
                     } else {
@@ -1794,6 +1799,25 @@ impl Device {
         if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
             eprintln!("sync: when it was is not kept: {e}");
         }
+    }
+
+    // A sync begun at `began` has ended: noted for `heard_whole` if it was
+    // whole and left no call for someone. That is only looked at (`left_calls`):
+    // whoever ends the pass still has to be told of it (`gave_way`)
+    fn note_heard_whole(&self, whole: bool, began: std::time::Instant) {
+        if whole && !self.giving.left_calls() {
+            let sitting = self.session();
+            self.inner().heard_whole = sitting.map(|s| (s, began));
+        }
+    }
+
+    /// When the newest sync of this sitting began in which a box answered,
+    /// and all of them did, and every other device's catalog was read: what
+    /// goes for good goes by that, not by what this device alone knows. None
+    /// before the first
+    pub fn heard_whole(&self) -> Option<std::time::Instant> {
+        let sitting = self.session()?;
+        self.inner().heard_whole.filter(|(s, _)| *s == sitting).map(|(_, at)| at)
     }
 
     /// Seconds since this device last took in what the others wrote, in this
@@ -4854,6 +4878,25 @@ pub(crate) mod tests {
         assert!(d.unlocked_now().is_ok());
         assert_eq!(d.sync_whole(), Ok(true));
         assert_eq!(d.get_file("beans.txt").unwrap(), b"beans");
+    }
+
+    // A sync that left a call for someone is not whole, for what goes for good
+    // by it and for everyone who asks after that
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_that_left_a_call_is_whole_to_nobody() {
+        use commonty_storage::boxes::PieceStore as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        let box_ = crate::net::Reach::new(slow);
+        d.giving.wait_begins();
+        assert!(d.giving.within(|| box_.free()).is_err(), "left");
+        d.giving.wait_ends();
+        let before = d.heard_whole();
+        assert_eq!(d.sync_whole(), Ok(false), "taken for a whole one after the look");
+        assert_eq!(d.heard_whole(), before, "noted as whole");
+        assert_eq!(d.sync_whole(), Ok(true));
+        assert!(d.heard_whole() > before);
     }
 
     // Someone changes something all the time: the sync still ends, and what
