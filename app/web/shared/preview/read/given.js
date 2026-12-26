@@ -13,7 +13,7 @@ function bytesOf(from) {
   return out;
 }
 
-// `read({ kind, old, now })`: one of `kinds`, `old` and `now` the bytes,
+// `read({ kind, name, old, now })`: one of `kinds`, the file's name, `old` and `now` the bytes,
 // undefined where there are none; `asked(data)` for what the page asks later
 export function serve(kinds, read, asked) {
   let pieces = {};
@@ -21,7 +21,7 @@ export function serve(kinds, read, asked) {
     if (data.piece !== undefined) { (pieces[data.of] ??= []).push(data.piece); return; }
     try {
       if (data.ask !== undefined) { await asked(data); return; }
-      const all = { ...data, ...pieces }, file = { kind: data.kind };
+      const all = { ...data, ...pieces }, file = { kind: data.kind, name: String(data.name ?? "").slice(-300) };
       pieces = {};
       if (!kinds.includes(file.kind)) throw new Bad("This file can't be read.");
       for (const k of ["old", "now"]) {
