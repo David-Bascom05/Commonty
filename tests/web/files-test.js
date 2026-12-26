@@ -534,7 +534,7 @@ tests["photos are shown by their names, opened, and changed nowhere here"] = asy
     check("nothing of Photos changed", !device.changed.some((d) => ["trash", "hide", "edit", "caption", "favourite"].includes(d)), device.changed);
     document.querySelector(".ph-bar button").click();
     await until("back at it", () => picked().join() === id(1));
-  } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
+  } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
 };
 
 // films and songs stand in Files by the names Movies and Music give them
