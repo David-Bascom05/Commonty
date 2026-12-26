@@ -14,10 +14,12 @@ export function asked(text, at) {
   return { from: at - query.length - (m[2] === undefined ? 1 : 2), query };
 }
 
-// the word behind a "/" right before the cursor, within a line
+// the word or words behind a "/" right before the cursor, within a line or before its words
 export function commandAsked(text, at) {
-  const m = /[\s(]\/([^\s/]{0,30})$/.exec(text.slice(0, at));
-  return m ? { from: at - m[1].length - 1, to: at, query: m[1] } : null;
+  const m = /(?:^|[\s(])\/((?:[^\s/]+ )*[^\s/]*)$/.exec(text.slice(0, at));
+  // (behind a space it may be a text that goes on)
+  if (!m || m[1].length > 30 || m[1].endsWith(" ")) return null;
+  return { from: at - m[1].length - 1, to: at, query: m[1] };
 }
 
 // the word behind a ":" right before the cursor, for an emoji

@@ -1,33 +1,68 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { KINDS, found, shortcut } from "./kinds.js";
+import { readFileSync } from "node:fs";
+import { COLOURS, KINDS, LINES, TURNS, found, inCell, shortcut } from "./kinds.js";
 
-const first = (q) => found(q)[0]?.type;
 const all = (q) => found(q).map((k) => k.type);
 
-test("a kind is found by the words people use for it", () => {
+const name = (k) => k.does ?? k.only ?? k.type;
+
+test("a command is found by any word a person would try", () => {
   const by = {
-    todo: ["check", "checkbox", "Checkbox", "todo", "to-do", "to do", "task", "tick", "checklist"],
-    bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps"],
-    h1: ["h1", "heading", "title", "head", "header"], h2: ["h2", "heading 2", "subtitle"], h3: ["h3", "heading3"],
-    divider: ["divider", "line", "rule", "separator"],
-    attach: ["file", "attachment", "upload", "photo", "image", "picture", "img", "video", "sound", "pdf"], file: ["insert"], toggle: ["toggle", "fold", "collapse"], callout: ["callout", "note", "tip"], toc: ["contents", "toc", "outline"], today: ["today", "date"], link: ["link", "mention"], quote: ["quote"], code: ["code", "snippet"], text: ["text", "paragraph"], page: ["page", "subpage", "sub-page"], table: ["table", "grid"], database: ["database", "spreadsheet", "board"],
+    text: ["text", "paragraph", "plain"], h1: ["h1", "heading", "title", "head", "header", "heading 1"], h2: ["h2", "heading 2", "subtitle"], h3: ["h3", "heading3"],
+    todo: ["check", "checkbox", "Checkbox", "todo", "to-do", "to do", "task", "tick", "checklist", "todo list"],
+    bullet: ["bullet", "bulleted list", "points", "list"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
+    quote: ["quote", "blockquote"], callout: ["callout", "note", "tip", "info"], code: ["code", "snippet"], divider: ["divider", "line", "rule", "separator"],
+    toc: ["contents", "toc", "outline", "table of contents"],
+    table: ["table", "grid", "simple table", "rows", "columns"], database: ["database", "spreadsheet", "board", "calendar", "gallery", "kanban", "timeline"],
+    page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
+    web: ["web", "web link", "url", "website", "bookmark", "address"],
+    image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
+    today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],
+    turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
+    copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
+    tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
+    history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };
-  for (const [type, words] of Object.entries(by)) for (const w of words) assert.equal(first(w), type, w);
+  for (const [what, words] of Object.entries(by)) for (const w of words) assert.equal(found(w)[0] && name(found(w)[0]), what, w);
+  // and each is found by something
+  assert.deepEqual([...new Set(KINDS.map(name))].filter((n) => !by[n] && !["photo", "file"].includes(n)), []);
+});
+
+test("a page's commands all lead to one", () => {
+  for (const q of ["link to page", ..."link page mention insert embed".split(" ")]) assert.ok(all(q).includes("link"), q);
 });
 
 test("a word for several kinds offers them all", () => {
   assert.deepEqual(all("head"), ["h1", "h2", "h3"]);
   assert.deepEqual(all("list"), ["bullet", "number", "todo", "toggle"]);
-  assert.deepEqual(all(""), KINDS.map((k) => k.type));
   assert.deepEqual(all("nothing like it"), []);
+  assert.deepEqual(found("red").map((k) => k.label), ["Red", "Red behind"]);
+  assert.equal(found("background")[0].does, "colour");
+  assert.equal(found("background").filter((k) => k.key === "highlight").length, 10);
+});
+
+test("without a word: every command in its group, and not what is only for a search", () => {
+  const l = found("");
+  assert.ok(l.length < 40 && l[0].group && l.every((k) => !k.quiet && (k.sign || k.icon)));
+  assert.deepEqual(l.filter((k) => k.group).map((k) => k.group), ["Text", "Tables", "Pages and links", "Photos and files", "In the text", "This line"]);
+  // one letter finds no colour and no turn
+  assert.ok(found("r").every((k) => !k.quiet));
+});
+
+test("what a line becomes, its colours, and what a cell takes", () => {
+  assert.deepEqual(TURNS.map((k) => k.type), LINES.map((k) => k.type));
+  const kit = readFileSync(new URL("../../shared/kit/tones.js", import.meta.url), "utf8");
+  for (const { tone } of COLOURS) assert.ok(!tone || kit.includes(`["${tone}", `), tone);
+  assert.equal(COLOURS.length, 20);
+  assert.deepEqual([...new Set(KINDS.filter(inCell).map(name))], ["link", "web", "today", "emoji", "colour", "tone"]);
 });
 
 test("a photo and a file come from this device, or from the app that has them", () => {
   const said = (q) => found(q).map((k) => [k.only ?? k.type, k.label]).slice(0, 2);
   for (const q of ["photo", "image"]) assert.deepEqual(said(q), [["image", "Photo from this device"], ["photo", "Photo from Photos"]]);
   assert.deepEqual(said("file"), [["attach", "File from this device"], ["file", "File from Files"]]);
-  assert.deepEqual(found("pdf").map((k) => k.only), ["pdf"]);
+  assert.deepEqual(found("pdf").map(name), ["pdf", "export"]);
 });
 
 test("Markdown at the start of a line", () => {
