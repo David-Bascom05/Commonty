@@ -23,6 +23,32 @@ function shown(e, view, seen) {
   return true;
 }
 
+/** Whether a person can see `e`, more strictly than `shown`: not faded, cut
+ *  off or under something else. `ours(x)`: the menu, which may lie over it */
+function clear(e, ours = () => false) {
+  const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
+  let [left, top, right, bottom, seen] = [r.left, r.top, r.right, r.bottom, 1];
+  if (!shown(e, view, new Map())) return false;
+  for (let at = e; at; at = at.parentElement ?? at.getRootNode().host) {
+    const s = view.getComputedStyle(at);
+    seen *= Number(s.opacity);
+    if (seen < 0.4 || s.clipPath !== "none" || (s.clip && s.clip !== "auto") || (s.maskImage ?? "none") !== "none" || /opacity|blur/.test(s.filter)) return false;
+    // cut off by what it is in; the page itself scrolls
+    if (at !== e && at !== document.body && at !== document.documentElement) {
+      const b = at.getBoundingClientRect(), cuts = (o) => o === "hidden" || o === "clip";
+      if (cuts(s.overflowX)) [left, right] = [Math.max(left, b.left), Math.min(right, b.right)];
+      if (cuts(s.overflowY)) [top, bottom] = [Math.max(top, b.top), Math.min(bottom, b.bottom)];
+    }
+  }
+  if (right - left < 8 || bottom - top < 8) return false;
+  // past the side the page scrolls to, nobody gets
+  if (left + view.scrollX >= Math.max(document.documentElement.scrollWidth, view.innerWidth)) return false;
+  const x = (left + right) / 2, y = (top + bottom) / 2;
+  if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return true; // to be scrolled to
+  const over = e.getRootNode().elementsFromPoint(x, y).find((o) => !ours(o));
+  return over === e;
+}
+
 function label(e) {
   const root = e.getRootNode();
   const by = (e.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => text(root.getElementById?.(id))).join(" ");
@@ -79,5 +105,5 @@ function read(root) {
   });
   return { fields, at: (id) => elements[id] };
 }
-globalThis.commonty = { ...globalThis.commonty, read };
+globalThis.commonty = { ...globalThis.commonty, read, clear };
 }
