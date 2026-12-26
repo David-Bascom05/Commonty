@@ -742,6 +742,9 @@ fn begin(device: &Device) {
     shortcut(device, mac::run);
     #[cfg(windows)]
     shortcut(device, windows::run);
+    // a phone has no shortcut
+    #[cfg(target_os = "android")]
+    let _ = device;
 }
 
 /// Turned off: no shortcut, a recording under way thrown away with its audio, and the models let go
