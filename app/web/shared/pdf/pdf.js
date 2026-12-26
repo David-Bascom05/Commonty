@@ -66,7 +66,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const less = tool("Zoom out", "minus", () => step(-1));
   const more = tool("Zoom in", "plus", () => step(1));
   const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
-  const lists = tool("Contents", "menu", () => listTo(side.hidden), { hidden: true, none: true });
+  const lists = tool("Contents", "menu", () => listTo(listed === "contents" ? null : "contents"), { hidden: true, none: true });
+  const remarks = tool("Comments", "comments", () => listTo(listed === "comments" ? null : "comments"), { hidden: true });
   const back = tool("Back to where you were", "back", goBack, { hidden: true });
 
   // what the person can do to the PDF, `key` while it is under way: a symbol each, and in a narrow window one for
@@ -96,7 +97,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
-    m.menuButton(also, () => [lists, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: b.onclick })), { label: "More", align: "end" });
+    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: b.onclick })), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -105,7 +106,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const searchbar = el("span", { className: "pdfv-search" }, find, found, hops);
   const seek = tool("Search", "search", () => seekTo(true));
   const unseek = tool("Close the search", "x", () => { find.value = ""; find._last = null; search(""); seekTo(false); });
-  const view = el("span", { className: "pdfv-group", role: "group", ariaLabel: "View" }, lists, where, count, back, less, size, more);
+  const view = el("span", { className: "pdfv-group", role: "group", ariaLabel: "View" }, lists, remarks, where, count, back, less, size, more);
   // one row; what is not for this window's width is hidden by `fit`
   const bar = el("c-toolbar", { className: "pdfv-tools", label: "PDF", items: [
     ...(onClose ? [name] : []), view, ...groups.flatMap((g) => [null, g.all, g.one]), "fill", searchbar, seek, unseek, copies, prints, also,
@@ -135,6 +136,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     }
     view.hidden = name.hidden = only;
     lists.hidden = small || lists.none;
+    remarks.hidden = small;
     less.hidden = more.hidden = size.hidden = small;
     searchbar.hidden = small && !seeking;
     seek.hidden = !small || seeking;
@@ -293,29 +295,60 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } });
   }
 
-  // the contents list, read when it is first shown
-  let headings = null;
-  async function listTo(show) {
-    if (show && !headings) {
+  // beside the pages: the contents list or the comments, each read when it is first shown
+  let headings = null, listed = null, telling = 0;
+  async function listTo(what) {
+    if (what === "contents" && !headings) {
       try { headings = (await ask({ do: "contents" })).contents; }
       catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); return; }
       if (closed) return;
+    }
+    listed = what;
+    lists.pressed = what === "contents";
+    remarks.pressed = what === "comments";
+    side.ariaLabel = what === "comments" ? "Comments" : "Contents";
+    side.hidden = !what;
+    telling += 1;
+    if (what !== "comments") marks.tell(null);
+    if (what === "contents") {
       side.replaceChildren(...headings.map((h) => h.page === undefined
         ? el("span", { text: h.title, style: `--deep: ${Math.min(h.depth, 6)}` })
         // a line of a list that goes as deep as the file says: the kit's rows and trees are of files and sections
         : el("button", { type: "button", text: h.title || `Page ${h.page + 1}`, title: h.title, style: `--deep: ${Math.min(h.depth, 6)}`, onclick: () => { // a line of the list
-          // on a phone it lies over the pages
-          if (getComputedStyle(side).position === "absolute") listTo(false);
+          aside();
           follow(h.page, h.down);
         } })));
+      headed();
+    } else if (what === "comments") await tellAll(telling);
+  }
+  // on a phone the list lies over the pages
+  const aside = () => { if (getComputedStyle(side).position === "absolute") listTo(null); };
+  // the comments of page after page, as they are read
+  async function tellAll(mine) {
+    side.replaceChildren();
+    const gone = () => closed || mine !== telling;
+    for (let from = 0; from !== null;) {
+      let more;
+      try { more = await ask({ do: "comments", from }); }
+      catch (e) { if (!gone()) side.replaceChildren(el("c-notice", { failure: e })); return; }
+      if (gone()) return;
+      side.append(...more.comments.map((m) => {
+        const line = (by, text) => el("span", {}, by ? el("b", { text: `${by}: ` }) : null, text);
+        const row = el("button", { type: "button", className: "pdfv-remark", onclick: () => { // a comment of the list
+          for (const r of side.children) r.ariaCurrent = r === row ? "true" : null;
+          aside();
+          follow(m.page, Math.max(0, (m.spot?.[1] ?? (m.boxes ? m.boxes[0][1] : Math.min(...m.lines.flat().map(([, y]) => y)))) - 60));
+          marks.tell(m);
+        } }, el("small", { text: `Page ${m.page + 1}` }), m.text && m.kind !== "text" && m.kind !== "stamp" ? line(m.by, m.text) : null, m.answers.map((a) => { const l = line(a.by, a.text); l.className = "pdfv-answer"; return l; }));
+        return row;
+      }));
+      from = more.next;
     }
-    side.hidden = !show;
-    lists.pressed = show;
-    headed();
+    if (!side.children.length) side.append(el("span", { text: "No comments in this PDF." }));
   }
   // the heading being read under
   function headed() {
-    if (side.hidden || !headings || !sizes.length) return;
+    if (listed !== "contents" || !headings || !sizes.length) return;
     const { i, fy } = spot(40), down = fy * sizes[i].h;
     const now = headings.findLastIndex((h) => h.page < i || (h.page === i && (h.down ?? 0) <= down));
     const was = side.querySelector("[aria-current]"), is = side.children[now];
@@ -589,7 +622,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     headings = null;
     trail = [];
     back.hidden = true;
-    if (!side.hidden) listTo(true);
+    if (listed) listTo(listed);
     marks.lay();
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
@@ -617,9 +650,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function reading(key = null, by = null) {
     mode = key && { key, by };
     root.classList.toggle("pdfv-busy", Boolean(mode));
+    // what was changed may be a comment
+    if (!mode && listed === "comments") listTo(listed);
     for (const it of groups.flatMap((g) => g.things)) if (it.key) it.button.pressed = it.key === key;
     // these are of the PDF as it was last saved
-    lists.disabled = copies.disabled = prints.disabled = Boolean(mode);
+    lists.disabled = remarks.disabled = copies.disabled = prints.disabled = Boolean(mode);
   }
   const marks = pdfMarks(root, pages, {
     ask,
@@ -631,6 +666,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       });
     },
     onDone: () => reading(),
+    // its kind is the tool it was made with
+    onAnswer: arrange ? (m) => begin(() => { reading(m.kind, marks); marks.open(m.kind, m); }) : null,
   });
   const form = pdfForm(root, pages, {
     ask,
@@ -642,7 +679,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   });
   const redact = pdfRedact(root, pages, {
     ask,
-    onReplaced: (id, now) => { session = id; sizes = now; lists.none = fills.none = side.hidden = true; fit(); lists.pressed = false; lay(); },
+    onReplaced: (id, now) => { session = id; sizes = now; lists.none = fills.none = true; listTo(null); fit(); lay(); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
   // the pages as they are with text changed and not saved yet

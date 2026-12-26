@@ -42,18 +42,29 @@ pub struct Found {
     pub mark: Mark,
     /// who made it, as the file says
     pub by: String,
-    /// what was answered to it, and by whom
-    pub answers: Vec<(String, String)>,
+    pub answers: Vec<Answer>,
+}
+
+/// What was answered to a mark
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// its place among the page's annotations
+    pub at: usize,
+    /// who wrote it, as the file says
+    pub by: String,
+    pub text: String,
 }
 
 /// What is to become of a page's marks
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    /// the mark at this place among the page's annotations taken off
+    /// the mark, or the answer to one, at this place among the page's annotations taken off
     Off(usize),
     On(Mark),
     /// the mark at this place made like this one: what else it holds (who made it, a comment, answers) stays
     To(usize, Mark),
+    /// these words answered to the mark at this place
+    Answer(usize, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,7 +211,7 @@ pub fn marks(doc: &Document, page: &Page) -> Vec<Found> {
     let answers = answers(doc, &list);
     let layers = Layers::of(doc);
     list.iter().enumerate().filter(|(at, (_, d))| !answers.contains_key(at) && !layers.hides(doc, d.get(&key("OC")))).filter_map(|(at, (_, d))| {
-        let of = answers.iter().filter(|(_, to)| **to == at).map(|(i, _)| (text(doc, &list[*i].1, "T"), text(doc, &list[*i].1, "Contents")));
+        let of = answers.iter().filter(|(_, to)| **to == at).map(|(i, _)| Answer { at: *i, by: text(doc, &list[*i].1, "T"), text: text(doc, &list[*i].1, "Contents") });
         Some(Found { at, mark: read(doc, page, d)?, by: text(doc, d, "T"), answers: of.collect() })
     }).collect()
 }
@@ -408,9 +419,10 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         let there: BTreeMap<usize, Found> = marks(doc, page).into_iter().map(|f| (f.at, f)).collect();
         let (mut gone, mut met) = (BTreeSet::new(), BTreeSet::new());
         for c in &changes {
-            let (Change::Off(at) | Change::To(at, _)) = c else { continue };
-            // marks alone, and each once
-            if !there.contains_key(at) || !met.insert(*at) {
+            let (Change::Off(at) | Change::To(at, _) | Change::Answer(at, _)) = c else { continue };
+            let answer = matches!(c, Change::Off(_)) && there.values().any(|f| f.answers.iter().any(|a| a.at == *at));
+            // marks and answers alone, and each once; a mark can be answered often
+            if !(there.contains_key(at) || answer) || (!matches!(c, Change::Answer(..)) && !met.insert(*at)) {
                 return Err(Refused::OtherFile);
             }
             if let Change::Off(at) = c {
@@ -429,12 +441,16 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         let mut list = annotations(doc, page);
         // answers go with what they answer
         let all: Vec<(Object, Dict)> = list.iter().map(|a| (a.clone(), doc.resolve(a).as_dict().cloned().unwrap_or_default())).collect();
-        let gone: BTreeSet<usize> = gone.iter().copied().chain(answers(doc, &all).into_iter().filter(|(_, to)| gone.contains(to)).map(|(i, _)| i)).collect();
+        let talks = answers(doc, &all);
+        let gone: BTreeSet<usize> = gone.iter().copied().chain(talks.iter().filter(|(_, to)| gone.contains(to)).map(|(i, _)| *i)).collect();
+        if changes.iter().any(|c| matches!(c, Change::Answer(at, _) if gone.contains(at))) {
+            return Err(Refused::OtherFile);
+        }
         words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty());
         let mut new = vec![];
         for c in &changes {
             let (was, m) = match c {
-                Change::Off(_) => continue,
+                Change::Off(_) | Change::Answer(..) => continue,
                 Change::On(m) => (None, m),
                 Change::To(at, m) => (Some(*at), m),
             };
@@ -469,6 +485,29 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
                 Some((at, None)) => list[at] = out.add(Object::Dict(d))?,
                 None => new.push(out.add(Object::Dict(d))?),
             }
+        }
+        // what answered an answer now gone answers the mark
+        for (i, first) in talks.iter().filter(|(i, _)| !gone.contains(i)) {
+            let to = all[*i].1.get(&key("IRT")).and_then(Object::as_ref);
+            if gone.iter().any(|g| to.is_some() && all[*g].0.as_ref() == to) {
+                let (Some(r), Some(first)) = (list[*i].as_ref().filter(|r| clean.is(r.num)), list[*first].as_ref()) else {
+                    return Err(Refused::Damaged("an object to change was not read whole"));
+                };
+                let mut d = all[*i].1.clone();
+                d.insert(key("IRT"), Object::Ref(first));
+                out.changed.insert(r.num, Object::Dict(d));
+            }
+        }
+        for c in &changes {
+            let Change::Answer(at, words) = c else { continue };
+            if words.trim().is_empty() || words.chars().count() > MOST_TEXT {
+                return Err(Refused::TooMuch);
+            }
+            // an answer names what it answers by its number
+            if list[*at].as_ref().is_none() {
+                list[*at] = out.add(Object::Dict(all[*at].1.clone()))?;
+            }
+            new.push(out.add(Object::Dict(answer(doc, &all[*at].1, list[*at].clone(), words, page)))?);
         }
         // the window some programs open for a mark goes with it
         let popups: Vec<Object> = gone.iter().filter_map(|g| doc.resolve(&list[*g]).as_dict()?.get(&key("Popup")).cloned()).collect();
@@ -580,6 +619,15 @@ fn note(color: [u8; 3], [x, y]: [f64; 2], page: &Page) -> Result<(Dict, Stream),
     // printed, and neither turned nor made larger with the page
     d.insert(key("F"), Object::Int(4 + 8 + 16));
     Ok((d, form(look, &[0.0, 0.0, SIGN, SIGN], Dict::new())))
+}
+
+// an answer (12.5.6.2): a note that is not on the page itself, which readers show with what it answers
+fn answer(doc: &Document, to: &Dict, of: Object, words: &str, page: &Page) -> Dict {
+    let rect = numbers(doc, to, "Rect").try_into().unwrap_or([0.0; 4]);
+    let mut d = annotation("Text", &rect, [1.0, 0.9, 0.4], page);
+    // hidden, as other programs write theirs, so that none draws a sign for it
+    d.extend([(key("F"), Object::Int(2 + 4 + 8 + 16)), (key("IRT"), of), (key("RT"), name("R")), (key("Contents"), said(words))]);
+    d
 }
 
 /// How high a box is around so many lines

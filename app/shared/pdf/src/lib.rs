@@ -404,7 +404,7 @@ impl Viewer {
         let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
         Ok(there.iter().map(|f| {
             let [r, g, b] = f.mark.color;
-            let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
+            let answers: Vec<Value> = f.answers.iter().map(|a| json!({ "at": a.at, "by": a.by, "text": a.text })).collect();
             let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
             match &f.mark.shape {
                 Shape::Text { at, size, wide } => {
@@ -425,6 +425,26 @@ impl Viewer {
             }
             out
         }).collect())
+    }
+
+    /// Its comments from page `from` on, as far as `SEARCH_MS` goes, and the page to go on from: the marks that
+    /// hold words beside the page, or answers, each as `marks` has it, with its `page`
+    pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure> {
+        let (begun, mut out) = (std::time::Instant::now(), vec![]);
+        for n in from..self.pages.len() {
+            if n > from && (out.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
+                return Ok((out, Some(n)));
+            }
+            let Value::Array(there) = self.marks(n)? else { continue };
+            out.extend(there.into_iter().filter(|m| {
+                let on_page = m["kind"] == "text" || m["kind"] == "stamp";
+                m["answers"].as_array().is_some_and(|a| !a.is_empty()) || (!on_page && m["text"] != "")
+            }).map(|mut m| {
+                m["page"] = json!(n);
+                m
+            }));
+        }
+        Ok((out, None))
     }
 
     fn places(&self, cancel: &Cancel) -> Result<&Places, Failure> {
@@ -613,7 +633,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -652,6 +672,12 @@ impl Sessions {
             Some("contents") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 Ok(json!({ "contents": v.outline(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
+            Some("comments") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let from = usize::try_from(action["from"].as_u64().unwrap_or(0)).map_err(|_| "no such page")?;
+                let (comments, next) = v.comments(from).map_err(|e| e.to_string())?;
+                Ok(json!({ "comments": comments, "next": next }))
             }
             Some("search") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -747,7 +773,8 @@ fn rowed(rows: &[String], size: f64) -> Value {
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
 /// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
+/// `"answers": [[page, at, text]]` are said to the marks at those places; an answer goes by `gone`
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
@@ -772,7 +799,9 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
         let mark = Mark { color: color(&m["color"])?, shape, text: m["text"].as_str()?.to_string() };
         Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
     });
-    gone.chain(new).collect()
+    let none = vec![];
+    let said = marks["answers"].as_array().unwrap_or(&none).iter().map(|a| Some((int(&a[0])?, Change::Answer(int(&a[1])?, a[2].as_str()?.to_string()))));
+    gone.chain(new).chain(said).collect()
 }
 
 fn bounds(b: &Value) -> Option<Bounds> {

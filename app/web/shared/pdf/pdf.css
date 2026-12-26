@@ -57,7 +57,14 @@
 .pdfv .pdfv-side > * { display: block; width: 100%; padding: 8px 8px 8px calc(8px + var(--deep) * 16px); border: 0; border-radius: var(--r); background: none; color: var(--ink-2); font: 400 var(--t-sm)/1.4 var(--sans); text-align: left; overflow-wrap: anywhere; }
 .pdfv .pdfv-side button { cursor: pointer; }
 .pdfv .pdfv-side button:hover { background: var(--ground); }
+.pdfv .pdfv-side .pdfv-remark { --deep: 0; }
+.pdfv .pdfv-remark > * { display: block; white-space: pre-wrap; }
+.pdfv .pdfv-remark small { color: var(--ink-3); font-size: var(--t-xs); }
+.pdfv .pdfv-remark .pdfv-answer { display: block; margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
 .pdfv .pdfv-side [aria-current] { background: var(--picked); color: var(--navy); font-weight: 600; }
+/* a comment's words and the answers to it, in their popup */
+.pdfv-line { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdfv-answer { display: flex; align-items: flex-start; gap: 8px; }
 /* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
 /* a page with its picture (pdf.js) is a layer of its own, laid out by itself: what comes into it does not lay out the
    others. Only those near the view: hundreds of layers make each zoom and scroll slow */
@@ -75,7 +82,7 @@
 .pdfv .pdfv-draws .pdfv-marks { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-inks .pdfv-marks { cursor: crosshair; touch-action: none; }
 .pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
-.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
+.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i, .pdfv .pdfv-told i { outline: 2px solid var(--navy); outline-offset: 1px; }
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
