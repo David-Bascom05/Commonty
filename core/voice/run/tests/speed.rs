@@ -180,7 +180,7 @@ fn from_the_last_word_to_the_text() {
         }
         for (seconds, (mut took, wrong, all)) in of {
             took.sort_by(f32::total_cmp);
-            println!("SUMMARY\t{name}\t{seconds} s of speech, {} times\tmedian {:.2} s, longest {:.2} s\tword errors {wrong} of {all}", took.len(), took[took.len() / 2], took[took.len() - 1]);
+            println!("SUMMARY\t{name}\t{seconds} s of speech, {} times\tmedian {:.2} s, longest {:.2} s\tword errors {wrong} of {all}", took.len(), (took[(took.len() - 1) / 2] + took[took.len() / 2]) / 2.0, took[took.len() - 1]);
         }
     }
 }

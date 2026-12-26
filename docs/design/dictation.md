@@ -1007,6 +1007,17 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   computer is, so the words can differ from one time to the next. **The goal, under 1 s for 5 s of speech and under 1.5 s for 30 s, is not reached on this
   computer.** What is left is what every answer costs: the last five seconds are encoded (0.4 s), what is new is read (0.3 s), the words of the piece
   so far are checked (0.2 to 0.5 s), and the last few are written (0.04 s each).
+- **A quiet or noisy room** (`core/voice/run/tests/speed.sh`, which measures any computer with one command; 13 recordings, 431 words, one round;
+  the noise is mixed in, no real microphone; on another machine of the same kind, faster than the one above, so the times are not to be compared):
+
+  | sound | 5 s | 15 s | 30 s | word errors |
+  |---|---|---|---|---|
+  | as recorded | 0.6 s | 0.7 s | 0.7 s | 14 |
+  | far from the microphone: 30 dB softer, hiss 20 dB under the speech | 0.6 s | 0.9 s | 0.9 s | 22 |
+  | a fan: a low rush 10 dB under the speech | 0.6 s | 0.9 s | 0.8 s | 17 |
+  | someone else talking, 10 dB under the speech | 0.7 s | 1.3 s | 0.8 s | 32 |
+
+  Someone else talking is what does harm: some of their words get in.
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s, stretched on a loaded machine by timing a fixed piece of arithmetic), so that this cannot come back unseen.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
