@@ -117,6 +117,10 @@ struct Local {
     // free a file is on this clock too (photos' library.rs)
     #[serde(default)]
     marked: BTreeMap<String, i64>,
+    // what this version does not know of a record is in `lib` too. Kept by an
+    // older one, it is not, and every record is read once more
+    #[serde(default)]
+    whole: bool,
 }
 
 /// A video kept on this device for watching offline (movies.md, Downloads),
@@ -248,7 +252,11 @@ impl Movies {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str, recent: u64) -> Result<Movies, String> {
         if !ok_name(space) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
-        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if !local.whole {
+            local.stamps.clear();
+            local.whole = true;
+        }
         let recent = Recent::new(dir, key, recent, cache::MOVIES)?;
         Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default(), freed: Default::default() })
     }
@@ -442,7 +450,7 @@ impl Movies {
         let p = Parsed { title: name.to_string(), year, ..Default::default() };
         if let Some(t) = self.local.lib.find_title(kind, &p) { return Ok(t.id.clone()); }
         let id = random_id()?;
-        let t = Title { id: id.clone(), kind, name: name.to_string(), year, tmdb: None, unmatched: false, added: now, main: None, still: None, trashed: None };
+        let t = Title { id: id.clone(), kind, name: name.to_string(), year, tmdb: None, unmatched: false, added: now, main: None, still: None, trashed: None, other: Default::default() };
         self.put_new(b, &title_name(&id), &t)?;
         self.local.lib.titles.insert(id.clone(), t);
         self.save()?;
@@ -494,7 +502,7 @@ impl Movies {
         }
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None, other: Default::default() };
         self.put_new(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
@@ -952,14 +960,9 @@ impl Movies {
         let was = self.local.lib.titles.get(title).ok_or("no such title")?.clone();
         let t = self.change_here(b, &title_name(title), &was, |t: &mut Title| t.trashed = Some(now))?;
         self.local.lib.titles.insert(title.to_string(), t);
-        for id in self.videos_of(title) {
-            let was = self.local.lib.videos[&id].clone();
-            let v = self.change_here(b, &video_name(&id), &was, |v: &mut Video| {
-                v.trashed.get_or_insert(now);
-            })?;
-            self.local.lib.videos.insert(id, v);
-        }
-        self.save()
+        self.change_videos(b, title, |v| {
+            v.trashed.get_or_insert(now);
+        })
     }
     pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String> {
         Self::writable(b)?;
@@ -968,14 +971,30 @@ impl Movies {
         let when = was.trashed;
         let t = self.change_here(b, &title_name(title), &was, |t: &mut Title| t.trashed = None)?;
         self.local.lib.titles.insert(title.to_string(), t);
+        self.change_videos(b, title, |v| {
+            if v.trashed == when { v.trashed = None; }
+        })
+    }
+    // Every video of a title changed, each written alone. One another device
+    // deleted leaves the library here too; one that fails stops none after it
+    fn change_videos(&mut self, b: &dyn Blobs, title: &str, mut f: impl FnMut(&mut Video)) -> Result<(), String> {
+        let mut failed = None;
         for id in self.videos_of(title) {
-            let was = self.local.lib.videos[&id].clone();
-            let v = self.change_here(b, &video_name(&id), &was, |v: &mut Video| {
-                if v.trashed == when { v.trashed = None; }
-            })?;
-            self.local.lib.videos.insert(id, v);
+            let (name, was) = (video_name(&id), self.local.lib.videos[&id].clone());
+            match self.change_here(b, &name, &was, &mut f) {
+                Ok(v) => { self.local.lib.videos.insert(id, v); }
+                Err(e) => match b.list(&name) {
+                    Ok(l) if l.is_empty() => {
+                        self.local.lib.videos.remove(&id);
+                        self.local.stamps.remove(&name);
+                        self.freed.insert(name);
+                    }
+                    _ => { failed.get_or_insert(e); }
+                },
+            }
         }
-        self.save()
+        self.save()?;
+        failed.map_or(Ok(()), Err)
     }
     fn videos_of(&self, title: &str) -> Vec<String> {
         self.local.lib.videos.values().filter(|v| v.title == title).map(|v| v.id.clone()).collect()
@@ -1087,5 +1106,27 @@ impl Movies {
     /// The titles TMDB should be asked about now (movies.md, Metadata).
     pub fn due(&self, now: i64) -> Vec<&Title> {
         self.local.lib.titles().filter(|t| !t.unmatched && meta::due(self.local.details.get(&t.id), now)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // the library an older version kept lets go of fields it did not know:
+    // every record is read once more, and only once
+    #[test]
+    fn a_library_kept_by_an_older_version_is_read_again_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+        let stamps = BTreeMap::from([("movies/t/a".to_string(), "1.1".to_string())]);
+        let mut kept = serde_json::to_value(Local { stamps: stamps.clone(), ..Default::default() }).unwrap();
+        kept.as_object_mut().unwrap().retain(|k, _| k != "whole");
+        open().disk.put(STATE, &serde_json::to_vec(&kept).unwrap()).unwrap();
+        let mut m = open();
+        assert!(m.local.stamps.is_empty());
+        m.local.stamps = stamps.clone();
+        m.save().unwrap();
+        assert_eq!(open().local.stamps, stamps);
     }
 }

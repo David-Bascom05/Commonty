@@ -62,6 +62,9 @@ pub struct Video {
     pub unread: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed: Option<i64>,
+    /// what a later version writes here and this one does not know: kept
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A film or a show.
@@ -87,6 +90,9 @@ pub struct Title {
     pub still: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed: Option<i64>,
+    /// what a later version writes here and this one does not know: kept
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

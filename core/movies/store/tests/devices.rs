@@ -227,3 +227,64 @@ fn one_bad_entry_does_not_stop_the_rest() {
     w.look(1);
     assert_eq!(w.devices[1].1.unread(), 0);
 }
+
+// Another device deleted one of a title's videos for good: the others go to
+// Trash and come back with it, and that one is no longer in the library
+#[test]
+fn a_video_deleted_elsewhere_stops_no_other() {
+    for nth in 0..3 {
+        for to_trash in [true, false] {
+            let mut w = world();
+            let t = w.title.clone();
+            let mut ids = vec![w.video.clone()];
+            for n in [1u8, 2] {
+                let (b, m) = &mut w.devices[0];
+                let parsed = parse("Charade (1963).mp4");
+                let a = Adding { name: format!("{n}.mp4"), size: 8, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![], unread: vec![] };
+                let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(vec![n; 8]))) };
+                ids.push(m.add_file(b, &open, a, &t, 100).unwrap());
+            }
+            ids.sort();
+            w.sync();
+            w.look(1);
+            let (b, m) = &mut w.devices[1];
+            if !to_trash { m.trash(b, &t, 200).unwrap(); }
+            w.sync();
+            w.devices[0].0.delete(&format!("movies/v/{}", ids.remove(nth))).unwrap();
+            w.sync();
+            let (b, m) = &mut w.devices[1];
+            if to_trash { m.trash(b, &t, 200).unwrap(); } else { m.restore(b, &t).unwrap(); }
+            for look in [false, true] {
+                if look { w.sync(); w.look(1); }
+                let (lib, want) = (w.devices[1].1.library(), to_trash.then_some(200));
+                let shown: Vec<_> = lib.videos.values().map(|v| (v.id.clone(), v.trashed)).collect();
+                assert_eq!(shown, ids.iter().map(|i| (i.clone(), want)).collect::<Vec<_>>(), "{nth}, looked again: {look}");
+                assert_eq!(lib.titles[&t].trashed, want);
+            }
+        }
+    }
+}
+
+// A later version writes a field this one does not know: a change made here
+// keeps it
+#[test]
+fn a_field_of_a_later_version_is_kept_by_a_change() {
+    let mut w = world();
+    let (t, names) = (w.title.clone(), [format!("movies/t/{}", w.title), format!("movies/v/{}", w.video)]);
+    let read = |b: &Device, name: &str| -> serde_json::Value { serde_json::from_slice(&b.get(name).unwrap()).unwrap() };
+    for name in &names {
+        let b = &w.devices[0].0;
+        let mut r = read(b, name);
+        r["later"] = serde_json::json!({ "set": [1, 2] });
+        b.put(name, &serde_json::to_vec(&r).unwrap()).unwrap();
+    }
+    w.sync();
+    w.look(1);
+    let (b, m) = &mut w.devices[1];
+    m.change_title(b, &t, |x| x.name = "Another".into()).unwrap();
+    m.trash(b, &t, 200).unwrap();
+    for name in &names {
+        let r = read(&w.devices[1].0, name);
+        assert_eq!((r["later"]["set"][1].as_i64(), r["trashed"].as_i64()), (Some(2), Some(200)), "{name}");
+    }
+}
