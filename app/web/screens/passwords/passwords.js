@@ -160,7 +160,7 @@ const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[
 
 function navPane(page) {
   if (tab === "sends") return sendsNav(page);
-  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
+  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" })];
   const items = everyItem().filter((r) => !r.deletedDate);
   const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
   const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
@@ -178,8 +178,7 @@ function navPane(page) {
     if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
     list.append(row);
   }
-  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") });
-  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
+  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list];
 }
 
 // ---- attachments: a file kept with an item (own items; up to 50 MB) ----
@@ -440,7 +439,7 @@ function sendsNav(page) {
       tile(x),
       el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
   }
-  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
+  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list];
 }
 
 function sendsView(page) {
@@ -534,6 +533,7 @@ function unlockOver(page, first = false) {
 }
 
 export const passwords = {
+  settings: "passwordsSettings",
   frame: "app",
   service: "Passwords",
   render() {
