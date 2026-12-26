@@ -42,6 +42,7 @@ crate::games: impl Games :: pub fn take_end(&self, src: &dyn Source)
 crate::games: impl Games :: pub fn take_start(&self, src: &dyn Source) -> bool
 crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn worlds_due(&self, src: &dyn Source) -> bool
+crate::games: impl Heard
 crate::games: impl Live
 crate::games: impl Live :: pub fn new(device: &Device) -> Live
 crate::games: impl Source for Live
@@ -52,7 +53,7 @@ crate::games: pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key
 crate::games: pub fn disk_gib(g: &Game) -> u64
 crate::games: pub fn invited_from(f: &commonty_network::records::Facts, account: &[u8; 32], device: &[u8; 32]) -> Vec<Invited>
 crate::games: pub fn live() -> &'static Games
-crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
+crate::games: pub fn new_name(g: &Game, ending: [u8; 3]) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
 crate::games: pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String>

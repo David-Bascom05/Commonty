@@ -34,6 +34,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
+import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
@@ -97,7 +98,7 @@ export function take(id) { const v = $(id).value; $(id).value = ""; return v; }
 export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
-// placeholder, sub (or sub(params)), render(params) -> element, leave(),
+// placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own, unsaved() while it has changes
 // not saved: the person is asked before it is left }
 const screens = {
@@ -161,9 +162,9 @@ export function go(name, params = {}, sure = false) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "",
+      placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
-  }
+  } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
   const view = $("view");
@@ -440,29 +441,32 @@ hold("screen", unsaved);
 
 // locking, closing or quitting while something typed is not saved. An entry or a Send
 // in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+// no page took, or a change in Files not made yet, goes only on the person's yes (the
+// app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
   if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
   }
-  if (!pagesScreens.holds() && !unsaved()) {
+  const inPages = pagesScreens.holds();
+  if (!inPages && !unsaved() && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  const own = !pagesScreens.holds();
-  confirmPopup({ title: own ? "Your changes are not saved" : "Something you typed is not saved",
-    text: `${own ? "You changed something here and have not saved it." : "Pages could not save it on this device."} If you ${word} now, it is gone.`, anytime: true,
+  const [title, text] = inPages ? ["Something you typed is not saved", `Pages could not save it on this device. If you ${word} now, it is gone.`]
+    : unsaved() ? ["Your changes are not saved", `You changed something here and have not saved it. If you ${word} now, it is gone.`]
+      : ["Files is not done", `If you ${word} now, what is not done is left.`];
+  confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app (a screen's own unsaved words too), or 2 s
-// have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow()]), 2000).catch(() => {});
+// what was typed (a screen's own unsaved words too) and what was changed in
+// Files is with the app, or 2 s have passed: a lock never hangs on it
+const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
