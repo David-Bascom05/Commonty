@@ -1217,19 +1217,26 @@ impl Local {
         let (small, mut big): (Vec<String>, Vec<String>) = missing.into_iter().partition(|p| size(p) <= crate::early::SMALL);
         big.sort_by_key(|p| std::cmp::Reverse(sizes.get(p).map_or(0, |s| s.1)));
         let lots = small.chunks(16).chain(std::iter::once(&[][..])).chain(big.chunks(4));
+        // the page is read before the copy is whole: it is shown more as it comes
+        let mut looking = false;
         for four in lots {
             if four.is_empty() {
                 if first && !big.is_empty() {
                     let t = std::time::Instant::now();
-                    if let Err(e) = self.first_look(area.as_ref(), repo, &l, &big) {
-                        eprintln!("git: {repo} shown only once it is whole: {e}");
+                    match self.first_look(area.as_ref(), repo, &l, &big) {
+                        Ok(()) => looking = true,
+                        Err(e) => eprintln!("git: {repo} shown only once it is whole: {e}"),
                     }
                     took.first = t.elapsed().as_millis();
                 }
                 continue;
             }
             let t = std::time::Instant::now();
-            let got = area.get_packs(four);
+            let got = if looking && four.iter().any(|p| size(p) > crate::early::SMALL * 2) {
+                four.iter().map(|p| self.pack_coming(area.as_mut(), repo, &l, p)).collect()
+            } else {
+                area.get_packs(four)
+            };
             took.fetch += t.elapsed().as_millis();
             for (p, got) in four.iter().zip(got) {
                 match got {
@@ -1251,6 +1258,9 @@ impl Local {
                     // offline: what is here already is shown
                     Err(_) => continue,
                 }
+            }
+            if looking {
+                let _ = self.look(repo, &l); // what came is shown with the next, or whole
             }
         }
         drop(area);
@@ -1343,8 +1353,7 @@ impl Local {
     // (early.rs), told each time there is more; until its README is there,
     // or as far as is worth reading twice
     fn first_look(&self, area: &dyn crate::area::Area, repo: &str, l: &Loaded, packs: &[String]) -> Result<(), String> {
-        use crate::early::{more, Start, CUT, MOST};
-        let Some((_, meta)) = l.meta.clone() else { return Ok(()) };
+        use crate::early::{Start, CUT, MOST};
         let (bare, dir) = (self.bare(repo), self.first_dir(repo));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1363,31 +1372,80 @@ impl Local {
         loop {
             for s in &mut starts {
                 s.read_to(to / packs.len())?;
-                if let Some(cut) = s.cut() {
-                    git.index_pack(&cut)?;
-                }
+                s.cut(|cut| git.index_pack(cut)).unwrap_or(Ok(()))?;
             }
-            let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
-            git.set_refs(&want)?;
-            let (mut card, conflicts) = self.plain_card(l, &l.listing().into_iter().collect(), meta.clone());
-            let r = Repo::open(&dir).map_err(view)?;
-            if r.tree(None, &card.default_branch, "").is_ok() {
-                if let Some(h) = want.get(&format!("refs/heads/{}", card.default_branch)) {
-                    let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
-                    card.commits = r.commit_count(id).unwrap_or(0);
-                }
-                let b = serde_json::to_vec(&Kept { card: card.clone(), conflicts }).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&dir, "card.json", &b, None).map_err(|e| e.to_string())?;
-                more(&bare);
-                if r.readme(None, &card.default_branch).is_ok() {
-                    return Ok(());
-                }
-            }
-            if to >= MOST || starts.iter().all(Start::whole) {
+            if self.look(repo, l)? || to >= MOST || starts.iter().all(Start::whole) {
                 return Ok(());
             }
             to *= 2;
         }
+    }
+
+    // A large pack fetched whole, and shown on the way: cut where it has
+    // come to each time that is twice as far, unless cutting takes longer
+    // than it is worth. The newest two cuts are kept: one may be being read
+    fn pack_coming(&self, area: &mut dyn crate::area::Area, repo: &str, l: &Loaded, id: &str) -> Result<Vec<u8>, String> {
+        use crate::early::{Start, CUT};
+        let dir = self.first_dir(repo);
+        let packs = || -> BTreeSet<PathBuf> { std::fs::read_dir(dir.join("objects/pack")).into_iter().flatten().flatten().map(|e| e.path()).collect() };
+        let git = Ops::at(&dir);
+        let mut start: Option<Start> = None;
+        let mut failed = None;
+        let mut cuts: Vec<Vec<PathBuf>> = Vec::new();
+        let (mut next, mut at, mut took) = (2 * CUT, std::time::Instant::now(), std::time::Duration::ZERO);
+        let got = area.pack_in_order(id, &mut |part| {
+            let s = match start.as_mut() {
+                Some(s) => { s.feed(&part); s }
+                None => match Start::of(part) {
+                    Ok(s) => start.insert(s),
+                    Err(e) => { failed.get_or_insert(e); return }
+                },
+            };
+            if s.came() < next || at.elapsed() < 2 * took {
+                return;
+            }
+            let began = std::time::Instant::now();
+            let had = packs();
+            let shown = s.read_to(s.came()).and_then(|()| s.cut(|cut| git.index_pack(cut)).unwrap_or(Ok(()))).and_then(|()| self.look(repo, l));
+            if let Err(e) = shown {
+                eprintln!("git: {repo}: what has come of a pack is not shown: {e}");
+            }
+            cuts.push(packs().difference(&had).cloned().collect());
+            if cuts.len() > 2 {
+                for old in cuts.remove(0) {
+                    let _ = std::fs::remove_file(old); // gone with the folder at the end
+                }
+            }
+            (next, at, took) = (2 * s.came(), std::time::Instant::now(), began.elapsed());
+        });
+        match (got, failed, start) {
+            (Ok(()), None, Some(s)) => Ok(s.bytes()),
+            // the usual way, which looks at every box's own
+            _ => area.get_pack(id),
+        }
+    }
+
+    // What has come of a first copy, told to the reads that wait for it;
+    // whether its README is there
+    fn look(&self, repo: &str, l: &Loaded) -> Result<bool, String> {
+        let Some((_, meta)) = l.meta.clone() else { return Ok(true) };
+        let dir = self.first_dir(repo);
+        let git = Ops::at(&dir);
+        let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
+        git.set_refs(&want)?;
+        let (mut card, conflicts) = self.plain_card(l, &l.listing().into_iter().collect(), meta);
+        let r = Repo::open(&dir).map_err(view)?;
+        if r.tree(None, &card.default_branch, "").is_err() {
+            return Ok(false);
+        }
+        if let Some(h) = want.get(&format!("refs/heads/{}", card.default_branch)) {
+            let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
+            card.commits = r.commit_count(id).unwrap_or(0);
+        }
+        let b = serde_json::to_vec(&Kept { card: card.clone(), conflicts }).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&dir, "card.json", &b, None).map_err(|e| e.to_string())?;
+        crate::early::more(&self.bare(repo));
+        Ok(r.readme(None, &card.default_branch).is_ok())
     }
 
     /// Marks its first copy as being made, before what makes it has begun:
@@ -1411,7 +1469,14 @@ impl Local {
                 let kept = commonty_storage::kept::read(&dir.join("card.json")).ok().flatten().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
                 // with commits missing, who changed a file last is not known
                 let kept = kept.filter(|k| k.card.commits > 0 || !matches!(a, Action::Last { .. }));
-                let said = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok());
+                let said = kept.and_then(|k| match a {
+                    // those known so far, and that there are more
+                    Action::Paths { reference, .. } => {
+                        let (paths, more) = Repo::open(&dir).ok()?.paths_here(reference.as_deref(), &k.card.default_branch).ok()?;
+                        Some(if more { serde_json::json!({ "paths": paths, "more": true }) } else { serde_json::json!(paths) })
+                    }
+                    _ => self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok(),
+                });
                 // an image that cannot be read may have files still to come
                 let said = said.filter(|v| !matches!(a, Action::Images { .. }) || v["images"].as_array().is_some_and(|l| l.iter().all(|i| i.get("error").is_none())));
                 if let Some(v) = said {

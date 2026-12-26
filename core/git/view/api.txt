@@ -103,6 +103,7 @@ crate: impl Repo :: pub fn object(&self, id: ObjectId) -> R<Vec<u8>>
 crate: impl Repo :: pub fn open(path: &Path) -> R<Repo>
 crate: impl Repo :: pub fn path_id(&self, commit: ObjectId, path: &str) -> R<Option<ObjectId>>
 crate: impl Repo :: pub fn paths(&self, reference: Option<&str>, default_branch: &str) -> R<Vec<String>>
+crate: impl Repo :: pub fn paths_here(&self, reference: Option<&str>, default_branch: &str) -> R<(Vec<String>, bool)>
 crate: impl Repo :: pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>>
 crate: impl Repo :: pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>>
 crate: impl Repo :: pub fn reachable(&self, commit: ObjectId) -> R<bool>
