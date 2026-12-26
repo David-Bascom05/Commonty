@@ -72,6 +72,7 @@ fn world() -> World {
     let mut devices = Vec::new();
     for (i, mut c) in [first, second].into_iter().enumerate() {
         c.clock = Some(1_000_000);
+        c.keep_prefixes = vec!["movies/t/".into(), "movies/v/".into()];
         c.attach(1, "r", "h", "b", store.clone());
         c.sync().unwrap();
         let m = Movies::open(&dir.path().join(format!("m{i}")), [1; 32], [2; 32], "me").unwrap();
@@ -137,24 +138,32 @@ fn a_rename_and_a_trash_made_apart_are_both_kept() {
 }
 
 // a device whose copy of the record is old changes it: what it did not touch
-// is not put back
+// is not put back, whether the newer one is on this device by then or is only
+// on the box, which is not waited for
 #[test]
-fn a_change_reads_the_record_fresh_first() {
-    let mut w = world();
-    w.look(1);
-    let (t, v) = (w.title.clone(), w.video.clone());
-    let (b, m) = &mut w.devices[0];
-    m.trash(b, &t, 200).unwrap();
-    w.sync();
-    let (b, m) = &mut w.devices[1];
-    m.change_title(b, &t, |x| x.unmatched = true).unwrap();
-    assert_eq!(m.library().titles[&t].trashed, Some(200), "not undone");
-    w.sync();
-    let (b, m) = &mut w.devices[0];
-    m.restore(b, &t).unwrap();
-    w.sync();
-    let lib = w.look(1);
-    assert!(lib.titles[&t].unmatched && lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none());
+fn a_change_undoes_nothing_of_a_newer_record() {
+    for here in [true, false] {
+        let mut w = world();
+        w.look(1);
+        let (t, v) = (w.title.clone(), w.video.clone());
+        let (b, m) = &mut w.devices[0];
+        m.trash(b, &t, 200).unwrap();
+        w.sync();
+        let (b, m) = &mut w.devices[1];
+        if here { b.get(&format!("movies/t/{t}")).unwrap(); }
+        m.change_title(b, &t, |x| x.unmatched = true).unwrap();
+        assert!(m.library().titles[&t].unmatched);
+        if here { assert_eq!(m.library().titles[&t].trashed, Some(200), "not undone"); }
+        let shown = &w.look(1).titles[&t];
+        assert_eq!((shown.unmatched, shown.trashed), (true, Some(200)), "not undone, here: {here}");
+        w.sync();
+        w.look(0);
+        let (b, m) = &mut w.devices[0];
+        m.restore(b, &t).unwrap();
+        w.sync();
+        let lib = w.look(1);
+        assert!(lib.titles[&t].unmatched && lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none(), "here: {here}");
+    }
 }
 
 #[test]
