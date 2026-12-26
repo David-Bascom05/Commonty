@@ -1,6 +1,6 @@
 //! A computer's name and keys changed after it was made
 use commonty_compute_box::host::{work_as, Config, Host, Record};
-use commonty_compute_box::keys::{settle, settle_with, Change};
+use commonty_compute_box::keys::{settle, settle_with, Agent, Change};
 use commonty_compute_box::now::{ask, Now};
 use commonty_compute_box::order::Order;
 use serde_json::{json, Value};
@@ -128,7 +128,7 @@ fn a_key_is_let_in_and_taken_out_once_the_computer_hears() {
     let log = std::sync::Arc::new(Mutex::new(vec![]));
     let agent = |fails: bool| {
         let log = log.clone();
-        move |_: &Config, _: &Record| -> Result<Box<dyn FnMut(&Value) -> Result<Value, String>>, String> {
+        move |_: &Config, _: &Record| -> Result<Agent, String> {
             Ok(Box::new(move |v: &Value| {
                 log.lock().unwrap().push(v.clone());
                 if fails { Err("no such user".into()) } else { Ok(json!({})) }

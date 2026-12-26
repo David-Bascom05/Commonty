@@ -137,7 +137,8 @@ pub fn settle(host: &Mutex<Host>, id: &str) -> Result<(), String> {
     })
 }
 
-type Agent = Box<dyn FnMut(&Value) -> Result<Value, String>>;
+/// A way to a guest agent: an ask in, its answer out
+pub type Agent = Box<dyn FnMut(&Value) -> Result<Value, String>>;
 
 /// `settle` through another way to the guest agent (tests)
 pub fn settle_with(host: &Mutex<Host>, id: &str, agent: impl FnOnce(&host::Config, &Record) -> Result<Agent, String>) -> Result<(), String> {

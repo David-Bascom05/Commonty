@@ -163,6 +163,7 @@ crate::keys: pub const MOST: usize
 crate::keys: pub fn settle(host: &Mutex<Host>, id: &str) -> Result<(), String>
 crate::keys: pub fn settle_with(host: &Mutex<Host>, id: &str, agent: impl FnOnce(&host::Config, &Record) -> Result<Agent, String>) -> Result<(), String>
 crate::keys: pub fn shown(r: &Record, v: &mut Value)
+crate::keys: pub type Agent = Box<dyn FnMut(&Value) -> Result<Value, String>>
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub at: u64
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub what: String
