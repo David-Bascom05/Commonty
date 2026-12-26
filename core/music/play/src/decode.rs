@@ -71,6 +71,8 @@ impl Decoder {
             let frames = end.map(|e| e.saturating_sub(pre_skip));
             Ok(Decoder::new(Box::new(o), pre_skip, 0, end, frames))
         } else {
+            let tag = crate::source::tag_len(&head[..n]);
+            let src = if tag > 0 && tag < src.size() { Arc::new(crate::source::Past(src, tag)) } else { src };
             let s = SymRaw::open(src)?;
             let frames = s.frames.map(|f| f.saturating_sub(u64::from(delay) + u64::from(padding))).or(length);
             Ok(Decoder::new(Box::new(s), u64::from(delay), padding as usize, None, frames))
@@ -165,6 +167,31 @@ struct SymRaw {
     buf: Option<SampleBuffer<f32>>,
     /// the first block, decoded at open to learn the format
     first: Option<Vec<f32>>,
+    /// an MP3 read from elsewhere: its table of where each hundredth of the
+    /// time is in the file, or an even one when it has none
+    far: Option<[u8; 100]>,
+}
+
+/// The table in an MP3's first frame ("Xing", or "Info" when every frame is
+/// the same size), and an even one without it.
+fn table(src: &dyn RangeSource) -> Result<[u8; 100], Error> {
+    let mut b = [0u8; 512];
+    let n = crate::source::read_full(src, 0, &mut b)?;
+    let b = &b[..n];
+    let even = std::array::from_fn(|i| (i * 256 / 100) as u8);
+    let Some(at) = b.windows(4).position(|w| w == b"Xing" || w == b"Info") else { return Ok(even) };
+    let flags = b.get(at + 7).copied().unwrap_or(0);
+    let from = at + 8 + 4 * (usize::from(flags & 1 != 0) + usize::from(flags & 2 != 0));
+    let toc: Option<[u8; 100]> = b.get(from..from + 100).and_then(|t| t.try_into().ok());
+    Ok(toc.filter(|t| flags & 4 != 0 && t.is_sorted() && t[99] > 0).unwrap_or(even))
+}
+
+/// Of `frames` in all, the one an evenly written file would have where this
+/// file has `frame`.
+fn even_place(toc: &[u8; 100], frame: u64, frames: u64) -> u64 {
+    let t = (frame as f64 / frames.max(1) as f64 * 100.0).clamp(0.0, 99.999);
+    let (a, b) = (f64::from(toc[t as usize]), toc.get(t as usize + 1).map_or(256.0, |x| f64::from(*x)));
+    (((a + (b - a) * t.fract()) / 256.0 * frames as f64) as u64).min(frames.saturating_sub(1))
 }
 
 fn sym(e: SymError) -> Error {
@@ -177,6 +204,7 @@ fn sym(e: SymError) -> Error {
 
 impl SymRaw {
     fn open(src: Arc<dyn RangeSource>) -> Result<SymRaw, Error> {
+        let from = src.clone();
         let mss = MediaSourceStream::new(Box::new(Cursor::new(src)), Default::default());
         // gapless is ours: the entry's delay and padding are cut above
         let fmt = FormatOptions { enable_gapless: false, ..Default::default() };
@@ -189,7 +217,10 @@ impl SymRaw {
         let decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(sym)?;
         let rate = params.sample_rate.unwrap_or(0);
         let tb = params.time_base.map(|t| (u64::from(t.numer), u64::from(t.denom))).unwrap_or((1, u64::from(rate.max(1))));
-        let mut s = SymRaw { reader, decoder, track, rate, channels: 0, tb, frames: params.n_frames, buf: None, first: None };
+        let mut s = SymRaw { reader, decoder, track, rate, channels: 0, tb, frames: params.n_frames, buf: None, first: None, far: None };
+        if from.far() && params.codec == symphonia::core::codecs::CODEC_TYPE_MP3 {
+            s.far = Some(table(&*from)?);
+        }
         let mut first = Vec::new();
         if !s.decode(&mut first)? {
             return Err(Error::Broken("no audio".into()));
@@ -270,6 +301,15 @@ impl Raw for SymRaw {
         let rate = u64::from(self.rate);
         // frames to the track's time base, rounded down, and back
         let ts = frame.saturating_mul(den) / num.saturating_mul(rate).max(1);
+        // to land exactly the reader goes through every frame before: over a network it goes near
+        // (within a hundredth of the song at worst) and says it is there
+        if let (Some(toc), Some(n)) = (&self.far, self.frames) {
+            let near = even_place(toc, ts, n);
+            if self.reader.seek(SeekMode::Coarse, SeekTo::TimeStamp { ts: near, track_id: self.track }).is_ok() {
+                self.decoder.reset();
+                return Ok(frame);
+            }
+        }
         let got = self.reader.seek(SeekMode::Accurate, SeekTo::TimeStamp { ts, track_id: self.track }).map_err(sym)?;
         self.decoder.reset();
         Ok(got.actual_ts.saturating_mul(num).saturating_mul(rate) / den.max(1))

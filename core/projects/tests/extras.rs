@@ -579,3 +579,51 @@ proptest! {
         prop_assert!(back.is_ok());
     }
 }
+
+#[test]
+fn the_timer_goes_from_one_issue_to_the_next() {
+    let mut w = commonty_projects::in_memory("dana", "Dana", "dana-d", ids());
+    let t = ask(&mut w, json!({ "do": "newTeam", "name": "Home", "prefix": "HOME" }))["id"].as_str().unwrap().to_string();
+    let mut make = |title: &str| ask(&mut w, json!({ "do": "create", "team": t, "title": title }))["id"].as_str().unwrap().to_string();
+    let (paint, sand) = (make("Paint"), make("Sand"));
+    let logged = |w: &mut Workspace| {
+        let e = ask(w, json!({ "do": "time", "team": t }))["entries"].clone();
+        let mut l: Vec<(String, f64)> = e.as_array().unwrap().iter().map(|e| (e["issue"].as_str().unwrap().into(), e["hours"].as_f64().unwrap())).collect();
+        l.sort_by(|a, b| a.1.total_cmp(&b.1));
+        l
+    };
+    w.handle(&json!({ "do": "timerStart", "issue": paint }), NOW).unwrap();
+    // the same one again: it runs on from when it was started
+    let r = w.handle(&json!({ "do": "timerStart", "issue": paint }), NOW + 1800).unwrap();
+    assert_eq!((&r["since"], logged(&mut w).len()), (&json!(NOW), 0));
+    let r = w.handle(&json!({ "do": "timerStart", "issue": sand }), NOW + 5400).unwrap();
+    assert_eq!(logged(&mut w), [(paint.clone(), 1.5)]);
+    assert_eq!((&r["issue"], &r["was"]["key"], &r["was"]["hours"]), (&json!(sand), &json!("HOME-1"), &json!(1.5)));
+    w.handle(&json!({ "do": "timerStop" }), NOW + 9000).unwrap();
+    assert_eq!(logged(&mut w), [(sand.clone(), 1.0), (paint.clone(), 1.5)]);
+    // a few seconds are no hours, there as when it is stopped
+    w.handle(&json!({ "do": "timerStart", "issue": paint }), NOW + 10_000).unwrap();
+    let r = w.handle(&json!({ "do": "timerStart", "issue": sand }), NOW + 10_005).unwrap();
+    assert_eq!((&r["was"]["logged"], logged(&mut w).len()), (&json!(false), 2));
+}
+
+#[test]
+fn the_timer_stops_with_and_without_logging() {
+    let mut w = commonty_projects::in_memory("dana", "Dana", "dana-d", ids());
+    let t = ask(&mut w, json!({ "do": "newTeam", "name": "Home", "prefix": "HOME" }))["id"].as_str().unwrap().to_string();
+    let mut make = |title: &str| ask(&mut w, json!({ "do": "create", "team": t, "title": title }))["id"].as_str().unwrap().to_string();
+    let (paint, sand) = (make("Paint"), make("Sand"));
+    w.handle(&json!({ "do": "timerStart", "issue": paint }), NOW).unwrap();
+    // refused, as by a role or for a note too long
+    let long = json!({ "do": "timerStop", "note": "x".repeat(2000) });
+    assert!(w.handle(&long, NOW + 7200).is_err());
+    assert_eq!(ask(&mut w, json!({ "do": "timer" }))["issue"], json!(paint), "refused, it runs on");
+    let r = w.handle(&json!({ "do": "timerStop", "drop": true }), NOW + 7200).unwrap();
+    assert_eq!(r["logged"], json!(false));
+    assert_eq!(ask(&mut w, json!({ "do": "timer" }))["running"], json!(false));
+    assert!(ask(&mut w, json!({ "do": "time", "team": t }))["entries"].as_array().unwrap().is_empty());
+    // more than an entry holds: what it ran is told
+    w.handle(&json!({ "do": "timerStart", "issue": sand }), NOW + 10_000).unwrap();
+    let r = w.handle(&json!({ "do": "timerStop" }), NOW + 10_000 + 30 * 3600).unwrap();
+    assert_eq!((&r["hours"], &r["ran"]), (&json!(24.0), &json!(30.0)));
+}
