@@ -3,7 +3,8 @@
 // the same servers), and anyone else by their whole
 // username. There is no list of all users to pick from, and typing part of a
 // name offers nobody new.
-//   const who = picker({ label: "Person", known: [{ id, name }], without: [id] });
+// `people(action)`: the way to the app's `people` command, which its caller hands it.
+//   const who = picker({ people, label: "Person", known: [{ id, name }], without: [id] });
 // `value` and `onType(text)` keep what is typed when the page is drawn again.
 //   const { id, name } = await who.pick();   // throws words to show
 "use strict";
@@ -11,13 +12,11 @@
 import "../../kit/field.js";
 import { el } from "../../kit/dom.js";
 import { avatar } from "./avatar.js";
-import { invoke, status } from "../../app.js";
 
-const people = (action) => invoke("people", { action });
 // so many are offered before anything is typed
 const MOST = 8;
 
-export function picker({ id, label = "Person", known = [], without = [], autofocus = false, value = "", onType = () => {} }) {
+export function picker({ people, id, label = "Person", known = [], without = [], autofocus = false, value = "", onType = () => {} }) {
   const out = new Set(without);
   let friends = [];
   // whoever this person blocked is offered nowhere; typed in full they are found
@@ -44,8 +43,7 @@ export function picker({ id, label = "Person", known = [], without = [], autofoc
   };
   field.addEventListener("input", () => { picked = null; onType(field.value); draw(); });
   draw();
-  // a guest has no friends and finds nobody (games.md, Guests)
-  if (!status?.guest) people({ do: "list" }).then((l) => { friends = l.friends; blocked = new Set(l.blocked.map((p) => p.id)); draw(); }).catch(() => {}); // a username typed does without them
+  people({ do: "list" }).then((l) => { friends = l.friends; blocked = new Set(l.blocked.map((p) => p.id)); draw(); }).catch(() => {}); // a username typed does without them
 
   box.pick = async () => {
     if (picked) return { id: picked.id, name: picked.name };

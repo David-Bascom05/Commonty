@@ -78,12 +78,19 @@ class Web(unittest.TestCase):
         self.run_node("tests/web/preview.test.mjs")
         self.run_node("tests/web/pictures.test.mjs")
         self.run_node("tests/web/kicad.test.mjs")
+        self.run_node("tests/web/drawings.test.mjs")
+        self.run_node("tests/web/robots.test.mjs")
+        self.run_node("tests/web/objs.test.mjs")
+        self.run_node("tests/web/shapes.test.mjs")
 
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
 
     def test_the_screen_a_state_gives_and_the_settings_race(self):
         self.run_node("tests/web/app.test.mjs")
+
+    def test_the_runs_of_a_repositorys_page(self):
+        self.run_node("tests/web/git_runs.test.mjs")
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
@@ -130,6 +137,10 @@ class Web(unittest.TestCase):
 
     def test_projects_descriptions_and_comments(self):
         self.run_node("tests/web/projects_written.test.mjs")
+        self.run_node("tests/web/projects_finder.test.mjs")
+
+    def test_projects_moved_rows(self):
+        self.run_node("tests/web/projects_order.test.mjs")
 
 
 if __name__ == "__main__":

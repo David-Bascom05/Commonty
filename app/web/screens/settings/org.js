@@ -446,7 +446,7 @@ const orgAdd = {
       const tab = tabOf(v.id);
       const who = p.person ? v.people.find((x) => x.key === p.person) : null;
       const back = who ? { label: who.username, go: () => go("settings", { ...tab, person: who.key }) } : { label: v.title, go: () => go("settings", tab) };
-      const username = who ? null : picker({ id: "org-username", label: "Username", without: v.people.map((x) => x.key), autofocus: true });
+      const username = who ? null : picker({ people: (action) => invoke("people", { action }), id: "org-username", label: "Username", without: v.people.map((x) => x.key), autofocus: true });
       const wh = whatHow(v, { roles: !who, at: p.at, rung: p.rung, fixed: Boolean(p.at) });
       const title = who ? (p.at ? `${who.username}'s grant` : `Add a grant for ${who.username}`) : `Add a person to ${v.title}`;
       return flow(back, title, form(async () => {

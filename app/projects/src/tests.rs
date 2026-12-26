@@ -397,6 +397,42 @@ fn all_there(d: &Device, ids: &Value, met: bool, at: &str) {
     assert!(kinds.as_array().unwrap().contains(&json!({ "kind": "assigned", "reach": "off" })), "{at}: {kinds}");
 }
 
+// before.json: a project with a summary and a web page and a list with its
+// layout, made by this version (a key and two values a still newer one might
+// write put in by hand), then opened, edited and saved by the last version that
+// knew of none of them (named by its commit)
+#[test]
+fn the_version_before_keeps_a_summary_web_pages_and_layouts() {
+    let before: Value = serde_json::from_str(include_str!("before.json")).unwrap();
+    for (version, was) in before.as_object().unwrap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        for (name, text) in was["files"].as_object().unwrap() {
+            put(&d, name, &serde_json::to_vec(text).unwrap());
+        }
+        let (team, project, link) = (&was["ids"]["team"], &was["ids"]["project"], &was["ids"]["link"]);
+        let place = format!("list {} all", team.as_str().unwrap());
+        let there = |title: &str, group: &str| {
+            let page = ask(&d, json!({ "do": "project", "id": project })).unwrap();
+            says_as_much(&page["project"], &json!({ "name": "Move house", "description": "Everything in boxes", "state": "started", "summary": "Out by spring" }), version);
+            let links = ask(&d, json!({ "do": "projectLinks", "id": project })).unwrap()["links"].clone();
+            says_as_much(&links, &json!([{ "id": link, "kind": "web", "url": "https://example.com/plan", "title": title, "icon": "home" }]), version);
+            let home = ask(&d, json!({ "do": "home" })).unwrap();
+            assert_eq!(home["shapes"][&place][1], json!({ "layout": "newer", "group": group, "lanes": "", "order": "due", "filter": "is:open", "hide": ["due", "newer"] }), "{version}");
+            assert_eq!(home["teams"][0]["views"].as_array().unwrap().iter().map(|v| &v["name"]).collect::<Vec<_>>(), ["Very soon"], "{version}: a layout is no saved view");
+        };
+        again(&d);
+        there("Floor plan", "priority");
+        // written on by this one, which keeps what it does not know
+        ask(&d, json!({ "do": "resource", "project": project, "id": link, "url": "https://example.com/plan", "title": "The plan" })).unwrap();
+        ask(&d, json!({ "do": "shape", "place": place, "shape": { "layout": "newer", "group": "assignee", "lanes": "", "order": "due", "filter": "is:open", "hide": ["due", "newer"] } })).unwrap();
+        again(&d);
+        there("The plan", "assignee");
+        let raw = with(&d, WHO, |w| w.teams[0].team.projects()[0].resources[0].more.clone()).unwrap();
+        assert_eq!(raw["later"], json!({ "x": 1 }), "{version}");
+    }
+}
+
 // first.json: the files the version David tried first (70805d665) wrote, with
 // the answers it gave. They are read whole, written on, and read again
 #[test]

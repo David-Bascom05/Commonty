@@ -582,7 +582,7 @@ function playersSection(s, again) {
   const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); });
   // friends, who was met on other servers, or an exact username: no screen
   // lists the members
-  const who = can.invite && s.known ? picker({ id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id), value: typed.get(s.id) ?? "", onType: (t) => typed.set(s.id, t) }) : null;
+  const who = can.invite && s.known ? picker({ people, id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id), value: typed.get(s.id) ?? "", onType: (t) => typed.set(s.id, t) }) : null;
   return el("div", {},
     s.unheard ? null : el("h3", { text: onNow(s) }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,

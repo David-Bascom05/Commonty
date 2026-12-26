@@ -1,5 +1,5 @@
 /* Picking a person (picker.js), and a person's face (avatar.js) */
-.avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.people-face { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .people-picker { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .people-offers { display: flex; flex-wrap: wrap; gap: 8px; }
 .people-offers[hidden] { display: none; }
