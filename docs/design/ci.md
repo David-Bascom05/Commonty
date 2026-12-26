@@ -1069,11 +1069,13 @@ machines are the same.
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
 record of what passed. A derivation's name is a hash of all it is made from, so
-no list says which files a check reads. A green run leaves the names of what it
+no list says which files a check reads. The names come from three evaluations
+side by side, as Nix evaluates on one core (`APART`). A green run leaves the names of what it
 built itself as an artifact. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add
-nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's, but for the list of checks
+there: a run names only what it built. It
 builds nothing. A run without a record, or with a check that does not evaluate,
 builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
