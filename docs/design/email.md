@@ -266,7 +266,8 @@ it was typed, never whose it is.
   the sender's Sent, nowhere else. Reply all goes to the sender, To and Cc.
 - Each person's message has an id made from the draft's random id and that
   person, and from nothing it says. So one draft is one message to each of them:
-  a copy sent again, after a stop or from another device, is dropped there.
+  a copy sent again, after a stop or from another device, is dropped there. One
+  that had gone to a single person, unheard of, keeps that id when others are added.
 - That it began, and who has it, is kept in the draft: before the first copy
   and after each. From then on its words stand; "Edit as new email" makes a new
   draft for the rest. A device that has not heard of it can still change the

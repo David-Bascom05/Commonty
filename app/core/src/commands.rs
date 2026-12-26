@@ -626,6 +626,10 @@ pub struct Begun {
     /// the hash of its subject, text and files
     pub words: String,
     pub had: Vec<Had>,
+    /// the id of the message, when it had gone to one alone before and no
+    /// answer was heard: that person's copy keeps it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one: Option<String>,
 }
 
 /// Someone who has it

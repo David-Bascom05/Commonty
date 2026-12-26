@@ -196,6 +196,34 @@ fn a_mail_that_reached_some_goes_to_the_rest_only() {
     assert_eq!(the_one(ann, true)["people"]["to"], json!(["bob", "carol", "frank"]), "one copy, naming all");
 }
 
+// it went to one, no answer was heard, and another was added
+#[test]
+fn a_mail_to_one_made_one_to_several_reaches_the_first_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let real = w.mail.clone();
+    let (proxy, lose, _) = heard(real.clone());
+    w.mail = proxy;
+    let (ann, _) = &w.member("ann");
+    w.mail = real;
+    let others: Vec<_> = ["bob", "carol"].map(|n| w.member(n)).into();
+    pump(&w.svc, &w.mail, now());
+    let t = text("bob", "", "", "at ten");
+    lose.store(LOSE_ANSWER, Ordering::SeqCst);
+    go(ann, &t, keep(ann, &t)).unwrap_err();
+    others.iter().for_each(receive);
+    let both = DraftText { cc: "carol".into(), ..t };
+    let draft = keep(ann, &both);
+    // and that stops too, before it is written down that bob has it
+    crate::send::stop::after(ann, 1);
+    assert_eq!(go(ann, &both, draft).unwrap_err(), "stopped");
+    assert_eq!(again(ann).unwrap(), json!({ "ok": true }));
+    others.iter().for_each(receive);
+    for (d, _) in &others {
+        assert_eq!(count(d, false, "Garden"), 1);
+    }
+}
+
 // what main before this reads of a draft and of Sent
 #[test]
 fn an_older_version_reads_the_draft() {
@@ -216,7 +244,7 @@ fn an_older_version_reads_the_draft() {
     }
     let mut t = text("bob, carol", "frank", "dorothea", "at ten");
     t.several = true;
-    t.begun = Some(commonty_app_core::commands::Begun { words: "00".into(), had: vec![Default::default()] });
+    t.begun = Some(commonty_app_core::commands::Begun { words: "00".into(), had: vec![Default::default()], one: None });
     let old: Kept = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
     assert_eq!((old.text.to.as_str(), old.text.subject.as_str(), old.text.body.as_str(), old.text.files.len(), old.at), ("bob, carol", "Garden", "at ten", 0, 0));
     // and a mail to one is saved as it was

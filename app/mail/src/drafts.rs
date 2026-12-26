@@ -304,6 +304,9 @@ fn bring_back(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
 struct Sending {
     stamp: String,
     delivered: bool,
+    /// the id of the message, where it goes to one
+    #[serde(default)]
+    one: Option<String>,
 }
 
 fn sending_file(id: &str) -> Result<String, String> {
@@ -315,8 +318,8 @@ fn sending_of(d: &Device, id: &str) -> Result<Option<Sending>, Unread> {
     note_at(&d.dir.join(file), "whether a draft was sent")
 }
 
-fn note(d: &Device, draft: &DraftRef, delivered: bool) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&Sending { stamp: draft.stamp.clone(), delivered }).map_err(|e| e.to_string())?;
+fn note(d: &Device, draft: &DraftRef, delivered: bool, one: Option<String>) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&Sending { stamp: draft.stamp.clone(), delivered, one }).map_err(|e| e.to_string())?;
     atomic_write(&d.dir, &sending_file(&draft.id)?, &bytes, None).map_err(|e| e.to_string())
 }
 
@@ -372,11 +375,16 @@ impl Going<'_> {
     }
 }
 
-/// The message of this draft is about to go
-pub(crate) fn sending(d: &Device, draft: &DraftRef) -> Result<(), String> {
+/// The id under which this draft went to one, no answer heard
+pub(crate) fn went_to_one(d: &Device, id: &str) -> Option<String> {
+    sending_of(d, id).ok().flatten().filter(|s| !s.delivered)?.one
+}
+
+/// The message of this draft is about to go: `one`, its id, where to one
+pub(crate) fn sending(d: &Device, draft: &DraftRef, one: Option<String>) -> Result<(), String> {
     match sending_of(d, &draft.id) {
         Err(u) if u.now => Err(u.say),
-        _ => note(d, draft, false),
+        _ => note(d, draft, false, one),
     }
 }
 
@@ -391,7 +399,7 @@ pub(crate) fn not_sent(d: &Device, id: &str) {
 /// The mail service has it: the draft is let go. Cut off here, the next look
 /// at the drafts does it
 pub(crate) fn delivered(d: &Device, draft: &DraftRef) {
-    if let Err(e) = note(d, draft, true) {
+    if let Err(e) = note(d, draft, true, None) {
         eprintln!("mail: sent, not written down: {e}");
     }
     finish(d, &draft.id, &draft.stamp);

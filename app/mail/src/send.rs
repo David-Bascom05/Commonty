@@ -95,7 +95,6 @@ fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
     used.into_iter().filter_map(|i| picture(ids[i])).map(|(name, png)| message::Picture { name, png }).collect()
 }
 
-
 // whom a copy names. Someone in Bcc is named in their own copy only
 fn named(d: &Device, all: &[(String, Role)], reader: &str) -> People {
     let of = |role: Role| all.iter().filter(|(n, r)| *r == role && (role != Role::Bcc || n == reader)).map(|(n, _)| format!("{n}@{}", d.cfg.domain)).collect();
@@ -263,7 +262,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         let of = |what: &str| draft.map_or(random, |draft| send_id(what, draft, &p.account, &p.name, l.subject, l.body, l.files));
         let raw = compose(&named(d, &all, &p.name), of("message-id"))?;
         if let Some(draft) = draft {
-            drafts::sending(d, draft)?;
+            drafts::sending(d, draft, Some(hex::encode(of("message"))))?;
         }
         match post.deliver(p, of("message"), draft.is_some(), &summary, &raw) {
             Went::Arrived => {}
@@ -288,9 +287,14 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     // That it began, and with which words, is in the draft before the first
     // copy goes, and who has it after each: sealed, and with every device
     let mut on = drafts::Going { d, draft: draft.clone(), begun };
+    // (a try before this that was not heard of may have reached someone)
+    let first = on.begun.words.is_empty();
+    if first {
+        on.begun.one = drafts::went_to_one(d, &draft.id);
+    }
     on.begun.words = words;
     on.save()?;
-    drafts::sending(d, &on.draft)?;
+    drafts::sending(d, &on.draft, None)?;
     let mut kept = None;
     // Sent has one copy, which names all who have it: once more have, one
     // that names them too takes the place of the one before
@@ -332,7 +336,9 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         }
         let whom = hex::encode(p.account);
         let raw = compose(&named(d, &all, &p.name), id_for("message-id", draft, &[&whom]))?;
-        match post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw) {
+        let alone = send_id("message", draft, &p.account, &p.name, l.subject, l.body, l.files);
+        let id = if on.begun.one == Some(hex::encode(alone)) { alone } else { id_for("message", draft, &[&whom]) };
+        match post.deliver(p, id, true, &summary, &raw) {
             Went::Arrived => {
                 #[cfg(all(test, unix))]
                 stop::here(d)?;
@@ -359,7 +365,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     if !unknown {
         drafts::not_sent(d, &on.draft.id);
         // nobody has it: it can be changed again
-        if on.begun.had.is_empty() {
+        if first && on.begun.one.is_none() && on.begun.had.is_empty() {
             on.begun = Default::default();
             on.save()?;
         }
