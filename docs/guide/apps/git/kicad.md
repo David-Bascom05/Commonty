@@ -12,7 +12,7 @@ You see KiCad files in your own repositories without KiCad: `.kicad_pcb`, `.kica
 1. Open your repository and click the file under **Code**.
 2. Drag to move the drawing. Use the mouse wheel or two fingers to come closer, and **Fit** to see all of it.
 
-The button with three lines shows or hides the list beside the drawing. What is in the list depends on the file:
+The button with three lines shows or hides the list beside the drawing. On a phone the list is under the drawing, and closed at first. What is in the list depends on the file:
 
 - **Board** and **Footprint**: its layers. Click one to hide it, and again to show it.
 - **Schematic**: the sheets under this one. Click one to open it, in the list or in the drawing.

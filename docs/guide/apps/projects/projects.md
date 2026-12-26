@@ -13,31 +13,42 @@ A project holds the issues that lead to one result, such as a new kitchen.
 
 ## Put issues in it
 
-On the project's page, press **New issue**. To move an issue you already have, open it and press the value beside **Project**.
+On the project's page, press **New issue**. To move an issue you already have, open it, press **Project** and choose it.
 
-The bar at the top of the project shows how much is done. Cancelled issues do not count.
+The bar under the project's name shows how much is done. Cancelled issues do not count.
+
+## Say what it is about
+
+On the project's page, click the name to change it, or **Add a short summary** to say what it is in a line. Under them, press the state, the lead, the members or a date to change it. Below is room for a longer description.
+
+To keep a web page with the project, press **Link** under **Resources**, type the **Address** and a **Title**, and press **Add**.
 
 ## Add milestones
 
 1. Press **Add milestone**, type a **Name** and a **Date**, and press **Add**.
-2. Open an issue of the project and choose the milestone beside **Milestone**.
+2. Open an issue of the project, press **Milestone** and choose it.
 
 Click a milestone to change or delete it.
 
 ## Say how it goes
 
-1. Press **Write an update**.
-2. Choose **On track**, **At risk** or **Off track**, write a few words, and press **Post**.
+1. Under **Updates**, write a few words in **Write an update**.
+2. Beside **Post**, choose **On track**, **At risk** or **Off track**.
+3. Press **Post**.
 
 The last choice shows beside the project in the team's list.
 
 ## Finish it
 
-Choose **Completed** in the list of states beside the project's name.
+Press the project's state, under its name, and choose **Completed**.
+
+## Delete it
+
+Press **More** at the top of its page, then **Delete project**. Its issues stay, in no project.
 
 ## If something goes wrong
 
-- You want another name: there is no button to rename or delete a project. Make a new one and move the issues to it.
+- You deleted the wrong project: press **Undo** in the message at the foot of the window, or `Ctrl Z`. Its issues are in it again.
 
 ## Related
 

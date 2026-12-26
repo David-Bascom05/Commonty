@@ -8,12 +8,12 @@ The TV must be on, and on the same network as your computer or phone.
 ## Steps
 
 1. Start playing on your device.
-2. Click **TV** in the player. It shows only when a TV was found.
+2. Click **Play on a TV** in the player. It shows only when a TV was found.
 3. If there are several, pick yours.
 
-Your device is now the remote: pause, jump and drag the bar as usual. To stop, click **TV** again. The film goes on here.
+Your device is now the remote: pause, jump and drag the bar as usual. The sound, **Speed** and **Subtitles** here do not reach the TV. To stop, click **Play on a TV** again. The film goes on here.
 
-Keep the player open while you watch. If Commonty locks, the film on the TV stops.
+Keep the player open while you watch. If you click **Close** first, the TV plays on, and Movies does not remember how far you got there. If Commonty locks, the film on the TV stops.
 
 ## The first time with an AirPlay TV
 
@@ -24,7 +24,7 @@ You do this once for each TV on each device.
 
 ## If something goes wrong
 
-- There is no **TV** button: check the TV is on and on the same network. Then close the player and start the film again: it looks for TVs when the film starts.
+- There is no **Play on a TV** button: check the TV is on and on the same network. Then close the player and start the film again: it looks for TVs when the film starts.
 - No PIN shows on the TV: click **No PIN appeared**, wait a little and try again.
 - It says the TV's key changed: nothing was sent. If you know why, such as a reset, click **Forget it** and pair again. If not, leave it.
 - "this film needs converting, which casting does not do yet; play it here": a TV plays only MP4 files with common picture and sound formats.

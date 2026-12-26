@@ -12,7 +12,7 @@ Both are in the team's settings: press **Settings** in the side column and choos
 3. Fill in what new issues should start with: a title, a description such as a checklist, labels, a priority.
 4. Press **Save**.
 
-To use it, press **New issue** and choose it in **Template**. Change what you like, then press **Create**. To edit or delete a template, press **Change** beside it.
+To use it, press **New issue**, then the **Template** symbol under the text, and choose it. Change what you like, then press **Create**. To edit or delete a template, press **Change** beside it.
 
 ## Make an issue come back
 
@@ -26,7 +26,7 @@ On its day the issue is in the team's **Backlog**, with that day as its due date
 
 ## If something goes wrong
 
-- There is no **Template** in **New issue**: the team you chose there has none. Check **Team**.
+- There is no **Template** in **New issue**: the team you chose there has none. Check the **Team** symbol.
 
 ## Related
 

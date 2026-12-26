@@ -29,6 +29,7 @@ Your review shows as **Approved**, **Changes requested** or **Commented**. It is
 ## If something goes wrong
 
 - There is no review form: the pull request is your own, or it is closed or merged.
+- A file has no line numbers: it is shown as a picture or a table. Click **Text** over it, or **Code** for a ForgeCAD file.
 - The line numbers cannot be clicked: the pull request is merged, or its conversation is locked.
 - **Owner not verified**: the app could not check who owns the repository, so nothing can be written there.
 

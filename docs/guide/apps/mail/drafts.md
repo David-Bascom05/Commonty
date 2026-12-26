@@ -21,7 +21,7 @@ Your drafts are on your other devices too, once those are online.
 
 ## Throw it away
 
-Open the draft and click **Discard**. It goes at once, without asking, on every device.
+Open the draft and click **Discard**. It goes without asking. To get it back, click **Undo** in the line that shows for a few seconds. After that it is gone on every device.
 
 ## Two versions of one draft
 

@@ -9,7 +9,7 @@ Press **Reports** under the team. There are up to three reports.
 
 ## The cycle
 
-This shows what is left in the cycle each day, beside a dashed line for an even pace. Bars above the line mean you are behind. Choose an older cycle beside **Cycle**.
+This shows what is left in the cycle each day, beside a dashed line for an even pace. Bars above the line mean you are behind. To see an older cycle, press **Current cycle** at the top and choose it.
 
 ## Created and closed per week
 
@@ -17,7 +17,7 @@ This shows what is left in the cycle each day, beside a dashed line for an even 
 
 ## A project
 
-Choose one beside **Project**. The report shows how much is done, your pace over the last four weeks, and the day the project would end at that pace. If the project has a target date, it says whether that is on time.
+Press **Project** at the top and choose one. The report shows how much is done, your pace over the last four weeks, and the day the project would end at that pace. If the project has a target date, it says whether that is on time.
 
 ## Save the numbers
 

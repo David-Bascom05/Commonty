@@ -5,7 +5,7 @@ description: How long Passwords stays open, website icons, closing it now, and t
 
 ![Passwords settings](settings.png)
 
-Open **Passwords** from Home and click **Passwords settings**, at the bottom of the list.
+In **Passwords**, open the menu at the top right, then **Passwords settings**.
 
 ## How long it stays open
 
@@ -15,18 +15,24 @@ When Commonty locks, Passwords closes whatever you chose. When Passwords closes,
 
 ## Close it now
 
-Click **Close** beside **Close now**. The line is there only while Passwords is open.
+Click **Close** beside **Close now**. The line is there only while Passwords is open. If something you typed is not saved, it asks about that first.
 
 ## Website icons
 
 These are for the Bitwarden apps. With **Website icons** on, this device fetches each site's icon from the site itself. The site can see that somebody asked. Off, the apps show no icons from Commonty.
+
+## The other lines
+
+- **Bitwarden apps**: [fill in passwords in your browser](browser.md), on Linux.
+- **Import and export**: [bring passwords in, or save a copy](import-and-export.md).
+- **Emergency access**: cannot be used now. Opening it says what it needs.
 
 ## Turn it off on a device
 
 1. Click **Turn off** beside **Turn off on this device**.
 2. Click it once more to confirm.
 
-Your passwords stay in your account and on your other devices. Bitwarden apps on this computer stop working with it. To have it back, open **Passwords** and [set it up](index.md#set-it-up).
+Your passwords stay in your account and on your other devices. Entries you had not finished are saved first. If one cannot be saved, Passwords stays on and tells you. You can then open Passwords to save it, or turn it off and lose it. Bitwarden apps on this computer stop working with it. To have it back, open **Passwords** and [set it up](index.md#set-it-up).
 
 ## Related
 

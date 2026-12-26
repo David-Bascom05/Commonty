@@ -1,13 +1,13 @@
 ---
 title: Change the settings for Movies
-description: Posters, subtitles and what happens to downloads.
+description: Posters, subtitles, what happens to downloads, and what you removed.
 ---
 
 1. Open **Movies**.
 2. Click the round button with your initial at the top right.
 3. Click Movies settings, the first line of the menu.
 
-Your choices are kept for all your devices. The button with the arrow at the top left goes back to Movies.
+Your choices are kept for all your devices. What is downloaded is only this device's. The button with the arrow at the top left goes back to Movies.
 
 ## Posters and details
 
@@ -23,6 +23,10 @@ Your choices are kept for all your devices. The button with the arrow at the top
 - **Remove once watched**: a download goes when you have watched it, and more episodes of that show come. See [Let it look after a show](download.md#let-it-look-after-a-show).
 - **Episodes kept ahead**: how many.
 - **On this device**: how much is downloaded here. To remove some, open **Movies** and click **Downloads**.
+
+## Trash
+
+What was removed from the library you were looking at. Click **Restore** to [bring a title back](remove.md#bring-a-title-back).
 
 ## Related
 

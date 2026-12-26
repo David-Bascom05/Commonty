@@ -15,16 +15,18 @@ Do this once on each device where you want your passwords.
 2. Type your PIN.
 3. Click **Set up**.
 
+While nothing is saved yet, it offers **Add a login**, **Import** and, for Linux only, **Fill in your browser**. Pick one: you can do the others later.
+
 ## Open it later
 
-Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. What you saved is under **Items**. You can [choose another time](settings.md#how-long-it-stays-open).
+Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. What you saved is under **All**, in the sidebar. You can [choose another time](settings.md#how-long-it-stays-open).
 
 ## What to do next
 
 - To bring the passwords your browser has now: [import them](import-and-export.md).
 - To save a new one: [add a login](add-a-login.md).
 - To get at a password or a one-time code: [find and copy](use.md).
-- To correct or delete an item: [change and delete](change-and-delete.md).
+- To correct or delete an item, or bring one back: [change and delete](change-and-delete.md).
 - To keep a file with an item: [attach a file](attachments.md).
 - To have your browser fill passwords in, on Linux: [connect Bitwarden's extension](browser.md).
 - To use Bitwarden's desktop app or command line, on Linux: [other Bitwarden apps](bitwarden-apps.md).

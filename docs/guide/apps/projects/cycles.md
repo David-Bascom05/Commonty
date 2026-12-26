@@ -16,11 +16,11 @@ The current cycle and the next three are made for you. For three or four weeks, 
 
 ## Plan one
 
-Open an issue and choose a cycle beside **Cycle**. The current cycle is in the side column under the team. A new issue you make there is in that cycle already.
+Open an issue, press **Cycle** and choose one. The current cycle is in the side column under the team. A new issue you make there is in that cycle already.
 
 ## When a cycle ends
 
-Issues that are not finished show in the current cycle, marked **Carried over**. **Cycles** shows the dates and progress of each one.
+Issues that are not finished show in the current cycle, marked **Carried over**. **Cycles** shows the dates and progress of each one; press one to see its issues.
 
 ## If something goes wrong
 

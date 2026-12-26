@@ -13,7 +13,7 @@ commonty mail list --unread --limit 10
 commonty mail list --search invoice
 ```
 
-Each line has a `*` if the message is unread, then its id, the time, the sender and the subject. You can also use `--sent`, `--spam` and `--label <label>`.
+Each line has a `*` if the message is unread, then its id, the time, the sender and the subject. You can also use `--sent`, `--spam` and `--label <label>`. The list is your inbox. With `--search` it also has archived mail and mail you sent.
 
 ## Read a message
 
