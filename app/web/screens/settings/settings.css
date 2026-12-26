@@ -2,8 +2,8 @@
    each change on a page of its own */
 
 .me-line { display: flex; align-items: center; gap: 16px; }
-.me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
-.me-line .names { display: flex; flex-direction: column; gap: 2px; }
+.me-line .avatar { width: 44px; height: 44px; font-size: 18px; flex-shrink: 0; }
+.me-line .names { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
 .me-line .names b { font-size: 20px; font-weight: 700; }
 .me-line .names span { font: 14px var(--mono); color: var(--ink-3); }
 .invite-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
