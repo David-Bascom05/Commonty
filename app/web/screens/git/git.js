@@ -2341,6 +2341,7 @@ export function appData(call, me, onChange) {
     return out;
   };
   const own = (o) => o === me();
+  const ahead = new Set(); // whose tabs were read ahead
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
   const merge = (a, b) => {
@@ -2366,7 +2367,7 @@ export function appData(call, me, onChange) {
     // and the list are read again when next drawn, now if shown
     moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
-    forget: () => { k.clear(); cards.clear(); looked.clear(); },
+    forget: () => { k.clear(); cards.clear(); looked.clear(); ahead.clear(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {
@@ -2451,11 +2452,21 @@ export function appData(call, me, onChange) {
     libraryAdd: (r, path, commit, follow, visibility) => wrote(call({ do: "libraryAdd", repo: r, path, ref: commit, follow, visibility })),
     libraryUpdate: (name, ref) => wrote(call({ do: "libraryUpdate", name, ref: ref || null })),
     // what the repository's other tabs show, read behind the one open, so
-    // moving to them is instant
+    // moving to them is instant; what one tab alone shows is read ahead once,
+    // and again by that tab
     prefetch(o, r, ref) {
       const quiet = (p) => p.catch(() => {});
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
+      const once = { packages: () => this.packages(o, r), activity: () => this.activity(o, r), closed: () => this.issues(o, r, "issue", "closed"), closedPulls: () => this.issues(o, r, "pull", "closed"),
+        ...(own(o) ? { images: () => this.images(r, ref), caches: () => this.caches(r), actions: () => this.actions(r) } : {}) };
+      for (const [what, get] of Object.entries(once)) {
+        const key = `${o}/${r}\n${what}`;
+        if (ahead.has(key)) continue;
+        ahead.add(key);
+        // not answered, as before a first push: read again with the next page
+        get().catch(() => ahead.delete(key));
+      }
     },
     newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
     notifications: () => call({ do: "notifications" }),
@@ -2470,7 +2481,7 @@ export function appData(call, me, onChange) {
     archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
-    actions: (r) => call({ do: "actions", repo: r }),
+    actions: (r) => k.read(at(me(), r, "actions"), () => call({ do: "actions", repo: r })),
     actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
