@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
+  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [...(device.stars ?? [])] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -137,7 +137,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Download,Make a copy,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Download,Star,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -203,6 +203,32 @@ const tests = {
       down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
       await until("told", () => document.querySelector(".fs-line .bad")?.textContent === "model.blend: the disk is full");
     } finally { device.more = {}; }
+  },
+  async "a star shows at once, and what has one is under Starred"() {
+    await fresh(["a.txt", "b.txt", "In/c.txt"]);
+    const { files } = await import("/screens/files/files.js"), { go } = await import("/app.js");
+    device.more.star = ({ names }) => ({ names });
+    const pick = async (id, label) => {
+      files.pick([id]);
+      row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+      const b = () => all(".c-menu button").find((x) => x.textContent.trim() === label);
+      await until(label, b); b().click();
+    };
+    try {
+      const go_ = hold();
+      await pick("a.txt", "Star");
+      check("shown before the device answers", Boolean(row("a.txt").querySelector(".star")) && !row("b.txt").querySelector(".star"));
+      device.stars = ["a.txt", "In/"];
+      go_(); await until("done", () => device.asked.length === 1 && !waits());
+      check("asked once", JSON.stringify(device.asked[0]) === JSON.stringify({ do: "star", names: ["a.txt"], on: true }), device.asked);
+      window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+      await until("another device's too", () => row("In").querySelector(".star"));
+      go("files", { view: "starred" });
+      await until("both under Starred", () => names().join() === "In,a.txt");
+      await pick("a.txt", "Unstar");
+      device.stars = ["In/"];
+      await until("gone from there", () => names().join() === "In");
+    } finally { device.more = {}; delete device.stars; }
   },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);

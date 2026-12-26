@@ -191,3 +191,6 @@
 .fs-pane .fs-past .fact { align-items: center; }
 .fs-pane .fs-past .fact .grow, .fs-pane .fs-past .fact .grow span { color: var(--ink); text-align: left; }
 .fs-past small { display: block; font-size: var(--t-sm); color: var(--ink-4); }
+.fs .icon.star { flex-shrink: 0; color: var(--amber); }
+.fs-card .cap .t:has(+ .star) { flex: 0 1 auto; }
+.fs-card .cap .fs-more { margin-left: auto; }

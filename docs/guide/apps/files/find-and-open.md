@@ -12,6 +12,8 @@ You get to any file by folder or by name, and open it if it is text, a picture, 
 3. Or type part of a name in **Search files** at the top. Files whose name, or whose folder's name, has it show as you type, from every folder. Press Enter to open the first.
 4. Double-click a file to open it; on a phone, tap it. The arrow keys go to the files beside it.
 
+To keep a file or folder at hand, right-click it and pick **Star**. It is then under **Starred** at the side, on every device.
+
 ![A text file open in Files](open.png)
 
 A text file shows its words. Pictures, videos and sound open too. Any other file shows its name and kind. To use it on this computer, [download it](download.md).
