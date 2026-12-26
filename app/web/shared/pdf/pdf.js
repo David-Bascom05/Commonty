@@ -35,6 +35,8 @@ import { printPages } from "./print.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
+const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
+const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -171,9 +173,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   pages.addEventListener("blur", () => pages.classList.remove("pdfv-quiet"));
 
   // which page is being read
+  let here = 0;      // the page being read, as of the last scroll: looking it up lays out every page
   function shown() {
     if (!sizes.length || pages.hidden) return;
-    if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    here = spot().i;
+    if (!where.contains(document.activeElement)) where.value = String(here + 1);
     read = spot(0);
     headed();
     const is = large();
@@ -290,20 +294,49 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
   }, { passive: false });
 
-  function scaleFor(box, i) {
-    const w = box.getBoundingClientRect().width || 1;
+  function scaleFor(i, across) {
+    const w = across || 1;
     const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
     const most = Math.min(8, Math.sqrt(MOST / (sizes[i].w * sizes[i].h)));
     return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
   }
 
-  function load(box, i) {
+  // pages wait here for their picture, and the one nearest to what is being read is next: those scrolled past are
+  // never asked for. `drawing`: the pictures on their way
+  const waits = new Map();
+  const drawing = new Set();
+  let turn = false;
+  // `make` makes the page's picture and gives it back
+  function queue(i, make) {
+    waits.set(i, make);
+    // once all pages that come near together are here
+    if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
+  }
+  function draw() {
+    if (closed || !waits.size || !sizes.length) return;
+    const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+    if (drawing.size >= (i === here ? READ_AT_ONCE : AT_ONCE)) return;
+    const make = waits.get(i);
+    waits.delete(i);
+    const key = {};
+    drawing.add(key);
+    // one that never says it is done does not hold up the others
+    const late = setTimeout(done, 4000);
+    function done() { clearTimeout(late); if (drawing.delete(key)) draw(); }
+    const img = make();
+    img.addEventListener("load", done);
+    img.addEventListener("error", done);
+    draw();
+  }
+
+  // `across`: the page's width, for who has it already: asking for it lays out every page
+  function load(box, i, across = box.getBoundingClientRect().width) {
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     if (!tileUrl) return;
-    const sc = scaleFor(box, i);
+    const sc = scaleFor(i, across);
     let st = state.get(i);
     if (!st) {
       st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
@@ -315,42 +348,50 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       st.scale = sc;
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
-      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
-      img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
-      const last = st.img;
-      st.img = img;
-      // the one before stays until this one is there
-      if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
-      else box.prepend(img);
+      queue(i, () => {
+        const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+        img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
+        const last = st.img;
+        st.img = img;
+        // the one before stays until this one is there
+        if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+        else box.prepend(img);
+        letters(i, st);
+        return img;
+      });
     }
-    if (!st.texted) {
-      st.texted = true;
-      ask({ do: "links", page: i }).then((r) => {
-        if (closed) return;
-        const { w, h } = sizes[i];
-        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
-          style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
-          onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
-      }).catch(() => {}); // a page whose links cannot be read is read without them
-      ask({ do: "text", page: i }).then((r) => {
-        if (closed) return;
-        st.text.replaceChildren(...r.lines.map((l, k) => {
-          const [x0, y0, x1, y1] = l.box;
-          const w = sizes[i].w, h = sizes[i].h;
-          // a line that runs down a page turned on its side
-          const down = l.text.length > 1 && y1 - y0 > x1 - x0;
-          const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
-          // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
-          // (running down, a letter's box is wider than its size: small enough to stay in the line)
-          const high = down ? tall * 0.84 : tall;
-          const fit = long / (wide(l.text, st.text) * high || 1);
-          // a line's end, so that what is copied has its lines
-          return [el("span", { text: l.text, dataset: { line: String(k) },
-            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
-        }).flat());
-        mark();
-      }).catch(() => { st.texted = false; });
-    }
+    if (!waits.has(i)) letters(i, st);
+  }
+
+  // the page's words and links, once its picture is asked for: a page scrolled past needs neither
+  function letters(i, st) {
+    if (st.texted) return;
+    st.texted = true;
+    ask({ do: "links", page: i }).then((r) => {
+      if (closed) return;
+      const { w, h } = sizes[i];
+      st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
+        style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
+        onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
+    }).catch(() => {}); // a page whose links cannot be read is read without them
+    ask({ do: "text", page: i }).then((r) => {
+      if (closed) return;
+      st.text.replaceChildren(...r.lines.map((l, k) => {
+        const [x0, y0, x1, y1] = l.box;
+        const w = sizes[i].w, h = sizes[i].h;
+        // a line that runs down a page turned on its side
+        const down = l.text.length > 1 && y1 - y0 > x1 - x0;
+        const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
+        // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
+        // (running down, a letter's box is wider than its size: small enough to stay in the line)
+        const high = down ? tall * 0.84 : tall;
+        const fit = long / (wide(l.text, st.text) * high || 1);
+        // a line's end, so that what is copied has its lines
+        return [el("span", { text: l.text, dataset: { line: String(k) },
+          style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
+      }).flat());
+      mark();
+    }).catch(() => { st.texted = false; });
   }
 
   function unload(box, i) {
@@ -358,6 +399,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     form.unload(i);
     redact.unload(i);
     retype.unload(i);
+    waits.delete(i);
     const st = state.get(i);
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
@@ -374,7 +416,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const i = Number(e.target.dataset.page) - 1;
-        if (e.isIntersecting) load(e.target, i); else unload(e.target, i);
+        if (e.isIntersecting) load(e.target, i, e.boundingClientRect.width); else unload(e.target, i);
       }
     }, { root: pages, rootMargin: `${NEAR * 100}% 0px ${NEAR * 100}% 0px` });
     pages.querySelectorAll(".pdfv-page").forEach((b) => observer.observe(b));
@@ -438,6 +480,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     hops.forEach((b) => { b.hidden = true; });
     find._last = null;
     state.clear();
+    waits.clear();
     widths.disconnect();
     // other pages, other places on them
     headings = null;
@@ -559,7 +602,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (copying) return;
     copying = true;
     why.replaceChildren();
-    try { await ask({ do: "copy" }); }
+    try {
+      const { saved } = await ask({ do: "copy" });
+      if (saved && !closed) {
+        const n = el("c-notice", { text: "The copy is saved." });
+        why.replaceChildren(n);
+        setTimeout(() => n.remove(), 5000);
+      }
+    }
     catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: `No copy was saved: ${String(e)}` })); }
     copying = false;
   }

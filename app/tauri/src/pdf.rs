@@ -250,6 +250,29 @@ static DRAWING: AtomicUsize = AtomicUsize::new(0);
 const AT_ONCE: usize = 3;
 const WAIT_MS: u64 = 10_000;
 
+/// A page's turn to be drawn, over when it is dropped
+pub struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        DRAWING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits until fewer than `AT_ONCE` pages are drawn; None: it took too long,
+/// or nobody waits for it `still`
+pub fn turn(still: impl Fn() -> bool) -> Option<Turn> {
+    let waited = std::time::Instant::now();
+    while DRAWING.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
+        DRAWING.fetch_sub(1, Ordering::SeqCst);
+        if !still() || waited.elapsed().as_millis() as u64 > WAIT_MS {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Some(Turn)
+}
+
 /// The `pdf:` scheme: "/<session>/<page>/<scale>" answers with that page as a
 /// PNG, drawn on a thread of this sitting, stoppable and bounded in time
 pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder) {
@@ -277,17 +300,9 @@ pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder
             let Some((id, page, scale)) = asked else { return answer(404, b"bad address".to_vec()) };
             // the viewer is taken out of the sitting's memory, and drawn outside it
             let Some(Some(viewer)) = sitting.memory(|o: &mut Open| o.0.get(id)) else { return answer(404, b"not open".to_vec()) };
-            let waited = std::time::Instant::now();
-            while DRAWING.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
-                DRAWING.fetch_sub(1, Ordering::SeqCst);
-                if !sitting.now() || waited.elapsed().as_millis() as u64 > WAIT_MS {
-                    return answer(503, b"busy".to_vec());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            let stop = commonty_pdf::Cancel::new();
-            let out = viewer.tile(page, scale, &stop);
-            DRAWING.fetch_sub(1, Ordering::SeqCst);
+            let Some(mine) = turn(|| sitting.now()) else { return answer(503, b"busy".to_vec()) };
+            let out = viewer.tile(page, scale, &commonty_pdf::Cancel::new());
+            drop(mine);
             match out {
                 Ok(png) if sitting.now() => answer(200, png),
                 Ok(_) => answer(404, b"locked".to_vec()),

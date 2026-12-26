@@ -52,7 +52,7 @@ pub struct Warning {
 }
 
 pub struct Document {
-    data: Arc<[u8]>,
+    data: Arc<Vec<u8>>,
     // what opens the strings and streams of an encrypted file (empty user password), and whose stream is where
     crypt: Option<crate::crypt::Crypt>,
     owners: HashMap<usize, ObjId>,
@@ -109,7 +109,8 @@ impl Document {
             return Err(Error::Limit("file size"));
         }
         let header = header_of(&data)?;
-        let data: Arc<[u8]> = data.into();
+        // as they came: a copy of a large file takes as long as reading it
+        let data = Arc::new(data);
         let mut warnings = vec![];
         let mut doc = match Self::by_xref(&data, &header, &limits, cancel, &mut warnings) {
             Ok(d) => d,
@@ -130,7 +131,7 @@ impl Document {
         Ok(doc)
     }
 
-    fn empty(data: Arc<[u8]>, header: Header, limits: Limits) -> Document {
+    fn empty(data: Arc<Vec<u8>>, header: Header, limits: Limits) -> Document {
         Document {
             data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
             warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()),
@@ -138,7 +139,7 @@ impl Document {
     }
 
     // the cross-reference data as the file's end points to it, revision by revision
-    fn by_xref(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+    fn by_xref(data: &Arc<Vec<u8>>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
         let (mut at, _) = xref::find_startxref(data).ok_or(Error::Syntax { at: data.len(), what: "no startxref" })?;
         let mut newest_first: Vec<Revision> = vec![];
         let mut seen = HashSet::new();
@@ -243,7 +244,7 @@ impl Document {
     }
 
     // a file with no cross-reference that can be read: every `n g obj` found by scanning, the last of each number standing
-    fn by_scan(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+    fn by_scan(data: &Arc<Vec<u8>>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
         let mut doc = Document::empty(data.clone(), header.clone(), limits.clone());
         let mut entries: BTreeMap<u32, Entry> = BTreeMap::new();
         let mut trailers: Vec<Dict> = vec![];
