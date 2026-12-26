@@ -47,7 +47,11 @@ export async function audio(stage, asked, cannot) {
       all = Number(r.headers.get("content-range")?.split("/")[1]) || at;
     }
     if (!on) return;
-    a = el("audio", { controls: true, autoplay: true, onerror: cannot, src: URL.createObjectURL(new Blob(parts)) });
+    // what it is first, then played: told to play at once, WebKit on Linux
+    // keeps the sound in a file of its own meanwhile and reads that at the
+    // wrong places, which is noise or nothing (2.52, app/tauri/src/walk.rs, FileSound)
+    a = el("audio", { controls: true, preload: "metadata", onerror: () => cannot(), src: URL.createObjectURL(new Blob(parts)) });
+    a.addEventListener("loadedmetadata", () => { if (on) a.play().catch(() => {}); }, { once: true });
     stage.replaceChildren(a);
   })().catch(() => { if (on) cannot(); });
   return stop;

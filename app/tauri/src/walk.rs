@@ -1323,6 +1323,43 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 // the page, then Git's home, which takes its fresh look of the list
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
+// the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
+// nothing beside it, for three seconds. A window hears its own sound from
+// 1.1 s on; read at the wrong places its beginning is lost, to 2.2 s and more
+const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
+import('./app.js').then(async (app) => {
+  // listening already as the file is opened
+  const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
+  while (!(c.currentTime > 0.2)) await new Promise((r) => setTimeout(r, 20));
+  app.go('file', { name: 'lullaby.m4a' });
+  const h = window.__heard, look = () => {
+    const a = document.querySelector('.fv-box audio[src]');
+    if (a && !h.n) {
+      const n = h.n = c.createAnalyser();
+      n.fftSize = 4096; n.smoothingTimeConstant = 0;
+      c.createMediaElementSource(a).connect(n); n.connect(c.destination);
+    }
+    if (h.n && a?.currentTime > 0) {
+      const f = new Float32Array(h.n.frequencyBinCount), at = (i) => i * h.c.sampleRate / 4096;
+      h.n.getFloatFrequencyData(f);
+      let top = 0, beside = -200;
+      f.forEach((v, i) => { if (v > f[top]) top = i; });
+      f.forEach((v, i) => { if (Math.abs(at(i) - 220) > 80) beside = Math.max(beside, v); });
+      const right = f[top] > -90 && Math.abs(at(top) - 220) < 15 && beside < f[top] - 25;
+      if (right) { h.right++; h.first ??= a.currentTime; }
+      // an edge as it begins is none
+      else if (a.currentTime > h.first + 0.1) h.wrong.push(`${Math.round(at(top))} Hz at ${f[top].toFixed()} dB and ${beside.toFixed()} dB beside it at ${a.currentTime.toFixed(2)} s`);
+    }
+    if (!(a?.currentTime > 3)) setTimeout(look, 40);
+  };
+  look();
+})"#;
+const FILE_HEARD: &str = r#"=(() => {
+  const a = document.querySelector('.fv-box audio'), h = window.__heard;
+  if (a?.currentTime > 3 && h.first < 1.7 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+})()"#;
+
 fn desktop() -> Vec<Step> {
     vec![
         s("Login", "", "c-field#name"),
@@ -1812,7 +1849,7 @@ fn desktop() -> Vec<Step> {
         s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
         s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
         s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
-        s("FileSound", "import('./app.js').then((a) => a.go('file', { name: 'lullaby.m4a' }))", "=document.querySelector('.fv-box audio')?.currentTime > 0"),
+        s("FileSound", FILE_SOUND, FILE_HEARD),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
@@ -3199,6 +3236,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    static SOUND: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
     let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
     if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !path.starts_with("/walk/fv/") && !shared { return Err("no such video".into()); }
@@ -3210,9 +3248,10 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
     }
-    // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
-    let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
-        .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
+    // Files' sound (its name ends in ".m4a", in hex); an iPhone's HEVC video,
+    // for ids ending "eeee"; a Pixel's H.264 for the rest
+    let (file, of) = if path.ends_with("2e6d3461") { (&SOUND, "WALK_SOUND") } else if path.ends_with("eeee") { (&HEVC, "WALK_VIDEO_HEVC") } else { (&FILE, "WALK_VIDEO") };
+    let file = file.get_or_init(|| std::env::var_os(of).and_then(|p| std::fs::read(p).ok()))
         .as_ref().ok_or("no video in this walk")?;
     let total = file.len() as u64;
     if start >= total { return Err("past the video's end".into()); }
