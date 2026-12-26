@@ -77,6 +77,10 @@ pub struct JobSpec {
     /// the run it is part of (runs.rs); None for one waiting for approval
     #[serde(default)]
     pub run_key: Option<String>,
+    /// the run's name when every device gives it the same one (`Dispatch::once`):
+    /// its jobs are then named from it, so a second device's are the same jobs
+    #[serde(default)]
+    pub once: Option<String>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -293,6 +297,9 @@ pub struct Dispatch<'a> {
     pub actions: Option<&'a commonty_ci_workflow::actions::Lock>,
     /// the pull request the jobs are for
     pub pull: Option<PullSource>,
+    /// a run due once however many devices raise it (a schedule's time):
+    /// its name, the same on each of them
+    pub once: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,8 +365,15 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
 
 fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workflow::images::Image], run_id: u64) -> JobSpec {
     let (runs, secrets) = decision_words(j.decision);
+    // one run a workflow
+    let once = d.once.map(|name| job_id(name, "", &j.workflow, "", "once", 0));
+    let job = match &once {
+        Some(run) => job_id(run, "", &j.workflow, &j.job, "once", 0),
+        None => job_id(&d.repo.name, &event.sha, &j.workflow, &j.job, &event.name, run_id),
+    };
     JobSpec {
-        job: job_id(&d.repo.name, &event.sha, &j.workflow, &j.job, &event.name, run_id),
+        job,
+        once,
         repo: d.repo.name.clone(),
         public: d.repo.public,
         commit: event.sha.clone(),
@@ -487,7 +501,7 @@ mod tests {
         let files = workflow_files(&bare, &two, ".commonty").unwrap();
         assert_eq!(files.len(), 1);
         let settings = Settings::default();
-        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None, pull: None };
+        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None, pull: None, once: None };
         let queue = Queue::at(tmp.path());
         // README only: the paths filter skips it
         let events = push_events(&repo, &[("refs/heads/main".into(), one.clone(), one.clone())], &bare, "ann");
