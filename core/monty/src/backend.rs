@@ -10,6 +10,9 @@ use std::cell::RefCell;
 #[derive(Clone, Debug, PartialEq)]
 pub struct GenerateRequest {
     pub prompt: String,
+    /// bytes of the prompt that are the same in every message of a sitting:
+    /// what the model read of them is kept. Nothing of the member is in them
+    pub start: usize,
     /// GBNF text; the model can only write what it allows
     pub grammar: String,
     pub max_tokens: usize,
@@ -38,11 +41,15 @@ pub struct Generation {
 pub enum GenerateError {
     /// no route could run it
     Unavailable,
+    /// the member said stop
+    Stopped,
     Failed(String),
 }
 
 pub trait Generate {
-    fn generate(&self, req: &GenerateRequest) -> Result<Generation, GenerateError>;
+    /// `said` is told each piece as it is written and answers whether to go
+    /// on; asked with an empty piece while the prompt is still being read
+    fn generate(&self, req: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError>;
 }
 
 /// Answers from a script, in order, and keeps what it was asked.
@@ -68,8 +75,33 @@ impl Scripted {
 }
 
 impl Generate for Scripted {
-    fn generate(&self, req: &GenerateRequest) -> Result<Generation, GenerateError> {
+    fn generate(&self, req: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
         self.seen.borrow_mut().push(req.clone());
-        self.answers.borrow_mut().pop().unwrap_or(Err(GenerateError::Unavailable))
+        let answer = self.answers.borrow_mut().pop().unwrap_or(Err(GenerateError::Unavailable));
+        if let Ok(g) = &answer {
+            for c in g.text.chars() {
+                if !said(c.encode_utf8(&mut [0; 4])) {
+                    return Err(GenerateError::Stopped);
+                }
+            }
+        }
+        answer
     }
+}
+
+/// A request as a box is asked it (core/ai/box, ask.rs): the start as the
+/// chat's first message, the rest as the member's
+pub fn ask(r: &GenerateRequest) -> serde_json::Value {
+    let (start, rest) = r.prompt.split_at(r.start);
+    let mut messages = vec![serde_json::json!({ "role": "user", "text": rest.trim_start() })];
+    if !start.is_empty() {
+        messages.insert(0, serde_json::json!({ "role": "system", "text": start.trim_end() }));
+    }
+    let shape = (!r.grammar.is_empty()).then(|| serde_json::json!({ "grammar": r.grammar, "choice": crate::short::OPEN }));
+    serde_json::json!({ "do": "answer", "messages": messages, "most": r.max_tokens, "start": !start.is_empty(), "shape": shape })
+}
+
+/// The choice a box tells of, with the codes whole again
+pub fn choice(options: impl IntoIterator<Item = (String, f64)>) -> ChoicePoint {
+    ChoicePoint { field: "p".into(), options: options.into_iter().map(|(c, p)| (format!("p{c}"), p)).collect() }
 }

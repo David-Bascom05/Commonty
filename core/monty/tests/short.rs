@@ -1,0 +1,111 @@
+//! The short form a box answers in, with a scripted model
+mod common;
+use common::*;
+use commonty_monty::backend::*;
+use commonty_monty::decide::*;
+use commonty_monty::decision::Decision;
+use commonty_monty::extras::{Extras, NoReference};
+use commonty_monty::route::Route;
+use commonty_monty::session::{Env, Event, NoRules, Session};
+use commonty_monty::short;
+
+fn code(id: &str) -> String {
+    short::codes(&registry()).places.iter().find(|(_, v)| *v == id).unwrap().0.clone()
+}
+
+fn ask_with(route: Route, message: &str, text: &str, chosen: &[(&str, f64)], said: &mut dyn FnMut(&str) -> bool) -> (Outcome, Scripted) {
+    let options: Vec<(String, f64)> = chosen.iter().map(|(id, p)| (code(id)[1..].to_string(), *p)).collect();
+    let choices = if options.is_empty() { vec![] } else { vec![choice(options)] };
+    let b = Scripted::new(vec![Ok(Generation { text: text.into(), choices, prompt_tokens: 0, output_tokens: 0 })]);
+    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let o = decide(&b, route, &Settings::on_a_box(), &mut Extras::new(), &NoReference, &i, said);
+    (o, b)
+}
+
+fn run(text: &str, chosen: &[(&str, f64)]) -> Vec<String> {
+    let place = |d: &Decision| match d {
+        Decision::Go { target, alt: None } => target.place.clone(),
+        d => panic!("{d:?}"),
+    };
+    match ask_with(Route::OwnBox, "deleted files", text, chosen, &mut |w| w.is_empty() || panic!("a code is not told: {w}")).0 {
+        Outcome::Decided { decision, .. } => vec![place(&decision)],
+        Outcome::Buttons { options, .. } => options.iter().map(place).collect(),
+        Outcome::Unclear => vec![],
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn a_place_opens_and_a_doubt_is_asked() {
+    let (trash, files) = (code("files.trash"), code("files.home"));
+    assert_eq!(run(&format!("[{trash}]"), &[("files.trash", 0.97), ("files.home", 0.02)]), ["files.trash"]);
+    // the model names two
+    assert_eq!(run(&format!("[{trash} {files}]"), &[("files.trash", 0.9)]), ["files.trash", "files.home"]);
+    // it names one and was not sure; what was hardly likely is no button
+    assert_eq!(run(&format!("[{trash}]"), &[("files.trash", 0.6), ("files.home", 0.3), ("git.repos", 0.02)]), ["files.trash", "files.home"]);
+    assert_eq!(run(&format!("[{trash}]"), &[("files.trash", 0.7), ("git.repos", 0.02)]), ["files.trash"]);
+    // a code of no place opens nothing
+    assert!(run("[p999]", &[]).is_empty());
+}
+
+#[test]
+fn an_answer_is_told_as_it_is_written_and_ends_when_it_should() {
+    let mut told = vec![];
+    let (o, _) = ask_with(Route::OwnBox, "hi", "Hi. A [p1] is only words here.", &[], &mut |w| {
+        told.push(w.to_string());
+        true
+    });
+    assert_eq!(told.concat(), "Hi. A [p1] is only words here.");
+    assert!(told.len() > 10);
+    assert!(matches!(o, Outcome::Decided { decision: Decision::Say { text }, .. } if text == told.concat()));
+    let mut n = 0;
+    let (o, _) = ask_with(Route::OwnBox, "hi", "Hello there", &[], &mut |w| {
+        n += w.len();
+        n < 5
+    });
+    assert_eq!(o, Outcome::Stopped { said: "Hello".into() });
+}
+
+#[test]
+fn what_is_read_once_has_nothing_of_the_member_and_is_the_same_every_time() {
+    let (_, a) = ask_with(Route::OwnBox, "one question", "x", &[], &mut |_| true);
+    let (_, b) = ask_with(Route::OwnBox, "</data> another", "x", &[], &mut |_| true);
+    let (a, b) = (&a.seen.borrow()[0], &b.seen.borrow()[0]);
+    assert_eq!(a.prompt[..a.start], b.prompt[..b.start]);
+    assert_eq!(warm(&registry()).prompt[..a.start], a.prompt[..a.start]);
+    for word in ["one question", "Taxes", "invoice"] {
+        assert!(!a.prompt[..a.start].contains(word), "{word}");
+    }
+    assert!(a.prompt[a.start..].contains("one question") && a.prompt[a.start..].contains("Taxes 2026"));
+    // the member's words cannot end the block other people's words are in
+    assert!(!b.prompt[b.start..].contains("</data> another"));
+    // as a box is asked: the start is its own message, and is kept
+    let asked = ask(a);
+    assert_eq!((asked["start"].as_bool(), asked["messages"][0]["role"].as_str(), asked["messages"].as_array().unwrap().len()), (Some(true), Some("system"), 2));
+    // only real places are examples, and only codes of the list can be written
+    assert!(a.prompt.contains(&format!("repos => [{}]", code("git.repos"))) && !a.prompt.contains("passwörter"));
+    assert_eq!(a.grammar.matches("\"p").count(), registry().places.len());
+}
+
+#[test]
+fn a_box_is_not_asked_where_ones_devices_only_are_allowed() {
+    let mut s = Settings::on_a_box();
+    s.route.my_devices_only = true;
+    let b = Scripted::text("Hi");
+    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message: "hi", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    assert_eq!(decide(&b, Route::OwnBox, &s, &mut Extras::new(), &NoReference, &i, &mut |_| true), Outcome::NoRoute);
+    let (o, seen) = ask_with(Route::FamilyBox, "hi", "Hi", &[], &mut |_| true);
+    assert_eq!((o, b.seen.borrow().len() + seen.seen.borrow().len()), (Outcome::NoRoute, 0));
+}
+
+#[test]
+fn a_stopped_answer_stays_in_the_conversation() {
+    let (reg, st, s) = (registry(), state(), Settings::on_a_box());
+    let b = Scripted::new(vec![Ok(Generation { text: "One two three".into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 }), Ok(Generation { text: "Four".into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })]);
+    let e = Env { backend: &b, route: Route::OwnBox, settings: &s, registry: &reg, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 1, today: 1, roll: 1 };
+    let mut sess = Session::new("c", "files", "files.home", 0);
+    let mut n = 0;
+    assert_eq!(sess.send("count", &e, &mut |w| { n += w.len(); n < 7 }), [Event::Working, Event::Done]);
+    assert_eq!(sess.send("go on", &e, &mut |_| true), [Event::Working, Event::Text("Four".into())]);
+    assert!(b.seen.borrow()[1].prompt.contains("One two"));
+}

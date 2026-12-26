@@ -31,12 +31,24 @@ unsafe extern "C" {
     fn ce_llama_close(l: *mut Raw);
     fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn ce_llama_forget(l: *mut Raw);
+    fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
+    fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
     #[allow(clippy::too_many_arguments)]
-    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, said: Said, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Said, to: *mut c_void, done: *mut RawDone) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
 type Said = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_int;
+
+type Chose = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *const *const c_char, *const c_float);
+
+#[repr(C)]
+struct RawShape {
+    grammar: *const c_char,
+    choice: *const c_char,
+    start: c_int,
+    chose: Chose,
+}
 
 #[repr(C)]
 #[derive(Default)]
@@ -294,6 +306,52 @@ pub fn gpu() -> Option<(String, u64)> {
 struct Teller<'a> {
     out: &'a mut dyn FnMut(&str) -> bool,
     part: Vec<u8>,
+    chose: &'a mut dyn FnMut(Vec<(String, f64)>),
+    choosing: Choosing,
+}
+
+/// A choice being written: a value of several tokens, each of which could have gone another way
+struct Choosing {
+    written: String,
+    /// the probability of what is written so far
+    p: f64,
+    others: Vec<(String, f64)>,
+}
+
+impl Default for Choosing {
+    fn default() -> Self {
+        Choosing { written: String::new(), p: 1.0, others: Vec::new() }
+    }
+}
+
+impl Choosing {
+    /// One more token of it; once its end is written, what it could have been
+    fn more(&mut self, wrote: &str, could: Vec<(String, f64)>) -> Option<Vec<(String, f64)>> {
+        let value = |t: &str| t.split([' ', ']']).next().unwrap_or_default().to_string();
+        let mut p = 0.0;
+        for (t, q) in could {
+            if t == wrote {
+                p = q;
+            } else {
+                self.others.push((self.written.clone() + &value(&t), self.p * q));
+            }
+        }
+        self.p *= p;
+        self.written += &value(wrote);
+        if !wrote.contains([' ', ']']) {
+            return None;
+        }
+        let it = std::mem::take(self);
+        let mut all = vec![(it.written, it.p)];
+        for (t, q) in it.others {
+            match all.iter_mut().find(|a| a.0 == t) {
+                Some(a) => a.1 += q,
+                None => all.push((t, q)),
+            }
+        }
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Some(all)
+    }
 }
 
 impl Teller<'_> {
@@ -316,6 +374,31 @@ unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int) -> c_
     let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes as *const u8, n.max(0) as usize)) };
     // a panic must not cross the C layer: it ends the answer
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.take(b))).map_or(1, |go| c_int::from(!go))
+}
+
+unsafe extern "C" fn told(to: *mut c_void, wrote: *const c_char, n: c_int, texts: *const *const c_char, p: *const c_float) {
+    // SAFETY: as `said`; `texts` and `p` hold `n` each, every text NUL-terminated, for the call.
+    let (t, wrote, could) = unsafe {
+        let text = |c: *const c_char| CStr::from_ptr(c).to_string_lossy().into_owned();
+        let could = (0..n.max(0) as usize).map(|i| (text(*texts.add(i)), f64::from(*p.add(i)))).collect();
+        (&mut *(to as *mut Teller), text(wrote), could)
+    };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(all) = t.choosing.more(&wrote, could) {
+            (t.chose)(all);
+        }
+    }));
+}
+
+/// What an answer is held to
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held<'a> {
+    /// GBNF, its rule `root`: the answer can be nothing else
+    pub grammar: Option<&'a str>,
+    /// an answer that begins with this makes a choice right after it, up to a space or a closing bracket
+    pub choice: &'a str,
+    /// the first message is the same in many conversations: what the model read of it is kept, past `forget` too
+    pub start: bool,
 }
 
 /// A chat model (GGUF).
@@ -365,6 +448,12 @@ impl Llama {
     /// from it, so the next message of the same one is not read from the start. `Error::Audio` is a conversation
     /// too long for the context.
     pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error> {
+        self.answer_held(messages, max_new, how, Held::default(), &mut |_| {}, out)
+    }
+
+    /// As `answer`, held to `held`; `chose` is told the choice when it is made: what could have stood
+    /// there with its probability, the likeliest first.
+    pub fn answer_held(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, held: Held, chose: &mut dyn FnMut(Vec<(String, f64)>), out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error> {
         if messages.is_empty() || max_new == 0 {
             return Err(Error::Audio);
         }
@@ -373,14 +462,16 @@ impl Llama {
         // a NUL cannot be typed, and would end the C layer's text there
         let texts = messages.iter().map(|m| own(&m.1.replace('\0', ""))).collect::<Result<Vec<_>, _>>()?;
         let (r, t): (Vec<_>, Vec<_>) = (roles.iter().map(|c| c.as_ptr()).collect(), texts.iter().map(|c| c.as_ptr()).collect());
-        let mut teller = Teller { out, part: Vec::new() };
+        let (grammar, choice) = (held.grammar.map(own).transpose()?, own(held.choice)?);
+        let shape = RawShape { grammar: grammar.as_ref().map_or(std::ptr::null(), |g| g.as_ptr()), choice: choice.as_ptr(), start: held.start as c_int, chose: told };
+        let mut teller = Teller { out, part: Vec::new(), chose, choosing: Choosing::default() };
         let mut done = RawDone::default();
         let max_new = max_new.min(self.n_ctx);
         // room for a real answer, or the caller is told to leave the oldest messages out
         let room = max_new.min(self.n_ctx / 4);
         // SAFETY: every pointer lives until the call returns; `said` is called on this thread, only during it.
         let rc = unsafe {
-            ce_llama_answer(self.raw, r.as_ptr(), t.as_ptr(), messages.len() as c_int, max_new as c_int, room as c_int, how.temperature, how.top_p, how.seed, said, (&raw mut teller).cast(), &mut done)
+            ce_llama_answer(self.raw, r.as_ptr(), t.as_ptr(), messages.len() as c_int, max_new as c_int, room as c_int, how.temperature, how.top_p, how.seed, &shape, said, (&raw mut teller).cast(), &mut done)
         };
         let ended = match rc {
             0 => Ended::Whole,
@@ -396,6 +487,20 @@ impl Llama {
     pub fn forget(&mut self) {
         // SAFETY: raw is live while self is.
         unsafe { ce_llama_forget(self.raw) }
+    }
+
+    /// What was read of the newest start (`Held::start`), once, for `give_start` of the same model opened later.
+    pub fn take_start(&mut self) -> Option<Vec<u8>> {
+        // SAFETY: raw is live while self is; the second call writes into the room the first asked for.
+        unsafe {
+            let mut all = vec![0; ce_llama_start_take(self.raw, std::ptr::null_mut(), 0)];
+            (!all.is_empty() && ce_llama_start_take(self.raw, all.as_mut_ptr(), all.len()) == all.len()).then_some(all)
+        }
+    }
+
+    pub fn give_start(&mut self, bytes: &[u8]) {
+        // SAFETY: raw is live while self is; the bytes are copied.
+        unsafe { ce_llama_start_give(self.raw, bytes.as_ptr(), bytes.len()) }
     }
 }
 

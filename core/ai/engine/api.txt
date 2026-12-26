@@ -1,4 +1,8 @@
 # commonty-ai-engine: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, Default)] pub struct Held<'a>
+crate: #[derive(Debug, Clone, Copy, Default)] pub struct Held<'a> :: pub choice: &'a str
+crate: #[derive(Debug, Clone, Copy, Default)] pub struct Held<'a> :: pub grammar: Option<&'a str>
+crate: #[derive(Debug, Clone, Copy, Default)] pub struct Held<'a> :: pub start: bool
 crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Sampling
 crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Sampling :: pub seed: u32
 crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Sampling :: pub temperature: f32
@@ -33,15 +37,20 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Audio
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Engine
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Language
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Model
+crate: impl Choosing
+crate: impl Default for Choosing
 crate: impl Default for VadParams
 crate: impl Drop for Llama
 crate: impl Drop for Vad
 crate: impl Drop for Whisper
 crate: impl Llama
 crate: impl Llama :: pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error>
+crate: impl Llama :: pub fn answer_held(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, held: Held, chose: &mut dyn FnMut(Vec<(String, f64)>), out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error>
 crate: impl Llama :: pub fn chat(&mut self, system: &str, user: &str, max_new: usize) -> Result<String, Error>
 crate: impl Llama :: pub fn forget(&mut self)
+crate: impl Llama :: pub fn give_start(&mut self, bytes: &[u8])
 crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>
+crate: impl Llama :: pub fn take_start(&mut self) -> Option<Vec<u8>>
 crate: impl Teller<'_>
 crate: impl Vad
 crate: impl Vad :: pub fn open(path: &Path, threads: usize) -> Result<Vad, Error>
@@ -68,4 +77,6 @@ crate: unsafe impl Send for Whisper
 crate::backend: #[derive(Default)] pub struct Ggml
 crate::backend: impl Backend for Ggml
 crate::backend: impl Ggml
+crate::backend: impl Ggml :: pub fn give_start(&self, bytes: &[u8])
 crate::backend: impl Ggml :: pub fn new() -> Ggml
+crate::backend: impl Ggml :: pub fn take_start(&self) -> Option<Vec<u8>>

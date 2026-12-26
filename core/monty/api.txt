@@ -23,6 +23,7 @@ crate: pub mod prompt
 crate: pub mod route
 crate: pub mod routines
 crate: pub mod session
+crate: pub mod short
 crate: pub mod types
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy :: ByMode
@@ -75,6 +76,7 @@ crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest ::
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub max_tokens: usize
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub prompt: String
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub seed: u64
+crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub start: usize
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub choices: Vec<ChoicePoint>
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub output_tokens: usize
@@ -82,15 +84,18 @@ crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub 
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub text: String
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Failed(String)
+crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Stopped
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Unavailable
 crate::backend: impl Generate for Scripted
 crate::backend: impl Scripted
 crate::backend: impl Scripted :: pub fn new(mut answers: Vec<Result<Generation, GenerateError>>) -> Self
 crate::backend: impl Scripted :: pub fn text(t: &str) -> Self
+crate::backend: pub fn ask(r: &GenerateRequest) -> serde_json::Value
+crate::backend: pub fn choice(options: impl IntoIterator<Item = (String, f64)>) -> ChoicePoint
 crate::backend: pub struct Scripted
 crate::backend: pub struct Scripted :: pub seen: RefCell<Vec<GenerateRequest>>
 crate::backend: pub trait Generate
-crate::backend: pub trait Generate :: fn generate(&self, req: &GenerateRequest) -> Result<Generation, GenerateError>
+crate::backend: pub trait Generate :: fn generate(&self, req: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError>
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AnswerTo(u64, bool)
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ButtonId(pub u64)
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct MessageId(pub u64)
@@ -167,9 +172,13 @@ crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: AskWhich { action
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Buttons { options: Vec<Decision>, tainted: bool }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Decided { decision: Decision, tainted: bool }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: NoRoute
+crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Stopped { said: String }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Unclear
 crate::decide: impl Default for Settings
-crate::decide: pub fn decide(backend: &dyn Generate, route: Route, s: &Settings, extras: &mut Extras, reference: &dyn Reference, i: &Input) -> Outcome
+crate::decide: impl Settings
+crate::decide: impl Settings :: pub fn on_a_box() -> Settings
+crate::decide: pub fn decide(backend: &dyn Generate, route: Route, s: &Settings, extras: &mut Extras, reference: &dyn Reference, i: &Input, said: &mut dyn FnMut(&str) -> bool) -> Outcome
+crate::decide: pub fn warm(reg: &Registry) -> GenerateRequest
 crate::decide: pub struct Input<'a>
 crate::decide: pub struct Input<'a> :: pub allowed_tools: &'a[String]
 crate::decide: pub struct Input<'a> :: pub history: &'a[Turn]
@@ -183,6 +192,7 @@ crate::decide: pub struct Input<'a> :: pub shortlist: &'a[ItemRef]
 crate::decide: pub struct Input<'a> :: pub state: &'a AppState
 crate::decide: pub struct Input<'a> :: pub today: u32
 crate::decide: pub struct Settings
+crate::decide: pub struct Settings :: pub answers: bool
 crate::decide: pub struct Settings :: pub caps: StateCaps
 crate::decide: pub struct Settings :: pub global_apps: Vec<String>
 crate::decide: pub struct Settings :: pub grammar_max_bytes: usize
@@ -422,6 +432,7 @@ crate::persist: pub trait Store :: fn conflict_copies(&self, _name: &str) -> Res
 crate::persist: pub trait Store :: fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::persist: pub trait Store :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::persona: pub const FORMAT: &str
+crate::persona: pub const ON_A_BOX: &str
 crate::persona: pub const PERSONA: &str
 crate::persona: pub const PERSONA_VERSION: u32
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine
@@ -445,6 +456,7 @@ crate::prompt: pub struct PromptInput<'a> :: pub memory: &'a[String]
 crate::prompt: pub struct PromptInput<'a> :: pub message: &'a str
 crate::prompt: pub struct PromptInput<'a> :: pub registry: &'a Registry
 crate::prompt: pub struct PromptInput<'a> :: pub routine: Option<&'a RoutineLine>
+crate::prompt: pub struct PromptInput<'a> :: pub short: Option<String>
 crate::prompt: pub struct PromptInput<'a> :: pub state: &'a AppState
 crate::route: #[derive(Clone, Copy, Debug, Default)] pub struct RouteSettings
 crate::route: #[derive(Clone, Copy, Debug, Default)] pub struct RouteSettings :: pub my_devices_only: bool
@@ -570,7 +582,7 @@ crate::session: impl Session :: pub fn last_message_id(&self) -> Option<MessageI
 crate::session: impl Session :: pub fn new(chat_id: &str, app: &str, place: &str, now: u64) -> Session
 crate::session: impl Session :: pub fn press(&mut self, button_id: u64, e: &Env) -> Vec<Event>
 crate::session: impl Session :: pub fn routine_event(&mut self, ev: routines::Event, e: &Env) -> Vec<Event>
-crate::session: impl Session :: pub fn send(&mut self, text: &str, e: &Env) -> Vec<Event>
+crate::session: impl Session :: pub fn send(&mut self, text: &str, e: &Env, said: &mut dyn FnMut(&str) -> bool) -> Vec<Event>
 crate::session: impl Session :: pub fn tick(&mut self, e: &Env) -> Vec<Event>
 crate::session: pub struct Env<'a>
 crate::session: pub struct Env<'a> :: pub allowed_tools: &'a[String]
@@ -599,6 +611,15 @@ crate::session: pub struct Session :: pub extras: Extras
 crate::session: pub struct Session :: pub memory: Memory
 crate::session: pub struct Session :: pub memory_loaded_at: u64
 crate::session: pub struct Session :: pub scripts: HashMap<String, Script>
+crate::short: pub const EXAMPLES: &[(&str, Result<&str, &str>)]
+crate::short: pub const OPEN: &str
+crate::short: pub enum Written
+crate::short: pub enum Written :: Places(Vec<Decision>)
+crate::short: pub enum Written :: Words(String)
+crate::short: pub fn codes(reg: &Registry) -> CodeTable
+crate::short: pub fn grammar(codes: &CodeTable) -> String
+crate::short: pub fn parse(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Written
+crate::short: pub fn start(reg: &Registry, codes: &CodeTable) -> String
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub fields: usize
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub items: usize

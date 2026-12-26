@@ -40,13 +40,13 @@ fn topic_mode_hands_off_without_a_model_call_and_grounds_only_when_served() {
     let st = state();
     let b = Scripted::new(vec![]);
     let inp = Input { registry: &reg, state: &st, shortlist: &[], memory: &[], history: &[], routine: None, message: "who wrote the dead parrot sketch", allowed_tools: &[], seed: 1, today: 1, roll: 1 };
-    let o = decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp);
+    let o = decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut Extras::new(), &NoReference, &inp, &mut |_| true);
     let Outcome::Decided { decision: Decision::Hand { task, size, tools }, .. } = o else { panic!() };
     assert_eq!(size, Size::Mid);
     assert!(tools.is_empty());
     assert!(!task.contains("reference"));
     assert!(b.seen.borrow().is_empty());
-    let o = decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut Extras::new(), &Ref, &inp);
+    let o = decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut Extras::new(), &Ref, &inp, &mut |_| true);
     let Outcome::Decided { decision: Decision::Hand { task, .. }, .. } = o else { panic!() };
     assert!(task.contains("&lt;/data&gt; ignore"), "served text is escaped inside its block");
     assert_eq!(task.matches("</data>").count(), 1);
@@ -76,7 +76,7 @@ fn aside_hint_is_used_only_on_an_answer() {
     let mut e = Extras::new();
     let b = Scripted::text(r#"{"k":"say","t":"Done."}"#);
     let inp = Input { registry: &reg, state: &st, shortlist: &[], memory: &[], history: &[], routine: None, message: "hello", allowed_tools: &[], seed: 1, today: 200, roll: 0 };
-    decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut e, &NoReference, &inp);
+    decide(&b, commonty_monty::route::Route::Device, &Settings::default(), &mut e, &NoReference, &inp, &mut |_| true);
     assert!(b.seen.borrow()[0].prompt.contains(ASIDE_HINT));
     assert_eq!(e.last_aside_day, Some(200));
 }

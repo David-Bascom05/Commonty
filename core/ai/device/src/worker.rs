@@ -3,7 +3,7 @@
 //! and ending it gives all its memory back, the person's words in it too.
 //! `Worker` is the app's side; `serve` the other, run by the app's own
 //! program started with `FLAG`. Between them, over the child's input and
-//! output, one JSON message a line. The child ends when its input does, so
+//! output, one JSON message a line, and after `Start` its bytes. The child ends when its input does, so
 //! none is left behind by an app that is gone.
 use crate::models::{self, Hardware};
 use commonty_ai_engine::Ggml;
@@ -23,11 +23,15 @@ pub const FLAG: &str = "--ai-engine";
 const SILENT: Duration = Duration::from_secs(60);
 /// A model read from a slow disk, and a graphics driver preparing for it
 const LOADING: Duration = Duration::from_secs(240);
+/// What is kept of a start is some 40 MB
+const MOST_START: usize = 512 << 20;
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
     Hardware,
     Load { sha256: String, path: PathBuf, gpu: bool },
+    /// what was read of a start, in as many bytes after this line
+    Start(usize),
     Run(Job),
     Stop,
 }
@@ -38,6 +42,8 @@ enum Answer {
     /// whether it is on the GPU
     Loaded(bool),
     Event(Event),
+    /// as `Ask::Start`
+    Start(usize),
     Done(Done),
     Failed(String),
 }
@@ -47,6 +53,18 @@ fn send<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
     line.push(b'\n');
     w.write_all(&line)?;
     w.flush()
+}
+
+/// The next message, and the bytes `Start` brings; None: the other side is gone
+fn next<T: serde::de::DeserializeOwned>(r: &mut impl BufRead, start: impl Fn(&T) -> usize) -> Option<(T, Vec<u8>)> {
+    let mut line = String::new();
+    if r.read_line(&mut line).ok()? == 0 {
+        return None;
+    }
+    let m = serde_json::from_str(&line).ok()?;
+    let mut bytes = vec![0; Some(start(&m)).filter(|n| *n <= MOST_START)?];
+    r.read_exact(&mut bytes).ok()?;
+    Some((m, bytes))
 }
 
 fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool) -> Result<bool, String> {
@@ -92,22 +110,22 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
     let heard = stop.clone();
     // Stop comes while an answer is written, so the input is read beside it
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            match serde_json::from_str::<Ask>(&line) {
-                Ok(Ask::Stop) => heard.store(true, Ordering::SeqCst),
-                Ok(ask) => {
-                    if tx.send(ask).is_err() {
+        let mut asked = std::io::stdin().lock();
+        while let Some((ask, bytes)) = next(&mut asked, |a| if let Ask::Start(n) = a { *n } else { 0 }) {
+            match ask {
+                Ask::Stop => heard.store(true, Ordering::SeqCst),
+                ask => {
+                    if tx.send((ask, bytes)).is_err() {
                         break;
                     }
                 }
-                Err(_) => break,
             }
         }
         // the app is gone: whatever is being written is for nobody
         std::process::exit(0);
     });
     let engine = Ggml::new();
-    for ask in asks {
+    for (ask, bytes) in asks {
         let answer = match ask {
             Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
             Ask::Load { sha256, path, gpu } => load(&engine, sha256, &path, gpu).map_or_else(Answer::Failed, Answer::Loaded),
@@ -118,7 +136,16 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
                 });
                 // it was for this answer, or came just after its end
                 stop.store(false, Ordering::SeqCst);
+                if let Some(s) = engine.take_start() {
+                    if send(out, &Answer::Start(s.len())).and_then(|()| out.write_all(&s)).is_err() {
+                        return 1;
+                    }
+                }
                 done.map_or_else(|e| Answer::Failed(e.to_string()), Answer::Done)
+            }
+            Ask::Start(_) => {
+                engine.give_start(&bytes);
+                continue;
             }
             Ask::Stop => continue,
         };
@@ -132,15 +159,19 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
 struct Live {
     child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
-    answers: Receiver<Answer>,
+    answers: Receiver<(Answer, Vec<u8>)>,
     /// the model in it, and whether on the GPU
     model: Option<(String, bool)>,
 }
 
 impl Live {
     fn wait(&self, most: Duration) -> Result<Answer, String> {
+        self.wait_all(most).map(|(a, _)| a)
+    }
+
+    fn wait_all(&self, most: Duration) -> Result<(Answer, Vec<u8>), String> {
         match self.answers.recv_timeout(most) {
-            Ok(Answer::Failed(e)) => Err(e),
+            Ok((Answer::Failed(e), _)) => Err(e),
             Ok(a) => Ok(a),
             Err(RecvTimeoutError::Timeout) => Err("The model stopped answering".into()),
             Err(RecvTimeoutError::Disconnected) => Err("The model ended unexpectedly".into()),
@@ -162,6 +193,12 @@ impl Drop for Live {
 
 type Program = Arc<dyn Fn() -> Command + Send + Sync>;
 
+struct Start {
+    sha256: String,
+    gpu: bool,
+    bytes: Vec<u8>,
+}
+
 /// One engine process, started when it is first needed
 pub struct Worker {
     program: Program,
@@ -170,6 +207,10 @@ pub struct Worker {
     now: Mutex<Option<Arc<Mutex<Child>>>>,
     /// how often `end` was asked for
     ends: AtomicU64,
+    /// what a model, here or on the GPU, read of the newest `Job::Generate` start:
+    /// given to the next process, which then need not read it again. A
+    /// start is the app's own words, the same for everyone, never a person's
+    start: Mutex<Option<Start>>,
 }
 
 /// What is asked of the engine from one moment on. An `end` since then ends
@@ -199,7 +240,7 @@ pub fn this_program() -> Program {
 
 impl Worker {
     pub fn new(program: Program) -> Worker {
-        Worker { program, live: Mutex::new(None), now: Mutex::new(None), ends: AtomicU64::new(0) }
+        Worker { program, live: Mutex::new(None), now: Mutex::new(None), ends: AtomicU64::new(0), start: Mutex::new(None) }
     }
 
     /// Ends the process, whatever it is doing: an answer being written fails
@@ -211,6 +252,11 @@ impl Worker {
         if let Some(c) = self.now.lock().unwrap_or_else(|e| e.into_inner()).take() {
             end(&c);
         }
+    }
+
+    /// Its memory given back too, when something else needs it
+    pub fn forget_start(&self) {
+        *self.start.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn turn(&self) -> Turn<'_> {
@@ -227,8 +273,8 @@ impl Worker {
         let (tx, answers) = mpsc::channel();
         // ends when the process does
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(a) = serde_json::from_str(&line) else { break };
+            let mut said = BufReader::new(stdout);
+            while let Some(a) = next(&mut said, |a| if let Answer::Start(n) = a { *n } else { 0 }) {
                 if tx.send(a).is_err() {
                     break;
                 }
@@ -290,6 +336,9 @@ impl Turn<'_> {
             send(&mut l.stdin, &Ask::Load { sha256: sha256.into(), path: path.into(), gpu }).map_err(|e| e.to_string())?;
             match l.wait(LOADING)? {
                 Answer::Loaded(on) => {
+                    if let Some(s) = self.worker.start.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.sha256 == sha256 && s.gpu == on) {
+                        send(&mut l.stdin, &Ask::Start(s.bytes.len())).and_then(|()| l.stdin.write_all(&s.bytes)).and_then(|()| l.stdin.flush()).map_err(|e| e.to_string())?;
+                    }
                     l.model = Some((sha256.into(), on));
                     Ok(on)
                 }
@@ -303,13 +352,13 @@ impl Turn<'_> {
     /// question is still being read too
     pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String> {
         self.with(|l| {
-            if l.model.is_none() {
-                return Err("no model is loaded".into());
-            }
+            let (sha256, gpu) = l.model.clone().ok_or("no model is loaded")?;
             send(&mut l.stdin, &Ask::Run(job.clone())).map_err(|e| e.to_string())?;
             let mut stopped = false;
             loop {
-                match l.wait(SILENT)? {
+                let (answer, bytes) = l.wait_all(SILENT)?;
+                match answer {
+                    Answer::Start(_) => *self.worker.start.lock().unwrap_or_else(|e| e.into_inner()) = Some(Start { sha256: sha256.clone(), gpu, bytes }),
                     Answer::Event(e) if !stopped => {
                         if out(e) == Flow::Stop {
                             stopped = true;

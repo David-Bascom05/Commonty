@@ -9151,6 +9151,32 @@ rec {
             packageId = "serde_json";
           }
         ];
+        devDependencies = [
+          {
+            name = "commonty-ai-box";
+            packageId = "commonty-ai-box";
+          }
+          {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+          }
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
+            name = "commonty-monty-all";
+            packageId = "commonty-monty-all";
+          }
+        ];
 
       };
       "commonty-decision-eval" = rec {

@@ -60,6 +60,8 @@ export const mail = {
   frame: "app",
   service: "Mail",
   render(p) {
+    // a place can open a folder (`folder`); anything else keeps the person's own
+    if (["inbox", "sent", "spam"].includes(p.folder)) Object.assign(view, { folder: p.folder, to: null, label: null });
     screen = { open: null, message: null, entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;

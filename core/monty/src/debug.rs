@@ -10,7 +10,7 @@ pub fn explain(reg: &Registry, state: &AppState, items: &[ItemRef], message: &st
     let reg = reg.without_forbidden();
     let state = state.sanitised(&StateCaps::default());
     let codes = CodeTable::build(&reg, items, seed);
-    let built = prompt::build(&PromptInput { registry: &reg, codes: &codes, state: &state, memory: &[], history: &[], routine: None, hint: None, message });
+    let built = prompt::build(&PromptInput { registry: &reg, codes: &codes, state: &state, memory: &[], history: &[], routine: None, hint: None, message, short: None });
     let g = grammar::build(&reg, &codes, &GrammarOpts::default());
     format!(
         "== prompt ({} bytes, {} cached, tainted: {}) ==\n{}\n== grammar ==\n{}\n",

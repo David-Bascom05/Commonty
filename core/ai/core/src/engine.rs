@@ -74,7 +74,7 @@ pub fn with_passages(mut messages: Vec<Message>, passages: &[Passage]) -> Vec<Me
 pub fn answer(ask: Ask<'_>, runner: &dyn Runner, out: &mut dyn FnMut(Event) -> Flow) -> Result<Answered, Failed> {
     let Choice { candidate, fell_back } = route::choose(ask.settings, ask.limit, ask.candidates, ask.max_wait).map_err(Failed::NoRoute)?;
     let (passages, left_out) = route::filter_passages(ask.settings, candidate.route, ask.passages);
-    let job = Job::Generate { messages: with_passages(ask.messages, &passages), tools: ask.tools, limits: ask.limits, slot: None };
+    let job = Job::Generate { messages: with_passages(ask.messages, &passages), tools: ask.tools, limits: ask.limits, slot: None, shape: None, start: false };
     let (done, ran) = runner.run(&candidate, &job, out).map_err(Failed::Run)?;
     let provenance = Provenance {
         route: candidate.route,

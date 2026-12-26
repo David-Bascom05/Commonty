@@ -1,7 +1,7 @@
 //! The ggml engine as a `core/ai/runtime` backend: a loaded whisper model
 //! answers `Transcribe` jobs, a loaded GGUF chat model answers `Generate`
 //! jobs. One job at a time; the runtime's scheduler decides who goes next.
-use crate::{Ended, Llama, Sampling, Whisper};
+use crate::{Ended, Held, Llama, Sampling, Whisper};
 use commonty_ai_runtime::backend::{
     Backend, Described, Done, Error, Event, Finish, Flow, Job, LoadSpec, Message, Role, Usage,
 };
@@ -137,7 +137,7 @@ impl Backend for Ggml {
                 }
                 Ok(Done { usage: Usage { prompt: 0, output: words }, finish })
             }
-            (Job::Generate { messages, tools, limits, slot }, Loaded::Llama(l)) => {
+            (Job::Generate { messages, tools, limits, slot, shape, start }, Loaded::Llama(l)) => {
                 if !tools.is_empty() {
                     return Err(Error::Unsupported("tool calls"));
                 }
@@ -146,11 +146,14 @@ impl Backend for Ggml {
                 }
                 let mut turns = turns(messages);
                 let how = Sampling { temperature: limits.temperature.unwrap_or(0.0), top_p: limits.top_p.unwrap_or(1.0), seed: limits.seed.map_or_else(seed, |s| s as u32) };
+                let held = Held { grammar: shape.as_ref().map(|s| s.grammar.as_str()), choice: shape.as_ref().map_or("", |s| &s.choice), start: *start };
                 // an empty piece is only the question whether to go on
-                let mut said = |t: &str| out(Event::Text { text: t.to_string() }) == Flow::Go;
+                let out = std::cell::RefCell::new(out);
+                let mut said = |t: &str| (out.borrow_mut())(Event::Text { text: t.to_string() }) == Flow::Go;
+                let mut chose = |options| { (out.borrow_mut())(Event::Choice { options }); };
                 let answered = loop {
                     let said_to: Vec<(&str, &str)> = turns.iter().map(|(r, t)| (*r, t.as_str())).collect();
-                    match l.answer(&said_to, limits.max_output as usize, how, &mut said) {
+                    match l.answer_held(&said_to, limits.max_output as usize, how, held, &mut chose, &mut said) {
                         // a long chat goes on without its oldest messages
                         Err(crate::Error::Audio) if shorter(&mut turns) => {}
                         r => break r,
@@ -183,6 +186,23 @@ impl Backend for Ggml {
             l.forget();
         }
         Ok(())
+    }
+}
+
+impl Ggml {
+    /// What the model read of the newest `start`, given once
+    pub fn take_start(&self) -> Option<Vec<u8>> {
+        match self.state.lock().unwrap().as_mut() {
+            Some(State { model: Loaded::Llama(l), .. }) => l.take_start(),
+            _ => None,
+        }
+    }
+
+    /// What `take_start` gave when this same model was loaded before
+    pub fn give_start(&self, bytes: &[u8]) {
+        if let Some(State { model: Loaded::Llama(l), .. }) = self.state.lock().unwrap().as_mut() {
+            l.give_start(bytes);
+        }
     }
 }
 

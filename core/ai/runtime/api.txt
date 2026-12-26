@@ -26,6 +26,9 @@ crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub seed: Option<u64>
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub temperature: Option<f32>
 crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub top_p: Option<f32>
+crate::backend: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Shape
+crate::backend: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Shape :: pub choice: String
+crate::backend: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Shape :: pub grammar: String
 crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error
 crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Engine(String)
 crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: NotLoaded
@@ -33,13 +36,14 @@ crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLong
 crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Unsupported(&'static str)
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Audio { rate: u32, samples: Vec<i16> }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Choice { options: Vec<(String, f64)> }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Embedding { index: usize, vector: Vec<f32> }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Segment { start: f32, end: f32, text: String, lang: Option<String>}
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Text { text: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: ToolCall { call: ToolCall }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Embed { texts: Vec<String> }
-crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Generate { messages: Vec<Message>, tools: Vec<Tool>, limits: Limits, slot: Option<u32>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Generate { messages: Vec<Message>, tools: Vec<Tool>, limits: Limits, slot: Option<u32>, shape: Option<Shape>, start: bool}
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Speak { text: String, voice: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Transcribe { pcm: Vec<f32>, languages: Vec<String>, context: Vec<String>}
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part

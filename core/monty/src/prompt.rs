@@ -30,6 +30,8 @@ pub struct PromptInput<'a> {
     /// an extra line for this answer only (see extras)
     pub hint: Option<&'a str>,
     pub message: &'a str,
+    /// the short form's start (short.rs) in place of the decision's
+    pub short: Option<String>,
 }
 
 #[derive(Debug)]
@@ -74,8 +76,8 @@ const HISTORY_CHARS: usize = 800; // about 200 tokens
 const MEMORY_NOTES: usize = 5;
 const MEMORY_CHARS: usize = 1200; // about 300 tokens
 
-pub fn build(i: &PromptInput) -> Built {
-    let mut p = String::new();
+/// The decision's start: who he is, the form, and all there is to choose from
+fn lists(p: &mut String, i: &PromptInput) {
     p.push_str(PERSONA);
     p.push_str("\n\n");
     p.push_str(FORMAT);
@@ -92,8 +94,14 @@ pub fn build(i: &PromptInput) -> Built {
         let x = &i.registry.actions[*ix];
         let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
     }
-    let cached_prefix = p.len();
+}
 
+pub fn build(i: &PromptInput) -> Built {
+    let mut p = i.short.clone().unwrap_or_default();
+    if i.short.is_none() {
+        lists(&mut p, i);
+    }
+    let cached_prefix = p.len();
     let mut tainted = false;
 
     if !i.memory.is_empty() {
@@ -110,9 +118,17 @@ pub fn build(i: &PromptInput) -> Built {
         p.push_str("</data>\n");
     }
 
-    p.push_str("\nSCREEN\n");
-    let _ = writeln!(p, "app {} / place {} / {}", escape(&i.state.app), escape(&i.state.place), escape(&i.state.title));
-    let _ = writeln!(p, "{}", escape(&i.state.summary));
+    if i.short.is_some() {
+        // each word is read before the first is written
+        let on = if i.state.summary.is_empty() { &i.state.title } else { &i.state.summary };
+        if !on.is_empty() {
+            let _ = writeln!(p, "(The page open now: {})", escape(on));
+        }
+    } else {
+        p.push_str("\nSCREEN\n");
+        let _ = writeln!(p, "app {} / place {} / {}", escape(&i.state.app), escape(&i.state.place), escape(&i.state.title));
+        let _ = writeln!(p, "{}", escape(&i.state.summary));
+    }
     let mut data = String::new();
     let put = |data: &mut String, label: &str, it: &ItemRef| {
         let _ = writeln!(data, "{label} {} [{}] {}", escape(&it.id), escape(&it.kind), escape(&it.title));
@@ -168,6 +184,10 @@ pub fn build(i: &PromptInput) -> Built {
     if let Some(h) = i.hint {
         let _ = writeln!(p, "\n{h}");
     }
-    let _ = write!(p, "\nMESSAGE\n{}\n", escape(i.message));
+    if i.short.is_some() {
+        let _ = write!(p, "{}", escape(i.message));
+    } else {
+        let _ = write!(p, "\nMESSAGE\n{}\n", escape(i.message));
+    }
     Built { text: p, cached_prefix, tainted }
 }
