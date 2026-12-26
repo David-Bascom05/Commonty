@@ -169,7 +169,7 @@ fn a_flood_of_asks_fills_the_asks_and_never_keeps_an_answer_out() {
     let mut b = Box::new();
     let t = now();
     let pass = Pass([40; 32]);
-    let rec = Record { state: State::Friend, mine: Some(pass.0), ..Record::default() };
+    let rec = Record { state: State::Friend, at: t, mine: Some(pass.0), ..Record::default() };
     b.put(PASSES, passes([&rec], &[5; 32], t).unwrap().concat());
     let month = al::month_of(t);
     for i in 0..MOST_ASKS {
@@ -199,7 +199,7 @@ fn a_pass_writes_and_reads_nothing_and_ends_with_the_list() {
     let b = Box::new();
     let t = now();
     let pass = Pass([40; 32]);
-    let rec = Record { state: State::Friend, mine: Some(pass.0), ..Record::default() };
+    let rec = Record { state: State::Friend, at: t, mine: Some(pass.0), ..Record::default() };
     // their devices put no inbox here: it may be on a box the sender does not
     // know, so that is no answer for good
     assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(1)), Status::Refused);

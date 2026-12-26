@@ -295,3 +295,21 @@ fn an_ask_after_an_end_is_heard_whatever_the_clocks() {
         assert_eq!(b.state, State::Wants, "{ahead} s");
     }
 }
+
+// Somebody who opened a link is a friend at once, and has no key from the other
+// side until the answer: once none can come any more it is over, and what they
+// gave opens nothing. One who did answer is a friend for good
+#[test]
+fn a_link_opened_and_never_answered_is_no_friendship_for_good() {
+    let link = Link::new([1; 32], T).unwrap();
+    let opened = Record::default().open_link(pair(2, 1), &Code::parse(&link.address).unwrap(), T).unwrap();
+    let last = T + 2 * ASK_LIFE;
+    let theirs = Record::default().link_answered(pair(1, 2), &opened.send.unwrap().item, &link, Who::Anyone, T + 1).unwrap();
+    let answered = opened.record.receive(pair(2, 1), &theirs.send.unwrap().item, Door::Pass, Who::Anyone, T + 2).unwrap().record;
+    let mine = Pass(opened.record.mine.unwrap()).public();
+    let there = |r: &Record, t| passes([r], &[9; 32], t).unwrap().contains(&mine);
+    assert!(opened.record.state_at(last) == State::Friend && there(&opened.record, last));
+    let later = last + 2 * commonty_people::DAY;
+    assert!(opened.record.state_at(later) == State::Nothing && !there(&opened.record, later));
+    assert!(answered.state_at(later) == State::Friend && there(&answered, later));
+}
