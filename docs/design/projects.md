@@ -1057,6 +1057,8 @@ sections above:
   their lists, as an issue's row has; the rest of the row opens the project.
   Triage's four answers are symbols, in the row and on the issue's page, where
   a phone has them. My issues shows only the groups that hold something.
+- A board's columns reach the window's end, and each has a + for a new issue in
+  it; a Triage column with nothing in it is left out, as in the list.
 - My issues has three lists over every team: assigned to me, created by me and
   those I am subscribed to, each of open issues.
 - The inbox stands beside the issue opened from it (a window under 1000px and

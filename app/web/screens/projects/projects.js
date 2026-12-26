@@ -776,7 +776,7 @@ function buildRows(ans, triage, had, used) {
       frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi } },
         groupMark(m, g.key, ans.rows[g.rows[0]?.[0]]), el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
-        place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
+        place.team && place.scope !== "deleted" ? newIn(g) : null));
     }
     // fifty at a time: of a long list only what is near the view is laid out and painted
     const known = g.rows.filter(([id]) => ans.rows[id]);
@@ -898,6 +898,8 @@ function stepRow(by) {
   markCursor();
 }
 
+// at a group's heading or a column's: a new issue that belongs there
+const newIn = (g) => el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name || "None"}`, title: "New issue", onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14));
 function groupDefaults(g) {
   const s = shape();
   if (!g.key || s.group.startsWith("field:")) return {};
@@ -998,15 +1000,18 @@ function buildBoard(ans, s, had, used) {
       c.classList.add("dragging");
     },
     ondragend: (e) => e.target.closest?.(".pj-card")?.classList.remove("dragging") });
-  const cols = b.columns;
-  const head = el("div", { className: "pj-cols" }, ...cols.map((c) => el("div", { className: `pj-colhead${c.over ? " over" : ""}` },
-    groupMark(meta(place.team), c.key), el("span", { className: "name", text: c.name || "None" }), el("span", { className: "n", text: c.wip ? `${c.count} / ${c.wip}` : String(c.count) }))));
+  const cols = b.columns, m = meta(place.team);
+  // Triage has its own page: its empty column is not one of the board, as in the list
+  const none = cols.findIndex((c, i) => s.group === "status" && m?.statuses.find((x) => x.id === c.key)?.kind === "triage" && b.lanes.every((l) => !l[2][i].length));
+  const head = el("div", { className: "pj-cols" }, ...cols.filter((c, i) => i !== none).map((c) => el("div", { className: `pj-colhead${c.over ? " over" : ""}` },
+    groupMark(m, c.key), el("span", { className: "name", text: c.name || "None" }), el("span", { className: "n", text: c.wip ? `${c.count} / ${c.wip}` : String(c.count) }), newIn(c))));
   wrap.append(head);
   for (const [, laneName, cells] of b.lanes) {
     const lane = el("div", { className: "pj-lane" });
     if (laneName) lane.append(el("div", { className: "pj-lanehead", text: laneName }));
     const row = el("div", { className: "pj-cols" });
     cells.forEach((ids, ci) => {
+      if (ci === none) return;
       const col = cols[ci];
       const cell = el("div", { className: `pj-cell-col${col.over ? " over" : ""}`, dataset: { key: col.key },
         ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
