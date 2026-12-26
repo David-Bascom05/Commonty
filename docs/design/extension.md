@@ -124,7 +124,8 @@ In `app/extension/`:
 - **Watcher** (content script, every page): sees whether there is a field,
   and does nothing else.
 - **Finder** (`read.js`, `find.js`; only where there is one): says which field
-  is what. It never reads what is typed.
+  is what. It never reads what is typed, but in a user name's field while the
+  menu is up: that narrows the menu, and goes no further than it.
 - **Sent** (`sent.js`; the same frames): reads the user name and password as
   a person sends them, never while they are typed, and gives them to the
   worker.

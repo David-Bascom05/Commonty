@@ -16,7 +16,7 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built**, but for typing to narrow | Narrowing | L | 1 |
+| Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built** | – | L | 1 |
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
 | Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
