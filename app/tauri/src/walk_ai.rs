@@ -151,7 +151,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
-            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": ["in", "came"].contains(&w.chatgpt).then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
+            "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
         })),
         Some("set") => {
