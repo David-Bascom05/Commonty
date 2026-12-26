@@ -156,6 +156,16 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let pages = new.info().sizes();
         return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }));
     }
+    if action["do"] == "lock" || action["do"] == "unlocked" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let cancel = commonty_pdf::Cancel::new();
+        let (made, what) = match action["password"].as_str() {
+            Some(p) if action["do"] == "lock" => (viewer.with_password(p, &[7; commonty_shared_pdf::SEAL_RANDOM], &cancel), "locked"),
+            _ => (viewer.without_password(&cancel), "unlocked"),
+        };
+        made.map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
+    }
     if action["do"] == "addable" {
         return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
     }

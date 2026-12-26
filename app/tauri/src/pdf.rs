@@ -57,6 +57,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "extract" {
         return extract(device, action);
     }
+    if action["do"] == "lock" || action["do"] == "unlocked" {
+        return password(device, action);
+    }
     if action["do"] == "pictures" {
         return own_files(device, action, &PICTURES);
     }
@@ -268,6 +271,29 @@ fn extract(device: &Device, action: &Value) -> Result<Value, String> {
     let name = device.by("pdf").with_client_mut(|c| {
         let name = beside(c, &kept.name, &what);
         c.put_on(&name, new.document().data(), None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
+}
+
+/// A copy beside it that opens with a password (`lock`), or without the one it has (`unlocked`). The PDF itself
+/// stays as it is: a password that is forgotten takes nothing with it
+fn password(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let cancel = commonty_pdf::Cancel::new();
+    let (made, what) = if action["do"] == "lock" {
+        let mut random = zeroize::Zeroizing::new([0u8; commonty_shared_pdf::SEAL_RANDOM]);
+        getrandom::getrandom(&mut random[..]).map_err(|_| "No random numbers from the system. Try again.")?;
+        (viewer.with_password(action["password"].as_str().ok_or("no password")?, &random, &cancel), "locked")
+    } else {
+        (viewer.without_password(&cancel), "unlocked")
+    };
+    let bytes = made.map_err(|e| e.to_string())?;
+    let name = device.by("pdf").with_client_mut(|c| {
+        // "lease (locked).pdf" freed is "lease (unlocked).pdf"
+        let of = if what == "unlocked" { kept.name.replace(" (locked).pdf", ".pdf") } else { kept.name.clone() };
+        let name = beside(c, &of, what);
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
         Ok(name)
     })?;
     Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
@@ -640,6 +666,30 @@ mod tests {
         d.unlock(Some(PIN)).unwrap();
         assert!(handle(&d, &write).is_err());
         assert_eq!(d.get_file(N).unwrap(), file);
+    }
+
+    #[test]
+    fn a_copy_with_a_password_is_beside_the_original_and_so_is_one_freed_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |a: Value| handle(&d, &a);
+        assert!(ask(json!({ "do": "unlocked", "session": id })).unwrap_err().contains("no password"));
+        assert!(ask(json!({ "do": "lock", "session": id, "password": "" })).is_err());
+        let made = ask(json!({ "do": "lock", "session": id, "password": "open sesame" })).unwrap();
+        assert_eq!((&made["name"], &made["signed"], d.get_file(N).unwrap()), (&json!("lease (locked).pdf"), &json!(false), file));
+        let there = N.replace("lease.pdf", "lease (locked).pdf");
+        let id = json!(open_file(&d, there.clone()).unwrap());
+        assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap(), json!({ "locked": true }));
+        // nothing is made of one that is still shut
+        assert!(ask(json!({ "do": "unlocked", "session": id })).is_err());
+        assert_eq!(ask(json!({ "do": "unlock", "session": id, "password": "open sesame" })).unwrap()["open"], true);
+        assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["password"], true);
+        let free = ask(json!({ "do": "unlocked", "session": id })).unwrap();
+        assert_eq!(free["name"], "lease (unlocked).pdf");
+        let id = json!(open_file(&d, N.replace("lease.pdf", "lease (unlocked).pdf")).unwrap());
+        let info = ask(json!({ "do": "info", "session": id })).unwrap();
+        assert_eq!((info["pages"].as_array().map(Vec::len), &info["password"]), (Some(3), &json!(false)));
     }
 
     #[test]

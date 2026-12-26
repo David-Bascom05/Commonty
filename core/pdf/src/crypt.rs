@@ -222,7 +222,7 @@ pub fn aes_cbc_decrypt(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The same the other way, for making a file in a test
+/// The same the other way
 pub fn aes_cbc_encrypt(key: &[u8], iv: [u8; 16], data: &[u8]) -> Option<Vec<u8>> {
     let aes = Aes::new(key)?;
     let mut msg = data.to_vec();
@@ -415,6 +415,80 @@ pub struct Crypt {
 impl std::fmt::Debug for Crypt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Crypt").field("streams", &self.streams).field("strings", &self.strings).finish_non_exhaustive()
+    }
+}
+
+/// How many random bytes a `Sealer` is made of
+pub const SEAL_RANDOM: usize = 100;
+
+/// What locks a new file's strings and streams: AES with 256 bits, revision 6
+pub struct Sealer {
+    key: [u8; 32],
+    // every string and stream starts from bytes no one else can tell: the next of a row only this has the start of
+    seed: [u8; 32],
+    next: std::cell::Cell<u64>,
+    dict: Dict,
+}
+
+// neither the key nor what it is made from is said anywhere
+impl std::fmt::Debug for Sealer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sealer").finish_non_exhaustive()
+    }
+}
+
+impl Sealer {
+    /// `random`: from the system, and for this one file. The password is the user's and the owner's, and is not kept
+    pub fn new(password: &str, random: &[u8; SEAL_RANDOM]) -> Option<Sealer> {
+        let password = password.as_bytes().get(..password.len().min(127))?;
+        let part = |from: usize| random.get(from..from + 32).and_then(|b| <[u8; 32]>::try_from(b).ok());
+        let (key, seed, salts) = (part(0)?, part(32)?, part(64)?);
+        // algorithms 8 and 9: the password's hash with its two salts, and the key as that password opens it
+        let copy = |salt: &[u8], with: &[u8]| -> Option<(Vec<u8>, Vec<u8>)> {
+            let held = [&hash_256(6, password, &salt[..8], with)[..], salt].concat();
+            Some((held, cbc(&hash_256(6, password, &salt[8..], with), [0; 16], &key, false)?))
+        };
+        let (u, ue) = copy(&salts[..16], &[])?;
+        let (o, oe) = copy(&salts[16..], &u)?;
+        // algorithm 10: what may be done with it (all), once more where it cannot be changed unseen
+        let all: i32 = -4;
+        let mut perms = all.to_le_bytes().to_vec();
+        perms.extend_from_slice(b"\xff\xff\xff\xffTadb");
+        perms.extend_from_slice(&random[96..]);
+        let perms = cbc(&key, [0; 16], &perms, false)?;
+        let name = |s: &str| Object::Name(Name::new(s));
+        let hex = |bytes: Vec<u8>| Object::String(PdfString { bytes, hex: true });
+        let filter = Dict::from([(Name::new("CFM"), name("AESV3")), (Name::new("AuthEvent"), name("DocOpen")), (Name::new("Length"), Object::Int(32))]);
+        let dict = Dict::from([
+            ("Filter", name("Standard")), ("V", Object::Int(5)), ("R", Object::Int(6)), ("Length", Object::Int(256)), ("P", Object::Int(all.into())),
+            ("CF", Object::Dict(Dict::from([(Name::new("StdCF"), Object::Dict(filter))]))), ("StmF", name("StdCF")), ("StrF", name("StdCF")),
+            ("U", hex(u)), ("UE", hex(ue)), ("O", hex(o)), ("OE", hex(oe)), ("Perms", hex(perms)),
+        ].map(|(k, v)| (Name::new(k), v)));
+        Some(Sealer { key, seed, next: std::cell::Cell::new(0), dict })
+    }
+
+    /// The encryption dictionary, the one object of the file that stays readable
+    pub fn dict(&self) -> &Dict {
+        &self.dict
+    }
+
+    pub fn data(&self, b: &[u8]) -> Option<Vec<u8>> {
+        let n = self.next.get();
+        self.next.set(n + 1);
+        let start = Sha256::digest([&self.seed[..], &n.to_be_bytes()].concat());
+        aes_cbc_encrypt(&self.key, start[..16].try_into().ok()?, b)
+    }
+
+    /// The object with every string in it locked
+    pub fn strings(&self, o: &Object) -> Option<Object> {
+        let dict = |d: &Dict| d.iter().map(|(k, v)| Some((k.clone(), self.strings(v)?))).collect::<Option<Dict>>();
+        Some(match o {
+            Object::String(s) => Object::String(PdfString { bytes: self.data(&s.bytes)?, hex: s.hex }),
+            Object::Array(a) => Object::Array(a.iter().map(|x| self.strings(x)).collect::<Option<_>>()?),
+            Object::Dict(d) => Object::Dict(dict(d)?),
+            Object::Stream(s) => Object::Stream(crate::object::Stream { dict: dict(&s.dict)?, data: s.data.clone() }),
+            other => other.clone(),
+        })
     }
 }
 

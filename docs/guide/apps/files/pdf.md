@@ -11,6 +11,15 @@ Open it as any other file. Commonty asks for the password in its place: type it 
 
 Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
 
+## Put a password on a PDF
+
+1. Choose **More**, then **Save with a password**.
+2. Type the password twice, and choose **Save**.
+
+A copy is saved beside the original, and it opens only with that password, here and in other PDF programs. Commonty does not keep the password. If it is forgotten, no one can open the copy, and the original is still there.
+
+To take a password off, open the PDF with it, choose **More** and then **Save without the password**. You need this copy to change the PDF, too.
+
 ## Mark a PDF
 
 1. Open the PDF in Files.

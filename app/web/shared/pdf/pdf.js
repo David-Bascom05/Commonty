@@ -38,6 +38,7 @@ import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
 import { pdfMake } from "./make.js";
+import { lockCopy } from "./password.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
@@ -105,12 +106,19 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const copies = tool("Save a copy", "download", () => saveCopy());
   const prints = tool("Print", "print", () => print());
   const also = tool("More", "more");
+  // what is done to the whole file, a copy each: always under More
+  let secret = false;    // whether the PDF has a password
+  const saved = ({ name: as, signed }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${signed ? " The copy no longer matches the signature." : ""}` }));
+  const wholes = !arrange ? [] : [
+    { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
+    { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
-    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() })), { label: "More", align: "end" });
+    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
+      .concat(wholes.filter((it) => !it.secret || secret).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -158,7 +166,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     unseek.hidden = !only;
     copies.hidden = !wide || copies.none;
     prints.hidden = !wide || prints.none;
-    also.hidden = wide || only;
+    also.hidden = only || (wide && !wholes.length);
   }
   // to another thing to do, once the one under way is left; the one under way again: back to reading
   function choose(it) {
@@ -897,6 +905,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
     fills.none = !info.form;
+    secret = Boolean(info.password);
     lists.none = !info.contents;
     fit();
     lay(early ? FEW : undefined);

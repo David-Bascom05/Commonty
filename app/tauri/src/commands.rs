@@ -833,8 +833,8 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    // a password is wiped once it was tried
-    if action["do"] == "unlock" {
+    // a password is wiped once it was used
+    if action["do"] == "unlock" || action["do"] == "lock" {
         let mut action = action;
         let out = crate::pdf::handle(&device, &action);
         if let serde_json::Value::String(p) = &mut action["password"] { zeroize::Zeroize::zeroize(p); }

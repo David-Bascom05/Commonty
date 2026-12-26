@@ -165,6 +165,19 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   A signed PDF is refused.
 - One of several to tick, other fonts and colours for a field, and fixing a form's answers into the page, are not built.
 
+## A password (`lock.rs`)
+
+Under More: Save with a password, and, for a PDF opened with one, Save without the password. Each makes a copy beside the original
+("lease (locked).pdf"), which stays as it is, so a forgotten password takes nothing with it.
+
+- The copy is written anew with what the file still uses, locked with AES-256 (revision 6 of the standard's handler) and
+  read back with the password; without it, it must not open. The whole file is locked, its title too.
+- The one password is the user's and the owner's: whoever has it may do everything. The rights a PDF can deny are for
+  the other program to keep, so they are not offered.
+- The key, the salts and what each string starts from come from the system's random numbers. The password goes to the shell once,
+  is in no error, and is wiped after use, there and in the window's fields.
+- A PDF with a password still cannot be changed itself; the refusal says how to go on.
+
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
 A new file beside the original ("lease (redacted).pdf", never over an existing one). The original stays as it is,

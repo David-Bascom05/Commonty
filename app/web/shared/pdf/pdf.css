@@ -25,8 +25,8 @@
 .pdfv .pdfv-locked c-button { align-self: center; }
 .pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
 .pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px); max-width: none; }
-.pdfv .pdfv-search { display: flex; align-items: center; gap: 4px; }
-.pdfv .pdfv-search c-field { width: 170px; }
+.pdfv .pdfv-search { flex: 0 1 auto; min-width: 110px; display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-search c-field { flex: 0 1 170px; min-width: 0; }
 .pdfv[data-row="search"] .pdfv-search { flex: 1; min-width: 0; }
 .pdfv[data-row="search"] .pdfv-search c-field { flex: 1; width: auto; min-width: 0; }
 .pdfv .pdfv-search input { height: 36px; }
@@ -109,6 +109,7 @@
 .pdfv .pdfv-fresh { border-style: dashed; cursor: move; }
 .pdfv .pdfv-field[aria-pressed="true"], .pdfv .pdfv-field:focus-visible { outline: 2px solid var(--amber); }
 .pdfv .pdfv-field .pdfv-end { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: var(--navy); cursor: nwse-resize; }
+.pdfv-ask { display: grid; gap: 12px; }
 .pdfv-sums { display: grid; gap: 2px; max-height: 40vh; overflow: auto; }
 .pdfv .pdfv-cover { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-cover:focus-visible { outline: 2px solid var(--navy); }

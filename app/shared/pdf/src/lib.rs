@@ -15,7 +15,8 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{crop, fields, fill, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+pub use commonty_pdf_edit::SEAL_RANDOM;
+use commonty_pdf_edit::{crop, fields, fill, lock, unlock, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -57,7 +58,7 @@ impl From<Refused> for Failure {
     fn from(r: Refused) -> Failure {
         match r {
             Refused::Damaged(_) => Failure::Fixed("This PDF is damaged, so it cannot be changed safely."),
-            Refused::Encrypted => Failure::Fixed("This PDF is encrypted. It cannot be changed yet."),
+            Refused::Encrypted => Failure::Fixed("This PDF has a password, so it cannot be changed. Choose More, then Save without the password, and change that one."),
             Refused::Unchanged => Failure::Fixed("Nothing was changed."),
             Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
             Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
@@ -534,6 +535,24 @@ impl Viewer {
         Ok((new.doc.data().to_vec(), left))
     }
 
+    /// A copy that opens with `password` alone, made with the system's random bytes; the password is not kept
+    pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| lock(&self.doc, password, random, cancel).map(|d| d.data().to_vec()));
+        std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::TooMuch => Failure::Fixed("This password is empty or too long."),
+            e => e.into(),
+        })
+    }
+
+    /// A copy that opens without the password this one was opened with
+    pub fn without_password(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| unlock(&self.doc, cancel).map(|d| d.data().to_vec()));
+        std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Unchanged => Failure::Fixed("This PDF has no password."),
+            e => e.into(),
+        })
+    }
+
     /// Where its form is filled in, page by page, and whether the form would
     /// work something out itself
     pub fn fields(&self) -> Result<Value, Failure> {
@@ -810,6 +829,7 @@ impl Sessions {
                     "pages": i.sizes(),
                     "warnings": i.warnings,
                     "form": has_form(v.document()),
+                    "password": v.document().trailer().contains_key(&commonty_pdf::Name::new("Encrypt")),
                     "contents": v.document().has_outline(),
                 }))
             }
