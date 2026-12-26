@@ -109,7 +109,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let page = viewer.document().pages(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         let page = page.get(n("page") as usize).ok_or("no such page")?;
         let drawn = viewer.document().render_page(page, 0.5, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
-        return Ok(json!(drawn.data.chunks_exact(4).filter(|p| p[0] < 128).count()));
+        return Ok(json!(drawn.data.as_chunks::<4>().0.iter().filter(|p| p[0] < 128).count()));
     }
     if action["do"] == "openLink" {
         let n = |k: &str| action[k].as_u64().unwrap_or(99) as usize;

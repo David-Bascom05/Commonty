@@ -241,7 +241,7 @@ crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_pdf: pub fn file(n: usize) -> Vec<u8>
 crate::walk_pdf: pub fn handle(action: &Value) -> Result<Value, String>
-crate::walk_pdf: pub fn open() -> Result<Value, String>
+crate::walk_pdf: pub fn open(name: &str) -> Result<Value, String>
 crate::walk_pdf: pub fn scheme(path: &str) -> tauri::http::Response<Vec<u8>>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
