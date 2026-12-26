@@ -684,6 +684,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     await pickSpace("b1"); go("files"); await until("the space's files", () => names().join() === "lake,plan.txt");
     click("lake"); await press("lake", "Who has it");
     await until("who has it", () => document.querySelector(".fs-pane")?.textContent.includes("ravi"));
+    check("asked by the shared item's own id", JSON.stringify(device.asked.findLast((a) => a.do === "who").items) === JSON.stringify([{ thing, name: "lake/" }]), device.asked);
     const said = all(".fs-pane .fs-past .fact").map((f) => f.textContent).join("|");
     check("each with what they may do", said === "samCan open and change|raviCan only open", said);
     files.look({ details: false });

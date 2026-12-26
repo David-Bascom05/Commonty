@@ -446,7 +446,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: TakeBack { files: Vec<cr
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Versions { name: String }
-crate::files: #[derive(Deserialize)] pub enum Action :: Who { names: Vec<String>, space: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Who { items: Vec<crate::given::Item>, space: String }
 crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
@@ -457,13 +457,16 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item :: pub name: String
+crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Item :: pub thing: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub size: u64
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub thing: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct Given :: pub time: u64
 crate::given: impl Device
-crate::given: impl Device :: pub fn space_who(&self, names: &[String], record: &str) -> Result<Value, String>
+crate::given: impl Device :: pub fn space_who(&self, items: &[Item], record: &str) -> Result<Value, String>
 crate::given: impl Device :: pub fn take_back(&self, files: &[Given], record: &str) -> Result<Value, String>
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str

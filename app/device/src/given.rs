@@ -29,6 +29,15 @@ pub struct Given {
     pub time: u64,
 }
 
+/// What is picked in a space: a file, or a folder with its slash, and the
+/// shared namespace it stands in. Two may have one name
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub thing: String,
+    pub name: String,
+}
+
 // what is still to be taken back, sealed on this device until it is
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,8 +54,8 @@ pub(crate) fn people(a: &Access) -> BTreeSet<Key> {
     all
 }
 
-fn picked(names: &[String], name: &str) -> bool {
-    names.iter().any(|n| if n.ends_with('/') { name.starts_with(n.as_str()) } else { n == name })
+fn picked(items: &[&Item], name: &str) -> bool {
+    items.iter().any(|i| if i.name.ends_with('/') { name.starts_with(i.name.as_str()) } else { i.name == name })
 }
 
 impl Device {
@@ -55,17 +64,19 @@ impl Device {
         Ok(self.users()?.access_read(&commonty_accounts::users::hex32(record)?, &self.account_key()?, &Way(device))?.access)
     }
 
-    /// Who has `names` of a space (a folder with its slash) and whether they
+    /// Who has `items` of a space and whether they
     /// may change them; and which of the files this person put there
-    pub fn space_who(&self, names: &[String], record: &str) -> Result<Value, String> {
+    pub fn space_who(&self, items: &[Item], record: &str) -> Result<Value, String> {
         let account = self.account_key()?;
         let (mut mine, mut others) = (BTreeSet::new(), 0);
         let mut at = BTreeSet::new();
         for namespace in self.shared_namespaces(record, Service::Files)? {
             let thing = namespace.thing.clone();
+            let here: Vec<&Item> = items.iter().filter(|i| i.thing == thing).collect();
+            if here.is_empty() { continue; }
             let place = namespace.parsed().map_err(|e| e.message())?;
             self.with_shared(namespace, false, |content| {
-                for e in content.entries().into_iter().filter(|e| picked(names, &e.name)) {
+                for e in content.entries().into_iter().filter(|e| picked(&here, &e.name)) {
                     at.insert(place.2);
                     // one whose author nothing vouches for is nobody's to take
                     if content.author(&e.name).ok().flatten() == Some(account) {

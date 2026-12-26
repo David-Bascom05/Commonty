@@ -226,7 +226,7 @@ export const add = (action) => upload({ ...action, space: spaceKey() || null });
 export function upload(action) { return ask(action).then(sent, fail); }
 
 export const readers = (list, space) => ask({ do: "readers", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
-export const who = (list, space) => ask({ do: "who", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
+export const who = (list, space) => ask({ do: "who", items: list.flatMap((t) => (t.folder ? [...t.of].map((thing) => ({ thing, name: `${t.name}/` })) : [{ thing: t.namespace, name: t.name }])), space });
 // what one gave to a space is gone from it, and from what is shown at once
 export function takeBack(files, space) {
   const gone = new Set(files.map((f) => `${f.thing} ${f.name}`)), l = seen.get(space);

@@ -49,7 +49,7 @@ pub enum Action {
     /// who could read them once given to a shared space
     Readers { names: Vec<String>, space: String },
     /// who has what stands in a shared space, and what they may do
-    Who { names: Vec<String>, space: String },
+    Who { items: Vec<crate::given::Item>, space: String },
     /// what one gave to it, gone from there
     TakeBack { files: Vec<crate::given::Given>, space: String },
     /// a copy given to a shared space
@@ -439,7 +439,7 @@ impl Device {
             Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),
-            Action::Who { names, space } => return self.space_who(names, space),
+            Action::Who { items, space } => return self.space_who(items, space),
             Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Retry { id } => return self.upload_retry(*id),

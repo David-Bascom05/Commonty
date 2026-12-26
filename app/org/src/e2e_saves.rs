@@ -231,7 +231,14 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         let first = there();
         assert!(["c.txt", "lake/a.txt", "lake/b.txt"].iter().all(|n| first.iter().any(|t| t == n)), "{first:?}");
         // someone who may only open it, then change it too
-        let who = |names: serde_json::Value| ask(json!({ "do": "who", "names": names, "space": id })).unwrap();
+        let who = |names: serde_json::Value| {
+            let all = ann.shared_things(id).unwrap();
+            let items: Vec<_> = names.as_array().unwrap().iter().map(|n| n.as_str().unwrap()).map(|n| {
+                let at = all.iter().find(|t| t.name == n || n.ends_with('/') && t.name.starts_with(n)).and_then(|t| t.namespace.clone());
+                json!({ "thing": at.unwrap(), "name": n })
+            }).collect();
+            ask(json!({ "do": "who", "items": items, "space": id })).unwrap()
+        };
         assert_eq!(who(json!(["lake/"]))["people"], json!([{ "name": "ann", "change": true }]));
         let lake = ann.shared_things(id).unwrap().into_iter().find(|t| t.name.starts_with("lake/")).unwrap().namespace.unwrap();
         let david = hex::encode(ann.fresh_state().unwrap().account_named("david").unwrap());
@@ -240,7 +247,7 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         assert_eq!(who(json!(["c.txt"]))["people"], json!([{ "name": "ann", "change": true }]), "he has the folder alone");
         org(json!({ "do": "grant", "id": id, "who": { "person": david }, "rung": "write", "at": { "service": "files" }, "pin": "654321" }));
         assert_eq!(who(json!(["c.txt"]))["people"], json!([{ "name": "ann", "change": true }, { "name": "david", "change": true }]));
-        assert!(ask(json!({ "do": "who", "names": ["none.txt"], "space": id })).is_err());
+        assert!(ask(json!({ "do": "who", "items": [{ "thing": lake, "name": "c.txt" }], "space": id })).is_err(), "a name alone does not find it elsewhere");
         // one file of the folder, then what is left of it
         let w = who(json!(["lake/a.txt"]));
         assert_eq!((w["mine"].as_array().unwrap().len(), &w["others"]), (1, &json!(0)));

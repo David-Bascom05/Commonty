@@ -42,8 +42,10 @@ function inside(things, folders, folder) {
   const pre = folder ? `${folder}/` : "";
   const found = new Map();
   const files = [];
-  const add = (path, time, bytes, count, app) => {
-    const f = found.get(path) ?? { name: path, folder: true, time: 0, size: 0, count: 0, app };
+  // `of`: the shared items a space's folder has its files from
+  const add = (path, time, bytes, count, app, of) => {
+    const f = found.get(path) ?? { name: path, folder: true, time: 0, size: 0, count: 0, app, of: new Set() };
+    if (of) f.of.add(of);
     f.time = Math.max(f.time, time); f.size += bytes; f.count += count;
     found.set(path, f);
   };
@@ -51,7 +53,7 @@ function inside(things, folders, folder) {
     if (!t.name.startsWith(pre)) continue;
     const cut = t.name.indexOf("/", pre.length);
     if (cut < 0) files.push({ ...t });
-    else add(t.name.slice(0, cut), t.time, t.size, 1, t.app);
+    else add(t.name.slice(0, cut), t.time, t.size, 1, t.app, t.namespace);
   }
   for (const f of folders) {
     if (f.startsWith(pre) && f.length > pre.length) {
@@ -566,7 +568,7 @@ export const files = {
       // who has what stands in a shared space, and what they may do
       const has = el("section", { className: "fs-past" });
       if (key && !t.up && !t.fresh) {
-        const of = `${key} ${t.namespace ?? ""} ${t.name} ${t.time} ${t.size}`;
+        const of = `${key} ${t.namespace ?? [...(t.of ?? [])].join()} ${t.name} ${t.time} ${t.size}`;
         const show = () => { if (holders?.of === of && holders.list) has.replaceChildren(el("h3", { text: "Who has it" }), ...holders.list.map((p) => el("div", { className: "fact" }, el("span", { className: "grow", text: p.name }), el("small", { text: p.change ? "Can open and change" : "Can only open" }))), holders.all ? "" : el("small", { text: "Others in the space may have it too" })); };
         if (holders?.of === of) show();
         else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (has.isConnected) show(); }, () => { if (holders === asked) holders = null; }); }
