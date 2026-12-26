@@ -69,6 +69,15 @@ fn a_document_is_built_and_drawn() {
     for path in ["../other.fg", "/etc/passwd", ""] { assert_eq!(run(&["fg"], &bundle(&[(path, PLATE)])).status.code(), Some(8), "{path}"); }
 }
 
+// what others measured or printed as a table is not handed on with the program
+#[test]
+fn the_numbers_for_cutting_are_left_out() {
+    let all = std::fs::read(env!("CARGO_BIN_EXE_commonty-shapes")).unwrap();
+    let has = |what: &[u8]| all.windows(what.len()).any(|w| w == what);
+    assert!(has(b"\nname = \"1008 cold rolled\"\n"), "the materials are there");
+    for not in ["iscar.com", "arxiv.org/abs/2209.04197", "\nmachining."] { assert!(!has(not.as_bytes()), "{not}"); }
+}
+
 // a file whose first shape is a curve on a surface, which has no units: its
 // parts stand where they stood. One of a place that can't be read is left out
 // and counted, and the others stand
