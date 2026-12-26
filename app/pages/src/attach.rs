@@ -32,7 +32,7 @@ pub(crate) fn tidy(dir: &Path) { kept(dir).tidy(); }
 
 #[cfg(test)]
 pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> { kept(dir).give(client) }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn keep(dir: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String> { kept(dir).keep(seal, path, from) }
 
 fn dir_of(d: &Device) -> PathBuf { d.dir.join("pages") }
