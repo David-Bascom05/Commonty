@@ -32,6 +32,8 @@ c-settings :not(.tab) > .sect + .sect { margin-top: var(--sect-gap); }
 c-settings .roomy c-row:not(:has(.rename)) > .body { flex: 0 1 360px; }
 c-settings .roomy c-row > .body:has(+ .acts:empty) { flex: 1 1 160px; }
 c-settings .roomy c-row > .acts { margin-left: 0; justify-content: flex-start; }
+c-settings .roomy c-row:not(:has(.rename, .ask)) { flex-wrap: nowrap; }
+c-settings .roomy c-row:not(:has(.rename, .ask)) > .acts { flex-shrink: 0; flex-wrap: nowrap; }
 c-settings .roomy .sect-head { justify-content: flex-start; gap: 20px; }
 c-settings .found { animation: c-found 2s ease-out; }
 @keyframes c-found { from, 40% { background: var(--picked); } }

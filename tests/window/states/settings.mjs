@@ -49,10 +49,11 @@ await look({
   app: APP,
   views: [
     tab("account", { full: [["Signing in", true], ["YubiKey", true], ["Removals waiting", true]], empty: [["Set", true], ["Removals waiting", false]] }),
+    tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
     ...FORMS.map((f) => form(f)),
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
-  also: async (p, mode) => {
+  also: async (p, mode, width) => {
     if (mode !== "full") return [];
     const found = [];
     for (const [screen, params] of [...FORMS.map((f) => [f, {}]), ["decideRemoval", { key: "2222222222" }]]) {
@@ -66,6 +67,13 @@ await look({
     await p.run("(() => { for (const [id, v] of [['current-recovery', 'CRK1-AAAAA'], ['again', '123456']]) { const i = document.querySelector('#' + id + ' input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } document.querySelector('#current-recovery').closest('form').requestSubmit(); })()");
     await p.until("document.querySelector('.flow c-codebox')", "the new recovery key");
     for (const w of await p.run(TOUCH)) found.push(`the new recovery key: ${w}`);
+    // with room to spare, both buttons of a member stand beside the name
+    if (width === 1280) await p.resize(1024, 768);
+    await p.run(`import("./app.js").then((m) => { m.go("settings", { tab: "admin" }); })`);
+    await p.until("document.querySelectorAll('.page c-row .act').length > 2", "the members");
+    await p.rest();
+    found.push(...await p.run(`[...document.querySelectorAll(".page .roomy c-row")].filter((r) => { const b = r.querySelector(".body"), a = r.querySelector(".act"); return a && a.getBoundingClientRect().top >= b.getBoundingClientRect().bottom; }).map((r) => "the buttons of " + r.querySelector(".title .text").textContent + " are under it")`));
+    if (width === 1280) await p.resize(1280, 720);
     return found;
   },
 });
