@@ -1297,20 +1297,13 @@ Asked for by David, 2026-12-26. None of this is built.
 2. On Windows and macOS only the app itself is on the network
    (`system_offered`). Other programs reach it through forwards from
    127.0.0.1. Every program should be on it, Windows before macOS.
-3. Devices of the home that cannot run Commonty (a printer, a NAS, a camera,
-   a TV) are not on the network. The owner of a box should be able to scan
-   the home network it stands in, by pressing a button, and allow single
-   devices, for the owner's own devices only. Everything else a box carries
-   stays unable to reach the home network (Isolation and abuse).
+3. Devices of the home that cannot run Commonty: built, not released
+   ([Devices at home](#devices-at-home)); needs a box release, then the app's.
 4. Internet through home, a box one owns as the way out for a device's
    traffic, has no design yet.
 5. The guide has no page on the network.
-6. A NAS cannot be used with Commonty. Two ways are wanted, the first built
-   first, and one NAS uses one of them for storage:
-   - a small app on the NAS itself, for someone with no box: it opens the
-     folders its owner chose and stores for the network as a box does;
-   - through a box in the same house, with nothing installed on the NAS: its
-     files opened, and one folder used by the box as one more disk.
+6. A NAS cannot be used with Commonty. The design, for an app on the NAS and
+   for one through a box: [nas.md](nas.md).
 
 Open in VS Code (not built): VS Code's Remote-SSH needs an ssh-agent socket
 that outlives a command. Either the ProxyCommand also serves one for its
