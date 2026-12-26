@@ -480,3 +480,4 @@ c-sections > .half.right { float: right; clear: right; }
 c-sections:has(> .half > .sect-head) > .half > h2:first-child { min-height: 38px; display: flex; align-items: center; }
 /* fields that fill a wide page side by side, each as wide as a field is */
 .c-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }
+.i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); }
