@@ -483,8 +483,10 @@ function endingRow(s, again) {
       })));
 }
 
-// most games do not say who is on, which is not the same as nobody
-const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now" : "Who is on is not known");
+// most games do not say who is on, which is not the same as nobody; one that
+// is only starting has nobody to tell of yet
+const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now"
+  : s.state?.state !== "running" ? "Who is on shows here once it runs" : s.counts ? "The game has not answered who is on" : "This game does not say who is on");
 
 function playersSection(s, again) {
   const can = s.can;
@@ -584,7 +586,7 @@ function settingsSection(s, again) {
     } catch (err) { fail(err); }
   } }, box,
   el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
-  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: "Who is on is not known, so the server does not stop by itself now." }) : null,
+  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: `${onNow(s)}, so the server does not stop by itself now.` }) : null,
   el("div", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
   update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
@@ -703,7 +705,9 @@ function modById(s, g, kept, changed) {
 
 function modsSection(s, again) {
   const g = byId.get(s.game);
-  if (!g?.mods) return el("p", { className: "spec", text: g?.noMods ? `This game's server takes no mods. ${g.noMods}` : g?.modSay ?? "Mods for this game can't be added here yet." });
+  // which game it runs is its box's to say
+  if (!g) return el("p", { className: "spec", text: "The server's mods show here once its box answers." });
+  if (!g.mods) return el("p", { className: "spec", text: g.noMods ? `This game's server takes no mods. ${g.noMods}` : g.modSay ?? "Mods can't be added here yet: Commonty does not know how this game's server loads them." });
   if (s.modsOlder) return el("div", {},
     s.rebuildFailed ? el("p", { className: "spec", text: `Rebuild failed: ${s.rebuildFailed}` }) : null,
     el("p", { className: "spec", text: !s.renew ? "This server was made before mods for this game. They come with a new server, once its box is up to date."

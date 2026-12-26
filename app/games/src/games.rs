@@ -951,6 +951,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "updateOnStart": h.settings["update_on_start"] == true,
         "configured": !h.settings.is_null() || h.status["waiting"].is_null(),
         "online": online,
+        // whether its game can be asked who is on
+        "counts": g.is_some_and(|g| g.commands.list.is_some()),
         "invited": players.iter().map(|(id, name, guest)| json!({ "id": id, "name": name, "guest": guest })).collect::<Vec<_>>(),
         "mods": mods_shown(g, &h.mods),
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
