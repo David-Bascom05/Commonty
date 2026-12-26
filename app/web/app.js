@@ -45,7 +45,7 @@ import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
-import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
+import { failure, failures, forget as forgetErrors, keep, keepWhile, past, places, recent, tells } from "./kit/failure.js";
 import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
@@ -71,6 +71,8 @@ export function invoke(name, args) {
 export const isOpen = () => Boolean(status?.unlocked && status.setUp && !status.needsLock);
 // a dialog is the person's: what comes late opens none over the lock screen
 onlyWhile(isOpen);
+// nor is an error kept there, whoever shows it and however late
+keepWhile(isOpen);
 // what an error says of the app, and its text without what a person wrote:
 // from the app itself, which answers once unlocked
 let build = {};

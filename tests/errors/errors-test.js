@@ -125,6 +125,12 @@ async function run() {
     await toast(`Moved ${SAYS}`);
     popup({ title: "Rename", body: SAYS });
     await settle();
+    // a notice hands its error over a moment after it is shown (kit/notice.js):
+    // one from just before is handed over only now
+    const notice = Object.assign(document.createElement("c-notice"), { failure: `This draft is not saved yet (${SAYS})` });
+    document.body.append(notice);
+    await settle(); await settle();
+    notice.remove();
     if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
     if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);
     Object.assign(status, was);
