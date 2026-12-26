@@ -109,7 +109,15 @@ struct Local {
     // when the freeing pass last ran here
     #[serde(default)]
     last_weekly: i64,
+    // what the version that wrote it knows of an entry (FORM). A version from
+    // before this writes the record without it, and without every field of an
+    // entry it does not know, the entries' stamps as they were
+    #[serde(default)]
+    form: u32,
 }
+// 1: an edit's filter. One more with each field an older version would leave
+// out, and `Local::doubted` names the entries that may have had it
+const FORM: u32 = 1;
 
 /// One of the library's parts, handed out in a moment to be read or written
 /// down while the library goes on: changed meanwhile, it is copied first.
@@ -134,9 +142,22 @@ struct Rest {
     seen_marks: BTreeMap<String, i64>,
     #[serde(default)]
     last_weekly: i64,
+    #[serde(default)]
+    form: u32,
 }
 
 impl Local {
+    // The entries a version that knows less may have written down without all
+    // they hold: read anew at the next refresh, as those that changed are, and
+    // until then no change of one is made from what is here alone
+    // (`write_over`). Whether there may be any
+    fn doubted(&mut self) -> bool {
+        if self.form >= FORM { return false; }
+        let of: Vec<String> = self.lib.items.values().filter(|i| i.edits.is_some()).map(|i| entry_name(&i.id)).collect();
+        for name in of { self.stamps.remove(&name); }
+        true
+    }
+
     // The parts side by side: Photos opens on this, and with 20,000 photos
     // one after the other took 120 ms. None unless every part reads
     fn read(b: &[u8]) -> Option<Local> {
@@ -145,7 +166,7 @@ impl Local {
             let packs = s.spawn(|| serde_json::from_slice::<Tiled>(b).ok());
             let rest = serde_json::from_slice::<Rest>(b).ok();
             let (lib, packs, rest) = (lib.join().ok()??.lib, packs.join().ok()??.packs, rest?);
-            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly })
+            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly, form: rest.form })
         })
     }
 }
@@ -157,7 +178,15 @@ pub struct Note { n: u64, local: Local, disk: Arc<Disk>, written: Arc<Written> }
 // What is on this device's disk: the record as a whole, and the entries
 // changed since, which are written alone and at once
 #[derive(Default)]
-struct Written { whole: Mutex<u64>, since: Mutex<BTreeMap<String, (u64, Item)>>, albums: Mutex<Albums> }
+struct Written { whole: Mutex<u64>, since: Mutex<BTreeMap<String, (u64, Since)>>, albums: Mutex<Albums> }
+// an entry, and the version of it in storage where that is known
+#[derive(Serialize, Deserialize)]
+struct Since {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<String>,
+    #[serde(flatten)]
+    item: Item,
+}
 // each album changed since, none for one deleted, with the version of it that
 // storage has: a change is made over that, and a refresh reads any other
 type Noted = (Option<core::Album>, Option<String>);
@@ -185,7 +214,7 @@ impl Note {
 fn put_albums(disk: &Disk, albums: &Albums) -> Result<(), String> {
     disk.put(SINCE_ALBUMS, &serde_json::to_vec(&albums.iter().map(|(k, (_, a))| (k, a)).collect::<BTreeMap<_, _>>()).map_err(|e| e.to_string())?)
 }
-fn put_since(disk: &Disk, since: &BTreeMap<String, (u64, Item)>) -> Result<(), String> {
+fn put_since(disk: &Disk, since: &BTreeMap<String, (u64, Since)>) -> Result<(), String> {
     disk.put(SINCE, &serde_json::to_vec(&since.values().map(|(_, i)| i).collect::<Vec<_>>()).map_err(|e| e.to_string())?)
 }
 
@@ -199,7 +228,7 @@ pub struct Look {
     // packs that changed, with what they hold when it is not known whether
     // this device's copy is the same
     changed: Vec<(String, Option<Vec<[u8; 32]>>)>,
-    unread: usize,
+    unread: BTreeSet<String>,
 }
 
 /// The question an edit waits for: what is stored now, and every edit there
@@ -236,6 +265,8 @@ pub struct Photos {
     // one read from storage at a time for each picture or pack: a screen of
     // tiles asking at once fetches their pack once
     fetching: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    // and which pack is read next (turns.rs)
+    turns: Arc<crate::turns::Turns>,
     tiles: Arc<Memory>,
     screens: Arc<Memory>,
     // videos' opening seconds near the screen
@@ -255,7 +286,7 @@ pub struct Photos {
     written: Arc<Written>,
     seen_marks: BTreeMap<String, i64>,
     last_weekly: i64,
-    unread: usize,
+    unread: BTreeSet<String>,
 }
 
 /// What a freeing pass did.
@@ -560,7 +591,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
-        dated: true,
+        dated: true, other: Default::default(),
     };
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
@@ -568,7 +599,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
 impl Look {
     /// Storage as it is now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
-        let mut unread = 0;
+        let mut unread = BTreeSet::new();
         let listed = Photos::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -580,16 +611,21 @@ impl Look {
         for (id, copies) in by_id {
             seen.insert(id.clone());
             if copies.iter().all(|(n, s)| self.stamps.get(n) == Some(s)) { continue; }
-            let mut best: Option<Item> = None;
+            let mut best: Option<(Item, &String)> = None;
             for (name, stamp) in &copies {
                 let item: Item = match read_json(b, name) {
                     Ok(item) => item,
-                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread += 1; continue; }
+                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread.insert(name.clone()); continue; }
                 };
-                if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
+                if best.as_ref().is_none_or(|(old, _)| item.changed > old.changed) { best = Some((item, stamp)); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
-            if let Some(item) = best { self.lib.take(item); }
+            if let Some((item, stamp)) = best {
+                // a change is made on the version that is shown, which can be
+                // a copy that could not be joined yet
+                self.stamps.insert(entry_name(&item.id), stamp.clone());
+                self.lib.take(item);
+            }
         }
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
@@ -614,7 +650,7 @@ impl Look {
                 Ok(a) => { self.stamps.insert(name, stamp); albums.insert(id, a); }
                 Err(e) => {
                     eprintln!("photos: {name} not read: {e}");
-                    unread += 1;
+                    unread.insert(name);
                     if let Some(a) = self.lib.albums.get(&id) { albums.insert(id, a.clone()); }
                 }
             }
@@ -646,7 +682,7 @@ impl Look {
                     Ok(ids) => ids,
                     Err(e) => {
                         eprintln!("photos: {name} not read: {e}");
-                        unread += 1;
+                        unread.insert(name.clone());
                         for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
                         continue;
                     }
@@ -669,12 +705,18 @@ impl Photos {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Arc::new(Disk::new(dir, key)?);
         let mut local = disk.get(STATE).and_then(|b| Local::read(&b)).unwrap_or_default();
+        let doubted = local.doubted();
         // noted still until the whole is written
         let written = Arc::new(Written::default());
-        for i in disk.get(SINCE).and_then(|b| serde_json::from_slice::<Vec<Item>>(&b).ok()).unwrap_or_default() {
-            if local.lib.get(&i.id).is_none_or(|have| i.changed <= have.changed) { continue; }
-            written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.id), (0, i.clone()));
-            local.lib.take(i);
+        for i in disk.get(SINCE).and_then(|b| serde_json::from_slice::<Vec<Since>>(&b).ok()).unwrap_or_default() {
+            // (no version that knows less writes these: of the same change, this is the whole one)
+            if local.lib.get(&i.item.id).is_none_or(|have| i.item.changed < have.changed || (i.item.changed == have.changed && !doubted)) { continue; }
+            match &i.stamp {
+                Some(s) => { local.stamps.insert(entry_name(&i.item.id), s.clone()); }
+                None => { local.stamps.remove(&entry_name(&i.item.id)); }
+            }
+            local.lib.take(i.item.clone());
+            written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.item.id), (0, i));
         }
         // an album says no time of its own, but its stamp comes with it: where
         // storage has another by now, the next refresh reads that
@@ -684,7 +726,7 @@ impl Photos {
             match stamp { Some(s) => { local.stamps.insert(album_name(&k), s); } None => { local.stamps.remove(&album_name(&k)); } }
             match a { Some(a) => { local.lib.albums.insert(k, a); } None => { local.lib.albums.remove(&k); } }
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -738,7 +780,7 @@ impl Photos {
 
     /// The record as it is now, for `Note::keep`.
     pub fn note(&mut self) -> Note {
-        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
+        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly, form: FORM };
         Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, disk: self.disk.clone(), written: self.written.clone() }
     }
 
@@ -761,7 +803,7 @@ impl Photos {
         let n = self.notes.fetch_add(1, Relaxed) + 1;
         let many = {
             let mut since = self.written.since.lock().unwrap_or_else(|e| e.into_inner());
-            since.insert(hex::encode(id), (n, item));
+            since.insert(hex::encode(id), (n, Since { stamp: self.stamps.get(&entry_name(id)).cloned(), item }));
             if since.len() <= MOST_SINCE { put_since(&self.disk, &since)?; }
             since.len() > MOST_SINCE
         };
@@ -771,7 +813,7 @@ impl Photos {
     pub fn library(&self) -> &Library { &self.lib }
 
     /// Entries, albums and packs the last refresh could not read
-    pub fn unread(&self) -> usize { self.unread }
+    pub fn unread(&self) -> usize { self.unread.len() }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
@@ -806,7 +848,7 @@ impl Photos {
     /// `Look::read` holding nothing, then `take`.
     pub fn look(&self) -> Look {
         let was = (self.lib.clone(), self.packs.clone(), self.stamps.clone());
-        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), unread: 0 }
+        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), unread: BTreeSet::new() }
     }
 
     /// Whether anything was new; none when the library changed since `look`,
@@ -1084,12 +1126,13 @@ impl Photos {
     // a pack from memory, the recent cache, or storage (then kept in both)
     fn pack_bytes(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
+        self.turns.again(name);
         let one = self.one_fetch(name);
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
         let bytes = match self.recent.get(name) {
             Some(have) => have,
-            None => { let got = b.get(name)?; self.keeping(name, || self.recent.keep(name, got.clone())); got }
+            None => { let _turn = self.turns.wait(name); let got = b.get(name)?; self.keeping(name, || self.recent.keep(name, got.clone())); got }
         };
         let bytes = Arc::new(bytes);
         self.keeping(name, || { self.tiles.put(name, bytes.clone()); });
@@ -1245,6 +1288,26 @@ impl Photos {
 
     /// A pack this device holds already, never read from storage.
     pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.tiles.get(name).or_else(|| self.recent.get(name).map(Arc::new)) }
+
+    /// Whether a pack read before anyone looked at it is to be kept: up to
+    /// half the recent cache, so that nothing viewed goes for it.
+    pub fn room_ahead(&self) -> bool { self.recent.bytes() < self.recent.cap() / 2 }
+
+    /// Whether a pack is on this device's disk.
+    pub fn pack_kept(&self, name: &str) -> bool { self.recent.has(name) }
+
+    /// A pack nobody looked at yet, from this device or read from storage,
+    /// and then kept while there is room; never put among the packs in memory,
+    /// which are the screen's.
+    pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
+        let one = self.one_fetch(name);
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(here) = self.pack_held(name) { return Ok(here); }
+        let _turn = self.turns.wait(name);
+        let got = b.get(name)?;
+        if self.room_ahead() { self.keeping(name, || self.recent.keep(name, got.clone())); }
+        Ok(Arc::new(got))
+    }
 
     /// Whether a pack is held here (memory or the recent cache), without
     /// reading it: what is drawn first (photos.md, Browsing).
@@ -1544,10 +1607,16 @@ impl Photos {
         self.refresh(b)?;
         // checked on each fresh entry below, not only on this view
         let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
-        let (due, stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
+        let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {
-            let fresh: Item = match b.get(&entry_name(&id)).ok().and_then(|x| serde_json::from_slice(&x).ok()) { Some(i) => i, None => continue };
+            // as it is right now: changed since it was read, or with a copy
+            // beside it, it stays
+            let name = entry_name(&id);
+            let there = b.list(&name)?;
+            if there.is_empty() { continue; }
+            if there.len() > 1 || !got(&name) { stay += 1; continue; }
+            let Some(fresh) = b.get(&name).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) else { stay += 1; continue };
             if !self.leaves(&fresh, now, all, open) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
@@ -1592,7 +1661,7 @@ impl Photos {
     /// refers to, read again from storage now. Anything unsure is kept: a
     /// mark that is too young by its date or by when this device first saw
     /// it, an entry that refers, clocks that disagree, any error.
-    pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> { self.gc_read(b, now, &|_| None) }
+    pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> { self.gc_read(b, now, &|n| b.get(n).ok()) }
 
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
@@ -1601,17 +1670,17 @@ impl Photos {
         Self::writable(b)?;
         self.refresh(b)?;
         let mut referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
-        let mut known = 0;
-        for name in self.changed_since(b)? {
-            let Some(bytes) = was(&name) else { continue };
-            if name.starts_with("photos/e/") {
-                let Ok(i) = serde_json::from_slice::<Item>(&bytes) else { continue };
-                referenced.insert(i.content);
-            }
-            known += 1;
+        let changed: BTreeSet<String> = self.changed_since(b)?.into_iter().collect();
+        for name in &changed {
+            let bytes = was(name);
+            let read = bytes.as_deref().is_some_and(|x| if name.starts_with("photos/e/") {
+                serde_json::from_slice::<Item>(x).map(|i| referenced.insert(i.content)).is_ok()
+            } else { serde_json::from_slice::<core::Album>(x).is_ok() });
+            // it may be the one that refers to a marked original
+            if !read { return Err(format!("{name} could not be read, so nothing is freed")); }
         }
-        // an entry not read may be the one that refers to a marked original
-        if self.unread > known { return Err("some of the library could not be read, so nothing is freed".into()); }
+        // the same of any other not read, a pack or a copy
+        if let Some(name) = self.unread.difference(&changed).next() { return Err(format!("{name} could not be read, so nothing is freed")); }
         let mut marks = Vec::new();
         for (name, _) in b.list("photos/gone/")? {
             let content = name.trim_start_matches("photos/gone/").to_string();

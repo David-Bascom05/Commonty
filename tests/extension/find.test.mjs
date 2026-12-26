@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import "../../app/extension/find.js";
 import { forms } from "./forms.mjs";
 
-const { find } = globalThis.commonty;
+const { find, sends } = globalThis.commonty;
 const kept = JSON.parse(readFileSync(new URL("fields.json", import.meta.url), "utf8"));
 
 for (const { name, want, fields } of kept) test(name, () => {
@@ -25,4 +25,9 @@ test("a field that is not drawn is never found", () => {
     const got = find(fields.map((f) => ({ ...f, shown: false })));
     assert.deepEqual(got, []);
   }
+});
+
+test("the button that sends a login, by its words", () => {
+  for (const s of ["Sign in", "Log in", "Anmelden", "Se connecter", "Next", "Continue"]) assert.ok(sends(s), s);
+  for (const s of ["Sign in with Google", "Continue with Apple", "Log in with a passkey", "Forgot password?", "Show", "Create account", "Cancel", ""]) assert.ok(!sends(s), s);
 });
