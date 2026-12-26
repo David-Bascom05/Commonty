@@ -8,12 +8,13 @@
 
 use crate::host::{self, Host, Record};
 use crate::qmp;
+use crate::saves::{self, Saves};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// events kept per computer, newest last
@@ -198,18 +199,24 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`
-pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value {
+/// One ask on `now.sock`: `{"node":"name.owner"}`, or with `save`, one about
+/// its saves (saves.rs)
+pub fn ask(now: &Now, saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ask {
         node: String,
+        #[serde(default)]
+        save: Option<saves::Ask>,
     }
     let r = serde_json::from_str::<Ask>(line).map_err(|e| format!("not an ask: {e}")).and_then(|a| {
         if a.node.len() > 253 || a.node.is_empty() {
             return Err("a node is name.owner".to_string());
         }
-        now.answer(host, &a.node)
+        match a.save {
+            Some(s) => saves::answer(saves, host, &a.node, s),
+            None => now.answer(host, &a.node),
+        }
     });
     match r {
         Ok(v) => json!({ "ok": v }),

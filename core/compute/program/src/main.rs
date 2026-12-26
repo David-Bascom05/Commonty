@@ -183,7 +183,8 @@ fn serve(path: &str) -> Result<String, String> {
         };
         let now_listener = listen("now.sock")?;
         let h = host.clone();
-        std::thread::spawn(move || serve_now(now_listener, h));
+        let (now, saves) = (now::Now::default(), Arc::new(commonty_compute_box::saves::Saves::default()));
+        std::thread::spawn(move || serve_lines(now_listener, NOW_AT_ONCE, NOW_LINE, move |line| now::ask(&now, &saves, &h, line)));
         let wake = listen("wake.sock")?;
         let (h, g) = (host.clone(), games.clone());
         std::thread::spawn(move || serve_lines(wake, WAKE_AT_ONCE, 1024, move |line| games::wake(&h, &g, line)));
@@ -212,33 +213,10 @@ fn serve(path: &str) -> Result<String, String> {
     Ok(String::new())
 }
 
-/// asks on now.sock answered at once, at most
-const NOW_AT_ONCE: usize = 8;
-
-fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
-    let now = Arc::new(now::Now::default());
-    let at_once = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    for conn in listener.incoming() {
-        let Ok(conn) = conn else { continue };
-        let (host, now, at_once) = (host.clone(), now.clone(), at_once.clone());
-        if at_once.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= NOW_AT_ONCE {
-            at_once.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            let mut out = conn;
-            let _ = writeln!(out, "{}", serde_json::json!({"error": "busy"}));
-            continue;
-        }
-        std::thread::spawn(move || {
-            let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
-            if let Ok(mut out) = conn.try_clone() {
-                let mut line = String::new();
-                if BufReader::new(conn.take(1024)).read_line(&mut line).is_ok_and(|n| n > 0) {
-                    let _ = writeln!(out, "{}", now::ask(&now, &host, &line));
-                }
-            }
-            at_once.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        });
-    }
-}
+/// asks on now.sock answered at once, at most, and the longest: a piece of a
+/// disk being put back (saves.rs)
+const NOW_AT_ONCE: usize = 32;
+const NOW_LINE: u64 = 8 << 20;
 
 /// connections on wake.sock and game.sock read at once, at most: what a
 /// game.sock ask may then do is held per server and on the box in games.rs

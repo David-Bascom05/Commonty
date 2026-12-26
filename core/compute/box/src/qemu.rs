@@ -59,7 +59,17 @@ impl Dirs {
     pub fn game(&self) -> PathBuf {
         self.vm().join("game.sock")
     }
+    /// the QEMU that has a save's disks open (saves.rs)
+    pub fn save_qmp(&self) -> PathBuf {
+        self.vm().join("save-qmp.sock")
+    }
+    pub fn save_nbd(&self) -> PathBuf {
+        self.vm().join("save-nbd.sock")
+    }
 }
+
+/// What QEMU may never do, for itself or for whoever gets into it
+const SANDBOX: &str = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny";
 
 /// The game channel's name in the guest: /dev/virtio-ports/commonty.game.0
 pub const GAME_PORT: &str = "commonty.game.0";
@@ -77,6 +87,10 @@ impl Installed {
         self.images.join(format!("{}.qcow2", c.os.label()))
     }
 
+    // the key is 32 random bytes: nothing to stretch, which LUKS otherwise
+    // spends seconds on for each disk made and opened
+    const LUKS: &str = "encrypt.format=luks,encrypt.iter-time=10,encrypt.key-secret=disk";
+
     fn secret(key: &Path) -> Result<String, String> {
         Ok(format!("secret,id=disk,file={}", safe(key)?))
     }
@@ -86,6 +100,11 @@ impl Installed {
     /// computer's key. `image` is the box's own copy of `self.image(c)`: the
     /// disk names it by path, so it must outlive the OS release that brought it
     pub fn make_root(&self, c: &Computer, image: &Path, d: &Dirs) -> Result<Command, String> {
+        self.make_root_at(&d.root(), c, image, d)
+    }
+
+    /// The same at `to`, beside the one there
+    pub fn make_root_at(&self, to: &Path, c: &Computer, image: &Path, d: &Dirs) -> Result<Command, String> {
         c.check()?;
         let mut cmd = Command::new(&self.qemu_img);
         cmd.env_clear()
@@ -93,8 +112,8 @@ impl Installed {
             .arg(Self::secret(&d.key())?)
             .args(["-f", "qcow2", "-b"])
             .arg(safe(image)?)
-            .args(["-F", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"])
-            .arg(safe(&d.root())?)
+            .args(["-F", "qcow2", "-o", Self::LUKS])
+            .arg(safe(to)?)
             .arg(c.root_bytes.to_string());
         Ok(cmd)
     }
@@ -102,13 +121,42 @@ impl Installed {
     /// The home disk, empty, encrypted with the same key
     pub fn make_home(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
         c.check()?;
+        self.make_plain(&d.home(), c.home_bytes, d)
+    }
+
+    /// A disk of its own, empty, encrypted with the computer's key
+    pub fn make_plain(&self, to: &Path, bytes: u64, d: &Dirs) -> Result<Command, String> {
         let mut cmd = Command::new(&self.qemu_img);
         cmd.env_clear()
             .args(["create", "--object"])
             .arg(Self::secret(&d.key())?)
-            .args(["-f", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"])
-            .arg(safe(&d.home())?)
-            .arg(c.home_bytes.to_string());
+            .args(["-f", "qcow2", "-o", Self::LUKS])
+            .arg(safe(to)?)
+            .arg(bytes.to_string());
+        Ok(cmd)
+    }
+
+    /// Which parts of a disk hold something, as JSON
+    pub fn map(&self, disk: &Path, d: &Dirs) -> Result<Command, String> {
+        let mut cmd = Command::new(&self.qemu_img);
+        cmd.env_clear()
+            .args(["map", "--output=json", "--object"])
+            .arg(Self::secret(&d.key())?)
+            .arg("--image-opts")
+            .arg(format!("driver=qcow2,file.driver=file,file.filename={},encrypt.key-secret=disk", safe(disk)?));
+        Ok(cmd)
+    }
+
+    /// QEMU without a machine, for disks alone (saves.rs), told what to do
+    /// over `socket`
+    pub fn disks_only(&self, d: &Dirs, socket: &Path) -> Result<Command, String> {
+        let mut cmd = Command::new(&self.qemu);
+        cmd.env_clear()
+            .args(["-no-user-config", "-nodefaults", "-sandbox", SANDBOX, "-display", "none", "-monitor", "none", "-machine", "none", "-S"])
+            .arg("-object")
+            .arg(Self::secret(&d.key())?)
+            .arg("-qmp")
+            .arg(format!("unix:{},server=on,wait=off", safe(socket)?));
         Ok(cmd)
     }
 
@@ -159,7 +207,7 @@ impl Installed {
             // no new processes, no privilege, no obsolete calls: an escape
             // from the guest into QEMU gets as little as can be taken away
             "-sandbox",
-            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+            SANDBOX,
             "-display",
             "none",
             "-monitor",
