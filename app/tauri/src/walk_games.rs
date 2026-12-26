@@ -102,11 +102,14 @@ pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
 static SILENT: AtomicBool = AtomicBool::new(false);
+// or nothing to anyone, not even how it is (`gamesMute`)
+static MUTE: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
 }
 
@@ -213,6 +216,7 @@ impl Source for Stand {
         Ok(match req["do"].as_str().unwrap_or_default() {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "stop" => json!({ "status": { "status": "stopped" } }),
+            "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
@@ -260,8 +264,6 @@ impl Source for Stand {
             let names = self.members();
             let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
             [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
-        } else if there(thing) {
-            vec![(hex::encode(ME), "david".into(), false)]
         } else {
             vec![]
         }
@@ -408,7 +410,7 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             w.invites += 1;
             Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
         }
-        Some("list") | Some("revoke") => Ok(json!({ "guests": gus() })),
+        Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
         _ => Err("not a guest step".into()),
     }
 }
@@ -455,10 +457,11 @@ mod tests {
         games(&json!({ "do": "rollBack", "id": "00000000000000a1", "version": v, "from": "00000000000000b2" })).unwrap();
         assert_eq!(games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap()["rollFailed"], Value::Null);
         let s = games(&json!({ "do": "create", "game": "terraria", "settings": {} })).unwrap();
-        assert_eq!(s["name"], "terraria");
+        let name = s["name"].as_str().unwrap();
+        assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
         assert_eq!(full["state"]["state"], "running", "{full}");
-        assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), ("terraria.david.internal", 7777));
+        assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
     }
