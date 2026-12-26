@@ -803,6 +803,44 @@ test("not on this site", async () => {
   await p.click("#p"); await menuUp(p);
 });
 
+// kinds turned off, or on again, in the popup's settings
+const offers = async (on, ...kinds) => {
+  const p = await visit("/none"), pop = await popupOver(p);
+  await pop.click("#settings"); await until(() => pop.locator("#kinds").isVisible()); await wait(100);
+  for (const k of kinds) await pop.locator(`#kinds input[value=${k}]`).setChecked(on);
+  if (!on && shots) await pop.screenshot({ path: join(shots, "settings-kinds.png") });
+  await until(() => ctx.serviceWorkers()[0].evaluate(([on, kinds]) => chrome.storage.local.get().then((s) => kinds.every((k) => (s.notKinds ?? []).includes(k) !== on)), [on, kinds]), "kept");
+  await pop.close(); await p.close();
+};
+
+test("only the kinds that are wanted", async () => {
+  await freshCounts();
+  const all = ["login", "passkey", "new", "card", "address", "save"];
+  await offers(false, ...all); seen = [];
+  // nothing comes by itself, and the app is not asked
+  const p = await visit("/"); await browsers(p);
+  await p.click("#u"); await noMenu(p);
+  const join1 = await visit("/join"); await join1.click("#p"); await noMenu(join1);
+  const shop = await visit("/card", "shop.test"); await shop.locator("input").first().click(); await noMenu(shop);
+  const home = await visit("/address", "shop.test"); await home.locator("input").first().click(); await noMenu(home);
+  await wants(p); await wait(1200); assert.ok(!askOf(p), "the browser's own for a passkey");
+  await makes(p); await wait(1200); assert.ok(!askOf(p));
+  const s = await visit("/go"); await s.fill("#u", "new.one"); await s.fill("#p", "made-up-9"); await s.press("#p", "Enter"); await wait(900);
+  assert.ok(!s.frames().some((f) => f.url().includes("keep.html")), "no question to save");
+  assert.deepEqual(seen, []);
+  // passkeys alone: only those in the menu
+  await offers(true, "passkey");
+  const q = await visit("/"); await browsers(q); await waits(q); await q.click("#u"); let m = await menuUp(q);
+  assert.ok((await m.locator(".row .sub").allTextContents()).every((t) => t.startsWith("Passkey")));
+  // logins alone: none of those
+  await offers(true, "login"); await offers(false, "passkey");
+  const r = await visit("/"); await browsers(r); await waits(r); await r.click("#u"); m = await menuUp(r);
+  assert.ok(!(await m.locator(".row .sub").allTextContents()).some((t) => t.startsWith("Passkey")));
+  await offers(true, ...all);
+  assert.deepEqual(await ctx.serviceWorkers()[0].evaluate(() => chrome.storage.local.get().then((s) => s.notKinds)), undefined, "nothing left of it");
+  await join1.reload(); await wait(300); await join1.click("#p"); await menuUp(join1);
+});
+
 test("a new password from the popup", async () => {
   const p = await visit("/join"), w = ctx.serviceWorkers()[0];
   const open = async (over) => { const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#new"); await pop.click("#new"); await until(() => pop.locator("#pw").textContent(), "made"); return pop; };
@@ -1287,7 +1325,7 @@ test("a passkey in the menu under the field", async () => {
   const both = await rows();
   assert.deepEqual(both.slice(0, 2), [["Library, Ana", "Passkey · ana@library.test"], ["Library, family", "Passkey · family"]]);
   assert.ok(both.length > 2 && !both.slice(2).some(([, s]) => s.includes("Passkey")), "the logins after them");
-  await shot(p, "passkey-menu", 420);
+  await shot(p, "passkey-menu");
   // typing narrows these too, and the one pressed is still the one meant
   await p.keyboard.type("fam"); await until(async () => (await rows()).every(([n]) => n.includes("family")), "narrowed");
   await wait(400); await m.locator(".row", { hasText: "Passkey" }).click();
@@ -1513,6 +1551,8 @@ test("what is stored", async () => {
   await setSignIn(true);
   const p = await visit("/", "left-alone.test"), w = ctx.serviceWorkers()[0], pop = await popupOver(p);
   await pop.click("#settings"); await until(() => pop.locator("#here").isChecked()); await pop.locator("#here").uncheck();
+  await pop.locator("#kinds input[value=card]").uncheck();
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => s.notKinds?.length === 1)), "kept");
   await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => s.notOn?.length === 1)), "kept");
   const kept = async (at) => at.evaluate(async () => {
     const all = {};
@@ -1523,7 +1563,7 @@ test("what is stored", async () => {
     all.cookie = typeof document === "undefined" ? "" : document.cookie;
     return all;
   });
-  const only = { local: { signIn: true, notOn: ["left-alone.test"] }, sync: {}, session: {}, managed: {}, databases: [], caches: [], page: [], cookie: "" };
+  const only = { local: { signIn: true, notOn: ["left-alone.test"], notKinds: ["card"] }, sync: {}, session: {}, managed: {}, databases: [], caches: [], page: [], cookie: "" };
   assert.deepEqual(await kept(w), only);
   assert.deepEqual(await kept(pop), only);
   // in its own folders on the disk, in one- and two-byte letters: no login of
@@ -1540,7 +1580,7 @@ test("what is stored", async () => {
     }
   }
   // and off, nothing is left of it
-  await pop.locator("#here").check();
+  await pop.locator("#here").check(); await pop.locator("#kinds input[value=card]").check();
   await pop.close(); await p.close();
   await setSignIn(false);
   assert.deepEqual((await kept(w)).local, {});

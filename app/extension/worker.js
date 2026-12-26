@@ -38,8 +38,9 @@ const fits = async (site, code, person = false) => {
 };
 // a new password, to be shown and filled after a press
 const made = (symbols, person = false) => ask({ do: "passwords.make", length: 20, symbols }, person);
-// a site where a person wants nothing offered: only what they ask for themselves
-const quiet = async (site) => (await settings()).notOn.includes(new URL(site).host);
+// a site where a person wants nothing offered, or a kind they want nowhere:
+// only what they ask for themselves
+const quiet = async (site, kind) => { const s = await settings(); return s.notOn.includes(new URL(site).host) || s.notKinds.includes(kind); };
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -74,7 +75,7 @@ async function arrived(tab, document, site) {
     if (did === true) { filled(tab, g.id, site, g.code && !wants.code); expect(tab, document, site); }
   }
 }
-const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site)) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
+const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site, "login")) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
 
 // ---- a card's form in a payment company's frame on a shop's page ----
 // Whose frame it is, and whose page, is the browser's record of the sender. A
@@ -136,7 +137,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const f = framed(from);
     if (!f) { answer(false); return; }
     const menu = { tab: from.tab.id, document: from.documentId, ...f, details: "card", asked: false };
-    menu.first = Promise.all([quiet(f.site), quiet(f.top)]).then((no) => no.includes(true) ? { why: "quiet" } : kept(f.site, "card"));
+    menu.first = Promise.all([quiet(f.site, "card"), quiet(f.top, "card")]).then((no) => no.includes(true) ? { why: "quiet" } : kept(f.site, "card"));
     menus.set(m.token, menu);
     menu.first.then(async (v) => {
       let up = v.ok ? v.ok.details.length > 0 : v.why === "locked" || v.why === "closed";
@@ -165,11 +166,11 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // on a site to be left alone the app is not asked
     // the site waits for a passkey, to be offered here: only in the window's own page
     const wants = !code && !make && !details && from.frameId === 0 && m.passkey ? asked1(m.passkey) : null;
-    const first = quiet(site).then(async (no) => {
+    const first = Promise.all([quiet(site, make ? "new" : details ?? "login"), quiet(site, "passkey")]).then(async ([no, noKeys]) => {
+      if (wants && !noKeys) return withKeys(site, wants, false, no && m.asked !== true);
       if (no && m.asked !== true) return { why: "quiet" };
       if (make) return made(true);
       if (details) return kept(site, details);
-      if (wants) return withKeys(site, wants);
       const v = await fits(site, code), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
     });
@@ -184,7 +185,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (origin(from.origin) && from.origin === origin(from.tab.url)) {
       const { origin: site, tab } = from;
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
-      else quiet(site).then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
+      else quiet(site, "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
     }
   } else if (m.do === "passkey") {
     passkeys(m, from).then(answer);
@@ -243,7 +244,7 @@ function menu(p, token) {
   if (at.make) making(p, page, at.first);
   else if (at.details) detailing(p, page, at.site, at.details, at.top && ((id) => framedCard(at, token, id)));
   else {
-    serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document }, at.wants ? (person) => at.first = withKeys(at.site, at.wants, person) : undefined);
+    serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document }, at.wants ? async (person) => at.first = withKeys(at.site, at.wants, person, !at.asked && await quiet(at.site, "login")) : undefined);
     if (at.wants) signing(p, page, at);
   }
   p.onMessage.addListener((m) => {
@@ -481,11 +482,12 @@ const keysFor = (site, a) => ask({ do: "passwords.passkeys", origin: site, rp: a
 const signed = (site, a, l) => ask({ do: "passwords.passkey", origin: site, rp: a.rp, allow: a.allow, challenge: a.challenge, verify: a.verify, id: l.id, passkey: l.passkey }, true);
 
 // the menu of a field where the site takes a passkey too: those first
-async function withKeys(site, a, person = false) {
+// alone where a person wants no logins offered
+async function withKeys(site, a, person, alone) {
   const v = await fits(site, false, person);
   if (!v.ok) return v;
   const k = await keysFor(site, a);
-  return { ...v, ok: { ...v.ok, passkeys: (k.ok?.logins ?? []).map((l) => ({ ...l, asks: l.asks || a.verify })) } };
+  return { ...v, ok: { logins: alone ? [] : v.ok.logins, passkeys: (k.ok?.logins ?? []).map((l) => ({ ...l, asks: l.asks || a.verify })) } };
 }
 function signing(p, page, at) {
   let busy = false;
@@ -505,7 +507,7 @@ function signing(p, page, at) {
 
 async function passkeys(m, from) {
   const site = origin(from.origin), tab = from.tab.id;
-  if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site)) return false;
+  if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site, "passkey")) return false;
   const ask1 = asked1(m);
   const make = m.make === true && { handle: String(m.handle), user: String(m.user), display: String(m.display) };
   const from1 = Date.now();

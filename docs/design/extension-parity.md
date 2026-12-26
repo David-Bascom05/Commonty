@@ -9,23 +9,22 @@ tried in it. How ours works: [extension.md](extension.md).
 
 Today. Each is in the tables below.
 
-1. **Choosing what is offered**, by kind. "Not on this site" is built.
-2. **A passkey made for a name above the site's own**: the browser's still.
-3. **Signing in by itself where the button is not plain.** Built, off until it
+1. **A passkey made for a name above the site's own**: the browser's still.
+2. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
-4. **A code put in without a press.** Theirs fills it after the login; ours
+3. **A code put in without a press.** Theirs fills it after the login; ours
    brings the menu to it, and a press fills it.
-5. **"Sign in with …" remembered.** A new field in a login.
-6. **An item seen and changed in the popup**: its notes, own fields, older
+4. **"Sign in with …" remembered.** A new field in a login.
+5. **An item seen and changed in the popup**: its notes, own fields, older
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
-7. **Easy-to-say passwords** from words.
-8. **The folder chosen when a login is saved.**
-9. **A code's QR picture** read from the page.
-10. **Warnings**: a saved password pasted on another site; weak and used twice.
-11. **The browser's own password saving turned off.** Another permission.
-12. **Cards and addresses typed in a form, saved.**
-13. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
+6. **Easy-to-say passwords** from words.
+7. **The folder chosen when a login is saved.**
+8. **A code's QR picture** read from the page.
+9. **Warnings**: a saved password pasted on another site; weak and used twice.
+10. **The browser's own password saving turned off.** Another permission.
+11. **Cards and addresses typed in a form, saved.**
+12. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
     browsers on Linux and Mac, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -52,7 +51,7 @@ Today. Each is in the tables below.
 | Ask before filling, chosen per kind of item | Kept (`reprompt`) | The confirm window | S | 2 |
 | Open a site and fill it, in one press | **Built**, at the page it was saved for; https only | – | S | 2 |
 | Hide on this page, and take that back | **Built**, for a whole site | – | S | 2 |
-| Which kinds are offered; the prompt's place; other user names offered in sign-ups | No | Options | S | 2 |
+| Which kinds are offered; the prompt's place; other user names offered in sign-ups | **Built**: which kinds; the rest not | Options | S | 2 |
 | Favourites first in the list | Yes | Their order | S | 1 |
 | Drag a field from the popup onto a page | – | Drag, with the same site check | S | 3 |
 | Respects a site's mark not to offer; hidden when printing; "this page fills badly" | – | A mark, a print rule, a report without the page's text | S | 3 |

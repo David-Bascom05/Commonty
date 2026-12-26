@@ -204,10 +204,13 @@ the window in front copy, the popup says so and nothing is copied.
 
 **Settings** (`settings.js`) are the one thing the extension stores, in the
 browser on this computer: whether it signs in by itself, off until a person
-turns it on in the popup; and the names of the sites where a person pressed
+turns it on in the popup; which kinds it does not offer by itself, by our own
+six words for them (logins with their codes, passkeys, new passwords, cards,
+addresses, the question to save); and the names of the sites where a person pressed
 "Not on this site", as `shop.example`, never a page's address. There no menu,
 code or question to save comes by itself, and the app is not asked; the popup
-and a right-click work as before. It is taken back in the popup's settings;
+and a right-click work as before. The same goes for a kind that is turned off,
+on every site. A site is taken back in the popup's settings;
 the browser clears the name from its file some time later. No login or search
 is kept. A test reads all that is stored after every other test, by the
 browser's word and in its files.
