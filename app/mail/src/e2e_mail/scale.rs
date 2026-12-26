@@ -1,0 +1,172 @@
+//! A tool, not a test of CI: a made-up mailbox of 50,000 real messages in a
+//! signed-in device with a box, and how long the commands the screen sends
+//! take on it. Times are printed, nothing is asserted on them:
+//!
+//!   cargo test --release -p commonty-app-mail fifty_thousand_real -- --ignored --nocapture
+//!
+//! COMMONTY_MAIL_SCALE is the number of messages (50,000), and
+//! COMMONTY_MAIL_LIST_OUT a file the first list is written to.
+use super::*;
+use commonty_mail::index::Entry;
+use std::time::Instant;
+
+const WORDS: [&str; 32] = [
+    "meeting", "invoice", "garden", "train", "report", "coffee", "window", "letter", "budget", "harbor", "planet", "ticket", "school", "doctor", "market", "bridge",
+    "friday", "parcel", "lesson", "summer", "kitchen", "license", "weather", "library", "payment", "holiday", "project", "evening", "station", "receipt", "picture", "morning",
+];
+
+// a few KB of words that differ from one message to the next
+fn message(i: usize) -> Vec<u8> {
+    let mut x = (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut word = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        WORDS[(x % WORDS.len() as u64) as usize]
+    };
+    let mut raw = format!("From: Sender {i} <s{}@example.net>\r\nTo: ann@commonty.org\r\nSubject: {} {} {i}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n", i % 500, word(), word());
+    let lines = 20 + i % 40;
+    for _ in 0..lines {
+        for _ in 0..10 {
+            raw += word();
+            raw.push(' ');
+        }
+        raw += "\r\n";
+    }
+    // one word only the oldest message has
+    if i == 0 {
+        raw += "aardvark\r\n";
+    }
+    raw.into_bytes()
+}
+
+fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
+    let began = Instant::now();
+    let out = f();
+    println!("{what:<52} {:>10.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+    out
+}
+
+fn ask(d: &Device, command: Value) -> Value {
+    d.mail(&serde_json::from_value(command).unwrap()).unwrap()
+}
+
+// every page of a search: the calls made and the entries found
+fn search(d: &Device, text: &str) -> (usize, usize) {
+    let (mut after, mut calls, mut found) = (Value::Null, 0, 0);
+    loop {
+        let l = ask(d, json!({ "do": "list", "filter": { "text": text, "limit": 100, "after": after } }));
+        calls += 1;
+        found += l["entries"].as_array().unwrap().len();
+        after = l["next"].clone();
+        // the screen asks on until it has a page to show
+        if after.is_null() || found >= 100 {
+            return (calls, found);
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn fifty_thousand_real_messages() {
+    let n: usize = std::env::var("COMMONTY_MAIL_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(50_000);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = &w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    let at = now();
+    let bytes: usize = timed(&format!("made {n} messages"), || {
+        ann.with_client_mut(|c| {
+            let (mut index, from) = crate::lists::read_index(c)?;
+            let mut bytes = 0;
+            for i in 0..n {
+                let raw = message(i);
+                bytes += raw.len();
+                let subject = String::from_utf8_lossy(&raw).lines().nth(2).unwrap_or_default().trim_start_matches("Subject: ").to_string();
+                let labels = if i % 50 == 0 { vec!["shops"] } else { vec![] };
+                let e: Entry = serde_json::from_value(json!({
+                    "id": format!("{i:032}"), "hash": blake3::hash(&raw).to_hex().to_string(), "from": format!("Sender {i}"),
+                    "from_address": format!("s{}@example.net", i % 500), "to": "ann", "subject": subject, "received": at - (n - i) as u64,
+                    "date": "", "size": raw.len(), "checks": commonty_mail::summary::Checks::default(), "member": false,
+                    "read": i % 97 != 0, "labels": labels,
+                }))
+                .map_err(|e| e.to_string())?;
+                c.put(&crate::mail::message_file(&e), &raw).map_err(|e| e.to_string())?;
+                index.entries.push(e);
+            }
+            index.entries.reverse();
+            crate::lists::write_index(c, &from, &index)?;
+            c.save().map_err(|e| e.to_string())?;
+            Ok(bytes)
+        })
+        .unwrap()
+    });
+    println!("{} MB of messages", bytes >> 20);
+
+    // as it starts: nothing kept in memory
+    let first = timed("list, first after the unlock", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+    if let Some(out) = std::env::var_os("COMMONTY_MAIL_LIST_OUT") {
+        std::fs::write(out, serde_json::to_vec(&first).unwrap()).unwrap();
+    }
+    println!("rows returned: {}", first["entries"].as_array().unwrap().len());
+    timed("list, again", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+    let id = |i: usize| format!("{i:032}");
+    timed("open an unread message (as the screen does)", || ask(ann, json!({ "do": "open", "id": id((n - 1) / 97 * 97), "quietly": true })));
+    timed("mark it read", || ask(ann, json!({ "do": "mark", "id": id((n - 1) / 97 * 97), "read": true, "spam": null })));
+    for (what, text) in [("search: a common word, first page", "garden"), ("search: only the oldest message has it", "aardvark"), ("search: nothing has it", "zyzzyva")] {
+        let (calls, found) = timed(what, || search(ann, text));
+        println!("  {calls} calls, {found} found");
+    }
+    timed("new mail: the first look, none there", || ask(ann, json!({ "do": "takeIn" })));
+    timed("new mail: a second look, none there", || ask(ann, json!({ "do": "takeIn" })));
+
+    let arrive = |subject: &str| {
+        let raw = format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: {subject}\r\n\r\nhello\r\n");
+        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let r = agent.post(&format!("{}/test/email", w.mail)).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(raw.as_bytes()).unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert_eq!(ann.test_box_fetch(ann_box), 1);
+    };
+
+    // as in the app: the uploader sends the bundles, a sync does not (it would
+    // for its whole budget of 10 s, whatever it was asked for)
+    ann.with_client_mut(|c| {
+        c.upload_elsewhere = true;
+        Ok(())
+    })
+    .unwrap();
+    let waiting = || ann.with_client(|c| Ok(c.cat.bundles.values().filter(|b| b.state == commonty_storage::catalog::BundleState::Sealed).count())).unwrap();
+    // what the person can do during the first sync, with new mail waiting
+    arrive("one");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            timed("the first sync of the whole mailbox", || assert!(ann.sync_if_due(Some("a new network".into()))));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        timed("during the sync: list", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+        timed("during the sync: open a message", || ann.mail(&serde_json::from_value(json!({ "do": "open", "id": id(1), "quietly": true })).unwrap()).map(drop).unwrap_or_else(|e| println!("  refused: {e}")));
+        timed("during the sync: take new mail in", || ann.mail(&Mail::TakeIn).map(drop).unwrap_or_else(|e| println!("  refused: {e}")));
+        timed("during the sync: mark a message", || ann.mail(&serde_json::from_value(json!({ "do": "mark", "id": id(2), "read": false, "spam": null })).unwrap()).map(drop).unwrap_or_else(|e| println!("  refused: {e}")));
+        println!("sync still running: {}", !done.load(std::sync::atomic::Ordering::SeqCst));
+    });
+    std::thread::scope(|s| {
+        s.spawn(|| ann.upload_loop());
+        arrive("two");
+        while !ann.uploading() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        timed(&format!("new mail: one message, {} bundles still to go up", waiting()), || ask(ann, json!({ "do": "takeIn" })));
+        timed("the rest of the mailbox goes up", || {
+            while waiting() > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+        arrive("three");
+        timed("new mail: one message, all on the box", || ask(ann, json!({ "do": "takeIn" })));
+        timed("list after it", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+        // the uploader ends with the sitting
+        ann.lock(Why::Asked);
+    });
+}

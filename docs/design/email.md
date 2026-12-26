@@ -100,25 +100,55 @@ appears. Replies to outside addresses are not built yet; the message says so.
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
+- A search looks through the inbox, the archive and the sent mail at once, and
+  through spam from there.
+- The list works from the keyboard; `?` shows the keys.
+- Archive puts a message out of the inbox and its count, and nowhere else: it
+  is under Archive, its labels, its address and a search. It is kept as the
+  label `archived`, which no one can give by hand, so it syncs and merges as
+  labels do; a version that does not know it shows the message in the inbox.
+  Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
   person picks; never opened by the app.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
 
+## A large mailbox
+
+What is asked for by the screen costs the same however much mail there is,
+where the list's one file allows:
+
+- The list is decrypted and parsed once per change of it, kept in the
+  sitting's memory (a lock drops it) and read from there.
+- The screen asks for 100 messages at a time, and more as it is scrolled.
+- A search reads at most 300 message texts a page and goes on page by page,
+  newest first.
+- Opening a message reads that message. The screen marks it read behind it,
+  so opening never waits for a sync.
+- A look for new mail that finds none, with the list unchanged, reads nothing
+  of it. The boxes and the mail service are asked with the client lent, so
+  reads and locking go on meanwhile.
+
+Still growing with the mailbox: a change to one message (read, spam, a label,
+new mail) rewrites the whole list, and a search that goes to the end reads
+every text once.
+
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
-while the person types, at once when the screen is left or the app hides, and
-before the app closes, quits or is locked by hand. A lock the app makes by
-itself keeps the last pause's save. It is on this device's disk first (sealed
-to the device's key, written beside, synced, renamed, the folder synced),
-offline and during a sync too, and goes into the account's storage after. A draft
+while the person types, and at once when the screen is left, the app hides,
+closes or locks. It is on this device's disk first (sealed to the device's key,
+written beside, synced, renamed, the folder synced), which works locked,
+offline and during a sync, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
-list of attached files, each file kept once by the hash of its bytes (text is
+list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
-place. Sending or discarding removes it on every device.
+place. A reply is written under the message it answers; opening another message
+leaves it under Drafts. Sending or discarding removes it on every device; a discarded one is
+removed 10 seconds later or at the lock, so that its Undo brings back all of
+it.
 
 Two devices that typed on one draft keep both texts: the newest is the draft,
 the other is shown beside it until the person deletes it or opens it as a
@@ -127,7 +157,10 @@ typed elsewhere since stays.
 
 Saving is core's one way to save (`device.saves("mail")`, layers.md), which
 takes no files: an attached file goes into storage when it is picked
-(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+(`mail/drafts-files/<random>`; its hash is in the sealed draft alone, so the disk
+does not tell which file it is), and goes when no draft names it. While a draft
+cannot be read (its text on a box, or written by a newer version), it may name
+any file, so none goes. While a save
 fails, the screen says so and tries again until it is saved.
 
 A send is written down on this device before the message goes and again once
@@ -168,7 +201,7 @@ it. Changed words make another message. The keys are new each time.
 |---|---|---|
 | before the service has it | the draft, said to be perhaps sent | sends it |
 | after, the answer unheard | the same | one message arrives |
-| after the Sent copy is kept | the draft | adds nothing |
+| after the Sent copy is kept | the draft | adds nothing, and lists the copy if it was not listed yet |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
 The Sent copy is kept before the draft is let go. A send with no draft (a
