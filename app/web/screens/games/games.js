@@ -164,6 +164,12 @@ export async function find(q) {
   };
 }
 
+// the placement choice's line (docs/design/compute.md, Where things run)
+const RUNS_ON = {
+  any: "Your boxes first, then others",
+  mine: "Only yours, up to a share of them",
+};
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
@@ -171,6 +177,10 @@ function ribbon(g, close) {
   const fields = el("div", { className: "fields" }, ...settingsFields(g));
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  // what the choice means, by what is chosen
+  const runsOn = el("span", { className: "spec runs-on" });
+  const say = () => { runsOn.textContent = RUNS_ON[where.value] ?? ""; };
+  where.addEventListener("change", say);
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
   // why it was not made stays by the button, not in a passing word
   const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
@@ -191,7 +201,8 @@ function ribbon(g, close) {
       fields),
     el("div", { className: "actions" }, start, refusal, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
-      el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
+      runsOn));
+  queueMicrotask(say);
   // no fade over the last setting once it is in view
   const fade = () => fields.classList.toggle("end", fields.scrollTop + fields.clientHeight >= fields.scrollHeight - 2);
   fields.addEventListener("scroll", fade, { passive: true });
@@ -241,6 +252,8 @@ export const games = {
     const none = el("c-empty", { quiet: true, title: "No game by that name here", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
+    // what the game was opened from, which has the focus again after it
+    let from = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
       // all read before any is changed: one by one, the page is laid out again
@@ -249,31 +262,38 @@ export const games = {
       const seen = all.map((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
       all.forEach((n, i) => n.classList.toggle("soft", seen[i]));
     };
+    // the library scrolled under the open game: what comes into view is blurred too
+    const onScroll = (e) => { if (!open?.[1].contains(e.target)) soften(); };
+    // the library stays where it was scrolled, on opening and on closing
     const close = () => {
-      open?.forEach((n) => n.remove()); open = null;
+      if (!open) return;
+      open.forEach((n) => n.remove()); open = null;
       page.querySelectorAll(".soft").forEach((n) => n.classList.remove("soft"));
       page.classList.remove("veiled");
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("scroll", onScroll, true);
       removeEventListener("resize", soften);
-      q.focus();
+      (from?.isConnected ? from : q).focus({ preventScroll: true });
     };
     const onKey = (e) => { if (e.key === "Escape") close(); };
-    const show = (g) => {
+    const show = (g, tile = null) => {
       close();
+      from = tile;
       open = ribbon(g, close);
       page.append(...open);
       page.classList.add("veiled");
       soften();
       addEventListener("resize", soften);
+      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
       document.addEventListener("keydown", onKey);
-      (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus();
+      (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus({ preventScroll: true });
     };
     const tiles = [];
     const draw = (l) => {
       const later = [];
       for (const [i, g] of l.entries()) {
         const t = el("li", { dataset: { n: g.name.toLowerCase() } },
-          el("button", { type: "button", className: "tile", onclick: () => show(g) }, cover(g, "", true, i < HELD ? null : later),
+          el("button", { type: "button", className: "tile", onclick: (e) => show(g, e.currentTarget) }, cover(g, "", true, i < HELD ? null : later),
             el("span", { className: "t" }, el("span", { className: "n", text: g.name }), g.wine ? el("span", { className: "tag", text: "Wine" }) : null)));
         tiles.push(t);
       }
@@ -469,7 +489,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    s.unheard ? null : el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -508,6 +528,11 @@ function sizeForm(s, g, again) {
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
+  // no form of the game's own defaults in their place: Save would send those
+  if (!s.settings) {
+    return el("div", { dataset: { waits: "settings" } }, el("p", { className: "spec", text: "The server's settings show here once its box answers." }),
+      s.size ? sizeForm(s, g, again) : null);
+  }
   const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
   const auto = el("c-check", { label: "Stop when nobody has played for", checked: s.autoStop });
   const after = el("c-field", { bare: true, type: "number", min: 1, max: 1440, value: s.autoStopMins, className: "mins", label: "Minutes" });
@@ -563,8 +588,8 @@ function worldsSection(s, again) {
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
-    el("h3", { text: "Kept" }),
-    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: s.unheard ? "Not known: its box has not answered." : "None yet." }),
+    w.kept.length || !(s.unheard && s.owner) ? el("h3", { text: "Kept" }) : null,
+    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
@@ -600,8 +625,7 @@ function modsSection(s, again) {
   });
   return el("div", {},
     s.can.mods && g.mods !== "files" ? q : null, results, restart,
-    el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
-    s.unheard ? el("p", { className: "spec", text: "Not known: its box has not answered." }) : null,
+    s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
       s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
@@ -686,11 +710,19 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
-      s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       s.owner && st === "stopped" && !s.can.startStop ? stopped(s.owner, s.can.up) : null,
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
+}
+
+// said once for the whole page, whatever the tab: what is shown is what the
+// box last said, and what needs no box works as ever
+function unheard(s, again) {
+  const why = s.why ?? "its box has not answered";
+  return el("div", { className: "unheard", role: "status", hidden: !s.unheard },
+    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}, so who is on and whether the game is up are not known.` }) : null,
+    s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
 function serverPage(s, again, tab, pick) {
@@ -702,16 +734,17 @@ function serverPage(s, again, tab, pick) {
   tabs.addEventListener("change", (e) => { body.firstChild?.stop?.(); pick(e.detail); body.dataset.tab = e.detail; body.replaceChildren(bodies[e.detail](pages.get(s.id) ?? s, again)); });
   const page = el("div", { className: "server-page" },
     btn("Games", () => go("games"), { className: "back", icon: "back" }),
-    head(s, again), tabs, body);
+    head(s, again), unheard(s, again), tabs, body);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
     page.querySelector(".spanel").replaceWith(head(n, again));
+    page.querySelector(".unheard").replaceWith(unheard(n, again));
     const t = body.dataset.tab;
     const a = document.activeElement;
     const busy = body.contains(a) && a.matches("input, select, textarea");
     // a guest link just made stays until the page is left
     const linkShown = body.querySelector(".invite-link .copy");
-    if (t === "console" || t === "settings" || busy || linkShown) return;
+    if (t === "console" || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;
