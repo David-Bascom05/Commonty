@@ -34,8 +34,12 @@ Linux x86-64: 18.5 MB as installed (17.6 MiB), ONNX Runtime and the C++ library 
   (whose `cmake/deps.txt` pins every dependency by hash, checked as it fetches), the same `operators.config`, the same `listen.cpp`, and
   the same three checks (`native/check_library.py` and `native/abi_test.py`: three exports, the system's own libraries, no network, a
   refusal with a reason). The built library is kept as an artifact for 90 days, named by a hash of what is in `core/listen`, so a current
-  library is one that is already there. **Written without a Windows or a Mac to try it on: it has not run.** The first run is expected to
-  need small corrections (the list of static libraries to join, MSVC's flags), which this page then records.
+  library is one that is already there, with ONNX Runtime's licence and notices beside it. **Written without a Windows or a Mac to try it
+  on: it has not run.** What could be checked here was: the Windows branch of `listen.cpp` compiles with MinGW, and the checker reads
+  output of `dumpbin`, `nm` and `otool`. A check names everything wrong with a library at once, and the two Macs do not stop each other,
+  so one run says all it can. It starts by hand and only once it is on main (GitHub offers no other workflow to start).
+- A Mac needs macOS 12 for it. On an older one, which the app itself still runs on, the library does not open and Dictation goes without
+  words while speaking, as it does where the library is missing.
 - `listen.cpp` is one file for all of them: a wide file name where ONNX Runtime wants one on Windows, `__declspec(dllexport)` there, a
   version-script or export list elsewhere.
 

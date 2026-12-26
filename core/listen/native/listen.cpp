@@ -118,6 +118,10 @@ bool mark(char32_t c) {
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+// its headers define min and max, which are the standard library's here
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 // ONNX Runtime opens a file on Windows by a wide name; ours come as UTF-8
 static std::wstring wide(const char * s) {

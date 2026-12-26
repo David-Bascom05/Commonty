@@ -78,32 +78,42 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          $vc = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vc = "$vs\VC\Auxiliary\Build\vcvars64.bat"
           $libs = (Get-ChildItem build -Recurse -Filter *.lib | Where-Object { $_.FullName -match 'Release' -and $_.Name -notmatch 'test|gmock|gtest' }).FullName
+          if (-not $libs) { Write-Error "ONNX Runtime left no libraries"; exit 1 }
           # a response file: the list is longer than a command line may be
-          $args = @('/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/Fe:out\commonty_listen.dll', '/I', 'ort\include\onnxruntime', '/I', 'ort\include\onnxruntime\core\session', 'core\listen\native\listen.cpp') + ($libs | ForEach-Object { '"' + $_ + '"' }) + @('/link', '/OPT:REF')
-          Set-Content -Path cl.rsp -Value $args
+          $words = @('/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/Fe:out\commonty_listen.dll', '/I', 'ort\include\onnxruntime', '/I', 'ort\include\onnxruntime\core\session', 'core\listen\native\listen.cpp') + ($libs | ForEach-Object { '"' + $_ + '"' }) + @('/link', '/OPT:REF', 'advapi32.lib', 'shell32.lib', 'user32.lib', 'ole32.lib', 'bcrypt.lib', 'dbghelp.lib', 'shlwapi.lib', 'pathcch.lib')
+          # and the parts of Windows that ONNX Runtime and Abseil call, which cl does not add by itself
+          Set-Content -Path cl.rsp -Value $words
           cmd /c "call `"$vc`" && cl @cl.rsp"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: What it must be, and that it refuses what is not a model
         shell: pwsh
         run: |
-          $vc = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vc = "$vs\VC\Auxiliary\Build\vcvars64.bat"
           cmd /c "call `"$vc`" && python core\listen\native\check_library.py windows out\commonty_listen.dll"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python core/listen/native/abi_test.py out/commonty_listen.dll
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # what it is and whose: beside it wherever it goes
+          Copy-Item ort/LICENSE out/onnxruntime-LICENSE.txt
+          Copy-Item ort/ThirdPartyNotices.txt out/onnxruntime-ThirdPartyNotices.txt
+          Remove-Item out/*.lib, out/*.exp, out/*.obj -ErrorAction SilentlyContinue
+          Get-FileHash -Algorithm SHA256 out/* | Format-List
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libcommonty_listen-windows-x86_64-${{ needs.source.outputs.stamp }}
-          path: out/commonty_listen.dll
+          path: out
           retention-days: 90
           if-no-files-found: error
 
   macos:
     needs: source
     strategy:
-      fail-fast: true
+      # one run tells all it can
+      fail-fast: false
       matrix:
         include:
           - arch: arm64
@@ -145,14 +155,18 @@ jobs:
           libs=$(find build -name '*.a' | grep -v -i "test\|gmock\|gtest")
           clang++ -std=c++17 -O2 -arch ${{ matrix.arch }} -mmacosx-version-min=12.0 -dynamiclib -fvisibility=hidden \
             -I ort/include/onnxruntime -I ort/include/onnxruntime/core/session core/listen/native/listen.cpp \
-            $libs -Wl,-dead_strip -Wl,-exported_symbols_list,exports.txt -o out/libcommonty_listen.dylib
+            $libs -framework CoreFoundation -framework Foundation -Wl,-dead_strip_dylibs -Wl,-dead_strip -Wl,-exported_symbols_list,exports.txt -o out/libcommonty_listen.dylib
       - name: What it must be, and that it refuses what is not a model
         run: |
           python3 core/listen/native/check_library.py macos out/libcommonty_listen.dylib
           python3 core/listen/native/abi_test.py out/libcommonty_listen.dylib
+          # what it is and whose: beside it wherever it goes
+          cp ort/LICENSE out/onnxruntime-LICENSE.txt
+          cp ort/ThirdPartyNotices.txt out/onnxruntime-ThirdPartyNotices.txt
+          shasum -a 256 out/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libcommonty_listen-macos-${{ matrix.arch }}-${{ needs.source.outputs.stamp }}
-          path: out/libcommonty_listen.dylib
+          path: out
           retention-days: 90
           if-no-files-found: error
