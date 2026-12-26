@@ -61,13 +61,13 @@ pub trait PhotosBackupExt {
 impl PhotosBackupExt for Device {
     fn backup_state(&self) -> Result<State, String> {
         let p = crate::photos::library_of(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         let Some(b) = lib.local("backup")? else { return Ok(State::default()) };
         serde_json::from_slice(&b).map_err(|e| format!("this device's backup folders do not read: {e}"))
     }
     fn backup_save(&self, s: &State) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.put_local("backup", &serde_json::to_vec(s).map_err(|e| e.to_string())?)
     }
 
