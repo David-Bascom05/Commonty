@@ -67,8 +67,9 @@ export function pullFiles({ p, host, t, d, comment, act, at, bytes }) {
     } });
     // a file with a viewer of its own, before and after, as in a commit: in
     // a repository of the member's own
-    const shown = (p.owner === host.me?.() ? host.changed : null)?.({ id: d.head, name: f.path, from: f.oldPath, text: !f.binary, plain,
-      old: f.status === "added" || !d.from ? null : bytes(d.from, f.oldPath ?? f.path), now: f.status === "deleted" ? null : bytes(d.head, f.path) }) ?? plain();
+    const shown = (p.owner === host.me?.() ? host.changed : null)?.({ id: `${d.from} ${d.head}`, name: f.path, from: f.oldPath, text: !f.binary, plain,
+      old: f.status === "added" || !d.from ? null : bytes(d.from, f.oldPath ?? f.path), now: f.status === "deleted" ? null : bytes(d.head, f.path),
+      shapes: { old: bytes(d.from, f.oldPath ?? f.path, true), now: bytes(d.head, f.path, true) }, beside: (path, side) => bytes(side === "old" ? d.from : d.head, path)() }) ?? plain();
     return el("section", { className: "pull-file" }, shown,
       apart.length ? el("div", { className: "card line-apart" }, ...apart.map((c) => el("div", {},
         el("span", { className: "note", text: c.rev === rev ? `Line ${c.line}` : `Line ${c.line} of revision ${c.rev}` }), conversation(c)))) : null);

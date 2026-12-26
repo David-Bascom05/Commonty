@@ -2016,7 +2016,7 @@ function thread(p, host, root) {
         const show = (d) => {
           change = d;
           body.replaceChildren(pullFiles({ p, host, t, d, comment, act, at: (f) => to.pullFiles(p.owner, p.repo, p.number, f),
-            bytes: (id, path) => () => host.data.bytes(p.repo, id, path) }));
+            bytes: (id, path, shapes) => () => host.data.bytes(p.repo, id, path, shapes) }));
         };
         const newest = t.revisions?.at(-1)?.head;
         if (change && change.head === newest) show(change);
