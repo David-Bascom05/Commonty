@@ -312,6 +312,7 @@ export function newComputer(like = null) {
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: from.disk }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
+  const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to a share of what your boxes have." });
   const where = el("c-choice", { ariaLabel: "Runs on", value: from.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
@@ -320,6 +321,7 @@ export function newComputer(like = null) {
   function fit() {
     const r = room?.[where.value];
     warn.hidden = where.value !== "any";
+    half.hidden = where.value !== "mine";
     if (r) {
       cores.limit(r.cores);
       memory.limit(r.memory);
@@ -329,7 +331,7 @@ export function newComputer(like = null) {
     } else if (!known) {
       limit.textContent = "";
     } else {
-      limit.textContent = where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
+      limit.textContent = "No room right now";
     }
     make.disabled = making || !r;
     sum();
@@ -345,7 +347,7 @@ export function newComputer(like = null) {
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
     size,
-    field("Runs on", where, warn),
+    field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });

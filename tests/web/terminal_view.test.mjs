@@ -140,3 +140,27 @@ test("typed, pasted, marked and copied", async () => {
   assert.equal(t.pick, null);
   t.close();
 });
+
+test("one for reading: no keys, no answers, its text whole", async () => {
+  const t = new Terminal({ label: "Console" });
+  document.body.append(t.el);
+  t.fit();
+  await t.write(bytes(`\x1b[?1000h\x1b[6n${"x".repeat(85)}\r\n${"line\r\n".repeat(60)}last\r\n`));
+  t.draw();
+  assert.ok(t.input.readOnly);
+  assert.equal(t.text(), `${"x".repeat(85)}\n${"line\n".repeat(60)}last`);
+  assert.equal(t.pick, null, "nothing was marked for it");
+  const press = (key, held = {}) => { let stopped = false; t.key({ key, ...held, preventDefault() { stopped = true; }, stopPropagation() { /* the page's */ } }); return stopped; };
+  assert.deepEqual([press("a"), press("Tab"), press("Enter")], [false, false, false], "the page's own");
+  const end = t.view.scrollTop;
+  assert.ok(press("PageUp") && t.view.scrollTop < end);
+  assert.ok(press("Home") && t.view.scrollTop === 0);
+  assert.ok(press("End") && t.view.scrollTop === end);
+  assert.ok(press("a", { ctrlKey: true }) && t.picked().includes("last"));
+  assert.equal(t.pick.to.n, 62, "marked to the last line printed, not the empty rows under it");
+  // a program that took the mouse: marking stays the person's
+  assert.equal(t.told("down", 0, { clientX: 0, clientY: 0 }), false);
+  await t.write(bytes("\x1bc\x1b[3J"));
+  assert.equal(t.text(), "");
+  t.close();
+});

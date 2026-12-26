@@ -746,8 +746,8 @@ Built:
   and may run it by the member's choice. That means the member's own boxes
   always. Other people's boxes count only for Any box, and only the fleet's
   own (the admin's pinned inventory) for now, until boxes attest. The box
-  needs room for what runs there (QEMU's own memory included), pinned work
-  under the fleet's pin share, and on others' boxes the always-on allowance
+  needs room for what runs there (QEMU's own memory included), My hardware only
+  within the half rule, and on others' boxes the always-on allowance
   (the deployment's `compute`, fleet.json's numbers). The member's own box
   comes first, then the most memory free. It places the computer on the
   member's network as `<name>.<member>` (network.rs) and keeps a create
