@@ -38,6 +38,7 @@ pub mod runs;
 pub mod secrets;
 pub mod environments;
 pub mod signed;
+pub mod schedules;
 pub mod serve;
 pub mod talk;
 
