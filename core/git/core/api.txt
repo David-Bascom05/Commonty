@@ -21,6 +21,10 @@ crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Approve = 1
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Changes = 2
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Comment = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub listed: bool
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub time: u64
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub who: Key
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Assignee = 8
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: AutoMerge = 16
@@ -43,6 +47,7 @@ crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Resolved = 13
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Reviewer = 9
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Ruleset = 36
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Star = 37
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: State = 2
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Title = 0
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
@@ -70,6 +75,7 @@ crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub posting: u8
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub regs: Vec<(Reg, u64, Ref)>
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub rulesets: Vec<(Vec<u8>, Vec<u8>)>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub stars: Vec<Star>
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub threads: Vec<Thread>
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Comment { thread: u64, text: Vec<u8> }

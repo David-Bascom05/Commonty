@@ -23,7 +23,7 @@ async function page(answers = {}, href = to.repo("ann", "garden")) {
       return typeof a === "function" ? a(...args) : structuredClone(a ?? null);
     },
   });
-  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: () => {}, fail: () => {} };
+  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: (t) => asked.push(["toast", t]), fail: (e) => asked.push(["fail", e]) };
   box.replaceChildren(render(href, host));
   await settle(80);
   return { asked: (name) => asked.filter((a) => a[0] === name) };
@@ -123,6 +123,28 @@ const TESTS = {
     const links = [...box.querySelectorAll(".commit-card h1 a, .commit-card pre a")].map((a) => a.getAttribute("href"));
     must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
     must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
+  },
+  async "a star is given, taken back, and put back when it was refused"() {
+    let refuse = false;
+    const star = (o, r, on) => { if (refuse) throw "locked"; return { starred: on ?? false, stars: on ? 3 : 2 }; };
+    const p = await page({ star });
+    const button = box.querySelector("button.star");
+    const says = () => `${button.textContent} ${button.ariaPressed}`;
+    must(says() === "Star2 false", says());
+    button.click(); await settle();
+    must(says() === "Starred3 true" && p.asked("star").at(-1).join() === "star,ann,garden,true", says());
+    button.click(); await settle();
+    must(says() === "Star2 false", says());
+    refuse = true;
+    button.click(); await settle();
+    must(says() === "Star2 false" && p.asked("fail").length === 1 && !button.disabled, says());
+  },
+  async "one's own page lists what they starred, and hides the list"() {
+    const stars = (set) => ({ shown: set?.show ?? true, tell: false, left: set ? 1 : 0, repos: [{ owner: "bo", name: "shed" }] });
+    const p = await page({ stars, userStars: [], userRepos: [], accountActivity: { repos: [], elsewhere: 0 } }, to.profile("ann"));
+    must(box.querySelector(".starred .repo-row a")?.getAttribute("href") === to.repo("bo", "shed"), "the list");
+    box.querySelector(".starred c-check input").click(); await settle();
+    must(p.asked("stars").at(-1)[1].show === false && p.asked("toast").at(-1)[1] === "Hidden from your page soon", JSON.stringify(p.asked("toast")));
   },
   async "a page that did not load still leads away"() {
     const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
