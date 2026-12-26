@@ -111,6 +111,11 @@ has dropdowns.html 'DROPDOWNS OK'
 show /_/sites.html sites.html
 has sites.html 'SITES OK'
 
+# where each notification leads
+cp "$here/notices.html" "$here/notices-test.js" served/
+show /_/notices.html notices.html
+has notices.html 'NOTICES OK'
+
 show /david/nothing-here missing.html
 has missing.html 'Not found'
 

@@ -102,7 +102,9 @@ pub struct TestAgent {
 impl TestAgent {
     /// An agent for the device whose storage is `storage`, signed in as
     /// `username`, answering at `address`; its copies of repositories in
-    /// `storage/agent-git`
+    /// `storage/agent-git`. The names key it checks issues' and pull
+    /// requests' numbers with, as the app has the fleet's, is the one in
+    /// `storage/names-key`, in hex, when a test wrote it
     pub fn start(storage: &Path, username: &str, address: &Path) -> Result<TestAgent, String> {
         if let Some(d) = address.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -129,9 +131,11 @@ impl TestAgent {
                 .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()));
             commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built.into_iter().chain(exec)));
         }
+        let mut local = Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into()));
+        local.names_key = std::fs::read_to_string(storage.join("names-key")).ok().and_then(|k| commonty_git::record::unhex32(k.trim()));
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),
-            local: Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into())),
+            local,
             deny: AtomicBool::new(false),
             asked: Mutex::new(Vec::new()),
             busy: Mutex::new(()),
