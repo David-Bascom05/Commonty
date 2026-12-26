@@ -793,7 +793,8 @@ fewer than three are left, so a record is asked for when it is about to play.
 A source that does not answer is left alone for a minute. The own songs
 pressed are kept as the records played are (sealed, on this device, 100),
 forgotten with them, and not kept while history is paused. Home shows the mix,
-radios of the makers played and of the person's artists, and a song of each
+radios of the makers played and of the person's artists, from the first visit
+on too, when they are those of the popular records, and a song of each
 of the 12 most popular records; those records are asked for once and kept.
 
 **How long it took** is a line in `music.log` beside the device's files:
