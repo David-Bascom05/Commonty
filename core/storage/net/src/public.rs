@@ -13,6 +13,7 @@ use std::io;
 
 // beside the list, and outside every name a request reaches
 const STAGERS_HIGH: &str = "public/stagers-high";
+const SUSPENDED_HIGH: &str = "public/suspended-high";
 const MAX_METADATA: usize = 32 << 20;
 const MAX_REFERENCES: usize = 1 << 18;
 fn metadata(store:&DirStore,name:&str,left:&mut usize)->io::Result<Vec<u8>> {
@@ -79,6 +80,16 @@ impl PieceStore for Gated {
         Ok(true)
     }
     commonty_storage::no_retention!();
+}
+
+/// Takes the newest list of what is suspended from the other boxes, for one
+/// that was away when an admin gave it out. `boxes`: this one first.
+pub fn take_suspended(admins: &[String], boxes: &public::Boxes) -> Result<(), String> {
+    let Some((_, mine)) = boxes.first() else { return Ok(()) };
+    let Some((signed, list)) = public::suspended(admins, &boxes[1..]).0 else { return Ok(()) };
+    if public::suspended_at(mine.as_ref(), admins).ok().flatten().is_some_and(|m| m.1.version >= list.version) { return Ok(()); }
+    let bytes = serde_json::to_vec(&signed).map_err(|e| e.to_string())?;
+    mine.put(public::SUSPENDED, &bytes).map_err(|e| e.to_string())
 }
 
 pub struct PublicGate {
@@ -261,6 +272,32 @@ impl PublicGate {
         a
     }
 
+    // what admins suspended: only ever replaced by a newer list, also on a box
+    // that lost the one it had
+    fn put_suspended(&self, req: &Request, store: &DirStore) -> Answer {
+        if req.body.len() > public::MOST_SUSPENDED { return Answer::status(Status::Bad, "a list larger than any box keeps"); }
+        let Ok(signed) = serde_json::from_slice::<Signed>(&req.body) else { return Answer::status(Status::Bad, "not a signed list") };
+        let list = match public::open_suspended(&signed, &self.admins) { Ok(l) => l, Err(e) => return Answer::status(Status::Refused, &e) };
+        let _one = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        // one on the disk that does not open is replaced
+        let held = public::suspended_at(store, &self.admins).ok().flatten().map(|h| h.1);
+        if held.as_ref() == Some(&list) { return Answer::ok(Vec::new()); }
+        let high = match store.get(SUSPENDED_HIGH) {
+            Ok(b) => match std::str::from_utf8(&b).ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+                Some(n) => n,
+                None => return Answer::status(Status::Failed, "this box cannot read which list it last took"),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Answer::status(Status::Failed, &e.to_string()),
+        };
+        if list.version < high || (list.version == high && held.is_some()) {
+            return Answer::status(Status::Refused, "the list of what is suspended is replaced only by a newer one");
+        }
+        let put = serde_json::to_vec(&signed).map_err(io::Error::other)
+            .and_then(|b| { store.put(SUSPENDED_HIGH, list.version.to_string().as_bytes())?; store.put(public::SUSPENDED, &b) });
+        match put { Ok(()) => Answer::ok(Vec::new()), Err(e) => Answer::status(Status::Failed, &e.to_string()) }
+    }
+
     // the record a stager an admin named (its account's devices, the boxes it
     // owns) signs and leaves beside the pieces it stages: only for the
     // planet at a plausible version, bounded by stager and by box, its first
@@ -352,7 +389,7 @@ impl PublicGate {
         let piece = req.name.strip_prefix("public/pieces/").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         let listing = matches!(req.op, Op::List | Op::ListPage) && (matches!(req.name.as_str(), "public/records/" | "public/staged/" | "public/pieces/" | "public/staging/")
             || req.name.strip_prefix("public/staging/").and_then(|n| n.strip_suffix('/')).is_some_and(public::name_ok));
-        if record.is_none() && staged.is_none() && piece.is_none() && staging.is_none() && !listing && req.name != public::STAGERS {
+        if record.is_none() && staged.is_none() && piece.is_none() && staging.is_none() && !listing && req.name != public::STAGERS && req.name != public::SUSPENDED {
             return Answer::status(Status::Bad, "not a public file's name");
         }
         match req.op {
@@ -372,6 +409,7 @@ impl PublicGate {
                 io(store.list_page(&req.name, after, req.a as usize).map(|page| crate::wire::names_body(&page)))
             },
             Op::Put if req.name == public::STAGERS => self.put_stagers(req, store),
+            Op::Put if req.name == public::SUSPENDED => self.put_suspended(req, store),
             Op::Put if staging.is_some() => {
                 let (name, by) = staging.unwrap_or_default();
                 self.put_staging(req, role, store, name, by)
@@ -431,6 +469,45 @@ mod tests {
         let mut left=3;
         assert!(metadata(&store,"public/records/map.pmtiles",&mut left).is_err());
         assert_eq!(left,3);
+    }
+
+    #[test]
+    fn what_is_suspended_is_an_admins_word_and_never_goes_back_to_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(DirStore::create(dir.path()).unwrap());
+        let key = admin(7);
+        let admins = vec![key.public_key().to_openssh().unwrap()];
+        let gate = std::sync::Arc::new(PublicGate::new(admins.clone()));
+        let list = |by: &PrivateKey, version: u64, site: &str| {
+            let mut l = public::Suspended { version, ..Default::default() };
+            l.set(site, true);
+            let record = serde_json::to_string(&l).unwrap();
+            let signature = by.sign(public::SUSPENDED_NAMESPACE, HashAlg::Sha512, record.as_bytes()).unwrap().to_pem(LineEnding::LF).unwrap();
+            Signed { record, signature }
+        };
+        let put = |s: &Signed| gate.answer(&req(Op::Put, public::SUSPENDED, serde_json::to_vec(s).unwrap()), Role::Owner, &store).status;
+        assert_eq!(put(&list(&admin(8), 1, "a--ann")), Status::Refused, "not an admin");
+        assert_eq!(put(&list(&key, 2, "a--ann")), Status::Ok);
+        assert_eq!(put(&list(&key, 2, "a--ann")), Status::Ok, "the same again");
+        assert_eq!(put(&list(&key, 1, "b--ann")), Status::Refused);
+        assert_eq!(put(&list(&key, 2, "b--ann")), Status::Refused);
+        // lost, only that one or a newer one is taken
+        store.delete(public::SUSPENDED).unwrap();
+        assert_eq!(put(&list(&key, 1, "b--ann")), Status::Refused);
+        assert_eq!(put(&list(&key, 2, "a--ann")), Status::Ok);
+        assert_eq!(gate.answer(&req(Op::Delete, public::SUSPENDED, vec![]), Role::Owner, &store).status, Status::Refused);
+        assert_eq!(gate.answer(&req(Op::Put, SUSPENDED_HIGH, b"0".to_vec()), Role::Owner, &store).status, Status::Bad);
+
+        // a box that was away takes it from one that was not
+        let there: std::sync::Arc<dyn PieceStore> = std::sync::Arc::new(commonty_storage::boxes::MemStore::new(1 << 20));
+        there.put(public::SUSPENDED, &serde_json::to_vec(&list(&key, 3, "c--ann")).unwrap()).unwrap();
+        let mine: std::sync::Arc<dyn PieceStore> = std::sync::Arc::new(Gated { gate: gate.clone(), store: store.clone() });
+        let boxes = vec![("a".repeat(64), mine.clone()), ("b".repeat(64), there)];
+        take_suspended(&admins, &boxes).unwrap();
+        assert!(public::suspended_at(mine.as_ref(), &admins).unwrap().unwrap().1.sites.contains("c--ann"));
+        store.put(public::SUSPENDED, b"{").unwrap();
+        assert!(public::suspended_at(mine.as_ref(), &admins).is_err(), "unreadable is not empty");
+        assert_eq!(put(&list(&key, 3, "c--ann")), Status::Ok, "and is put right");
     }
 
     #[test]

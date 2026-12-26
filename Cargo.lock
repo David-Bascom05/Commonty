@@ -1727,13 +1727,17 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-git",
+ "commonty-sites",
+ "commonty-sites-box",
  "commonty-storage",
+ "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
  "image",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "zeroize",
 ]
@@ -2107,6 +2111,7 @@ dependencies = [
  "chacha20poly1305",
  "commonty-ci-core",
  "commonty-control-jobs",
+ "commonty-sites",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -2323,6 +2328,7 @@ dependencies = [
  "commonty-git-core",
  "commonty-git-view",
  "commonty-held",
+ "commonty-sites",
  "commonty-storage",
  "commonty-storage-core",
  "crypto_box",
@@ -2353,11 +2359,14 @@ dependencies = [
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-buckets",
  "commonty-ci-workflow",
  "commonty-git",
  "commonty-git-core",
  "commonty-git-testing",
  "commonty-git-view",
+ "commonty-sites",
+ "commonty-sites-box",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -2394,6 +2403,8 @@ dependencies = [
  "blake3",
  "commonty-agent",
  "commonty-git",
+ "commonty-sites",
+ "commonty-sites-box",
  "commonty-storage",
  "commonty-storage-net",
  "rustls",
@@ -2871,6 +2882,55 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "x509-parser",
+]
+
+[[package]]
+name = "commonty-sites"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-buckets",
+ "commonty-compute-core",
+ "ed25519-dalek 2.2.0",
+ "flate2",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "commonty-sites-box"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-buckets",
+ "commonty-compute-core",
+ "commonty-sites",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "commonty-sites-testing"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-sites",
+ "ed25519-dalek 2.2.0",
+ "tokio",
 ]
 
 [[package]]
