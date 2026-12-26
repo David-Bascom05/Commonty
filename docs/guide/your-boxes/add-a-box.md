@@ -13,7 +13,7 @@ You need an install stick. Your fleet's admin makes one.
 4. Type the **Name on its screen** and click **Add box**.
 5. Wait until the app finds it.
 
-An admin can make a **Claim ticket for an install stick** in the developer settings, so that the box is added by itself.
+An admin can make a **Claim ticket for an install stick** in **Settings**, then **Hardware**, so that the box is added by itself.
 
 ## If something goes wrong
 
