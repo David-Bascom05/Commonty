@@ -111,7 +111,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_shapes(|path, file, beside| commonty_shapes::shapes(path, file, beside, || true))
     }
 
     pub fn storage(&self) -> PathBuf {
@@ -121,6 +121,11 @@ impl World {
     /// One action, as the window's command answers it; numbers for issues
     /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
+        self.run_with(self.local(), action)
+    }
+
+    /// The same, with repositories read another way
+    pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
         // one client, lent to one action at a time, as the device's is: a
         // read waits while a fresh look has it out on the network
         static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -143,7 +148,7 @@ impl World {
         }
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
-        self.local()
+        local
             .with_counter(counter, Some(names_key))
             .run(&mut c, action)
     }
@@ -227,16 +232,27 @@ impl World {
                 })
                 .collect()
         }
-        self.push_file(repo, "main", "board.kicad_pcb", r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
-(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
-(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
-(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
-(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
+        self.push_file(repo, "main", "board.kicad_pcb", BOARD)?;
         self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
+        // an assembly of a part beside it, twice, both read from storage
+        self.push_file(repo, "main", "plate.fg", "shared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n")?;
+        self.push_file(repo, "main", "stand.fg", "assembly\nbase = part(\"plate.fg\", ground: true)\nlid = part(\"plate.fg\", at: pose(at: (0, 0, 20)))\n")?;
+        self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
         let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
         self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
         let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);
         self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\nsolid post\n{more}endsolid post\n"))
+    }
+
+    /// For a pull request on what `push_part` pushed: a part as STEP, and on
+    /// `branch` a post on top of it and a track more on the board
+    pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String> {
+        let (plate, post) = (([0., 0., 0.], [60., 40., 6.]), ([10., 10., 6.], [22., 22., 18.]));
+        self.push_file(repo, "main", "bracket.step", &step_blocks("Bracket", &[plate]))?;
+        self.stock_git(&self.root.join(format!("work-{repo}")), &["checkout", "--quiet", "-b", branch])?;
+        self.push_file(repo, branch, "bracket.step", &step_blocks("Bracket", &[plate, post]))?;
+        let more = r#"(segment (start 15 26) (end 45 26) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20)"#;
+        self.push_file(repo, branch, "board.kicad_pcb", &BOARD.replace("(segment (start 15 20)", more))
     }
 
     /// A commit writing `path` on `branch`, pushed
@@ -251,6 +267,75 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+}
+
+const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
+(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
+(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#;
+
+/// A STEP file of one part, `name`, made of blocks, each by two corners
+fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
+    let mut lines: Vec<String> = [
+        "APPLICATION_CONTEXT('automotive design')",
+        "PRODUCT_CONTEXT('',#1,'mechanical')",
+        "PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design')",
+        "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))",
+        "(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))",
+        "(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())",
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#4,'distance_accuracy_value','')",
+        "(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#7))GLOBAL_UNIT_ASSIGNED_CONTEXT((#4,#5,#6))REPRESENTATION_CONTEXT('',''))",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut add = |line: String| {
+        lines.push(line);
+        format!("#{}", lines.len())
+    };
+    let triple = |v: [f32; 3]| v.map(|n| format!("{n:?}")).join(",");
+    let mut solids = Vec::new();
+    for (lo, hi) in blocks {
+        let at = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+        let points: Vec<String> = (0..8).map(|i| add(format!("CARTESIAN_POINT('',({}))", triple(at(i))))).collect();
+        let corners: Vec<String> = points.iter().map(|p| add(format!("VERTEX_POINT('',{p})"))).collect();
+        let mut edges = std::collections::BTreeMap::new();
+        let mut faces = Vec::new();
+        for (ring, out) in [([0, 2, 3, 1], [0., 0., -1.]), ([4, 5, 7, 6], [0., 0., 1.]), ([0, 1, 5, 4], [0., -1., 0.]), ([2, 6, 7, 3], [0., 1., 0.]), ([0, 4, 6, 2], [-1., 0., 0.]), ([1, 3, 7, 5], [1., 0., 0.])] {
+            let mut along = String::new();
+            let round: Vec<String> = (0..4)
+                .map(|k| {
+                    let (a, b): (usize, usize) = (ring[k], ring[(k + 1) % 4]);
+                    let (from, to) = (a.min(b), a.max(b));
+                    let way: [f32; 3] = std::array::from_fn(|k| if (from ^ to) >> k & 1 == 1 { 1. } else { 0. });
+                    let edge = edges.entry((from, to)).or_insert_with(|| {
+                        let d = add(format!("DIRECTION('',({}))", triple(way)));
+                        let v = add(format!("VECTOR('',{d},1.)"));
+                        let line = add(format!("LINE('',{},{v})", points[from]));
+                        (add(format!("EDGE_CURVE('',{},{},{line},.T.)", corners[from], corners[to])), d)
+                    });
+                    along.clone_from(&edge.1);
+                    add(format!("ORIENTED_EDGE('',*,*,{},.{}.)", edge.0, if a < b { "T" } else { "F" }))
+                })
+                .collect();
+            let ring_ = add(format!("EDGE_LOOP('',({}))", round.join(",")));
+            let bound = add(format!("FACE_OUTER_BOUND('',{ring_},.T.)"));
+            let normal = add(format!("DIRECTION('',({}))", triple(out)));
+            let place = add(format!("AXIS2_PLACEMENT_3D('',{},{normal},{along})", points[ring[0]]));
+            let plane = add(format!("PLANE('',{place})"));
+            faces.push(add(format!("ADVANCED_FACE('',({bound}),{plane},.T.)")));
+        }
+        let shell = add(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+        solids.push(add(format!("MANIFOLD_SOLID_BREP('{name}',{shell})")));
+    }
+    let shape = add(format!("ADVANCED_BREP_SHAPE_REPRESENTATION('{name}',({}),#8)", solids.join(",")));
+    let product = add(format!("PRODUCT('{name}','{name}','',(#2))"));
+    let formed = add(format!("PRODUCT_DEFINITION_FORMATION('','',{product})"));
+    let design = add(format!("PRODUCT_DEFINITION('design','',{formed},#3)"));
+    let its = add(format!("PRODUCT_DEFINITION_SHAPE('','',{design})"));
+    add(format!("SHAPE_DEFINITION_REPRESENTATION({its},{shape})"));
+    let data: String = lines.iter().enumerate().map(|(i, l)| format!("#{}={l};\n", i + 1)).collect();
+    format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('{name}','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n{data}ENDSEC;\nEND-ISO-10303-21;\n")
 }
 
 /// How long each request to one of the world's boxes takes, in ms (the
