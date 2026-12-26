@@ -461,6 +461,9 @@ await look({
       // an outside address is refused here, and the mail service not asked
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // several people: said at once, and nobody is sent it
+      await p.run(`document.querySelector("#compose-to").value = "bob, carol"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
+      await see(`document.querySelector(".compose")?.textContent.includes("goes to one member") && !window.__mail.some((a) => a.do === "send" && a.to.includes("carol"))`, "several people are not answered at once");
       // the narrowest phones name what is written, also while it is sent
       if (width < 720) {
         await p.resize(360, 740);
