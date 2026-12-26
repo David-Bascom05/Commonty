@@ -1,5 +1,5 @@
-// Flat drawings in the frame (open.js): KiCad's sheets and boards, and any
-// other plan. The worker draws; the page only moves the pictures it was given
+// Flat drawings in the frame (open.js): KiCad's sheets and boards, Gerber's
+// layers and any other plan. The worker draws; the page only moves the pictures it was given
 // and asks for sharper ones, so it is smooth whatever the drawing.
 "use strict";
 
@@ -178,7 +178,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       by.fits();
       looks.observe(stage);
       root.view = { camera: () => at, fit, closer, to, get still() { return !asked && !waits.size; } };
-      offer(a && b ? [["beside", "Side by side"], ["over", "Overlay"]] : [["now", of.change ? (b ? "After" : "Before") : { kicad_sch: "Schematic", kicad_pcb: "Board", kicad_mod: "Footprint", kicad_sym: "Symbols" }[of.kind] ?? "Drawing"]]);
+      offer(a && b ? [["beside", "Side by side"], ["over", "Overlay"]] : [["now", of.change ? (b ? "After" : "Before") : { kicad_sch: "Schematic", kicad_pcb: "Board", kicad_mod: "Footprint", kicad_sym: "Symbols", gerber: "Layer", drill: "Drilling" }[of.kind] ?? "Drawing"]]);
       return false;
     },
     show(next) {
