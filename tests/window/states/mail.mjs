@@ -437,6 +437,27 @@ await look({
       await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
       await see(gone, "a mail that waits does not go when the app ends");
       await see(tells("Sent"), "a mail that went is not said to be sent");
+      // a message that comes from a box: what the list knows of it at once, and
+      // it does not open when another was picked meanwhile
+      await mail();
+      await p.run(`window.__held = "open"; document.querySelector('.items .msg[data-id="2"]').click()`);
+      await see(`document.querySelector(".reader [aria-busy] h2")?.textContent.startsWith("A subject that") && document.querySelector(".reader").innerText.includes("Opening")`, "a message on its way shows nothing");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => /Archive|Spam|Forward/u.test(b.textContent) && !b.disabled)`)) found.push("a message on its way can be acted on");
+      await p.run("window.__held = null; window.__answer()");
+      await see(shows("A subject that", "2"), "a message that was on its way does not open");
+      // Forward opens at once, and its files come while it is written
+      if (width >= 1000) {
+        await p.run(`window.__held = "forward"; [...document.querySelectorAll(".cmdbar button")].find((b) => b.textContent.trim() === "Forward").click()`);
+        await see(`document.querySelector("#compose-body")?.value.includes("Forwarded message") && document.querySelector(".compose").innerText.includes("Adding files")`, "a forward waits for its files");
+        await p.run("window.__held = null; window.__answer()");
+        await see(`document.querySelector(".compose").innerText.includes("plan.pdf") && !document.querySelector(".compose").innerText.includes("Adding files")`, "a forward's files do not come");
+        // searched as it is typed: what is typed is left alone
+        await mail();
+        await p.run(`(() => { const i = document.querySelector("header input[type=search], c-header input[type=search], #header input[type=search]"); i.focus(); i.value = "boiler "; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "boiler") && document.querySelector(".list-head").innerText.includes("Results") && document.activeElement.value === "boiler "`, "a search does not follow what is typed");
+        await p.run(`(() => { const i = document.activeElement; i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await see(`document.querySelector(".list-head").innerText.includes("Inbox")`, "an emptied search does not end");
+      }
       // nothing answers: it waits, says so under Drafts, and goes by itself
       await mail();
       await open1();

@@ -68,6 +68,7 @@
 .msg.unread .who { font-weight: 700; }
 .msg.unread .subj { font-weight: 600; color: var(--ink); }
 
+.reader .coming { display: flex; align-items: center; gap: 10px; margin-top: 24px; color: var(--ink-2); }
 .reader { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--paper); min-height: 0; }
 .reader-in { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 40px 96px; display: flex; flex-direction: column; gap: 18px; }
 .reader-in > * { flex-shrink: 0; }
