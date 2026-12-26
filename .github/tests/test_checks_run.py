@@ -85,6 +85,7 @@ FILES = {
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/photos/mapstyle.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/mapstyle.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
+    "app/web/screens/pages/grid.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/grid.test.mjs}"),
     "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
     "app/web/screens/pages/fields.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/fields.test.mjs}"),
     "app/web/screens/pages/filter.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/filter.test.mjs}"),
