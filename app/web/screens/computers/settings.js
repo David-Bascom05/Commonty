@@ -226,10 +226,10 @@ function sizeTab(c) {
 function addKey(c, change) {
   const name = el("c-field", { label: "Name", maxlength: 40, placeholder: "Work laptop" });
   const key = el("c-field", { label: "Public key", mono: true, maxlength: 1000, placeholder: "ssh-ed25519 AAAA…", oninput: () => { if (key.error) key.error = null; } });
-  const add = el("button", { type: "button", className: "c-btn primary", text: "Add key" });
-  const body = el("form", { className: "cp-new", onsubmit: (e) => { e.preventDefault(); add.click(); } }, name, key, el("button", { type: "submit", hidden: true }));
+  const add = el("c-button", { label: "Add key" });
+  const body = el("div", { className: "cp-new", onkeydown: (e) => { if (e.key === "Enter" && !add.disabled) { e.preventDefault(); add.onclick(); } } }, name, key);
   const p = popup({ title: `Add a key to ${c.name}`, className: "cp-pop", body,
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), add] });
+    foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), add] });
   add.onclick = async () => {
     if (!key.value.trim()) { key.error = "Paste the key first"; key.focus(); return; }
     add.disabled = true;
