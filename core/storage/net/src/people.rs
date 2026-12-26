@@ -159,13 +159,21 @@ pub struct Inboxes {
     feed: OnceLock<Arc<commonty_feed::Hub>>,
 }
 
-// it can never be written: no such pass or link here
+// it can never be written
 fn gone(why: &str) -> Answer {
     Answer::status(Status::NotFound, why)
 }
 // it may be later, or at another box
 fn later(why: &str) -> Answer {
     Answer::status(Status::Refused, why)
+}
+
+/// A box that has no such pass or link. Its list may be older than the key: the
+/// member's device gives each box the new one when it reaches it. So this ends
+/// nothing, and what ends by itself says so when its time is over
+const UNKNOWN: &str = "this key is not known here";
+fn unknown() -> Answer {
+    later(UNKNOWN)
 }
 
 // their inbox may be on boxes the sender does not know: never "for good"
@@ -311,7 +319,7 @@ impl Inboxes {
     fn by_pass(&self, owner: &Key, from: &Key, sealed: &[u8], t: u64) -> Result<Answer, String> {
         let Some(list) = self.list(owner)? else { return Ok(elsewhere()) };
         if list.len() > PADS[PADS.len() - 1] * 32 || !list.chunks_exact(32).any(|k| k == from) {
-            return Ok(gone("not a pass here"));
+            return Ok(unknown());
         }
         let from = hex(from);
         let which = hex(&blake3::hash(sealed).as_bytes()[..16]);
@@ -338,8 +346,9 @@ impl Inboxes {
         if until.is_none() && self.list(owner)?.is_none() {
             return Ok(elsewhere());
         }
-        if until.is_none_or(|u| t >= u) {
-            return Ok(gone("this link was used, or is old"));
+        let Some(until) = until else { return Ok(unknown()) };
+        if t >= until {
+            return Ok(gone("this link is old"));
         }
         let r = self.put(owner, &Named { door: Door::Link, from: from.into(), which: "0".into(), at: t }, sealed)?;
         let _ = self.store.delete(&slot);
@@ -464,8 +473,10 @@ impl Inboxes {
 pub enum Left {
     /// a box has it
     Taken,
-    /// every box answered, and none lets this key write: for good
+    /// a box refused it for good, and none may take it later
     Gone,
+    /// every box answered, and none knows this key: one may yet
+    Unknown,
     /// not now, and why: sent again later
     Later(String),
 }
@@ -488,11 +499,12 @@ fn call(b: &Reached, link: Option<&Arc<crate::link::Link>>, by: &SigningKey, own
 /// Leave an item in `owner`'s inbox, at the first box that takes it. `by`: the
 /// one-off key, the pass or the link's key, never a device's
 pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8]) -> Left {
-    let (mut why, mut refused) = (None, false);
+    let (mut why, mut refused, mut unknown) = (None, false, false);
     for b in boxes {
         match call(b, link, by, owner, 0, body.to_vec()) {
             Ok(a) if a.status == Status::Ok => return Left::Taken,
             Ok(a) if a.status == Status::NotFound => refused = true,
+            Ok(a) if a.body == UNKNOWN.as_bytes() => unknown = true,
             Ok(a) => why = Some(String::from_utf8_lossy(&a.body).into_owned()),
             Err(e) => why = Some(e),
         }
@@ -500,6 +512,7 @@ pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &Sign
     match why {
         Some(w) => Left::Later(w),
         None if refused => Left::Gone,
+        None if unknown => Left::Unknown,
         None => Left::Later("no box to leave it at".into()),
     }
 }

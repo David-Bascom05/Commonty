@@ -68,6 +68,7 @@ wrong box would be taken for refused.
 | A service or box reads who asked whom | sealed, one length, one-off key, blind stamp |
 | Someone asks in another's name | signed by a device the names log lists for that account |
 | A friend treated as having access | a pass writes one item to an inbox; no grant is ever read from the list |
+| A box that has yet to hear of a pass or a link ends a friendship | it only says it does not know that key; the yes waits, and is over when the ask or link would be |
 | A flood of asks | stamps; a full inbox refuses new asks, never answers |
 | A link opened by the wrong person, or twice | one answer; its maker is told who, with Remove |
 | Someone declined or blocked can tell | the asker's screen is the same as for no answer |

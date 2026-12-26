@@ -264,6 +264,10 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
 
+/// The app's runs that test it. (--live-check is not one: it is the live
+/// services' own check, with the test account)
+const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
@@ -300,11 +304,16 @@ pub fn run() {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     webdata::tidy(&context.config().identifier);
     if std::env::args().any(|a| a == "--audit") {
-        let problems = smoke::audit(context.config());
+        let mut problems = smoke::audit(context.config());
+        problems.extend(smoke::shipped());
         for p in &problems {
             eprintln!("audit: {p}");
         }
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+    // every test mode, said once: no address fleet.json pins (signin.rs)
+    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+        commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
     agenttest::start();
@@ -430,6 +439,11 @@ pub fn run() {
                         return Ok(());
                     }
                 }
+            }
+            // the emulator test's phone, likewise, before a device is opened
+            #[cfg(target_os = "android")]
+            if android::test_run() {
+                commonty_app_device::signin::refuse_pinned();
             }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();

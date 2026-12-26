@@ -232,7 +232,14 @@ fn a_pass_writes_and_reads_nothing_and_ends_with_the_list() {
     assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(99)), Status::Refused);
     // removed: the list no longer has it
     b.put(PASSES, passes([], &[5; 32], t).unwrap().concat());
-    assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(100)), Status::NotFound);
+    assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(100)), Status::Refused);
+    // which is no answer for good: a pass made since looks the same to a box
+    // that their device has not reached yet
+    let new = Pass([41; 32]);
+    assert_eq!(b.leave(&new.key(), Door::Pass, None, &item(1)), Status::Refused);
+    let rec = Record { mine: Some(new.0), ..rec };
+    b.put(PASSES, passes([&rec], &[5; 32], t).unwrap().concat());
+    assert_eq!(b.leave(&new.key(), Door::Pass, None, &item(1)), Status::Ok);
 }
 
 #[test]
@@ -240,10 +247,11 @@ fn a_link_takes_one_answer_until_its_time() {
     let b = Box::new();
     let link = key(30);
     let slot = format!("{LINKS}{}", hex(&link.verifying_key().to_bytes()));
-    // no inbox of theirs here, as with a pass; then one that never had the link
+    // no inbox of theirs here, as with a pass; then one that has yet to hear of
+    // the link, or never will: neither is an answer for good
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Refused);
     b.put(PASSES, passes([], &[5; 32], now()).unwrap().concat());
-    assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::NotFound);
+    assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Refused);
     b.put(&slot, (now() + 60).to_be_bytes().to_vec());
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Ok);
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Ok, "the same again");

@@ -129,7 +129,7 @@ pub(crate) fn ready(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, r
         let id = music_podcast::id_of("catalogue", &format!("{}\n{}\n{}", page.found.source, page.found.id, s.id));
         ready.put(&id, Arc::new(Playing {
             feed: String::new(), episode: String::new(), key: String::new(), art: shelf::art(&page.found), title: s.title.clone(), show: by.clone(), seconds: s.seconds, mime: Some(s.mime.clone()),
-            record: Some(Record { source: page.found.source.clone(), id: page.found.id.clone(), song: s.id.clone() }),
+            record: Some(Record { source: page.found.source.clone(), id: page.found.id.clone(), song: s.id.clone(), title: page.found.title.clone(), by: page.found.by.clone() }),
         }), remote);
         Ok(TrackRef::new(music_podcast::SPACE, &id))
     }).collect::<Result<Vec<_>, String>>()?;
@@ -226,7 +226,7 @@ pub(crate) mod tests {
         let (look, source) = kept.get(&refs[1].id).unwrap();
         assert_eq!((look.title.as_str(), look.show.as_str(), commonty_music_core::source::RangeSource::size(&*source)), ("T2", "One", 9));
         assert!(crate::music_podcast::item(&refs[0], &kept).is_some());
-        assert_eq!(crate::music_podcast::look(&look)["record"], serde_json::json!({ "source": "archive", "id": "a1", "song": "2" }));
+        assert_eq!(crate::music_podcast::look(&look)["record"], serde_json::json!({ "source": "archive", "id": "a1", "song": "2", "title": "One", "by": "Anna" }));
         assert!(ready(&page, &songs, Some("3"), &kept).is_err() && ready(&page, &[], None, &kept).is_err());
         assert!(ready(&page, &[(song("1"), Stream::Live { url: "https://a.test/s".into() })], None, &kept).is_err());
     }
