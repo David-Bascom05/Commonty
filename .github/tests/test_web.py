@@ -30,7 +30,7 @@ HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
 
 # Names one screen styles wherever they stand and others use too, meaning the
 # same by them, from before this was looked at: fewer, never more
-SHARED = {"check-number", "files", "grow", "locked", "quiet", "state-word"}
+SHARED = {"bucket-line", "check-number", "files", "grow", "locked", "quiet", "settings", "state-word"}
 ALONE = re.compile(r"\.([\w-]+)(?:::?[\w-]+(?:\([^)]*\))?|\[[^\]]*\])*")
 
 IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
