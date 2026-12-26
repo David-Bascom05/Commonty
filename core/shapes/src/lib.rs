@@ -19,8 +19,10 @@ pub const NOWHERE: &str = "3D for this kind of file is not on this computer yet.
 const LOCKED: &str = "locked";
 const TOO_LARGE: &str = "This model is too large to be shown here.";
 const TOO_LONG: &str = "This model takes too long to be shown here.";
+#[cfg(unix)]
 const TOO_MUCH: &str = "This model needs more memory than a preview may use.";
 const UNREAD: &str = "This file can't be read as a 3D model.";
+#[cfg(unix)]
 const FORBIDDEN: &str = "This file made its reader try something it may not, so it was stopped.";
 const NOT_CONTAINED: &str = "This computer can't keep the reader of 3D files contained, so none is read.";
 
