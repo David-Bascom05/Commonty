@@ -195,9 +195,9 @@ fn png(b: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
     let on_white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
     let rgb: Vec<u8> = match one.color_type {
         png::ColorType::Rgb => { buf.truncate(one.buffer_size()); buf }
-        png::ColorType::Rgba => buf[..one.buffer_size()].chunks_exact(4).flat_map(|p| [on_white(p[0], p[3]), on_white(p[1], p[3]), on_white(p[2], p[3])]).collect(),
+        png::ColorType::Rgba => buf[..one.buffer_size()].as_chunks::<4>().0.iter().flat_map(|p| [on_white(p[0], p[3]), on_white(p[1], p[3]), on_white(p[2], p[3])]).collect(),
         png::ColorType::Grayscale => buf[..one.buffer_size()].iter().flat_map(|g| [*g; 3]).collect(),
-        png::ColorType::GrayscaleAlpha => buf[..one.buffer_size()].chunks_exact(2).flat_map(|p| [on_white(p[0], p[1]); 3]).collect(),
+        png::ColorType::GrayscaleAlpha => buf[..one.buffer_size()].as_chunks::<2>().0.iter().flat_map(|p| [on_white(p[0], p[1]); 3]).collect(),
         png::ColorType::Indexed => return None,
     };
     (rgb.len() == w as usize * h as usize * 3).then_some((rgb, w as usize, h as usize))
@@ -214,7 +214,7 @@ fn smaller(rgb: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
         for x in 0..nw {
             let (x0, x1) = (x * w / nw, ((x + 1) * w / nw).max(x * w / nw + 1));
             let mut sum = [0u64; 3];
-            for row in y0..y1 { for p in rgb[(row * w + x0) * 3..(row * w + x1) * 3].chunks_exact(3) { for k in 0..3 { sum[k] += u64::from(p[k]); } } }
+            for row in y0..y1 { for p in rgb[(row * w + x0) * 3..(row * w + x1) * 3].as_chunks::<3>().0 { for k in 0..3 { sum[k] += u64::from(p[k]); } } }
             let n = ((y1 - y0) * (x1 - x0)) as u64;
             out.extend(sum.map(|s| ((s + n / 2) / n) as u8));
         }

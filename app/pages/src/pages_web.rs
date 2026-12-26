@@ -33,7 +33,7 @@ mod tests {
         let want = json!({ "id": b, "type": "preview", "text": "Tiles", "spans": [{ "text": "Tiles", "marks": [], "link": "https://example.com/" }], "preview": "All about tiles", "name": pic });
         assert_eq!(line(&mut p, &page), want);
         // its picture is the page's, and is kept with it
-        assert_eq!(p.files_of(&page).unwrap(), [pic.clone()]);
+        assert_eq!(p.files_of(&page).unwrap(), std::slice::from_ref(&pic));
         let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!((&line(&mut p, &copy)["type"], &line(&mut p, &copy)["preview"]), (&json!("preview"), &json!("All about tiles")));
         assert!(p.handle(&json!({ "do": "markdown", "page": page })).map_or(true, |m| m.to_string().contains("https://example.com/")));
