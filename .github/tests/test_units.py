@@ -160,6 +160,17 @@ class Shards(unittest.TestCase):
         self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
 
 
+class Whole(unittest.TestCase):
+    def test_the_whole_walk_is_on_six_machines_of_about_equal_time(self):
+        got = [m["sections"].split(",") for m in units.shards(units.SECTIONS)]
+        self.assertEqual(len(got), 6)
+        # every section of walk.rs on one of them, none on two; the shell is on each
+        self.assertEqual(sorted(s for m in got for s in m), sorted(set(units.SECTIONS) - {"shell"}))
+        self.assertFalse([m for m in got if {"music", "movies"} <= set(m)])
+        took = [sum(units.SECONDS[s] for s in m) + (units.AGENT if i == 0 else 0) for i, m in enumerate(got)]
+        self.assertLess(max(took), 1.15 * sum(took) / len(took), got)
+
+
 class Lint(unittest.TestCase):
     def test_the_two_macs_share_their_code(self):
         # app.yml lints the Apple-silicon Mac's alone: code for one Mac's
