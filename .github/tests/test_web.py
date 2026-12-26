@@ -106,10 +106,12 @@ def scripts_tests():
 
 
 class Web(unittest.TestCase):
-    # a test for each file called this until 2026-12-26, and open changes still
-    # bring some: such a test needs only that its file is among the found
+    # a test in another folder; open changes also bring some for files that are
+    # found (each had its own until 2026-12-26), which run below already
     def run_node(self, test):
-        self.assertIn(test, scripts_tests())
+        if test not in scripts_tests():
+            r = subprocess.run(["node", "--test", test], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     # every one there is, found: a new one needs no line here. The guides'
     # (guide.test.mjs) too, which test_guide.py runs alone as well
