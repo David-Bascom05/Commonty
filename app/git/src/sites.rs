@@ -4,6 +4,7 @@
 //! the client, so nothing a person does waits for an upload.
 
 use crate::beside::GitStorage;
+use crate::domains::{words_of, Controller, Live};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_git::sites;
@@ -14,7 +15,7 @@ use commonty_storage_net::front::answerer;
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use commonty_storage_net::site_visits::{self, ByDay, Own};
 use commonty_sites::preview;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
 const NO_SITE: &str = "no site";
@@ -64,7 +65,41 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
     let signers = c.signers();
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
-    bring_up(label, at.site.mine_only, &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
+    bring_up(label, at.site.mine_only || device.sites_owner_only(), &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
+}
+
+/// What the controller was last told of the sites' names in this sitting.
+#[derive(Default)]
+struct Named(Option<BTreeMap<String, BTreeSet<String>>>);
+
+impl OfSitting for Named {
+    const APP: &'static str = "git";
+}
+
+/// Tells the controller which names in DNS the sites are to have, where each
+/// has a record of its own. Said again until all of them work; what is wrong
+/// with one, for a person.
+fn name_all(device: &Device) -> Result<Vec<String>, String> {
+    if !device.sites_owner_only() || device.sites_domain().is_none() {
+        return Ok(vec![]);
+    }
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let hosts = commonty_git::siteapp::hosts(&mut device.read_copy()?.read_copy())?;
+    if hosts.is_empty() || sitting.memory(|n: &mut Named| n.0.as_ref() == Some(&hosts)).unwrap_or(true) {
+        return Ok(vec![]);
+    }
+    let answer = Live(device).ask("site-names", serde_json::json!({ "sites": hosts })).map_err(words_of)?;
+    let (works, wrong) = named(&hosts, &answer);
+    sitting.memory(|n: &mut Named| n.0 = works.then_some(hosts));
+    Ok(wrong)
+}
+
+/// Whether every name leads to the boxes, and what the controller says of
+/// those that cannot.
+fn named(hosts: &BTreeMap<String, BTreeSet<String>>, answer: &serde_json::Value) -> (bool, Vec<String>) {
+    let all = || hosts.values().flatten();
+    let works = all().all(|n| answer[n]["works"] == true);
+    (works, all().filter_map(|n| answer[n]["why"].as_str()).filter(|w| !w.is_empty()).map(String::from).collect())
 }
 
 /// A kept deployment opened on this device for the member alone, and its
@@ -130,13 +165,22 @@ fn counted(boxes: &[ByDay], today: u64, away: usize) -> serde_json::Value {
 pub fn show_soon(device: &Device, repo: &str) {
     let repo = repo.to_string();
     device.behind("git", move |s| {
-        match show(s.device(), &repo) {
+        let shown = show(s.device(), &repo);
+        say_names(s.device());
+        match shown {
             // its domains go with it
             Ok(said) if said == NO_SITE => crate::domains::keep_up(s.device()).unwrap_or_else(|e| eprintln!("sites' domains: {e}")),
             Ok(_) => {}
             Err(e) => eprintln!("the site of {repo}: {e}"),
         }
     });
+}
+
+fn say_names(device: &Device) {
+    match name_all(device) {
+        Ok(wrong) => wrong.iter().for_each(|w| eprintln!("a site's address: {w}")),
+        Err(e) => eprintln!("sites' addresses: {e}"),
+    }
 }
 
 /// The same for each repository with a site, for what changed on another
@@ -147,6 +191,7 @@ pub fn show_all(device: &Device, repos: &[String]) {
             eprintln!("the site of {repo}: {e}");
         }
     }
+    say_names(device);
 }
 
 /// Whether the admins suspended a site, kept for its Site tab: their list, as
@@ -212,6 +257,15 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_said_again_until_all_work() {
+        let hosts = BTreeMap::from([("blog--ada".to_string(), BTreeSet::from(["blog--ada".to_string(), "pr-1--blog--ada".into()])), ("old--ada".into(), BTreeSet::new())]);
+        let answer = |why: &str| serde_json::json!({ "blog--ada": { "works": true, "why": "" }, "pr-1--blog--ada": { "works": why.is_empty(), "why": why } });
+        assert_eq!(named(&hosts, &answer("")), (true, vec![]));
+        assert_eq!(named(&hosts, &answer("in use")), (false, vec!["in use".to_string()]));
+        assert_eq!(named(&hosts, &serde_json::json!({})), (false, vec![]));
+    }
 
     #[test]
     fn visits_add_up_over_boxes_by_how_long_ago() {

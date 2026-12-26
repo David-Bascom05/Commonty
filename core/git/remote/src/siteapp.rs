@@ -411,10 +411,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
             if sites::now(c, repo)?.is_some() {
                 return Err("this repository has a site already".into());
             }
-            let label = format!("{name}--{}", local.username);
-            if !commonty_sites::record::site_ok(&label) {
-                return Err("a site's name is lower-case letters, digits and single dashes, and short".into());
-            }
+            commonty_sites::names::name_ok(name.as_bytes(), local.username.as_bytes()).map_err(|r| format!("a site's name: {}", r.why()))?;
+            let label = commonty_sites::names::label(&name, &local.username);
             if labels(c).contains(&label) {
                 return Err(format!("another repository of yours has the site {name}"));
             }
@@ -564,6 +562,28 @@ pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String>, BTreeSet<Stri
         };
     }
     Ok((up, down))
+}
+
+/// Every name in DNS each of the member's sites is to have, its open previews'
+/// too, while each has a record of its own (docs/design/sites.md, Under
+/// commonty.org for now). A site taken down, not live yet or on My hardware
+/// only has none; an error where one does not read.
+pub fn hosts(c: &mut dyn Storage) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let (mut up, mut down) = (BTreeMap::new(), BTreeSet::new());
+    for repo in repo::list(c).into_iter().map(|m| m.repo) {
+        match sites::now(c, &repo)? {
+            Some(n) => {
+                let open = n.live.previews.keys().filter(|_| n.site.open_previews).map(|pr| format!("pr-{pr}--{}", n.site.label));
+                let all = n.live.production.iter().map(|_| n.site.label.clone()).chain(open).filter(|_| !n.site.mine_only).collect();
+                up.insert(n.site.label, all);
+            }
+            None => down.extend(sites::gone(c, &repo)),
+        }
+    }
+    for label in down {
+        up.entry(label).or_default();
+    }
+    Ok(up)
 }
 
 /// Ends the previews of pull requests that are closed or merged.

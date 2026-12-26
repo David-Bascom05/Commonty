@@ -111,9 +111,10 @@ fn id_ok(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// `name--member`, never a preview's.
+/// `name--member`, never a preview's, and no name a page of Commonty's own or
+/// a sign-in page would have.
 pub fn site_ok(label: &str) -> bool {
-    sites::parse(label).is_some_and(|a| a.preview.is_none())
+    sites::parse(label).is_some_and(|a| a.preview.is_none() && sites::name_ok(a.name.as_bytes(), a.member.as_bytes()).is_ok())
 }
 
 fn file_ok(f: &File) -> bool {

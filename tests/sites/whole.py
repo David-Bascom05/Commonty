@@ -146,6 +146,22 @@ with subtest("one box is off: a visitor sees the site as before, and the box has
     a1.succeed("systemctl start commonty-storage commonty-sites")
     served(a1, "the first page")
 
+with subtest("20,000 visitors who ask nothing: the member's save goes on, and a visitor after them is served"):
+    began_idle = time.time()
+    for m in boxes.values():
+        m.succeed("systemd-run --quiet --unit idle -p LimitNOFILE=30000 hold-open 20000 7498")
+        m.wait_until_succeeds("journalctl -u idle | grep -q held", timeout=60)
+    laptop.succeed("head -c 3000000 /dev/urandom > /root/saved && timeout 60 commonty-storage put /root/saved saved && timeout 60 commonty-storage sync")
+    for m in boxes.values():
+        pid = m.succeed("systemctl show -P MainPID commonty-storage").strip()
+        assert int(m.succeed(f"ls /proc/{pid}/fd | wc -l")) < 4000
+        m.succeed("systemctl is-active commonty-storage commonty-sites")
+        # by the door they are not at
+        assert visit(m).strip() == "the first page"
+        m.succeed("systemctl stop idle")
+        m.wait_until_succeeds(f"curl -sf -m 5 -H 'Host: {HOST}' http://127.0.0.1:7498/ | grep -q 'the first page'", timeout=60)
+    print(f"with them there: {time.time() - began_idle:.0f} s")
+
 with subtest("the next push replaces the page"):
     push("the second page")
     build(2)

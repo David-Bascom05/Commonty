@@ -800,7 +800,7 @@ impl Device {
             clock_wrong: unlocked && commonty_storage_net::remote::clock_off().is_some(),
             can_scan: cfg!(target_os = "android"),
             git_read_only: cfg!(target_os = "android"),
-            sites: crate::signin::has("sitesDomain"),
+            sites: self.sites_domain().is_some(),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
             apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },

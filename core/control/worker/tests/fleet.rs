@@ -1478,7 +1478,7 @@ fn a_member_asks_for_a_domain_for_their_own_site_only() {
     };
     let wish = json!({ "domain": "www.example.com", "site": "blog--david" });
     assert!(asks(&mut engine, 2, "site-domain-add", wish.clone()).unwrap_err().contains("no-domains"), "off unless the deployment says so");
-    engine.sites_under = Some(commonty_control_worker::doors::Sites { domain: "sites.example".into(), zone: "z".into(), own: Some(Limits { fleet: 100, per_member: 3 }) });
+    engine.sites_under = Some(commonty_control_worker::doors::Sites { domain: "sites.example".into(), zone: "z".into(), own: Some(Limits { fleet: 100, per_member: 3 }), ..Default::default() });
     engine.own_domains = vec!["commonty.org".into()];
     assert!(asks(&mut engine, 77, "site-domain-add", wish.clone()).is_err(), "no member's device");
     for (domain, site) in [("example.com", "blog--ravi"), ("git.commonty.org", "blog--david")] {
@@ -1500,4 +1500,35 @@ fn a_member_asks_for_a_domain_for_their_own_site_only() {
     engine.domains.did(&step, Did::Saw(Seen::default()), now());
     asks(&mut engine, 2, "site-domain-remove", json!({ "domain": "www.example.com" })).unwrap();
     assert!(!serde_json::to_string(&engine).unwrap().contains("\"domains\""));
+}
+
+#[test]
+fn only_the_fleets_owner_asks_for_names_under_commontys_own_domain() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let asks = |e: &mut Engine, who: u8, site: &str| -> Result<serde_json::Value, String> {
+        let say = json!({ "sites": { site: [site] } });
+        ask(e, &signer, &key(who), "site-names", say.to_string(), Some((&st, count)), &w.fleet).map(|a| serde_json::from_str(&a).unwrap())
+    };
+    let own = |owner_only| Some(commonty_control_worker::doors::Sites { domain: "commonty.org".into(), zone: "z".into(), owner_only, ..Default::default() });
+    assert!(asks(&mut engine, 2, "blog--david").unwrap_err().contains("no-names"), "off unless the deployment says so");
+    engine.sites_under = own(false);
+    assert!(asks(&mut engine, 2, "blog--david").unwrap_err().contains("no-names"));
+    engine.sites_under = own(true);
+    // ravi is a member, and signs for his own name
+    assert!(asks(&mut engine, 4, "blog--ravi").unwrap_err().contains("owner-only"));
+    assert!(asks(&mut engine, 77, "blog--david").is_err(), "no member's device");
+    assert!(asks(&mut engine, 2, "blog--ravi").unwrap_err().contains("bad-site"));
+    assert!(engine.doors.is_empty());
+    assert_eq!(asks(&mut engine, 2, "blog--david").unwrap(), json!({ "blog--david": { "works": false, "why": "" } }));
+    let kept: Engine = serde_json::from_str(&serde_json::to_string(&engine).unwrap()).unwrap();
+    assert_eq!(kept.doors, engine.doors);
+    // nor does another member bring a domain of their own meanwhile
+    engine.sites_under.as_mut().unwrap().own = Some(commonty_control_worker::domains::Limits { fleet: 100, per_member: 3 });
+    let wish = json!({ "domain": "example.com", "site": "blog--ravi" });
+    let said = ask(&mut engine, &signer, &key(4), "site-domain-add", wish.to_string(), Some((&st, count)), &w.fleet);
+    assert!(said.unwrap_err().contains("owner-only"));
 }

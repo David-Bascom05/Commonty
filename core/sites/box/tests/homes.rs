@@ -11,10 +11,10 @@ use commonty_sites::serve::router;
 use commonty_sites::way::TUNNEL;
 use commonty_sites_box::given::{self, OnBox, Ways};
 use commonty_sites_box::service;
-use commonty_sites_box::shown::Shown;
+use commonty_sites_box::shown::{self, Shown};
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
-use commonty_storage_net::copies::{copy_id, Answer, Ask, Copies, CopiesConfig, MemberSites, Placement};
+use commonty_storage_net::copies::{copy_id, Answer, Ask, Copies, CopiesConfig, FleetService, MemberSites, Placement};
 use commonty_storage_net::front;
 use commonty_storage_net::listed::Listed;
 use commonty_storage_net::wire::now;
@@ -80,6 +80,10 @@ impl Home {
     async fn get(&self, host: &str, path: &str) -> String {
         ask(self.front, host, path).await
     }
+
+    async fn asked_by_tunnel(&self, host: &str) -> String {
+        ask(self.tunnel, host, "/").await
+    }
 }
 
 async fn ask(at: SocketAddr, host: &str, path: &str) -> String {
@@ -94,6 +98,12 @@ async fn ask(at: SocketAddr, host: &str, path: &str) -> String {
 
 /// `n` boxes; Ann's are the first `hers`.
 async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
+    homes_at(dir, n, hers, "sites.example", false, None).await
+}
+
+/// The same with sites under `domain`, `owner_only` or not, and public Git
+/// answering at `git` for every name that is no site's.
+async fn homes_at(dir: &Path, n: u8, hers: u8, domain: &str, owner_only: bool, git: Option<String>) -> Vec<Home> {
     let (net, roster) = (Hub::new(), Roster::new());
     for b in 1..=n {
         roster.set(NodeKey(public(b)), Peer { kind: Kind::Box, name: format!("b{b}"), owner: String::new() });
@@ -103,14 +113,18 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let at = dir.join(format!("box{b}"));
         std::fs::create_dir_all(&at).unwrap();
         let store: Arc<dyn PieceStore> = Arc::new(DirStore::create(&at.join("data")).unwrap());
-        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER))));
+        let shown = Arc::new(Shown::new(store.clone(), domain, vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER))).owner_only(owner_only));
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = l.local_addr().unwrap().to_string();
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let program = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let doors = at.join("doors.json");
-        let member_sites = Some(MemberSites { domain: "sites.example".into(), local: local.clone(), doors: doors.clone(), front: None });
-        let cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
+        let member_sites = Some(MemberSites { owner_only, domain: domain.into(), local: local.clone(), doors: doors.clone(), front: None });
+        let mut cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
+        if let Some(at) = &git {
+            cfg.fleet = vec![FleetService { name: "git".into(), want: 1, cpu_millis: 1, memory: 1, local: Some(at.clone()) }];
+            cfg.sites = vec![front_site("git")];
+        }
         let owners = if b <= hers { vec![public(ANN)] } else { vec![] };
         let copies = Copies::new(Arc::new(key(b)), Arc::new(Listed::default()), cfg, owners, None);
         let t = net.node(NodeKey(public(b)), roster.clone(), vec![front::ALPN.to_vec()]);
@@ -606,6 +620,144 @@ async fn every_name_under_the_domain_is_the_sites_programs() {
     all[0].look();
     assert!(all[0].get("blog--ann.sites.example.", "/").await.ends_with("hello"));
     assert!(all[0].get("sites.example", "/").await.starts_with("HTTP/1.1 404"));
+}
+
+fn front_site(service: &str) -> commonty_storage_net::copies::Site {
+    commonty_storage_net::copies::Site { hosts: vec!["*".into()], service: service.into() }
+}
+
+/// Answers every request with its Host, as public Git's program would serve it.
+async fn a_git() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut head = vec![0; 4096];
+                let n = s.read(&mut head).await.unwrap_or(0);
+                let host = String::from_utf8_lossy(&head[..n]).lines().find_map(|l| l.strip_prefix("Host: ").map(str::to_string)).unwrap_or_default();
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\ngit at {host}").as_bytes()).await;
+            });
+        }
+    });
+    at
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn under_commontys_own_domain_its_other_names_stay_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes_at(dir.path(), 2, 2, "commonty.org", true, Some(a_git().await)).await;
+    place(&[&all[0]], &all, SITE, 1, true);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    all.iter().for_each(|h| drop(h.copies.round()));
+    // the box with Git's copy answers for it, whatever the name
+    let runs = &all.iter().find(|h| h.copies.runs("git")).expect("one of them runs Git");
+    for name in ["git.commonty.org", "git-home1.commonty.org", "commonty.org", "box-00112233445566778899.commonty.org"] {
+        let page = runs.get(name, "/").await;
+        assert!(page.ends_with(&format!("git at {name}")), "{name}: {page}");
+        // and never by the way in for sites
+        assert!(runs.asked_by_tunnel(name).await.starts_with("HTTP/1.1 404"), "{name}");
+    }
+    // the site is at both of the owner's boxes, though it keeps to them
+    for h in &all {
+        let page = h.get("blog--ann.commonty.org", "/").await;
+        assert!(page.ends_with("hello"), "{page}");
+        assert!(h.asked_by_tunnel("blog--ann.commonty.org").await.ends_with("hello"));
+        assert!(h.get("none--ann.commonty.org", "/").await.starts_with("HTTP/1.1 404"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn while_only_the_owner_has_sites_a_box_shows_nobody_elses() {
+    use commonty_accounts::{transport::Local, Speaker, Users};
+    use commonty_accounts_core::log::{Action, Entry};
+    use commonty_accounts_worker::service::Service as Worker;
+    use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+    let fleet = Speaker::public(&key(50));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = now();
+    let users = Users::new(Box::new(local), fleet, admins);
+    let state = users.state().unwrap();
+    let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&state, &fleet), action: Action::Invite(Speaker::public(&key(51))), at: 0 });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, HashAlg::Sha512, &users.admin_bytes(&act)).unwrap();
+    users.submit(vec![users.admin_signed(&act, sig.to_pem(LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
+    // Ann joined first, so the fleet is hers; Bob is a member like any
+    let ann = users.sign_up(&key(51), "ann", &key(52), &key(ANN), None).unwrap();
+    users.invite(&ann, &key(ANN), &Speaker::public(&key(53)), None, None).unwrap();
+    users.sign_up(&key(53), "bob", &key(54), &key(BOB), None).unwrap();
+    let names = |only| -> Vec<String> { shown::members(&users, only).unwrap().0.into_iter().map(|m| m.0).collect() };
+    assert_eq!(names(false), ["ann", "bob"]);
+    assert_eq!(names(true), ["ann"]);
+    // by her account, whatever it is called
+    let state = users.state().unwrap();
+    assert_eq!(state.names.owner, state.account_named("ann").unwrap());
+
+    // Bob's own site, signed and placed as it should be
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes_at(dir.path(), 1, 1, "commonty.org", true, None).await;
+    let (h, site) = (&all[0], "shop--bob");
+    let ask = Ask { service: service(site), want: 1, cpu_millis: 50, memory: 64 << 20, mine_only: true };
+    let p = Placement::signed(&key(BOB), public(BOB), &ask, 1, vec![h.copies.me], now());
+    h.given(BOB).place(site, &p).unwrap();
+    let made = make(dir.path(), BOB, site, "Bob's");
+    let live = Live::of(site, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
+    bring(&h.given(BOB), &live, &live.sign(&key(BOB)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
+    // it would be shown, were he let
+    assert!(h.shown.look(&members()).contains_key(site));
+    let owners: Vec<_> = members().into_iter().filter(|m| names(true).contains(&m.0)).collect();
+    let doors = h.shown.look(&owners);
+    assert!(doors.is_empty(), "{doors:?}");
+    std::fs::write(&h.doors, serde_json::to_vec(&doors).unwrap()).unwrap();
+    for page in [h.get("shop--bob.commonty.org", "/").await, h.asked_by_tunnel("shop--bob.commonty.org").await] {
+        assert!(page.starts_with("HTTP/1.1 404") && !page.contains("Bob"), "{page}");
+    }
+
+    // and of the owner's own, one that other members' boxes may hold is not
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "hers"));
+    assert!(h.shown.look(&owners).is_empty());
+    place(&[h], &all, SITE, 2, true);
+    assert!(h.shown.look(&owners).contains_key(SITE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_could_pass_as_commontys_is_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    for site in ["login--ann", "commonty--ann", "my-admin--ann"] {
+        place(&[&all[0]], &all, site, 1, false);
+    }
+    place(&[&all[0]], &all, SITE, 1, false);
+    assert_eq!(all[0].shown.look(&members()).into_keys().collect::<Vec<_>>(), [SITE]);
+}
+
+/// Visitors that ask nothing, or stop reading, hold only so many places, and
+/// none for long.
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_visitors_leave_the_box_its_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all[0].look();
+    // theirs are in this process too: what the box has is what is beyond them
+    let handles = || std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count());
+    let before = handles();
+    let mut idle = Vec::new();
+    for _ in 0..1500 {
+        idle.push(TcpStream::connect(all[0].tunnel).await.unwrap());
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let taken = handles().saturating_sub(before + idle.len());
+    assert!((1..=600).contains(&taken) || !cfg!(target_os = "linux"), "{taken} handles for {} idle visitors", idle.len());
+    // its store is there for others meanwhile
+    all[0].store.put("o/x", b"saved").unwrap();
+    // and a visitor who does ask is served once those before have had their time
+    let began = std::time::Instant::now();
+    let page = tokio::time::timeout(std::time::Duration::from_secs(60), all[0].asked_by_tunnel("blog--ann.sites.example")).await.unwrap();
+    assert!(page.ends_with("hello"), "after {:?}: {page}", began.elapsed());
 }
 
 struct Counted {

@@ -146,7 +146,6 @@ crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces>
 crate::local: pub fn shapes(device: &Device) -> impl Fn(&str, Vec<u8>, commonty_git::app::Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static
 crate::local: pub fn site() -> String
-crate::local: pub fn sites() -> Option<String>
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
@@ -156,6 +155,7 @@ crate::shared: pub trait SharedGitExt
 crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::sites: impl OfSitting for Named
 crate::sites: impl OfSitting for Previews
 crate::sites: pub fn address(device: &Device, repo: &str, pull: Option<u32>) -> Result<String, String>
 crate::sites: pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String])

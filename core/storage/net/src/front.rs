@@ -20,6 +20,7 @@ use crate::copies::{Copies, FleetService, MemberSites};
 use crate::replica::{addr_of, path_ok};
 use commonty_transport::{Conn, Kind, Transport};
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -34,6 +35,11 @@ const DIAL: Duration = Duration::from_secs(6);
 const REACH: Duration = Duration::from_secs(2);
 const BEGIN: Duration = Duration::from_secs(8);
 const PASSED_OVER: Duration = Duration::from_secs(60);
+// visitors served at a time by one listener, how long one may take to ask,
+// and how long nothing may pass before the connection ends
+const VISITORS: usize = 512;
+const ASK: Duration = Duration::from_secs(10);
+const IDLE: Duration = Duration::from_secs(120);
 
 // Which boxes hold a member's site
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -290,23 +296,35 @@ async fn read_head(s: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>>
     }
 }
 
-// both ways until either side ends
-async fn splice<R1, W1, R2, W2>(mut r1: R1, mut w1: W1, mut r2: R2, mut w2: W2)
+// both ways until either side ends, or nothing has passed for IDLE
+async fn splice<R1, W1, R2, W2>(r1: R1, w1: W1, r2: R2, w2: W2)
 where
     R1: AsyncRead + Unpin,
     W1: AsyncWrite + Unpin,
     R2: AsyncRead + Unpin,
     W2: AsyncWrite + Unpin,
 {
-    let a = async {
-        let _ = tokio::io::copy(&mut r1, &mut w2).await;
-        let _ = w2.shutdown().await;
+    async fn one(mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, passed: &Mutex<tokio::time::Instant>) {
+        let mut some = vec![0; 16 * 1024];
+        while let Ok(n @ 1..) = r.read(&mut some).await {
+            if w.write_all(&some[..n]).await.is_err() || w.flush().await.is_err() {
+                break;
+            }
+            *passed.lock().unwrap_or_else(PoisonError::into_inner) = tokio::time::Instant::now();
+        }
+        let _ = w.shutdown().await;
+    }
+    let passed = Mutex::new(tokio::time::Instant::now());
+    let last = || *passed.lock().unwrap_or_else(PoisonError::into_inner);
+    let still = async {
+        while last().elapsed() < IDLE {
+            tokio::time::sleep_until(last() + IDLE).await;
+        }
     };
-    let b = async {
-        let _ = tokio::io::copy(&mut r2, &mut w1).await;
-        let _ = w1.shutdown().await;
-    };
-    tokio::join!(a, b);
+    tokio::select! {
+        _ = async { tokio::join!(one(r1, w2, &passed), one(r2, w1, &passed)) } => {}
+        () = still => {}
+    }
 }
 
 async fn nothing(mut s: TcpStream) {
@@ -335,12 +353,14 @@ async fn local(service: &FleetService, head: &[u8], client: TcpStream) -> Result
 
 // One connection from the tunnel
 pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
-    let Ok(head) = read_head(&mut client).await else { return };
+    let Ok(Ok(head)) = tokio::time::timeout(ASK, read_head(&mut client)).await else { return };
     let host = host_of(&head);
     let member = copies.cfg.member_sites.as_ref().and_then(|m| {
         let host = host.as_deref()?;
-        // the domain itself is nobody's site, and no other service's name
-        Some((m, if host == m.domain { "" } else { site_of(host, &m.domain)? }))
+        // the domain itself is nobody's site, and no other service's name.
+        // Commonty's own domain has names of both: a site's has "--"
+        let label = if host == m.domain { "" } else { site_of(host, &m.domain)? };
+        (!m.owner_only || label.contains("--")).then_some((m, label))
     });
     if let Some((sites, label)) = member {
         return member_site(&copies, sites, label, transport, &head, client).await;
@@ -390,7 +410,7 @@ pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, 
 // of its member's own, and nothing else. Any name may be made to lead here, and
 // none of them may show what Commonty itself serves
 async fn handle_site(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
-    let Ok(head) = read_head(&mut client).await else { return };
+    let Ok(Ok(head)) = tokio::time::timeout(ASK, read_head(&mut client)).await else { return };
     let found = copies.cfg.member_sites.as_ref().zip(host_of(&head)).and_then(|(sites, host)| {
         Some((sites, copies.doors.all(&sites.doors).site(&host, &sites.domain)?.to_string()))
     });
@@ -401,16 +421,30 @@ async fn handle_site(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>,
 }
 
 pub async fn listen_sites(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
-    loop {
-        let Ok((s, _)) = listener.accept().await else { continue };
-        tokio::spawn(handle_site(copies.clone(), transport.clone(), s));
-    }
+    visitors(listener, move |s| handle_site(copies.clone(), transport.clone(), s)).await;
 }
 
 pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
+    visitors(listener, move |s| handle(copies.clone(), transport.clone(), s)).await;
+}
+
+// Each visitor's connection served, so many at a time. This is the storage
+// service, which members save through: those past the most wait in the
+// system's own queue, where they take no handle of it
+async fn visitors<F: Future<Output = ()> + Send + 'static>(listener: TcpListener, serve: impl Fn(TcpStream) -> F) {
+    let room = Arc::new(tokio::sync::Semaphore::new(VISITORS));
     loop {
-        let Ok((s, _)) = listener.accept().await else { continue };
-        tokio::spawn(handle(copies.clone(), transport.clone(), s));
+        let Ok(place) = room.clone().acquire_owned().await else { return };
+        let Ok((s, _)) = listener.accept().await else {
+            // out of handles, or a visitor gone already: not asked in a spin
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        let served = serve(s);
+        tokio::spawn(async move {
+            served.await;
+            drop(place);
+        });
     }
 }
 
@@ -440,7 +474,7 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
             let member = copies.cfg.member_sites.as_ref().filter(|_| name.len() == 64);
             let mut first = Vec::new();
             let at = if let Some(sites) = member {
-                let agreed = key(&name).and_then(|c| copies.placement(&c)).is_some_and(|p| !p.mine_only);
+                let agreed = key(&name).and_then(|c| copies.placement(&c)).is_some_and(|p| sites.owner_only || !p.mine_only);
                 if !agreed {
                     return;
                 }
@@ -451,7 +485,7 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
                 let named = host_of(&head).filter(|_| one_reading(&head));
                 let door = named.as_deref().and_then(|h| doors.doors.get(doors.site(h, &sites.domain)?));
                 first = last_request(&head);
-                door.is_some_and(|d| d.copy == name && !d.mine_only && d.names(&copies.me)).then_some(&sites.local)
+                door.is_some_and(|d| d.copy == name && (sites.owner_only || !d.mine_only) && d.names(&copies.me)).then_some(&sites.local)
             } else {
                 copies.cfg.fleet.iter().find(|f| f.name == name).filter(|f| copies.runs(&f.name)).and_then(|f| f.local.as_ref())
             };

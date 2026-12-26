@@ -469,6 +469,10 @@ pub struct MemberSites {
     // where the sites' tunnel comes in (front.rs, `listen_sites`)
     #[serde(default)]
     pub front: Option<String>,
+    // the domain is Commonty's own, so what is no site's name in it is one of
+    // Commonty's services (sites.md, Under commonty.org for now)
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]

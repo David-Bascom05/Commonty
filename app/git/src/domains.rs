@@ -28,7 +28,7 @@ pub trait Controller {
     fn ask(&self, op: &str, payload: Value) -> Result<Value, String>;
 }
 
-struct Live<'a>(&'a Device);
+pub(crate) struct Live<'a>(pub(crate) &'a Device);
 
 impl Controller for Live<'_> {
     fn ask(&self, op: &str, payload: Value) -> Result<Value, String> {
@@ -47,7 +47,7 @@ fn all(controller: &dyn Controller) -> Result<Option<Value>, String> {
 }
 
 // a refusal without its code
-fn words_of(e: String) -> String {
+pub(crate) fn words_of(e: String) -> String {
     match e.split_once(": ") {
         Some((code, words)) if code.contains('-') && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => words.into(),
         _ => e,
@@ -172,7 +172,7 @@ fn let_go(controller: &dyn Controller, mut now: Value, labels: &BTreeSet<String>
 /// what the controller says, for what changed on another device and for boxes
 /// that were away.
 pub fn keep_up(device: &Device) -> Result<(), String> {
-    if crate::local::sites().is_none() {
+    if device.sites_domain().is_none() {
         return Ok(());
     }
     let (labels, gone) = siteapp::addresses(&mut device.read_copy()?.read_copy())?;

@@ -634,6 +634,26 @@ impl Engine {
                             }
                         }
                     }
+                    // the names of the owner's sites under Commonty's own
+                    // domain (names.rs)
+                    "site-names" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let who = accounts.signin.accounts.iter()
+                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, Purpose::ContentWrite, now))
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                        if !engine.sites_under.as_ref().is_some_and(|s| s.owner_only) {
+                            return Err(refuse(409, "no-names", "sites have no names of their own here"));
+                        }
+                        if accounts.names.owner != who.account {
+                            return Err(refuse(403, "owner-only", "only the fleet's owner has sites yet"));
+                        }
+                        let member = accounts.names.accounts.iter().find(|a| a.key == who.account).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned()).unwrap_or_default();
+                        let say: crate::names::Say = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the sites do not read"))?;
+                        engine.doors.names.say(&say, &member).map_err(|e| refuse(400, "bad-site", &e))?;
+                        engine.doors.names.told(engine.doors.live_id()).to_string()
+                    }
                     // a member's own domains for their sites (domains.rs)
                     "site-domain-add" | "site-domain-remove" | "site-domains" => {
                         use crate::admin::refuse;
@@ -656,6 +676,9 @@ impl Engine {
                         let Some((sites, limits)) = engine.sites_under.clone().and_then(|s| Some((s.clone(), s.own?))) else {
                             return Err(refuse(409, "no-domains", "sites have no domains of their own yet"));
                         };
+                        if add && sites.owner_only && accounts.names.owner != who.account {
+                            return Err(refuse(403, "owner-only", "only the fleet's owner has sites yet"));
+                        }
                         if req.operation != "site-domains" {
                             let wish: Wish = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the domain does not read"))?;
                             let domain = commonty_site_names::Domain::read(&wish.domain).map_err(|e| refuse(400, "bad-domain", e))?;

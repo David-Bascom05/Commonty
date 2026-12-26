@@ -448,6 +448,7 @@ in
         // lib.optionalAttrs sites.enable {
           member_sites = {
             inherit (sites) domain;
+            owner_only = sites.ownerOnly;
             local = "127.0.0.1:${toString sites.port}";
             doors = "/run/commonty-sites/doors.json";
             # the sites' tunnel comes in here, and to nothing else of the box
@@ -735,6 +736,9 @@ in
           "+${config.commonty.tpm.run} ${lib.getExe bind}"
         ];
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
+        # past what visitors may take together (front.rs, VISITORS): each of
+        # theirs is two, and members' saves need theirs whatever visitors do
+        LimitNOFILE = 16384;
         # a thread stuck on a failed disk does not hold up a shutdown for long
         TimeoutStopSec = "20s";
         # the piece server never takes the box down: past a quarter of its

@@ -8774,6 +8774,10 @@ rec {
             packageId = "commonty-control-worker";
           }
           {
+            name = "commonty-sites";
+            packageId = "commonty-sites";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -11856,6 +11860,11 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+            features = [ "library" ];
+          }
           {
             name = "commonty-transport";
             packageId = "commonty-transport";

@@ -86,7 +86,7 @@ pub fn list(device: &Device) -> Result<Value, String> {
         None
     });
     let sites = merged(&heard, &suspended, commonty_app_device::device::now() / 86400);
-    Ok(json!({ "sites": sites, "away": away, "domain": crate::local::sites(), "canSuspend": key.is_some() }))
+    Ok(json!({ "sites": sites, "away": away, "domain": commonty_app_device::signin::fleet()["sites"]["domain"], "canSuspend": key.is_some() }))
 }
 
 /// Suspends a site or lifts it, on every box that answers; how many did not.

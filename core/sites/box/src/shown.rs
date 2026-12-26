@@ -105,6 +105,8 @@ pub struct Shown {
     suspended: Mutex<Option<u64>>,
     /// Whose word a domain is served by. None: no domains.
     controller: Option<Key>,
+    /// Only the fleet's owner has sites, and only on boxes of theirs.
+    owner_only: bool,
     /// The words of the last look, with the member each lay with.
     words: Mutex<Vec<(Key, Word)>>,
 }
@@ -172,7 +174,15 @@ fn names(space: &Scoped, member: &str) -> std::io::Result<(Vec<String>, bool)> {
 
 impl Shown {
     pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>, controller: Option<Key>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), admins, suspended: Mutex::default(), controller, words: Mutex::default(), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
+        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), admins, suspended: Mutex::default(), controller, owner_only: false, words: Mutex::default(), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
+    }
+
+    /// Sites under Commonty's own domain (docs/design/sites.md, Under
+    /// commonty.org for now): the caller looks at the owner's space alone, and
+    /// a site is shown only where its placement keeps to the owner's boxes.
+    pub fn owner_only(mut self, on: bool) -> Shown {
+        self.owner_only = on;
+        self
     }
 
     /// Takes what admins suspended, as this box's store has it now. One that
@@ -243,6 +253,10 @@ impl Shown {
             }
             self.bad.lock().unwrap_or_else(PoisonError::into_inner).retain(|(o, n), _| o != owner || all.binary_search(n).is_ok());
             for (label, placed) in labels.into_iter().zip(placed) {
+                // another member's box could show anything under this domain
+                if self.owner_only && !placed.as_ref().is_some_and(|p| p.mine_only) {
+                    continue;
+                }
                 keep.insert(label.to_string());
                 self.sites.add(label, *owner, keys.clone());
                 self.newest_live(&space, owner, label, (&all, judged_with(&keys, &all, label)), &mut share, &mut last);
@@ -250,7 +264,9 @@ impl Shown {
                     let door = Door {
                         copy: hex::encode(copy_id(owner, &p.service)),
                         boxes: p.boxes.iter().map(hex::encode).collect(),
-                        mine_only: p.mine_only,
+                        // the doors are the owner's boxes too, so one may ask
+                        // another
+                        mine_only: p.mine_only && !self.owner_only,
                         here: last.get(label).is_some_and(|(o, _)| o == owner),
                         names: vec![],
                     };
@@ -422,6 +438,9 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The domain sites are under.
     pub domain: String,
+    /// The domain is Commonty's own, and only the fleet's owner has sites.
+    #[serde(default)]
+    pub owner_only: bool,
     /// The box's store.
     pub data: PathBuf,
     /// The users Worker, the fleet's key, its names key and its admins.
@@ -454,12 +473,21 @@ pub(crate) fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Resul
 }
 
 /// Members by username, and the admins among them, each by storage name.
-type Known = (Vec<(String, Key)>, Vec<Key>);
+pub type Known = (Vec<(String, Key)>, Vec<Key>);
 
-// every member now, by the names log as checked here
-fn members(users: &Users) -> Result<Known, String> {
+/// Whether a site at `domain` would share a name with Commonty's pages, which
+/// the users service's address tells: under it, above it or the same.
+fn commontys(domain: &str, users_url: &str) -> bool {
+    let host = users_url.split("://").nth(1).unwrap_or(users_url).split(['/', ':']).next().unwrap_or("");
+    let own = host.split_once('.').map_or(host, |(_, d)| d);
+    let under = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}"));
+    under(domain, own) || under(own, domain)
+}
+
+/// Every member now who may have a site, by the names log as checked here
+pub fn members(users: &Users, owner_only: bool) -> Result<Known, String> {
     let st = users.state()?;
-    let named = st.names.accounts.iter().filter_map(|a| {
+    let named = st.names.accounts.iter().filter(|a| !owner_only || a.key == st.names.owner).filter_map(|a| {
         let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
         let i = commonty_accounts_core::signin::find(&st.signin, &a.key)?;
         (st.member_named(&name) == Some(a.key)).then(|| (name, st.signin.accounts[i].storage))
@@ -472,10 +500,13 @@ fn members(users: &Users) -> Result<Known, String> {
 /// Serves until the listener fails.
 pub async fn run(c: Config) -> Result<(), String> {
     safe_url(&c.users_url)?;
+    if !c.owner_only && commontys(&c.domain, &c.users_url) {
+        return Err(format!("sites cannot be under Commonty's own domain ({}) unless only the owner has any (owner_only)", c.domain));
+    }
     let users = Users::new(Box::new(Http::new(&c.users_url)), key(&c.users_owner)?, c.admins.clone());
     users.set_names_key(Some(key(&c.names_key)?));
     let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
-    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone(), c.control_key.as_deref().map(key).transpose()?));
+    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone(), c.control_key.as_deref().map(key).transpose()?).owner_only(c.owner_only));
     let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
     let every = Duration::from_secs(c.every.max(1));
     // apart from the looks, which may take long: an order holds within seconds
@@ -496,7 +527,7 @@ pub async fn run(c: Config) -> Result<(), String> {
         let mut counted: Option<(Instant, All)> = None;
         let mut listed: Option<(Instant, Here)> = None;
         loop {
-            match members(&users) {
+            match members(&users, c.owner_only) {
                 Ok(m) => known = m,
                 // whoever was a member is served on
                 Err(e) => eprintln!("commonty-site-box: the names log: {e}"),

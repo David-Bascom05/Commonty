@@ -38,7 +38,7 @@ const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)
   get readOnly() { return Boolean(status?.gitReadOnly); },
-  // repositories can have sites (fleet.json, sitesDomain)
+  // repositories can have sites (fleet.json, sites)
   get sites() { return Boolean(status?.sites); },
   me,
   get data() { return own; },

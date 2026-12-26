@@ -11,6 +11,7 @@ crate: pub mod record
 crate: pub mod rules
 crate: pub mod serve
 crate: pub mod way
+crate: pub use commonty_compute_core::sites as names
 crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every
 crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Day
 crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Hour

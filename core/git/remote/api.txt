@@ -1001,6 +1001,7 @@ crate::runs: impl Runs :: pub fn artifacts_commit(&self, spec: &JobSpec, bare: &
 crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
 crate::runs: impl Runs :: pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn forget(&self, repo: &str, commit: &str) -> Result<(), String>
+crate::runs: impl Runs :: pub fn from_away(&self, spec: &JobSpec) -> Result<BTreeSet<String>, String>
 crate::runs: impl Runs :: pub fn gone(&self, repo: &str)
 crate::runs: impl Runs :: pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String>
 crate::runs: impl Runs :: pub fn leave(&self, spec: &JobSpec, queue: &Queue) -> Result<(), String>
@@ -1009,6 +1010,7 @@ crate::runs: impl Runs :: pub fn looked(&self, repo: &str, reference: &str, comm
 crate::runs: impl Runs :: pub fn mistakes(&self) -> Result<Vec<Mistake>, String>
 crate::runs: impl Runs :: pub fn notices(&self) -> Vec<Notice>
 crate::runs: impl Runs :: pub fn prove(&self, spec: &JobSpec, names: BTreeSet<String>, queue: &Queue, now: u64) -> Result<Moved, String>
+crate::runs: impl Runs :: pub fn ran_away(&self, spec: &JobSpec) -> Result<(), String>
 crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>>
@@ -1094,6 +1096,7 @@ crate::siteapp: pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String
 crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
+crate::siteapp: pub fn hosts(c: &mut dyn Storage) -> Result<BTreeMap<String, BTreeSet<String>>, String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn notices(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Vec<Notice>, String>
@@ -1155,6 +1158,7 @@ crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch
 crate::sites: pub fn take_out(c: &mut dyn Storage, repo: &str, boxes: &[Key], fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>
+crate::sites: pub struct Built<'a> :: pub after: BTreeSet<String>
 crate::sites: pub struct Built<'a> :: pub again: bool
 crate::sites: pub struct Built<'a> :: pub at_home: bool
 crate::sites: pub struct Built<'a> :: pub branch: &'a str

@@ -708,7 +708,7 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
-    // the domain members' sites stand under (fleet sitesDomain); none: no
+    // the domain members' sites stand under (fleet.json `sites`); none: no
     // site can be set up
     pub sites: Option<String>,
     // where GitHub's actions are copied from (https://github.com; a test's

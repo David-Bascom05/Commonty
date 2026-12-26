@@ -320,6 +320,7 @@ crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, Part
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub doors: PathBuf
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub front: Option<String>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub local: String
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub owner_only: bool
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site :: pub hosts: Vec<String>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site :: pub service: String

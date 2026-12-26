@@ -31,13 +31,22 @@ const AT_MOST: u64 = 600;
 const FINISH: u64 = 60;
 
 /// Where sites are, as the deployment names it: the domain and its own zone
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sites {
     pub domain: String,
     pub zone: String,
     /// members' own domains (domains.rs). None: there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<crate::domains::Limits>,
+    /// Sites stand under Commonty's own domain until they have one of their
+    /// own, and only the fleet's owner has any. Everyone else's stay refused,
+    /// and only the pinned boxes and those in `doors` are given the key: with
+    /// it a box can answer for any name under the domain that has no record
+    #[serde(default, alias = "ownerOnly", skip_serializing_if = "std::ops::Not::not")]
+    pub owner_only: bool,
+    /// the owner's own boxes that are not pinned, by key; for `owner_only`
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub doors: BTreeSet<String>,
 }
 impl Sites {
     /// Where members' own domains lead. No site has this name: a site's has
@@ -50,7 +59,8 @@ impl Sites {
         format!("*.{}", self.domain)
     }
     /// The domain is one, and shares no name with the one Commonty's own
-    /// pages and boxes are under: a site's page could set cookies for those
+    /// pages and boxes are under: a site's page could set cookies for those.
+    /// Only with `owner_only` may it be that very domain
     pub fn check(&self, own: Option<&str>) -> Result<(), String> {
         let plain = |d: &str| {
             d.len() <= 192 && d.contains('.')
@@ -60,7 +70,7 @@ impl Sites {
             return Err("the sites' domain is not a domain".into());
         }
         let under = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}"));
-        if own.is_some_and(|o| under(o, &self.domain) || under(&self.domain, o)) {
+        if own.is_some_and(|o| (under(o, &self.domain) || under(&self.domain, o)) && !(self.owner_only && o == self.domain)) {
             return Err("the sites' domain must not be Commonty's own".into());
         }
         Ok(())
@@ -88,6 +98,9 @@ pub struct Doors {
     /// when the next one's connections were last counted
     #[serde(default)]
     pub looked: u64,
+    /// each site's own name, where there is no wildcard (names.rs)
+    #[serde(default, skip_serializing_if = "crate::names::Names::is_empty")]
+    pub names: crate::names::Names,
 }
 
 /// One thing to do at Cloudflare. It is worked out, done, and only then
@@ -121,7 +134,10 @@ impl Doors {
     pub fn due(&self, wanted: &BTreeSet<String>, trusted: impl Fn(&str) -> bool, now: u64) -> Option<Step> {
         let newest = self.tunnels.last_key_value();
         if let Some((n, t)) = self.tunnels.iter().find(|(n, _)| **n != self.live && Some(*n) != newest.map(|x| x.0)) {
-            return (now >= self.since.saturating_add(FINISH)).then(|| Step::Drop(*n, t.id.clone()));
+            // names that go over one by one do so first, but none holds up a
+            // box being taken out
+            let over = !self.names.at(&t.id) || now >= self.since.saturating_add(AT_MOST);
+            return (over && now >= self.since.saturating_add(FINISH)).then(|| Step::Drop(*n, t.id.clone()));
         }
         let Some((n, t)) = newest else {
             return (!wanted.is_empty()).then(|| Step::Make(self.last + 1));
@@ -164,6 +180,16 @@ impl Doors {
         None
     }
 
+    /// Cloudflare's id of the tunnel names lead to, empty before there is one
+    pub fn live_id(&self) -> &str {
+        self.tunnels.get(&self.live).map_or("", |t| &t.id)
+    }
+
+    /// Every tunnel the controller made that a record of its own may lead to
+    pub fn ours(&self) -> BTreeSet<String> {
+        self.tunnels.values().map(|t| &t.id).chain(self.names.tunnels()).cloned().collect()
+    }
+
     /// The tunnels a door is to be connected to: the live one and, during a
     /// change, the next. Each is noted as given, which must be saved before
     /// the box gets a key.
@@ -184,13 +210,18 @@ impl Doors {
     }
 }
 
+/// Whether a box may be given the sites' key at all
+fn may(engine: &Engine, key: &str) -> bool {
+    engine.sites_under.as_ref().is_none_or(|s| !s.owner_only || engine.pinned.contains(key) || s.doors.contains(key))
+}
+
 /// The boxes that are doors now, at most as many as a tunnel takes. Each
 /// owner's first box goes before anyone's second, so nobody fills them all;
 /// then those heard of, then those that are doors already.
 pub fn wanted(engine: &Engine, now: u64) -> BTreeSet<String> {
     let have = engine.doors.tunnels.last_key_value().map(|t| &t.1.given);
     let mut boxes: Vec<((bool, bool), &str, &str)> = engine.state.nodes.values()
-        .filter(|n| n.capabilities.iter().any(|c| c == DOOR) && engine.fleet_takes(&n.key))
+        .filter(|n| n.capabilities.iter().any(|c| c == DOOR) && engine.fleet_takes(&n.key) && may(engine, &n.key))
         .map(|n| (
             (n.seen.saturating_add(HEARD) < now, !have.is_some_and(|h| h.contains(&n.key))),
             n.key.as_str(),
@@ -210,13 +241,14 @@ pub fn wanted(engine: &Engine, now: u64) -> BTreeSet<String> {
 
 /// A box may go on having a key it was given: it takes part, or its owner
 /// paused it. One that is only silent, or gave its place to another, is
-/// still in the fleet; one that was retired, removed or banned is not.
+/// still in the fleet; one that was retired, removed or banned is not, nor
+/// one that is not the owner's once only the owner has sites.
 pub fn trusted(engine: &Engine, key: &str) -> bool {
-    engine.fleet_takes(key)
+    may(engine, key) && (engine.fleet_takes(key)
         || match engine.fleet.boxes.get(key) {
             Some(j) => matches!(j.lifecycle, crate::fleet::Lifecycle::Active | crate::fleet::Lifecycle::Paused),
             None => engine.pinned.contains(key) && !engine.was_excluded(0, key),
-        }
+        })
 }
 
 /// What a door asks: the tunnels it has the key of

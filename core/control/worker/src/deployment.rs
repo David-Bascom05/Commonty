@@ -51,8 +51,8 @@ pub struct Deployment {
     /// secret TUNNEL_TOKEN
     #[serde(default)]
     pub tunnels: Option<Tunnels>,
-    /// where members' sites are (doors.rs): the domain, never Commonty's
-    /// own, and its zone in `tunnels`' account. None: no tunnel for sites is
+    /// fleet.json's `sites` (doors.rs): the domain, never Commonty's own but
+    /// for `owner_only`, and its zone in `tunnels`' account. None: no tunnel for sites is
     /// made, and no box is given a key
     #[serde(default)]
     pub sites_under: Option<crate::doors::Sites>,

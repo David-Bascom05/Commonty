@@ -225,12 +225,12 @@ fn doors_are_at_most_what_a_tunnel_takes_and_one_owner_does_not_fill_them() {
 
 #[test]
 fn sites_are_never_under_commontys_own_domain() {
-    let at = |d: &str| Sites { domain: d.into(), zone: "z".into(), own: None }.check(Some("commonty.org"));
+    let at = |d: &str| Sites { domain: d.into(), zone: "z".into(), own: None, ..Default::default() }.check(Some("commonty.org"));
     assert!(at("sites.example").is_ok());
     for d in ["commonty.org", "sites.commonty.org", "org", "", "Sites.example", "sites..example", "sites.example/x", "*.example"] {
         assert!(at(d).is_err(), "{d}");
     }
-    assert_eq!(Sites { domain: "sites.example".into(), zone: "z".into(), own: None }.name(), "*.sites.example");
+    assert_eq!(Sites { domain: "sites.example".into(), zone: "z".into(), own: None, ..Default::default() }.name(), "*.sites.example");
 }
 
 #[test]
@@ -239,4 +239,35 @@ fn a_controller_without_sites_keeps_nothing_of_them() {
     assert!(e.doors.is_empty());
     assert!(serde_json::to_value(&e).unwrap().get("doors").is_none());
     assert!(Doors::default().due(&BTreeSet::new(), |_| true, 9).is_none());
+}
+
+#[test]
+fn under_commontys_own_domain_only_the_owners_boxes_have_the_key() {
+    // as fleet.json says it
+    let said = |more: serde_json::Value| {
+        let mut v = serde_json::json!({ "domain": "commonty.org", "zone": "z" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value::<Sites>(v).unwrap()
+    };
+    assert!(said(serde_json::json!({ "ownerOnly": false, "doors": [], "own": null })).check(Some("commonty.org")).is_err());
+    let only = said(serde_json::json!({ "ownerOnly": true, "doors": [key(2)] }));
+    assert!(only.check(Some("commonty.org")).is_ok());
+    // exactly that domain: nothing above it or below
+    for d in ["org", "sites.commonty.org", "org.commonty"] {
+        let s = Sites { domain: d.into(), ..only.clone() };
+        assert_eq!(s.check(Some("commonty.org")).is_ok(), d == "org.commonty", "{d}");
+    }
+
+    let (mut e, mut w, mut now) = fleet(3);
+    e.pinned.insert(key(1));
+    w.run(&mut e, &mut now, 10, true, |_, _| {});
+    assert_eq!(w.open().len(), 3);
+    // switched to it: the third, some member's, is off the tunnel, and what it
+    // kept works no more
+    e.sites_under = Some(only);
+    assert_eq!(wanted(&e, now), [key(1), key(2)].into());
+    assert!(!trusted(&e, &key(3)));
+    w.run(&mut e, &mut now, 10, true, |_, _| {});
+    assert_eq!((w.open(), w.made), ([key(1), key(2)].into(), 2));
+    assert!(w.tunnels.values().all(|on| !on.contains(&key(3))));
 }

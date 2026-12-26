@@ -180,7 +180,55 @@ tried at Cloudflare.
 - A door that restarts connects again with the keys it has, without the
   controller. The controller's silence takes no door away.
 - The sites' domain cannot be Commonty's own, nor above or below it: the
-  controller then makes no tunnel.
+  controller then makes no tunnel. The one exception is the next section.
+
+### Under commonty.org for now
+
+David decided on 2026-12-26 that until sites have a domain of their own, his
+stand under `commonty.org` (`blog--david.commonty.org`), and nobody else has
+any. One object says so, `sites` in `fleet/fleet.json`: the app, the boxes and
+the controller read the same one. Its `ownerOnly` is what lets the domain be
+Commonty's own; without it everything refuses that domain as before.
+
+- **Whose:** the account the names log has as the fleet's owner, by its key and
+  not its username. A box shows only that account's sites, and only those placed
+  on the owner's own boxes; another member's correctly signed site gets 404 and
+  no door. The controller takes names and domains from no one else. The app
+  offers a site to nobody else.
+- **Names:** only `name--member` goes to the sites program. `git.commonty.org`,
+  `git-<box>.commonty.org` and every other name go where they went. A name that
+  could pass as Commonty's (`login--david`) is refused by the app, the box and
+  the controller (`name_ok`, compute.md).
+- **Records:** one in DNS for each site and open preview, no wildcard
+  (`core/control/worker/src/names.rs`), so the tunnel's key answers for no name
+  but the sites'. The owner's device says which sites are up; the controller
+  makes and removes the records, at most 100. It never changes or deletes a
+  record it did not make: it leaves the name alone and says why. The old
+  `*.commonty.org` can stay.
+- **Doors:** only the boxes pinned as the fleet's and those `doors` lists by key.
+  No other box is ever given the tunnel's key.
+- **The cookie stays open:** a script on a site can set a cookie for all of
+  `commonty.org`, and the browser then sends it to Commonty's pages. `commonty.org`
+  cannot go on the Public Suffix List. So only what the owner publishes themself
+  stands there, and what their build takes in is their risk. Commonty's pages
+  must not trust a cookie for that; none is to be added.
+- **Old passkeys:** a page under `commonty.org` may ask for keys made for that
+  name before they moved to `id.commonty.org` (accounts.md). Nothing in the log
+  says which name a key was made for, only when it was added. What it takes, in
+  the accounts part: Settings shows "made for the old address" at each passkey
+  and security key added before the app's first release with `id.commonty.org`
+  and not made again since, with one button that makes it again
+  (`app/device/src/account.rs`, `remake`); once the owner's list has none,
+  `LEGACY_RP_ID` and its branch in `through_key` go. Until then the risk is a page
+  the owner published asking the owner to touch such a key.
+
+**Moving to a domain of their own** is one change of that object: the new `domain`
+and `zone`, and no `ownerOnly`. The controller then makes a wildcard there, the
+boxes serve the new names, and a device brings each site up under its new address
+at its next look. The old records stay until this is added at Cloudflare, by
+hand: a redirect rule that sends `*--david.commonty.org` to the same name and path
+under the new domain (301). Cloudflare answers it, so no box needs a name under
+`commonty.org` again.
 
 ### A member's own domain
 
@@ -502,7 +550,12 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | One byte of a large file asked for again and again | the whole chunk counts | `over_http_a_byte_of_a_large_chunk_counts_as_the_chunk` |
 | A site's header clears the cookies of the sites beside it, or keeps a file at the edge for good | refused, and the edge is told 20 seconds at most | `a_repository_sets_no_cookie_and_ends_no_header`, `the_edge_asks_again_within_seconds_whatever_a_site_says` |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
-| A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
+| A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it. Under commonty.org only the owner has sites | |
+| Another member's site, or a name of Commonty's, is answered for under commonty.org | the owner's key, and names with `--` alone | `while_only_the_owner_has_sites_a_box_shows_nobody_elses`, `under_commontys_own_domain_its_other_names_stay_as_they_are`, `a_name_that_could_pass_as_commontys_is_not_shown` (`homes.rs`), `only_the_fleets_owner_asks_for_names_under_commontys_own_domain` (`core/control/worker/tests/fleet.rs`) |
+| The controller overwrites or deletes a DNS record that is not its own | it looks first, and touches only a name leading to a tunnel it made | `a_site_takes_no_name_that_has_a_record_and_leaves_it_when_it_goes`, `a_record_somebody_else_made_is_never_touched` (`core/control/worker/tests/tunnel.rs`) |
+| A job before the build ran on somebody else's box and slips files in | the deployment is refused, with the job named | `a_job_after_one_on_somebody_elses_box_knows_it` (`core/git/remote/src/runs.rs`), `sites_in_storage` |
+| Somebody the repository is shared with puts something live | only pushes signed by the owner's devices count in a repository of a person's (`Loaded::load`), so theirs go live when the owner merges them. Before that changes, theirs must wait for the owner's tap | |
+| Idle visitors use up the handles the box's storage needs | 512 at a time, the rest wait in the system's queue; 10 s to ask, 120 s without a byte | `idle_visitors_leave_the_box_its_handles` (`homes.rs`), `tests/sites/whole.py` with 20,000 |
 | A fault in the sites program reads other members' stored files, or reaches the box's network | **partly**: files are sealed on the device unless public, and it holds no key; of the network its account reaches the users service over https and answers the front door, nothing else of the box, the home or IPv6. It may read the store | `sites-whole`; `tests/lib/egress.sh` tries the rules without a VM |
 | A hostile box or door serves something else | **not stopped, found by chance**: the member's devices check at random, take the box out of the site and say so (A box is not trusted) | `a_box_that_changes_a_site_is_named_and_taken_out` (`core/sites/box/tests/homes.rs`), `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 | Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
@@ -511,7 +564,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | One member's boxes take every place on the tunnel, or hold up a change of its key | each owner's first box first; one change ends before the next | `doors_are_at_most_what_a_tunnel_takes_and_one_owner_does_not_fill_them`, `a_change_ends_though_boxes_come_and_go_or_do_not_answer` (same file) |
 | Two devices deploy at once, or a run is read twice | live is worked out from all builds; one run is one deployment | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 
-The cookie is David's to decide; no site goes live before.
+The cookie is why nobody but the owner has a site under `commonty.org`.
 
 ## Built again without a push
 
@@ -529,30 +582,43 @@ site. A member can write lines of their own instead; the tab then leaves them.
 
 ## Switching it on
 
-Off now: `fleet/fleet.json` has no top-level `sitesDomain`, no box's facts name
-`sites`, and the controller has no `sites_under`. (`compute.sitesDomain` there
-is an older line nothing reads.) In this order, each step after the one before:
+Off now: `sites` in `fleet/fleet.json` is null and no box's facts name `sites`. In
+this order, each step after the one before:
 
-1. Both groups in main: this one, then suspending, box checks, the tunnel, own
-   domains and the list of all sites.
-2. The box release made from that, the first after 0.49 with both groups, on
-   every box; its CI images are built anew (guest protocol 5).
-3. The app's release from the same main, so that every device reads the records.
-4. `sites-whole` and `sites-speed` green on that release's commit.
-5. **David:** a domain only for sites, not `commonty.org` nor under it, at
-   Cloudflare, and entered in the Public Suffix List (the cookie, Threats).
-6. **David:** an address for reports with someone who reads it (abuse@, the
-   report page), and an admin who has suspended a test site once.
-7. **David:** the controller's deploy with a Cloudflare key for that zone alone
-   and `sites_under` naming the domain: it makes the tunnel and the wildcard.
-8. The boxes' facts name `sites` with the domain; two boxes of different homes
-   answer for a test site through the tunnel, and one taken out loses the key.
-9. Top-level `sitesDomain` in `fleet/fleet.json`, and an app release with it: only
-   now does the app offer a site. One site of David's first, then everyone.
-10. Own domains later, by themselves: **David** turns Cloudflare for SaaS on,
-    which asks for a way to pay.
+1. Both hosting groups in main, `sites-whole`, `sites-speed` and `site-ci-vm`
+   green on that commit.
+2. The box release made from it, the first after 0.49 that holds both groups, on
+   the owner's boxes. Their CI images are built anew (guest protocol 5).
+3. The app's release from the same main, on the owner's devices.
+4. **David** makes a Cloudflare API token with two rights and no more: Account,
+   Cloudflare Tunnel, Edit; Zone, DNS, Edit, for the zone `commonty.org` alone.
+5. **David** gives it to the controller and nowhere else:
+   `npx wrangler secret put TUNNEL_TOKEN --name commonty-controller`
+6. `sites` in `fleet/fleet.json`:
+   `{ "domain": "commonty.org", "zone": "<the zone's id>", "ownerOnly": true, "doors": [] }`,
+   and `"sites": {}` in the facts of the owner's boxes that are to hold sites.
+   `doors` lists the keys of those that are not pinned in the fleet.
+7. The controller's deploy, which copies the object from the file: it makes the
+   tunnel, and no name leads anywhere yet.
+8. A box release and an app release with that file. The boxes' doors connect; the
+   Site tab appears for the owner.
+9. The first site, by the guide (`docs/guide/apps/git/site.md`) with
+   `docs/examples/site-page`, then `site-build`. Its record appears within a minute,
+   and it is opened from a phone off the home's network.
+10. One box off, then on: the page stays. The site taken down: its record is gone.
 
-Off again: `sitesDomain` out, then `sites` out of the facts; the files stay.
+Off again: `sites` null, and a deploy and releases; the files stay, and the names'
+records are taken away first, by taking each site down.
+
+What only this shows, as no test here can: the real Cloudflare, a tunnel from a
+real home, and a real box's CI. The DNS right covers all of the zone, mail's
+records too, as Cloudflare has none for single names: the controller's own rule is
+what keeps it to its own.
+
+Before anyone else has a site: a domain of their own on the Public Suffix List,
+an address for reports with someone who reads it, and an admin who has suspended
+a test site once. Members' own domains need Cloudflare for SaaS, which asks for a
+way to pay.
 
 ## Built and not yet
 
@@ -561,7 +627,7 @@ Previews only for members. A passed run's files become a deployment and go to th
 boxes where the repository has a site. The Site tab and `commonty site` set one
 up, go back, open previews, choose My hardware only and take the site down. The
 tab shows, and a site can be set up, only once `fleet/fleet.json` names
-`sitesDomain`; it does not. A preview ends within half an hour of its pull
+`sites`; it does not. A preview ends within half an hour of its pull
 request closing, while a device of the member is on.
 
 Tested: several boxes in one process, each with its store, program and front
@@ -572,8 +638,8 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: the tunnel itself (its code and tests are there, no controller is set
-to make it), the users Worker's order for withdrawals, reports and automatic
+Not yet: the tunnel itself (its code is tested against a stand-in for Cloudflare,
+refusals included, and no controller is set to make it), the users Worker's order for withdrawals, reports and automatic
 scanning. Members' own domains are built and tested against a made-up DNS and
 Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as

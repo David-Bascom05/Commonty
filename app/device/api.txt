@@ -62,6 +62,8 @@ crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String
 crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
+crate::account: impl Device :: pub fn sites_domain(&self) -> Option<String>
+crate::account: impl Device :: pub fn sites_owner_only(&self) -> bool
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
@@ -789,7 +791,6 @@ crate::signin: pub const DEFAULT_URL: &str
 crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
 crate::signin: pub fn fleet() -> serde_json::Value
-crate::signin: pub fn has(field: &str) -> bool
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
 crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>
