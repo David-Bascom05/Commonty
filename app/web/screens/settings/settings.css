@@ -1,16 +1,6 @@
-/* Settings: a column of sections on the left, the picked one's rows on the
-   right; on a phone the column is a list that opens each section. Each change
-   on a page of its own */
+/* Settings: what lies in its sections (the page itself is kit/settings.js);
+   each change on a page of its own */
 
-.settings { flex: 1; display: flex; }
-.settings > .side { width: 248px; flex-shrink: 0; padding: 28px 12px; border-right: 1px solid var(--line); }
-.settings > .side c-sidenav { position: sticky; top: 28px; }
-.settings > .page { flex: 1; min-width: 0; padding: 40px 56px; display: flex; flex-direction: column; gap: 28px; }
-.settings .page-title { display: none; }
-/* the gap between sections: the tab's own, and the same between sections
-   grouped inside one of its parts */
-.settings { --sect-gap: 36px; }
-.settings :not(.tab) > .sect + .sect { margin-top: var(--sect-gap); }
 .me-line { display: flex; align-items: center; gap: 16px; }
 .me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
 .me-line .names { display: flex; flex-direction: column; gap: 2px; }
@@ -37,12 +27,6 @@
 .flow form { display: contents; }
 
 @media (max-width: 720px) {
-  .settings { flex-direction: column; }
-  .settings > .side { width: auto; padding: 16px; border-right: 0; }
-  .settings > .page { padding: 20px 16px; gap: 20px; }
-  .settings.open > .side, .settings:not(.open) > .page { display: none; }
-  .settings .page-title { display: block; font-size: 22px; font-weight: 700; color: var(--navy); }
-  .settings { --sect-gap: 28px; }
   .flow { padding: 20px 16px; }
   .flow .card-in { padding: 24px 20px; }
 }

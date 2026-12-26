@@ -13,5 +13,5 @@ export function programsTab() {
       : el("p", { className: "meta", text: "No program has a key. Make one under Files, Buckets." }));
   };
   invoke("buckets", { action: { do: "list" } }).then(draw).catch(fail);
-  return list;
+  return el("c-sections", { className: "tab" }, list);
 }

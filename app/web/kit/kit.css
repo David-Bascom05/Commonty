@@ -238,6 +238,7 @@ c-sidenav button[aria-selected="true"] { background: var(--picked); color: var(-
 c-sidenav button .icon { color: var(--ink-4); }
 c-sidenav button[aria-selected="true"] .icon { color: var(--green); }
 c-sidenav .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-sidenav .note { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: 500; color: var(--ink-4); }
 c-sidenav .i-back { display: none; transform: rotate(180deg); }
 
 /* c-row */

@@ -104,6 +104,58 @@ const open = async (p, { screen, params, ready }, what) => {
   // drawn, and what its answers made taller placed again
   await p.rest();
 };
+// The settings page itself (app/web/kit/settings.js): the list, the search,
+// back, and a page with one section alone
+async function settingsPage(p, phone) {
+  const hold = (ok, what) => { if (!ok) failed.push(`the settings page${phone ? " on a phone" : ""}: ${what}`); };
+  const type = (text) => p.run(`(() => { const i = document.querySelector("c-settings c-search input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  const names = "[...document.querySelectorAll('c-settings c-sidenav .label')].map((x) => x.textContent)";
+  await open(p, settings("device"), "This device");
+  const sections = await p.run("document.querySelector('c-settings').sections.map((s) => [s.key, s.label, (s.find ?? []).map((f) => [f].flat()[0])])");
+  if (phone) {
+    hold(await p.run("!document.querySelector('c-settings > .side').checkVisibility()"), "the list shows beside an open section");
+    await p.key("Escape", 27); await p.rest();
+    hold(await p.run("document.querySelector('c-settings > .side').checkVisibility() && !document.querySelector('c-settings > .page').checkVisibility()"), "Esc does not go back to the list");
+  } else {
+    // what a search says is on a page is there, by that name
+    for (const [key, label, find] of sections) {
+      await open(p, settings(key), label);
+      const there = await p.run("[...document.querySelectorAll('c-settings .page :is(c-row .title .text, h2, c-button button)')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim())");
+      for (const f of find) hold(there.includes(f), `a search finds “${f}” in ${label}, where it is not`);
+      const far = await p.run(`[...document.querySelectorAll("c-settings .page c-row")].map((r) => {
+        const range = document.createRange(), words = r.querySelector(".title"), end = r.querySelector(".acts > *");
+        if (!words || !end) return 0;
+        range.selectNodeContents(words);
+        return end.getBoundingClientRect().left - range.getBoundingClientRect().right;
+      }).reduce((a, b) => Math.max(a, b), 0)`);
+      hold(far < 420, `${label}: a control is ${Math.round(far)} px from its words`);
+    }
+    await open(p, settings("device"), "This device");
+  }
+  // a search: the row itself is shown, wherever it is
+  await type("subtitles lang");
+  hold((await p.run(names)).join() === "Language", `a search for a row finds ${await p.run(names)}`);
+  await p.key("Enter", 13, "\r");
+  await p.until("document.querySelector('c-settings c-row.found')", "the row looked for");
+  hold(await p.run("document.querySelector('.found .text').textContent === 'Language' && document.querySelector('c-settings .page-title').textContent === 'Movies' && document.activeElement.closest('c-row') === document.querySelector('.found')"), "the row looked for is not where the keyboard is");
+  if (phone) { await p.run("document.activeElement.blur()"); await p.key("Escape", 27); await p.rest(); }
+  await type("zzzz");
+  hold(await p.run("document.querySelector('c-settings .none').checkVisibility()"), "nothing found is not said");
+  await p.key("Escape", 27);
+  hold((await p.run(names)).length === sections.length, "Esc in the search does not bring the list back");
+  // one section alone: no list, its name and an arrow back, and Esc does the same
+  await p.run(`(() => {
+    const e = Object.assign(document.createElement("c-settings"), { label: "Shop settings", back: "Shop", active: "one", sections: [{ key: "one", label: "One", find: ["A"] }], body: document.createElement("c-sections") });
+    window.__backs = []; e.addEventListener("back", (x) => window.__backs.push(x.detail));
+    document.getElementById("view").replaceChildren(e);
+  })()`);
+  await p.rest();
+  hold(await p.run("!document.querySelector('c-settings .side') && document.querySelector('c-settings .page-title').checkVisibility() && document.querySelector('c-settings .page-title').textContent === 'Shop settings'"), "one section alone has a list, or no name");
+  await p.key("Escape", 27);
+  if (!phone) await p.run("document.querySelector('c-settings .to button').click()");
+  hold((await p.run("window.__backs.join()")) === (phone ? "out" : "out,out"), `back from one section alone: ${await p.run("window.__backs.join()")}`);
+  hold(!(await p.run("window.__errors.splice(0).join()")), "an error on the page");
+}
 await Promise.all(SIZES.map(async ([width, height]) => {
   const p = await page(b, { width, height, still: true, script: APP });
   await p.open(site.url);
@@ -117,6 +169,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
     looked++;
     if (pictures) await writeFile(join(pictures, `${at.name.replace(/[^a-z]+/gi, "-")}-${width}.png`), await p.shot());
   }
+  if (width === 1440 || width === 390) try { await settingsPage(p, width === 390); } catch (e) { failed.push(`the settings page, ${width}: ${e.message}`); }
   if (width === 1920) try {
     // a section in use grows: each of the others stays in its column
     await open(p, PAGES[0], "Settings, for a section that grows");

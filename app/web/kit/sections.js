@@ -7,7 +7,7 @@
 "use strict";
 
 // the narrowest a column is, and the space between two (kit.css has it too)
-const COLUMN = 480, GAP = 32;
+const COLUMN = 480, GAP = 32, ROOMY = 640;
 
 /** Which column each of a run of sections goes in, by their heights: 0 left, 1 right */
 export function sides(heights) {
@@ -65,6 +65,8 @@ class Sections extends HTMLElement {
       const on = all.includes(c);
       c.classList.toggle("half", on);
       if (!on) c.classList.remove("right");
+      // wide enough that a row's end is far from its words (settings.js)
+      c.classList.toggle("roomy", (on ? (this.clientWidth - GAP) / 2 : this.clientWidth) >= ROOMY);
     }
     if (!(this.used && shape === this.shape)) this.at = beside.flatMap((r) => sides(r.map((c) => c.offsetHeight + GAP)));
     this.shape = shape;

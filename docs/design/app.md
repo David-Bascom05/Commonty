@@ -302,6 +302,14 @@ Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.
 
+An app's settings are a `c-settings` (`kit/settings.js`), over the window's
+whole width: its sections in a list on the left, the picked one on the right
+with a control beside its words and not at the far end of the row; one section
+alone has no list. Many rows get a search field, which goes to the row itself:
+each section says in `find` what is on it, by the names that stand there, and
+`widths-window` checks that they do. The arrow and Esc go back; on a phone the
+list comes first and a section opens over it.
+
 A page of settings, or of any sections, is a `c-sections` (`kit/sections.js`)
 and has no width of its own: its sections lie in two columns where two of
 480 px fit, and in one below that. Fields that would stand in a narrow strip

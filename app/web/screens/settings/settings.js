@@ -4,7 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
-import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
+import { invoke, take, status, go, refresh, toast, fail, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
@@ -16,7 +16,7 @@ import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
-import { mineOn, catalog } from "../../apps.js";
+import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
@@ -642,6 +642,24 @@ window.addEventListener("commonty-agent", () => { if (here() === "settings" && d
 let unshare = null;
 const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Settings";
 
+// what a search looks for in each tab: its rows and headings by their titles,
+// and what else they may be called (kit/settings.js)
+const FIND = {
+  account: () => ["Devices", "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
+  apps: () => built().map((a) => a.name),
+  movies: () => [["Look up posters and details", "tmdb"], "Subtitles", ["Language", "subtitles"], ["Size", "subtitles text"], "Downloads", ["Remove once watched", "delete"], "Episodes kept ahead"],
+  music: () => [["Subsonic apps", "server phone"], ["Look-ups", "lyrics covers"], ["Import", "songs"], "In your library"],
+  pages: () => [["Open where I left off", "start"], ["Markdown shortcuts", "typing"]],
+  admin: () => [["Invites", "email people"], "Members", ["Box records", "key"], "Boxes in the fleet"],
+  storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
+  hardware: () => ["Your boxes", ["In the fleet", "boxes"]],
+  monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
+  device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
+    ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
+  network: () => ["Networks", ["Forwards", "port localhost"], ["Join through the system", "vpn"]],
+  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services", ["Claim ticket for an install stick", "box"]],
+};
+
 export const settings = {
   frame: "app",
   service: "Settings",
@@ -673,15 +691,9 @@ export const settings = {
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
-    bar.addEventListener("change", (e) => {
-      go("settings", { tab: e.detail });
-      if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
-    });
     const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, music: musicTab, pages: pagesTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
-    return el("div", { className: `settings${opened ? " open" : ""}` },
-      el("nav", { className: "side" }, bar),
-      el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
+    return el("c-settings", { className: "settings", sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
+      onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },
   sub: (p) => p.tab !== undefined,
   leave() { unshare?.(); unshare = null; },
