@@ -590,10 +590,12 @@ c-repohead .forked a { color: var(--link); }
 .git .run-by { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .git .run-by a { color: var(--link); }
 .git .run-graph { padding: 18px; margin-bottom: 16px; overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--panel); }
-.git .run-graph .plane { position: relative; }
-.git .run-graph svg { position: absolute; inset: 0; pointer-events: none; }
+/* every box and the lines lie in one cell, each moved to its place by its margins */
+.git .run-graph .plane { display: grid; }
+.git .run-graph .plane > * { grid-area: 1 / 1; place-self: start; }
+.git .run-graph svg { pointer-events: none; }
 .git .run-graph polyline { fill: none; stroke: var(--ink-off); stroke-width: 1.5; }
-.git .run-graph .node { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; padding: 7px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); }
+.git .run-graph .node { box-sizing: border-box; display: flex; flex-direction: column; padding: 7px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); }
 .git .run-graph .of { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 8px; font-size: var(--t-sm); }
 .git .run-graph .of b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .run-graph .of span { flex: none; color: var(--ink-3); }
