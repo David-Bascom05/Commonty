@@ -122,19 +122,10 @@ in
   workspace =
     sources:
     let
-      # what a member's own build script needs: the ggml engine builds whisper.cpp and llama.cpp with CMake, and the graphics
-      # card's backend when glslc and Vulkan's headers are here (the loader itself is opened at run time)
+      # what a member's own build script needs: the ggml engine builds whisper.cpp and llama.cpp with CMake
       ownTools = {
         commonty-ai-engine = {
-          nativeBuildInputs = [
-            pkgs.cmake
-            pkgs.shaderc
-          ];
-          buildInputs = [
-            pkgs.vulkan-headers
-            pkgs.vulkan-loader
-            pkgs.spirv-headers
-          ];
+          nativeBuildInputs = [ pkgs.cmake ];
           dontUseCmakeConfigure = true;
         };
       };

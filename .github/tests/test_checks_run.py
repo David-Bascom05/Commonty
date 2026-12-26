@@ -113,7 +113,6 @@ FILES = {
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
-    "tests/dictation-gpu.sh": None,  # by hand, on a computer with a graphics card
     "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),

@@ -53,10 +53,9 @@ fn main() {
         "commonty_engine" => 0,
         "mtmd" | "whisper" | "llama" => 1,
         "ggml" => 2,
-        "ggml-cpu" | "ggml-vulkan" => 3,
-        "commonty_vk" => 4,
-        "ggml-base" => 5,
-        _ => 6,
+        "ggml-cpu" => 3,
+        "ggml-base" => 4,
+        _ => 5,
     };
     let mut names: Vec<(i32, String, PathBuf)> = libs
         .iter()

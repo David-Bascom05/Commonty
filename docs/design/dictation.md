@@ -979,12 +979,10 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
   takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
   (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
-- **Graphics cards.** The engine is built with ggml's Vulkan backend when the build has Vulkan's headers and `glslc` (Nix: `shaderc`, `vulkan-headers`), and opens the
-  system's Vulkan loader at run time (`native/vk_shim.cpp`), so that a computer without a loader or a card starts and uses the processor. The device is the strongest by
+- **Graphics cards.** No package has a graphics backend yet, so its sources are not in the tree: Dictation computes on the processor. In a build that has one, the device is the strongest by
   memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.
   The card makes its programs the first time it is asked (6 to 9 s on the RTX): that is done at load, with a second of quiet, so that the first dictation does not
-  pay for it. When a process does not answer, the next one is started with `COMMONTY_ENGINE_CPU=1`: the card may be what failed. **Proved here with Mesa's software
-  Vulkan (lavapipe), which runs the whole path and says nothing of speed; the card itself is the laptop's to measure:** `sh tests/dictation-gpu.sh`.
+  pay for it. When a process does not answer, the next one is started with `COMMONTY_ENGINE_CPU=1`: the card may be what failed.
 
 ## Translate mode (Live Translator)
 
@@ -1048,9 +1046,8 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   claims; settings.
 
 - `core/ai/engine`: whisper.cpp v1.9.6 and llama.cpp b9999 vendored with one
-  ggml (the CPU backend built; the Vulkan and Metal sources are in the tree but
-  `GGML_VULKAN` was never set, so the engine ran on the processor only: an earlier
-  version of this page said "built, not run", which was wrong), llama.cpp's audio input
+  ggml (the processor's backend only; `vendor.py` writes the folder, docs/internal/dependencies.md),
+  llama.cpp's audio input
   (`mtmd`), our own C layers, the runtime's `Backend` over them (speech to text with
   Qwen3-ASR or Whisper, chat), and Silero voice activity. Tested on the CPU.
   `build.rs` builds it with CMake for Linux, Windows (MSVC and MinGW) and the

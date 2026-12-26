@@ -62,8 +62,30 @@ let
   tested = m: ((rust.tested m).override (old: {
     testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}\nexport COMMONTY_TEST_VAD_MODEL=${vadModel}\nexport COMMONTY_TEST_ASR_MODEL=${asrModel}\nexport COMMONTY_TEST_ASR_PROJECTOR=${asrProjector}";
   })).test;
+  # engine/vendor is what upstream's two commits and our patches make, and no file of it was changed by hand
+  upstream = name: hash: let v = lib.head (lib.filter (u: u.name == name) vendored); in pkgs.fetchzip {
+    url = "${v.url}/archive/${v.commit}.tar.gz";
+    inherit hash;
+  };
+  # the commits, as vendor.py wrote them on top of vendor/FILES: `# <name>: <address> <tag> <commit>, licence ...`
+  vendored = lib.concatMap (l: let m = builtins.match "# ([^ :]+): ([^ ]+) [^ ]+ ([0-9a-f]{40}), .*" l; in lib.optional (m != null) {
+    name = lib.elemAt m 0;
+    url = lib.elemAt m 1;
+    commit = lib.elemAt m 2;
+  }) (lib.splitString "\n" (builtins.readFile ./engine/vendor/FILES));
+  vendorIsUpstream = pkgs.runCommand "commonty-ai-engine-vendor" { nativeBuildInputs = [ pkgs.python3 pkgs.patch ]; } ''
+    mkdir from
+    ln -s ${upstream "llama.cpp" "sha256-X3IOGpbYJ682ZG6ImlC7d3kHhc2KkfVf31ezZh7M0T8="} from/llama.cpp
+    ln -s ${upstream "whisper.cpp" "sha256-FAlGoCPE/Y9nB16GSNAYjAN6ddvgQMk6siiUFRzAx2I="} from/whisper.cpp
+    python3 ${lib.fileset.toSource {
+      root = ./engine;
+      fileset = lib.fileset.unions [ ./engine/vendor.py ./engine/patches ./engine/vendor ];
+    }}/vendor.py --same --from "$PWD/from"
+    touch $out
+  '';
 in
 pkgs.linkFarm "commonty-ai-tests" [
+  { name = "engine-vendor"; path = vendorIsUpstream; }
   { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
   { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }

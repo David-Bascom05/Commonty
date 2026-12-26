@@ -2,8 +2,8 @@
 // language model fed the sound's encoding. Flat arguments only; the answer is greedy and the same every time.
 #include "llama.h"
 #include "mtmd.h"
-#include "mtmd-helper.h"
 #include "shim_dev.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -24,11 +24,65 @@ struct ce_asr {
 
 int ce_asr_run(ce_asr * a, const float * pcm, int n, const char * context, const char * language, int max_new, char * out, int cap, char * lang_out, int lang_cap, char * why, size_t room);
 
+// Reads the prompt into the model: its words, and in the marker's place the sound, encoded. (llama.cpp has this in
+// mtmd-helper.cpp, which also opens sound and picture files and brings two libraries for that: ours are samples already.)
+static int read_in(ce_asr * a, const mtmd_input_chunks * chunks) {
+    llama_pos past = 0;
+    const size_t count = mtmd_input_chunks_size(chunks);
+    for (size_t c = 0; c < count; c++) {
+        const mtmd_input_chunk * chunk = mtmd_input_chunks_get(chunks, c);
+        const auto type = mtmd_input_chunk_get_type(chunk);
+        const llama_token * words = nullptr;
+        float * sound = nullptr;
+        size_t n = 0;
+        // a model with positions of more than one part (time, height, width) is given each sound position in all of them
+        int parts = 1;
+        if (type == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+            words = mtmd_input_chunk_get_tokens_text(chunk, &n);
+        } else if (type == MTMD_INPUT_CHUNK_TYPE_AUDIO) {
+            if (mtmd_encode_chunk(a->mm, chunk) != 0) return -1;
+            sound = mtmd_get_output_embd(a->mm);
+            n = mtmd_input_chunk_get_n_tokens(chunk);
+            if (mtmd_decode_use_mrope(a->mm)) parts = 4;
+        } else {
+            return -1;
+        }
+        const size_t width = sound ? llama_model_n_embd_inp(a->model) : 0;
+        for (size_t at = 0; at < n; at += a->n_batch) {
+            const int k = (int) std::min<size_t>(a->n_batch, n - at);
+            std::vector<llama_pos> pos((size_t) k * parts);
+            for (int p = 0; p < parts; p++) {
+                for (int i = 0; i < k; i++) pos[(size_t) p * k + i] = past + i;
+            }
+            llama_seq_id zero = 0;
+            std::vector<int32_t> of(k, 1);
+            std::vector<llama_seq_id *> seq((size_t) k + 1, &zero);
+            seq[k] = nullptr;
+            std::vector<int8_t> told(k, 0);
+            told[k - 1] = c + 1 == count && at + k == n;
+            llama_batch b{k, words ? const_cast<llama_token *>(words + at) : nullptr, sound ? sound + at * width : nullptr,
+                pos.data(), of.data(), seq.data(), told.data()};
+            if (llama_decode(a->ctx, b) != 0) return -1;
+            past += k;
+        }
+    }
+    return 0;
+}
+
 static void say(char * why, size_t room, const char * what) {
     if (why && room) std::snprintf(why, room, "%s", what);
 }
 
 static bool g_asr_backends = false;
+
+// where the audio part runs is told to llama.cpp by this name in the environment; none: where it likes
+static void set_device(const char * name) {
+#if defined(_WIN32)
+    _putenv_s("MTMD_BACKEND_DEVICE", name ? name : "");
+#else
+    if (name) setenv("MTMD_BACKEND_DEVICE", name, 1); else unsetenv("MTMD_BACKEND_DEVICE");
+#endif
+}
 
 // `use_gpu`: the model's layers and the audio encoder go to the best device ggml finds (when this build has one); the
 // caller opens again with 0 if that fails. `why` says what failed.
@@ -42,10 +96,10 @@ ce_asr * ce_asr_open(const char * model_path, const char * mmproj_path, int use_
         mp.devices = only;
         mp.n_gpu_layers = 999;
         mp.main_gpu = 0;
-        setenv("MTMD_BACKEND_DEVICE", ggml_backend_dev_name(gpu), 1);
+        set_device(ggml_backend_dev_name(gpu));
     } else {
         mp.n_gpu_layers = 0;
-        unsetenv("MTMD_BACKEND_DEVICE");
+        set_device(nullptr);
     }
     use_gpu = gpu != nullptr;
     mp.use_mmap = true;
@@ -112,8 +166,7 @@ int ce_asr_run(ce_asr * a, const float * pcm, int n, const char * context, const
     if (rc != 0) { mtmd_input_chunks_free(chunks); say(why, room, "the sound could not be prepared"); return -1; }
     llama_memory_clear(llama_get_memory(a->ctx), true);
     llama_sampler_reset(a->smpl);
-    llama_pos n_past = 0;
-    rc = mtmd_helper_eval_chunks(a->mm, a->ctx, chunks, 0, 0, a->n_batch, true, &n_past);
+    rc = read_in(a, chunks);
     mtmd_input_chunks_free(chunks);
     if (rc != 0) { say(why, room, "the sound could not be run through the model"); return -1; }
     std::string raw;
