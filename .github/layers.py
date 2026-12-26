@@ -39,6 +39,8 @@ LAYERS = {
     "core/feed": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
+    # members' sites: what is live, and what a box serves of it
+    "core/sites": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,
@@ -66,6 +68,7 @@ LAYERS = {
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
+    "core/sites/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
     "core/ci": "git",  # Git and its CI are one app

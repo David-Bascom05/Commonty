@@ -1,0 +1,29 @@
+[package]
+name = "commonty-sites-box"
+description = "Members' sites on a box: put in the member's space by their device, served from there"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+commonty-buckets = { path = "../../buckets" }
+commonty-compute-core = { path = "../../compute/core" }
+commonty-sites = { path = ".." }
+commonty-storage = { path = "../../storage/store" }
+commonty-storage-net = { path = "../../storage/net" }
+axum = "0.8"
+hex = "0.4"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+commonty-transport = { path = "../../transport" }
+ed25519-dalek = "2"
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519"] }
+tempfile = "3"

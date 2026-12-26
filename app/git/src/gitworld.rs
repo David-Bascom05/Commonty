@@ -109,7 +109,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_sites(Some("sites.example".into()))
     }
 
     pub fn storage(&self) -> PathBuf {
@@ -222,6 +222,50 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-m", path])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+}
+
+impl World {
+    /// `text` pushed as the repository's front page, and the files its build
+    /// leaves kept as its site's next deployment, as a passed run's are
+    /// (ci.rs, deploy_site)
+    pub fn push_site(&self, repo: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["checkout", "--quiet", "-B", "site"])?;
+        self.stock_git(&work, &["fetch", "--quiet", &remote, "main"])?;
+        self.stock_git(&work, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
+        std::fs::write(work.join("index.html"), text).map_err(|e| format!("index.html: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", text])?;
+        self.stock_git(&work, &["push", "--quiet", &remote, "site:main"])?;
+        let left = self.root.join("site.tar");
+        let to = format!("--output={}", left.display());
+        let folder = format!("--prefix={}/", commonty_sites::build::ARTIFACT);
+        self.stock_git(&work, &["archive", "--format=tar", &folder, &to, "HEAD^{tree}"])?;
+        let commit = std::fs::read_to_string(work.join(".git/refs/heads/site")).map_err(|e| e.to_string())?;
+        let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
+        let _ = c.sync();
+        let turn = commonty_git::sites::now(&mut c, repo)?.map_or(0, |n| n.deployments.len()) as u64 + 1;
+        let built = commonty_git::sites::Built { commit: commit.trim(), branch: "main", pull: None, turn, now: commonty_app_device::device::now() };
+        let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
+        let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
+        commonty_git::sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the site")?;
+        let log = self.root.join("site.log");
+        std::fs::write(&log, format!("built: {text}\n")).map_err(|e| e.to_string())?;
+        let run = commonty_git::ci::Run {
+            run: format!("site-{turn}"),
+            commit: commit.trim().into(),
+            workflow: commonty_git::siteapp::FILE.into(),
+            job: "build".into(),
+            conclusion: "success".into(),
+            started: built.now,
+            finished: commonty_app_device::device::now(),
+        };
+        let log = commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log };
+        commonty_git::ci::store(&mut c, repo, run, &[log], &[], &fresh)?;
+        self.run(Action::Refresh { repo: Some(repo.into()) }).map(|_| ())
     }
 }
 
