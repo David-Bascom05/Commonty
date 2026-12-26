@@ -15,6 +15,8 @@ A commit is one saved change, with who made it, when and why.
 
 Click **Older commits** at the end of the list for more.
 
+A changed 3D part, picture, table or KiCad file shows [before and after](compare.md).
+
 ## The files as they were
 
 1. Open the commit.
@@ -29,7 +31,7 @@ Click **Older commits** at the end of the list for more.
 
 - **No commit matches**: **Search commits** looks only at the commits already in the list, by message, author and id. Click **Older commits** and it looks at those too.
 - **More files changed than are shown here.**: the commit is very large. [Clone the repository](clone.md) to see all of it.
-- **Binary file, not shown**: the file is not text.
+- **Binary file, not shown**: the file is not text, and not one that Git can draw.
 
 ## Related
 
