@@ -131,7 +131,7 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
     assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
     // the bytes a copy is made of are the locked file's, and it cannot be changed yet
     assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
-    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("encrypted"));
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("Save without the password"));
     // locked ones count to the most that are open, and a lock drops them
     let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
     assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
