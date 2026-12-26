@@ -151,6 +151,18 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
     match part {
         "founds" => found(&d, SPACES[0]),
         "adds" => adds(&d, "ann", 10, at),
+        "plans" => {
+            let space = id(&org(&d, json!({ "do": "found", "name": "ann-plans", "kind": "family" })));
+            d.shared_save_file(&space, "Plans/next.txt", b"nobody asked in yet").unwrap();
+            assert_eq!(d.shared_things(&space).unwrap().len(), 1);
+        }
+        "new-plans" => {
+            let said: Value = match d.shared_things(&spaces(&d)["ann-plans"]) {
+                Ok(files) => files.iter().map(|f| json!([f.name, f.size])).collect(),
+                Err(e) => e.into(),
+            };
+            std::fs::write(at.join("new-plans.json"), said.to_string()).unwrap();
+        }
         "new-adds" => {
             let picture = id(&d.photos_add(vec![("again.jpg".into(), jpeg(77), 1_700_000_500)]).unwrap()[0]);
             for (name, space) in spaces(&d) {
@@ -245,4 +257,22 @@ fn the_new_device_adds_to_what_is_shared_and_the_others_see_it() {
             assert_eq!(of[space]["album"]["entries"].as_array().unwrap().len(), 4, "{space}");
         }
     }
+}
+
+/// The space's file, on a new device with nobody else's device on since the
+/// loss: the keys are in ann's own storage (docs/design/shared-content.md,
+/// Device persistence and recovery)
+#[test]
+fn a_space_opens_on_the_new_device_with_nobody_else_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path();
+    let stands = stands(at, 3);
+    play("shared-signs-up", at);
+    play("shared-plans", at);
+    loses(at, "ann");
+    play("shared-new", at);
+    play("shared-new-plans", at);
+    let said = read(at, "new-plans.json");
+    stands.rt.shutdown_background();
+    assert_eq!(said, json!([["Plans/next.txt", 19]]));
 }
