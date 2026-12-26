@@ -1126,15 +1126,22 @@ impl MusicExt for Device {
                 let mut home = shelf.home();
                 let (songs, more) = shelf.songs();
                 home["songs"] = json!(songs);
-                home["asking"] = json!(false);
+                home["asking"] = json!(shelf.is_filling());
                 // `kept`: only drawn again, as after a row came
                 if (home["old"] == true || more) && action["kept"] != true {
                     home["asking"] = json!(self.behind("music", move |s| {
                         let device = s.device();
                         // this sitting alone: not on into the next one after a lock
-                        shelf.refresh(&|| s.now(), &|| device.tell_page("music"));
+                        let filling = shelf.filling();
+                        // the songs of the popular row before the rows further down
+                        let songs = std::cell::Cell::new(true);
+                        shelf.refresh(&|| s.now(), &|| {
+                            device.tell_page("music");
+                            if songs.replace(false) { shelf.refresh_songs(&|| s.now(), &|| device.tell_page("music")); device.tell_page("music"); }
+                        });
                         device.tell_page("music");
-                        shelf.refresh_songs(&|| s.now());
+                        shelf.refresh_songs(&|| s.now(), &|| {});
+                        drop(filling);
                         // and once at the end, whatever came: a Home with no row at all waits for no more
                         device.tell_page("music");
                     }));
