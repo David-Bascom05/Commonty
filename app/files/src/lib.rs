@@ -2,12 +2,13 @@
 //! the person's own files as a folder, ~/Commonty, to open, play and copy
 //! from. It is mounted read-only, so the system itself refuses every change.
 //! Off until it is turned on in Files' own settings. And the search inside
-//! them (docs/design/search.md)
+//! them (docs/design/search.md), and Excel files changed (docs/design/sheets-edit.md)
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
 mod mount;
 mod search;
+mod sheets;
 #[cfg(all(test, target_os = "linux"))]
 mod folder_test;
 #[cfg(target_os = "linux")]
@@ -18,6 +19,7 @@ use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
 
 pub use search::search;
+pub use sheets::{of_book, sheet};
 
 pub(crate) const APP: &str = "files";
 

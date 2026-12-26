@@ -1153,6 +1153,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sheets" = rec {
+      packageId = "commonty-sheets";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sheets";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -6311,6 +6321,10 @@ rec {
             packageId = "commonty-shared-pdf";
           }
           {
+            name = "commonty-sheets";
+            packageId = "commonty-sheets";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7149,6 +7163,10 @@ rec {
           {
             name = "commonty-power";
             packageId = "commonty-power";
+          }
+          {
+            name = "commonty-sheets";
+            packageId = "commonty-sheets";
           }
           {
             name = "commonty-storage";
@@ -12016,6 +12034,26 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-sheets" = rec {
+        crateName = "commonty-sheets";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sheets; };
+        libName = "commonty_sheets";
+        dependencies = [
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

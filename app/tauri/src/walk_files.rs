@@ -113,6 +113,21 @@ pub fn files(action: &Value) -> Result<Value, String> {
             }).collect();
             Ok(json!({ "hits": if query.is_empty() { Vec::new() } else { hits }, "more": false, "left": if text("query") == "ladder" { 3 } else { 0 } }))
         }
+        // changed by the same code as the person's own (app/files/src/sheets.rs); a save goes nowhere
+        "sheet" => {
+            use commonty_app_device::files::Sheet;
+            static BOOK: Mutex<Option<commonty_sheets::Book>> = Mutex::new(None);
+            let mut book = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            let ask: Sheet = serde_json::from_value(action["ask"].clone()).map_err(|e| e.to_string())?;
+            let (file, no) = (include_bytes!("walk_files/budget.xlsx"), "This spreadsheet is not open.");
+            match &ask {
+                Sheet::Open { sum, .. } if *sum == commonty_sheets::sum(file) => { *book = Some(commonty_sheets::Book::open(file.to_vec()).map_err(|e| e.0)?); Ok(json!({ "session": 1 })) }
+                Sheet::Open { .. } => Err("another file".into()),
+                Sheet::Close { .. } => { *book = None; Ok(Value::Null) }
+                Sheet::Save { .. } => { let b = book.as_mut().ok_or(no)?; b.save().map_err(|e| e.0)?; let at = b.mark(); b.kept(at); Ok(json!({ "beside": false })) }
+                _ => commonty_app_files::of_book(book.as_mut().ok_or(no)?, &ask),
+            }
+        }
         "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
         "rename" | "move" | "moveBack" => {

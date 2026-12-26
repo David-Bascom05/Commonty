@@ -6,6 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/tabs.js";
+import { editing } from "./sheets-edit.js";
 import { general } from "./read/format.js";
 import { where } from "./where.js";
 
@@ -43,22 +44,51 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 // how far down in `a`, sorted, `x` stands
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
-export function make({ of, root, body, size, offer, ask, plainly }) {
+export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   let books = null, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
-  const looks = { old: new Map(), now: new Map() }, kept = new Map(), chosen = {}, places = new Map();
+  const looks = { old: new Map(), now: new Map() }, kept = new Map(), used = new Set(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
   const inner = el("div", { className: "in" }, ...panes.flat());
-  const over = el("div", { className: "over", tabIndex: 0, role: "region", ariaLabel: of.name, onscroll: () => later() }, inner);
-  const tabs = el("c-tabs", { className: "pv-sheets", ariaLabel: "Sheets", onchange: (e) => pick(Number(e.detail)) });
-  const box = el("div", { className: "pv-sheet" }, over, tabs);
+  const over = el("div", { className: "over", tabIndex: 0, role: "region", ariaLabel: of.name, onscroll: () => { edit?.place(); later(); } }, inner);
+  const tabs = el("c-tabs", { className: "pv-sheets", ariaLabel: "Sheets", onchange: (e) => { edit?.left(); pick(Number(e.detail)); } });
+  const edit = of.edit && !of.change ? editing({ of, ask, body, root, tools, over, view: {
+    sheet: () => at, name: () => books?.[side].names[at.no], letters, redraw: () => { drawnAs = ""; later(); },
+    // where it is in the window of the sheet: what stands still does not scroll
+    rect(r, c, r2, c2) {
+      const [fr, fc] = frozen, x = first + lefts[c] - (c < fc ? 0 : over.scrollLeft), y = HEAD + at.tops[r] - (r < fr ? 0 : over.scrollTop);
+      return { x, y, w: lefts[c2 + 1] - lefts[c], h: at.tops[r2 + 1] - at.tops[r] };
+    },
+    hit(e) {
+      const b = over.getBoundingClientRect(), { tops, shown } = at, columns = at.lefts.length - 1, [fr, fc] = frozen;
+      let x = e.clientX - b.left - first, y = e.clientY - b.top - HEAD;
+      if (x < 0 || y < 0 || x >= over.clientWidth - first || y >= over.clientHeight - HEAD) return null;
+      if (x >= lefts[fc]) x += over.scrollLeft;
+      if (y >= tops[fr]) y += over.scrollTop;
+      return x >= lefts[columns] || y >= tops[shown] ? null : [find(tops, y), find(lefts, x)];
+    },
+    first: () => [frozen[0] || find(at.tops, over.scrollTop), frozen[1] || find(lefts, over.scrollLeft)],
+    reveal(r, c) {
+      const { tops } = at, [fr, fc] = frozen, w = over.clientWidth - first, h = over.clientHeight - HEAD;
+      if (r >= fr) over.scrollTop = Math.max(Math.min(over.scrollTop, tops[r] - tops[fr]), tops[r + 1] - h);
+      if (c >= fc) over.scrollLeft = Math.max(Math.min(over.scrollLeft, lefts[c] - lefts[fc]), lefts[c + 1] - w);
+    },
+    font(r, c) {
+      let look = 0;
+      for (const cells of kept.values()) { const one = cells?.find((x) => x.r === r && x.c === c); if (one) { ({ look } = one); break; } }
+      const css = fontOf(looks[side].get(look) ?? {});
+      return { css, wide: (text) => wide(text, css) };
+    },
+    go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
+  } }) : null;
+  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell)] : [over]), tabs);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last
   function due(by) {
     asked += by;
     clearTimeout(late);
-    late = asked ? setTimeout(() => plainly("This spreadsheet takes too long to be shown."), LONGEST) : 0;
+    late = asked ? setTimeout(() => { if (edit?.holds()) due(0); else plainly("This spreadsheet takes too long to be shown."); }, LONGEST) : 0;
   }
   const pen = document.createElement("canvas").getContext("2d"), wides = new Map();
   function wide(text, font) {
@@ -80,6 +110,10 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     ask({ side, no });
   }
   // more than half the window that stands still leaves too little that moves
+  const told = (sheet) => {
+    const rows = count(sheet.rows, "row", "rows"), less = sheet.shown < sheet.rows ? `, the first ${sheet.shown.toLocaleString("en")} shown` : "";
+    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
+  };
   const still = ({ tops, frozen: [r, c] }) => [tops[r] > (over.clientHeight || 500) * 0.6 ? 0 : r, lefts[c] > (over.clientWidth || 700) * 0.6 ? 0 : c];
   function lay(sheet) {
     at = sheet;
@@ -95,20 +129,22 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     const x = first + lefts[frozen[1]], y = HEAD + tops[frozen[0]];
     inner.style.gridTemplate = `${y}px ${tops[sheet.shown] - tops[frozen[0]]}px / ${x}px ${lefts[lefts.length - 1] - lefts[frozen[1]]}px`;
     inner.style.width = `${first + lefts[lefts.length - 1]}px`;
-    const rows = count(sheet.rows, "row", "rows"), less = sheet.shown < sheet.rows ? `, the first ${sheet.shown.toLocaleString("en")} shown` : "";
-    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
+    told(sheet);
     [over.scrollLeft, over.scrollTop] = places.get(`${sheet.side} ${sheet.no}`) ?? [0, 0];
     // the row a search found, a third down
     if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
     root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
+    edit?.laid();
     draw();
   }
 
+  const again = (from, left) => { due(1); ask({ side: at.side, no: at.no, block: [from, Math.min(at.shown, from + ROWS), left, Math.min(at.lefts.length - 1, left + COLUMNS)] }); };
   function cellsOf(from, left) {
     const key = `${from} ${left}`, had = kept.get(key);
     kept.delete(key);
     kept.set(key, had ?? null);
-    if (had === undefined) { due(1); ask({ side: at.side, no: at.no, block: [from, Math.min(at.shown, from + ROWS), left, Math.min(at.lefts.length - 1, left + COLUMNS)] }); }
+    used.add(key);
+    if (had === undefined) again(from, left);
     if (kept.size > KEPT) kept.delete(kept.keys().next().value);
     return had ?? [];
   }
@@ -128,6 +164,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       const font = fontOf(l), room = w - 2 * CELL - 1 - (l.indent ?? 0) * 9;
       let { text } = cell, full = l.wrap || Boolean(cell.over);
       let how = l.across && l.across !== "over" ? l.across : l.across === "over" || cell.middle ? "center" : cell.number !== undefined ? "right" : "left", most = room;
+      if (!l.wrap && cell.number === undefined) text = text.replace(/\s*\n\s*/g, " "); // on one line, as the cell says
       const parts = text.split("\0");
       if (cell.number !== undefined) {
         // as many digits as there is room for, else none: a number cut would be another
@@ -144,7 +181,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       const said = el("span", { text });
       if (full) to.classList.add("full");
       if (l.wrap && cell.number === undefined) to.classList.add("wrap"); else said.style.maxWidth = `${Math.max(0, most)}px`;
-      if (parts.length > 1 && text === cell.text) { said.replaceChildren(el("span", { text: parts[0] }), el("span", { text: parts.slice(1).join("") })); said.style.cssText = "display: flex; justify-content: space-between; width: 100%"; }
+      if (parts.length > 1 && cell.text.includes("\0") && (text === cell.text || cell.number === undefined)) { said.replaceChildren(el("span", { text: parts[0] }), el("span", { text: parts.slice(1).join("") })); said.style.cssText = "display: flex; justify-content: space-between; width: 100%"; }
       if (l.across === "over" && spans > 1) { said.style.width = `${most}px`; said.style.textAlign = "center"; how = "left"; }
       s.font = font;
       s.lineHeight = "1.25";
@@ -154,7 +191,8 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       s.justifyContent = { left: "flex-start", center: "center", right: "flex-end" }[how];
       if (l.wrap) said.style.textAlign = how;
       if (l.down) s.alignItems = l.down === "top" ? "flex-start" : "center";
-      to.title = cell.text.replaceAll("\0", " ").trim();
+      if (cell.stale) s.color = "#6b7280";
+      to.title = cell.stale ? "Not worked out here: Excel does when it opens the file" : cell.text.replaceAll("\0", " ").trim();
       if (cell.link) { const a = el("a", { role: "link", tabIndex: 0, onclick: () => where(a, cell.link), onkeydown: (k) => { if (k.key === "Enter") { k.preventDefault(); where(a, cell.link); } } }, said); to.append(a); to.title = cell.link; } else to.append(said);
     }
     return { e, on, spans };
@@ -169,6 +207,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     const as = [r0, r1, c0, c1].join();
     if (as === drawnAs) return;
     drawnAs = as;
+    used.clear();
     const rows = [[0, fr], [r0, r1]], cols = [[0, fc], [c0, c1]], out = [[[], []], [[], []]], lines = [[[], []], [[], []]];
     const put = (up, by, e, x, y, w, h) => { e.style.left = `${x - (by ? lefts[fc] : -first)}px`; e.style.top = `${y - (up ? tops[fr] : -HEAD)}px`; if (w !== undefined) { e.style.width = `${w}px`; e.style.height = `${h}px`; } return e; };
     for (const up of [0, 1]) {
@@ -196,14 +235,22 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
             if (seen.has(name)) continue;
             seen.add(name);
             if (!rows.some(([x, y]) => cell.r < y && cell.r + down > x) || !cols.some(([x, y]) => cell.c < y && cell.c + reach > x)) continue;
-            const spans = made(cell)?.spans;
+            // the words of the one typed in give way to what is typed: a long one would stand out beside it
+            const drawn = edit?.typing(cell.r, cell.c) ? { ...cell, text: "" } : cell, spans = made(drawn)?.spans;
             if (!spans) continue;
             for (const up of [0, 1]) for (const by of [0, 1]) {
               const [x, y] = rows[up], [s, t] = cols[by];
-              if (cell.r < y && cell.r + down > x && cell.c < t && cell.c + spans > s) { const { e, on } = made(cell); for (const one of [e, on]) if (one) out[up][by].push(put(up, by, one, lefts[cell.c], tops[cell.r])); }
+              if (cell.r < y && cell.r + down > x && cell.c < t && cell.c + spans > s) { const { e, on } = made(drawn); for (const one of [e, on]) if (one) out[up][by].push(put(up, by, one, lefts[cell.c], tops[cell.r])); }
             }
           }
         }
+      }
+    }
+    for (const [name, r, c, r2, c2] of edit?.marks() ?? []) {
+      if (r2 >= shown || c2 >= columns) continue;
+      for (const up of [0, 1]) for (const by of [0, 1]) {
+        const [a, z] = rows[up], [m, n] = cols[by];
+        if (r < z && r2 >= a && c < n && c2 >= m) out[up][by].push(put(up, by, el("div", { className: name }), lefts[c] - 1, tops[r] - 1, lefts[c2 + 1] - lefts[c] + 1, tops[r2 + 1] - tops[r] + 1));
       }
     }
     for (const up of [0, 1]) for (const by of [0, 1]) panes[up][by].replaceChildren(...lines[up][by], ...out[up][by]);
@@ -217,6 +264,17 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         due(-1);
         for (const [n, l] of data.looks) looks[data.side].set(n, l);
         if (at && data.side === at.side && data.no === at.no && kept.has(data.key)) { kept.set(data.key, data.cells); drawnAs = ""; later(); }
+        return false;
+      }
+      if (edit?.heard(data)) return false;
+      if (data.is === "changed") {
+        if (data.no !== at?.no) return false;
+        // what was drawn stays until it comes anew; more rows or columns are laid out
+        for (const key of [...kept.keys()]) if (!used.has(key)) kept.delete(key);
+        if (data.grown) { places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]); wants = `${side} ${data.no}`; due(1); ask({ side, no: data.no }); return false; }
+        Object.assign(at, { rows: data.rows, columns: data.columns });
+        told(at);
+        for (const key of kept.keys()) again(...key.split(" ").map(Number));
         return false;
       }
       if (data.is === "sheet") { due(-1); if (wants === `${data.sheet.side} ${data.sheet.no}`) lay(data.sheet); return false; }
@@ -245,6 +303,6 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       taps(side);
       pick(chosen[side]);
     },
-    leave() { cancelAnimationFrame(soon); clearTimeout(late); sized?.disconnect(); kept.clear(); wides.clear(); at = null; for (const p of panes.flat()) p.replaceChildren(); },
+    leave() { edit?.leave(); cancelAnimationFrame(soon); clearTimeout(late); sized?.disconnect(); kept.clear(); wides.clear(); at = null; for (const p of panes.flat()) p.replaceChildren(); },
   };
 }

@@ -18,6 +18,7 @@
 //   beside(path)  the address of another file, for one that names others
 //   picture()  the address of a picture of it, as the device draws it
 //   found   what a search found in it, to open it there (found.js)
+//   sheet(ask)  what a change of an Excel file is asked of (preview/sheets-edit.js), where it may be changed
 //   pdf(room)  opens it as a PDF: what `mountPdf` is handed, with its session
 "use strict";
 

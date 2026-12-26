@@ -106,9 +106,36 @@ window.show = async (name, other) => {
   const plain = () => el("pre", { text: "the text of " + name });
   const beside = async (at) => { if (!window.made[at]) throw new Error("no such file"); return window.made[at]; };
   const shapes = (n) => async () => { (window.asked ??= []).push(n); await window.gate; if (n.endsWith(".fg")) { if (window.made[n + " 3D"]) return window.made[n + " 3D"]; throw new Error("Line 2: no c here"); } if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside, edit: window.app && ((ask) => window.app(ask)) });
   document.body.replaceChildren(window.p);
 };`;
+// the app's side of a spreadsheet changed, as app/files/src/sheets.rs answers:
+// numbers are numbers, "x" can't be typed, all else is words; what stands in C is worked out of B
+const APP = `() => {
+  const cells = new Map(), steps = [];
+  let done = 0, kept = 0;
+  const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.stale ? null : v, 0, v?.stale ? 1 : 0]); } return out; };
+  const said = (sheets, at) => ({ sheets, at, styles: [], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length });
+  window.asked = [];
+  window.app = async (ask) => {
+    window.asked.push(ask);
+    if (ask.do === "open") return { session: 7 };
+    if (ask.do === "look") { const v = get([ask.sheet, ask.row, ask.column].join("|")); return { text: v === null ? "as it was" : String(v), fixed: ask.row === 0 ? "The headings of a table can't be changed here." : null }; }
+    if (ask.do === "set") {
+      if (ask.cells.some((c) => c[2] === "x")) throw "This can't be typed here.";
+      const to = [];
+      for (const [r, c, t] of ask.cells) { const n = Number(t); to.push([[ask.sheet, r, c].join("|"), t === "" ? null : Number.isNaN(n) ? t : n]); if (c === 1) to.push([[ask.sheet, r, 2].join("|"), { stale: true }]); }
+      steps.length = done;
+      steps.push({ at: [ask.sheet, ...ask.cells[0].slice(0, 2)], to, from: to.map(([k]) => [k, get(k)]) });
+      done++;
+      return said(change(to), steps[done - 1].at);
+    }
+    if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
+    if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
+    if (ask.do === "save") { kept = done; return { beside: Boolean(window.other) }; }
+    return null;
+  };
+}`;
 const failed = [];
 let count = 0;
 const hold = (ok, what) => { count++; if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
@@ -333,6 +360,100 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no sheet is wider than the window ${at}`);
   await p.show("cut.xlsx");
   hold(await p.run("p.innerText") === "This file's package is damaged.\nthe text of cut.xlsx", `a damaged spreadsheet says so ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  });
+  piece("cells changed", async (p, tab) => {
+  await p.run(`(${APP})()`);
+  await p.show("budget.xlsx");
+  const spot = (r, c) => p.run(`(() => { const at = (q, up) => [...p.querySelectorAll('.pane' + q + ' > .h')].find((h) => h.textContent === up)?.getBoundingClientRect(), y = at('.side:not(.up)', '${r}') ?? at('.up.side', '${r}'), x = at('.up:not(.side)', '${c}') ?? at('.up.side', '${c}'); return [x.left + Math.min(20, x.width / 2), y.top + y.height / 2, x.left, y.top]; })()`);
+  const cell = async (r, c) => { const [, , x, y] = await spot(r, c); return p.run(`[...p.querySelectorAll('.c')].filter((e) => { const b = e.getBoundingClientRect(); return Math.abs(b.left - ${x}) < 2 && Math.abs(b.top - ${y}) < 2; }).map((e) => e.innerText).find(Boolean) ?? ''`); };
+  const press = async (r, c) => { const [x, y] = await spot(r, c); await (coarse ? p.tap(x, y) : p.click(x, y)); await p.until(`p.querySelector('.pv-line .name').textContent === '${c}${r}'`, `${c}${r} chosen ${at}`); };
+  const known = () => p.until("p.view.still && !p.querySelector('.pv-line textarea').readOnly", `what stands in the cell ${at}`);
+  const type = async (text) => { for (const l of text) await p.key(l, l.toUpperCase().charCodeAt(0), l); };
+  const line = () => p.run("p.querySelector('.pv-line textarea').value"), save = "p.querySelector('.pv-tools c-button button')";
+  const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, year, session, ...a }) => a))`);
+  hold(await p.run(`window.asked.length === 0 && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
+  await press(3, "B");
+  await known();
+  hold(await line() === "as it was" && await p.run("window.asked[0].do === 'open' && window.asked[0].sum") === await p.run(`(async () => { const b = Uint8Array.from(atob(window.made["budget.xlsx"]), (c) => c.charCodeAt(0)); let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; })()`), `the app is told which bytes are shown ${at}`);
+  if (coarse) { await p.run("p.querySelector('.pv-line textarea').focus()"); await p.run("p.querySelector('.pv-line textarea').select()"); await type("77"); hold(await p.run("p.holds()") && !(await p.run(`${save}.disabled`)), `what is typed can be saved ${at}`); await p.key("Enter", 13); } else { await type("77"); hold(await p.run("!p.querySelector('.room > textarea').hidden && p.holds()") && await line() === "77", `a letter typed on a cell goes into it ${at}`); await p.keep("typing"); await p.key("Enter", 13); }
+  await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B4'", `Enter goes down ${at}`);
+  await p.until("p.querySelector('.pv-line-said').textContent", "how many are not worked out");
+  await p.rest();
+  hold(await cell(3, "B") === "77" && await cell(3, "C") === "?" && (await p.run("p.querySelector('.pv-line-said').textContent")).startsWith("1 result is not worked out here"), `it stands there, and what is out of date is not shown ${at}: ${await cell(3, "B")}, ${await cell(3, "C")}`);
+  hold(await asked("set") === '[{"sheet":"Budget","cells":[[2,1,"77"]]}]', `one cell is changed ${at}: ${await asked("set")}`);
+  await p.keep(`cells-${width}`);
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("!p.holds() && p.view.still", "taken back");
+  await p.rest();
+  hold(await p.run("p.querySelector('.pv-line .name').textContent") === "B3" && await p.run("p.querySelector('.pv-line-said').textContent") === "", `undo goes back to the cell ${at}`);
+  await p.run("p.querySelector('[aria-label=Redo]').click()");
+  await p.until("p.holds() && p.view.still", "done again");
+  await p.run(`${save}.click()`);
+  await p.until("!p.holds()", "saved");
+  hold(await asked("save") === "[{}]" && await p.run(`${save}.disabled`), `Save saves ${at}`);
+  await press(1, "A");
+  await p.until("p.querySelector('.pv-line textarea').title", "why it can't be changed");
+  if (!coarse) { await type("q"); hold((await p.run("p.querySelector('.pv-line-said').textContent")).includes("headings of a table") && JSON.parse(await asked("set")).length === 1, `a cell that can't be changed says why ${at}`); }
+  // far down and beside, where nothing is yet: the sheet goes on
+  await p.run("p.querySelector('.over').scrollTop = 1e9");
+  await p.rest();
+  await press(111, "A");
+  await known();
+  await p.run("p.querySelector('.pv-line textarea').focus()"); await p.run("p.querySelector('.pv-line textarea').select()"); await type("end"); await p.key("Enter", 13);
+  await p.until("[...p.querySelectorAll('.h')].some((h) => h.textContent === '112') && p.view.still", `there is more room after what was typed ${at}`);
+  await p.rest();
+  hold(await cell(111, "A") === "end" && (await p.run("p.querySelector('.size').textContent")).startsWith("111 rows"), `what was typed below all else is there ${at}: ${await cell(111, "A")}`);
+  if (!coarse) {
+    await p.run("p.querySelector('.over').scrollTop = 0");
+    await p.rest();
+    // refused: said, and nothing else is changed
+    await press(5, "B"); await known(); await type("x"); await p.key("Enter", 13);
+    await p.until("p.querySelector('.pv-line-said').textContent.includes(\"can't be typed\")", "a refusal");
+    hold(await cell(5, "B") !== "x", "what is refused does not stand there");
+    // Escape leaves it as it was, and does not leave the file
+    await p.run("window.gone = 0, addEventListener('keydown', (e) => { if (e.key === 'Escape') window.gone++; })");
+    await press(6, "B"); await known(); const before = await cell(6, "B"); await type("9");
+    await p.until("p.view.still", "the box to type in");
+    hold(before && await cell(6, "B") === "", `nothing old stands under what is typed: ${before}`);
+    await p.key("Escape", 27);
+    await p.until("p.view.still", "the box gone");
+    hold(await cell(6, "B") === before, "and it is back when that is given up");
+    hold(await p.run("window.gone === 0 && p.querySelector('.room > textarea').hidden") && await line() === "as it was", "Escape gives up what was typed");
+    // many put in from another program, and taken out again
+    const clip = (kind, text) => p.run(`(() => { const d = new DataTransfer(); ${text === undefined ? "" : `d.setData('text/plain', ${JSON.stringify(text)});`} p.querySelector('.over').dispatchEvent(new ClipboardEvent('${kind}', { clipboardData: d, bubbles: true, cancelable: true })); return d.getData('text/plain'); })()`);
+    await clip("paste", 'a\t1\r\n"two\nlines"\t"say ""hi"""\r\n');
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B6:C7'", "put in");
+    hold(JSON.stringify(JSON.parse(await asked("set")).at(-1).cells) === JSON.stringify([[5, 1, "a"], [5, 2, "1"], [6, 1, "two\nlines"], [6, 2, 'say "hi"']]), `cells of another program go into cells: ${await asked("set")}`);
+    await press(8, "C");
+    const [x, y] = await spot(9, "D");
+    await p.run(`p.querySelector('.over').dispatchEvent(new PointerEvent('pointerdown', { clientX: ${x}, clientY: ${y}, shiftKey: true, bubbles: true, pointerType: 'pen' }))`);
+    await p.until("p.querySelector('.pv-line .name').textContent === 'C8:D9'", "several chosen");
+    await p.rest();
+    await p.keep("chosen");
+    const had = [await cell(8, "C"), await cell(8, "D"), await cell(9, "C"), await cell(9, "D")];
+    hold(await clip("copy") === `${had[0]}\t${had[1]}\n${had[2]}\t${had[3]}`, `they are copied as they are seen: ${had}`);
+    await p.key("Delete", 46);
+    await p.until("p.view.still && p.holds()", "emptied");
+    hold(JSON.parse(await asked("set")).at(-1).cells.map((c) => c.join()).join(" ") === "7,2, 7,3, 8,2, 8,3,", "Delete empties what is chosen, and no more");
+    // the arrows, over cells made one
+    await tab("Merged");
+    await p.until("p.view.sheet === 1 && p.view.still", "the other sheet");
+    hold(await p.run("p.querySelector('.pv-line .name').textContent") === "", "nothing is chosen on another sheet");
+    await press(1, "B");
+    await p.key("ArrowDown", 40);
+    await p.key("ArrowDown", 40);
+    await p.until("p.querySelector('.pv-line .name').textContent === 'B7'", "the arrows go over cells made one");
+    // changed on a sheet, taken back from another
+    await p.run("p.querySelector('.over').focus()");
+    await p.key("ArrowUp", 38);
+    await p.run("p.querySelector('[aria-label=Undo]').click()");
+    await p.until("p.view.sheet === 0 && p.view.still && p.querySelector('.pv-line .name').textContent === 'C8'", "undo goes to the sheet that was changed");
+    await p.run("window.other = true");
+    await p.run(`${save}.click()`);
+    await p.until("p.querySelector('.pv-line-said').textContent.includes('Both versions are kept')", "another device's version is told of");
+  }
+  await p.run("p.end()");
+  hold(await p.run("window.asked.at(-1).do") === "close", `the app lets go of it ${at}`);
   });
   piece("documents", async (p, tab) => {
   await p.show("report.docx");

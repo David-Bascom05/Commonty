@@ -1,0 +1,62 @@
+//! Excel's files changed cell by cell (docs/design/sheets-edit.md). A `Book`
+//! is one open: `set` puts what a person typed into its cells, `undo` takes it
+//! back, `save` writes the file anew, in which only the changed cells differ.
+//! No network, no other file, no macro run; nothing is written here either: a
+//! caller gets bytes, already read back and compared
+#![forbid(unsafe_code)]
+mod book;
+mod formula;
+mod graph;
+mod load;
+mod package;
+mod save;
+mod styles;
+mod typed;
+mod xml;
+
+pub use book::{Book, Changed, Said, Shown};
+pub use formula::Area;
+use std::sync::Arc;
+
+/// Why a file, a cell or a change is refused, in words for a person
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused(pub &'static str);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
+pub(crate) const DAMAGED: Refused = Refused("This file is damaged, or of a kind that can't be changed here.");
+
+/// What a cell holds
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Value {
+    #[default]
+    Empty,
+    Number(f64),
+    Text(Arc<str>),
+    Bool(bool),
+    Error(Arc<str>),
+}
+
+/// What a file's bytes come to, to tell whether two hold the same: a mistake
+/// is found so, no forger
+pub fn sum(bytes: &[u8]) -> u32 {
+    let mut c = flate2::Crc::new();
+    c.update(bytes);
+    c.sum()
+}
+
+/// The order this person's region writes a day in
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    Mdy,
+    Dmy,
+    Ymd,
+}
+
+#[cfg(test)]
+mod tests;

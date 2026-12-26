@@ -21,7 +21,7 @@ It works without a network. After you add many files it takes a while until all 
 
 ## Open
 
-Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too. So do tables (CSV), 3D models, drawings and circuit boards. Word and Excel files (.docx, .xlsx) and OpenDocument files (.odt, .ods) open to read, not to change: a document as its pages, a spreadsheet with its sheets as tabs at the bottom. What of the file is left out, such as charts or comments, is said above it. Click a link in one to see where it leads and copy it. Files from before 2007 (.doc, .xls) don't open. A PDF shows its pages, and you can [mark and change it](pdf.md).
+Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too. So do tables (CSV), 3D models, drawings and circuit boards. Word and Excel files (.docx, .xlsx) and OpenDocument files (.odt, .ods) open to read: a document as its pages, a spreadsheet with its sheets as tabs at the bottom. What of the file is left out, such as charts or comments, is said above it. Click a link in one to see where it leads and copy it. You can also [change an Excel file](excel.md). Files from before 2007 (.doc, .xls) don't open. A PDF shows its pages, and you can [mark and change it](pdf.md).
 
 ![A Markdown file open in Files](open.png)
 

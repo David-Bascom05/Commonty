@@ -5,7 +5,7 @@
 import { Bad, Budget, Grow } from "./bytes.js";
 import { built, format, general } from "./format.js";
 import { DAMAGED, address, hex, named, ofType, on, opened, skipped, theme, tinted, words } from "./office.js";
-import { EMPTY, Grid, MOST_CELLS, MOST_COLUMNS, NUMBER, OWN, TEXT, WRONG, YES } from "./sheet.js";
+import { EMPTY, Grid, MOST_CELLS, MOST_COLUMNS, NUMBER, OWN, SAID, STALE, TEXT, WRONG, YES } from "./sheet.js";
 import { Tags } from "./xml.js";
 
 const MOST_SHEETS = 2000, MOST_STYLES = 100_000;
@@ -126,7 +126,8 @@ async function sheet(book, { file }) {
     const look = looks[style] ?? looks[0];
     if (kind === NUMBER) { const s = look.write ? look.write(value) : null; return s ?? { text: general(value), general: true, unknown: true }; }
     if (kind === YES) return { text: value ? "TRUE" : "FALSE" };
-    let text = kind === TEXT ? texts.get(value) : value < 0 ? word(b, -value) : textOf(own, value, "is");
+    if (kind === STALE) return { text: "?" };
+    let text = kind === TEXT ? texts.get(value) : kind === SAID || (kind === WRONG && value >= 0) ? g.said[value] : value < 0 ? word(b, -value) : textOf(own, value, "is");
     if (kind === WRONG) return { text };
     if (look.format !== undefined || !look.write) return { text };
     const s = look.write(text);
@@ -254,5 +255,7 @@ export async function xlsx(b, date) {
   if (ofType(names, "vbaProject")) left.push("macros");
   const shared = ofType(names, "sharedStrings"), budget = new Budget(MOST_CELLS, TOO_MANY);
   const book = { zip, budget, from1904, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), await theme(zip, ofType(names, "theme")), date, from1904) };
-  return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]) };
+  return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]),
+    // a style made since: like another, but for its format's number
+    style: (n, like, id) => { const code = built(id, date); book.looks[n] = { ...(book.looks[like] ?? book.looks[0]), format: code, write: code === null ? null : format(code, from1904) }; } };
 }
