@@ -1097,8 +1097,12 @@ What only a complete run tests, and the queue does not:
   (`platform_change`);
 - the long VM tests (`LONG`), unless their own files
   change;
-- VM tests of other services than the change's (`AREAS`; a path not in it
-  starts every one whose machines it alters).
+- VM tests of other services than the change's (`AREAS`). For a path not in it
+  the plan reads which crates the boxes and the tests' machines are built from
+  (`boxes`): a crate in none of them starts nothing, one that is in some starts
+  the tests of what is built from it, and a path it cannot place starts every
+  test whose machines it alters. The lock and the workspace's manifest count for
+  the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
 
