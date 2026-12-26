@@ -1163,9 +1163,12 @@ A repository opens the same way, cold too (`Local::quick`): its card is
 kept beside its copy (`kept/<repo>/card.json`, written by every mirror),
 and the page's reads (the card, tree, README, history, branches, a file)
 answer from the copy's own packs with no storage, no box and no wait for
-the client. The fresh look of the list mirrors every repository in it, so
-one never opened has its files on the device too; the window's fresh look
-of the repository brings it up to date behind the page. A push this
+the client. The fresh look of the list mirrors every repository this
+device has a copy of, and lists the others from their records at once;
+their first copies are made behind it, one after another
+(`copies_behind`), so one never opened has its files on the device too.
+The window's fresh look of the repository brings it up to date behind the
+page. A push this
 process made or was told of leaves the repository to the usual reads
 until it is mirrored again. Measured 2026-12-10 in the walk's world with
 every box request taking 800 ms: before, opening a repository after a
