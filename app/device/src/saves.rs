@@ -315,11 +315,10 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
         .clone()
 }
 
-/// Which of two files kept here for one name was written later: the first?
-/// One that cannot be read counts as the older
-pub(crate) fn written_later(a: &Path, b: &Path) -> std::io::Result<bool> {
-    let at = |p: &Path| Ok::<_, std::io::Error>(kept::read(p)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at));
-    Ok(at(a)? > at(b)?)
+/// When a file kept here was written; none for one that is not one of ours or
+/// is damaged
+pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
+    Ok(kept::read(path)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at))
 }
 
 /// The saves in `old`, a storage folder this one replaced (again.rs), go into
@@ -338,12 +337,11 @@ pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
             let path = e.as_ref().map_err(|e| e.to_string())?.path();
             let Some(b) = kept::read(&path).map_err(|e| e.to_string())? else { return Ok(()) };
             let k = Kept::decode(&b).map_err(text)?;
-            if matches!(k.kind, Kind::Text | Kind::Removed) {
+            // one the storage before this had taken in has its text too
+            let text_here = k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+            if text_here || k.kind == Kind::Removed {
                 let (name, bytes) = k.open(c.ring()).map_err(text)?;
-                let version = match k.kind {
-                    Kind::Text => Some(c.put_on(&name, &bytes, k.base).map_err(text)?),
-                    _ => None,
-                };
+                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
                 for v in &k.gone {
                     c.delete_version(&name, *v).map_err(text)?;
                 }
@@ -376,6 +374,7 @@ pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
         // one that cannot be read is carried as it is
         let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
         if k.kind == Kind::Sent && k.since == 0 {
+            crate::again::writes(&path)?;
             kept::write(&path, &Kept { kind: Kind::Text, since: k.at, given: None, ..k }.encode())?;
         }
     }

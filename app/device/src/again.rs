@@ -46,12 +46,19 @@ pub(crate) fn step() {
     }
 }
 
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    step();
+// before a file is written at `to`: the tests' failing disk
+pub(crate) fn writes(to: &Path) -> io::Result<()> {
     #[cfg(test)]
     if FAILS.with_borrow(|f| f.as_ref().is_some_and(|f| to.to_string_lossy().contains(f.as_str()))) {
         return Err(io::Error::other("fails on purpose"));
     }
+    let _ = to;
+    Ok(())
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    step();
+    writes(to)?;
     std::fs::rename(from, to)
 }
 
@@ -228,7 +235,9 @@ pub(crate) fn carry(dir: &Path) -> io::Result<()> {
     let mut done = Ok(());
     for old in olds(dir)? {
         let mut moved = saves::wait_again(&old);
-        for f in CARRIED {
+        let wait = moved.is_ok();
+        // one storage had taken in stays where it is until it waits again
+        for f in CARRIED.into_iter().filter(|f| wait || *f != saves::FOLDER) {
             moved = moved.and(move_all(&old.join(f), &live.join(f)));
         }
         done = done.and(moved.and_then(|()| emptied(&old)));
@@ -247,9 +256,22 @@ fn move_all(from: &Path, to: &Path) -> io::Result<()> {
     for n in all {
         let (a, b) = (from.join(&n), to.join(&n));
         let one = || -> io::Result<()> {
-            if !b.exists() || from.ends_with(saves::HERE) && saves::written_later(&a, &b)? {
+            // `kept::write`'s own folder: what never got its name was never kept
+            if n == "tmp" && a.is_dir() {
+                step();
+                std::fs::remove_dir_all(&a)?;
+            } else if !b.exists() {
                 rename(&a, &b)?;
-            } else if from.ends_with(saves::HERE) || kept::read(&a)?.is_some_and(|x| kept::read(&b).is_ok_and(|y| y.as_ref() == Some(&x))) {
+            } else if from.ends_with(saves::HERE) {
+                // the later one stays; one that does not read is set aside
+                let (at, there) = (saves::kept_at(&a)?, saves::kept_at(&b)?);
+                let later = at > there;
+                let (goes, reads) = if later { (&b, there) } else { (&a, at) };
+                if let (None, Some(bytes)) = (reads, kept::read(goes)?) {
+                    kept::set_aside(&b, &bytes)?;
+                }
+                if later { rename(&a, &b)? } else { std::fs::remove_file(&a)? }
+            } else if kept::read(&a)?.is_some_and(|x| kept::read(&b).is_ok_and(|y| y.as_ref() == Some(&x))) {
                 std::fs::remove_file(&a)?;
             }
             Ok(())
@@ -596,6 +618,50 @@ mod tests {
             unlock(&d, NEW_PIN).unwrap();
             reads(&d, FILES, &["typed since", "typed while locked"], &format!("cut {cut}"));
             assert!(olds(&dir).unwrap().is_empty());
+        }
+    }
+
+    // the disk refuses while a save storage had taken in is made to wait
+    // again: it stays where it is, and comes along at a later start
+    #[test]
+    fn an_apps_save_that_cannot_be_made_to_wait_again_stays() {
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        unlock(&d, OLD_PIN).unwrap();
+        d.with_client_mut(|c| Ok(saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        d.lock(Why::Asked);
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        FAILS.set(Some(format!("{OLD}/{}/", saves::FOLDER)));
+        take(&d, NEW_PIN).unwrap();
+        d.lock(Why::Asked);
+        let _ = unlock(&d, NEW_PIN);
+        FAILS.set(None);
+        drop(d);
+        let d = device(&dir);
+        unlock(&d, NEW_PIN).unwrap();
+        reads(&d, &[], &["typed while locked"], "after a disk that refused");
+        assert!(olds(&dir).unwrap().is_empty());
+    }
+
+    // what does not read is set aside, whichever of the two it is
+    #[test]
+    fn what_an_app_keeps_here_and_does_not_read_is_set_aside() {
+        for old_is_damaged in [false, true] {
+            let (Kept(tmp, _), d) = with_saves();
+            let dir = tmp.path().join("app");
+            d.saves("notes").keep_here("notes/open", b"kept here").unwrap();
+            let live = dir.join(STORAGE).join(saves::HERE);
+            let old = dir.join(AGAIN).join(OLD).join(saves::HERE);
+            copy(&live, &old);
+            let name = names(&live).unwrap().remove(0);
+            let damaged = if old_is_damaged { &old } else { &live };
+            std::fs::write(damaged.join(&name), b"not a save").unwrap();
+            carry(&dir).unwrap();
+            assert!(olds(&dir).unwrap().is_empty());
+            assert_eq!(std::fs::read(live.join(format!("{name}.unreadable-1"))).unwrap(), b"not a save", "old {old_is_damaged}");
+            d.unlock_now(Some(OLD_PIN), &|_| Ok(())).unwrap();
+            assert_eq!(d.saves("notes").read_here("notes/open").unwrap().as_deref(), Some(&b"kept here"[..]));
+            d.lock(Why::Asked);
         }
     }
 
