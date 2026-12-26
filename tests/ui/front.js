@@ -1,0 +1,149 @@
+// A repository's front page over made-up answers (docs/design/git.md, Pages).
+// The verdict is the page's text
+import "./kit/late.js";
+import { render, to } from "./screens/git/git.js";
+
+const settle = (ms = 30) => new Promise((done) => setTimeout(done, ms));
+const box = document.getElementById("box");
+const id = "a".repeat(40);
+const who = { name: "ann", time: 1 };
+const commit = { id, summary: "Water dry beds", message: "Water dry beds", author: who, committer: who };
+
+async function page(answers = {}, href = to.repo("ann", "garden")) {
+  const asked = [];
+  const ANSWERS = {
+    repo: { owner: "ann", name: "garden", public: false, defaultBranch: "main", commits: 1, branches: 1 }, branches: [{ name: "main", commit }], tags: [],
+    tree: { entries: [{ name: "a.rs", path: "a.rs", kind: "file" }] }, commits: { commits: [commit] }, last: {}, readme: null, releases: [], runs: [],
+    commit: { commit, files: [] }, about: null, ...answers,
+  };
+  const data = new Proxy({}, {
+    get: (_, name) => async (...args) => {
+      asked.push([name, ...args]);
+      const a = name === "aboutNow" && !("aboutNow" in ANSWERS) ? ANSWERS.about : ANSWERS[name];
+      return typeof a === "function" ? a(...args) : structuredClone(a ?? null);
+    },
+  });
+  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: () => {}, fail: () => {} };
+  box.replaceChildren(render(href, host));
+  await settle(80);
+  return { asked: (name) => asked.filter((a) => a[0] === name) };
+}
+
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+const run = (job, conclusion, started, more = {}) => ({ run: `${job}-${started}`, commit: id, workflow: ".commonty/workflows/test.yml", job, conclusion, started, finished: started + 1, outputs: [], ...more });
+const live = (conclusion) => ({ commit: id, workflow: ".commonty/workflows/test.yml", job: "", conclusion, live: true });
+const checks = () => box.querySelector("a[aria-label^='Checks']")?.ariaLabel.replace("Checks: ", "");
+
+const TESTS = {
+  async "a job that failed and passed when run again says Passed"() {
+    await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] });
+    must(checks() === "Passed", `says ${checks()}`);
+  },
+  async "a newest attempt that failed says Failed"() {
+    await page({ runs: [run("build", "failure", 20), run("build", "success", 10)] });
+    must(checks() === "Failed", `says ${checks()}`);
+  },
+  async "a run going again says Running, and a job not started Waiting"() {
+    await page({ runs: [live("running"), run("build", "failure", 10)] });
+    must(checks() === "Running", `says ${checks()}`);
+    await page({ runs: [run("build", "success", 10), run("release", "waiting", 11)] });
+    must(checks() === "Waiting", `says ${checks()}`);
+    await page({ runs: [live("failed, 1 still running")] });
+    must(checks() === "Failed", `says ${checks()}`);
+  },
+  async "a commit's runs show the newest attempt, the earlier ones behind it"() {
+    await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] }, to.commit("ann", "garden", id));
+    const card = box.querySelector(".commit-runs");
+    const shown = [...card.querySelectorAll(".rrow")].filter((r) => !r.closest("details")).map((r) => r.textContent);
+    must(shown.length === 2 && !shown.join(" ").includes("Failed"), `shows ${shown.join(" | ")}`);
+    const behind = card.querySelector("details");
+    must(behind && !behind.open && behind.querySelector("summary").textContent === "1 earlier attempt", `behind: ${behind?.textContent}`);
+    must(behind.querySelector(".rrow").textContent.includes("Failed"), behind.textContent);
+  },
+  async "a count that stopped short says so"() {
+    await page({ about: { languages: [{ name: "rust", bytes: 10 }], contributors: [{ name: "Ann", commits: 200000 }], commits: 200000, cut: true, counting: false } });
+    const side = box.querySelector(".about-side").textContent;
+    must(side.includes("in the last 200,000 commits"), side);
+  },
+  async "a count still going is asked for again until done"() {
+    let n = 0;
+    const answer = (name, counting) => ({ languages: [], contributors: [{ name, commits: 1 }], commits: 1, cut: false, counting });
+    const p = await page({ about: answer("Old", true), aboutNow: () => (++n < 2 ? answer("Old", true) : answer("Ann", false)) });
+    must(box.querySelector(".about-side").textContent.includes("Old"), "the kept count does not show at once");
+    await settle(3500);
+    must(box.querySelector(".about-side").textContent.includes("Ann"), "the new count never shows");
+    const before = p.asked("aboutNow").length;
+    await settle(2500);
+    must(p.asked("aboutNow").length === before, "still asking after it is done");
+  },
+  async "a repository's Activity counts its year, its talk and its people"() {
+    const day = Math.floor(Date.now() / 86400000);
+    const thread = (created) => ({ number: 1, title: "x", created, labels: [] });
+    const now = Date.now() / 1000;
+    const p = await page({ activity: { days: [[day - 400, 50], [day - 100, 3], [day - 2, 2], [day, 1]], contributors: [{ name: "ann", commits: 56 }] },
+      issues: (o, r, kind, state) => ({ open: 1, closed: 1, items: [thread(state === "open" ? now : now - 500 * 86400)] }) }, to.activity("ann", "garden"));
+    const said = box.querySelector(".year-top").textContent;
+    must(said === "6 commits in the last year3 in the last 30 days", said);
+    const days = [...box.querySelectorAll("c-year .grid i")];
+    must(days.length > 364 && days.length <= 371, `${days.length} days`);
+    must(days.at(-1).dataset.tip.startsWith("1 commit, ") && days.at(-3).dataset.tip.startsWith("2 commits, "), days.at(-3).dataset.tip);
+    for (const b of box.querySelectorAll("c-year .grid b")) {
+      const text = document.createRange();
+      text.selectNodeContents(b);
+      must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
+    }
+    must(days.filter((d) => d.className).length === 3, "the days with commits do not stand out");
+    must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
+    must(box.textContent.includes("56 commits"), "no contributors");
+    must(p.asked("activity").length === 1, "asked again though it is counted");
+  },
+  async "one's own profile adds up every repository, and nobody else's shows it"() {
+    const day = Math.floor(Date.now() / 86400000);
+    const all = { repos: [{ name: "garden", days: [[day, 2]] }, { name: "shed", days: [[day, 3], [day - 9, 1]] }], elsewhere: 1 };
+    await page({ userRepos: [], accountActivity: all }, to.profile("ann"));
+    const card = box.querySelector(".year-card");
+    must(card.querySelector("b").textContent === "6 commits in the last year", card.textContent);
+    must(card.querySelector("c-year .grid i:last-child").dataset.tip.startsWith("5 commits"), "a day is not the sum");
+    must([...card.querySelectorAll("a")].map((a) => a.getAttribute("href")).join() === "/ann/shed/activity,/ann/garden/activity", "not the most first");
+    must(card.textContent.includes("1 repository not on this device yet is not counted"), card.textContent);
+    const p = await page({ userRepos: [], accountActivity: all }, to.profile("bo"));
+    must(!box.querySelector(".year-card") && !p.asked("accountActivity").length, "shown on another member's profile");
+  },
+  async "a pull request to someone else's repository starts from one's fork"() {
+    const theirs = { owner: "bo", name: "shed", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    await page({ repo: theirs, mine: [{ owner: "ann", name: "garden" }, { owner: "ann", name: "my-shed", forkOf: "bo/shed" }] }, to.newPull("bo", "shed"));
+    const links = [...box.querySelectorAll("main a")].map((a) => a.getAttribute("href"));
+    must(links.join() === `${to.pulls("bo", "shed")},${to.newPull("ann", "my-shed")}`, links.join());
+    await page({ repo: theirs, mine: [] }, to.newPull("bo", "shed"));
+    must([...box.querySelectorAll("main button")].some((b) => b.textContent === "Fork"), "no fork, and no way to make one");
+  },
+  async "a commit leads to what it names by number, and to nothing else"() {
+    const c = { ...commit, summary: "Dry beds (#2)", message: "Dry beds (#2)\n\nSee #14, a#3, x/#5 and #0 <i>#6b</i>" };
+    await page({ commit: { commit: c, files: [] } }, to.commit("ann", "garden", id));
+    const links = [...box.querySelectorAll(".commit-card h1 a, .commit-card pre a")].map((a) => a.getAttribute("href"));
+    must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
+    must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
+  },
+  async "a page that did not load still leads away"() {
+    const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    const row = () => [...box.querySelectorAll(".git-row a")].map((a) => a.getAttribute("href"));
+    // a commit that is not there: the repository's name and tabs stay
+    await page({ repo: garden, commit: () => { throw "no such commit"; } }, to.commit("ann", "garden", id));
+    must(box.querySelector("main .notfound b").textContent === "Not found", "does not say so");
+    must(row().includes(to.home()) && box.querySelector(`c-repohead a[href="${to.commits("ann", "garden")}"]`), "no way to the commits");
+    // a repository that is not there: the row stays
+    await page({ repo: () => { throw "no such repository"; } }, to.repo("ann", "nothing"));
+    must(box.querySelector(".notfound") && row().includes(to.home()) && !box.querySelector("c-repohead"), "no way home");
+    // an address that is none
+    await page({}, "/ann/garden/nothing");
+    must(box.querySelector(".notfound") && row().includes(to.home()), "no way home from an address that is none");
+  },
+};
+
+const lines = [];
+let failed = false;
+for (const [name, test] of Object.entries(TESTS)) {
+  try { await test(); lines.push(`ok ${name}`); } catch (e) { failed = true; lines.push(`FAILED ${name}: ${e.message}`); }
+}
+box.replaceChildren();
+document.getElementById("out").textContent = `${failed ? "FRONT FAILED" : "FRONT OK"}\n${lines.join("\n")}`;

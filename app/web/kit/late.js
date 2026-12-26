@@ -12,3 +12,4 @@ import "./select.js";
 import "./settings.js";
 import "./slider.js";
 import "./tip.js";
+import "./year.js";

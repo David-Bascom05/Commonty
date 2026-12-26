@@ -1,0 +1,29 @@
+[?2004hann@garden:~$ echo before
+[?2004lbefore
+[?2004hann@garden:~$ vim -u NONE -c 'set nocp' text
+[?2004l[?1049h[22;0;0t[>4;2m[?1h=[?2004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"text" 119 lines, 12324 bytes[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;3H1     the quick brown fox, 中文 and é, jumps over line 1 and on
+  2     the quick brown fox, 中文 and é, jumps over line 2 and on and on [2;74H[K[3;1H  3     the quick brown fox, 中文 and é, jumps over line 3 and on and on and on [4;3H4     the quick brown fox, 中文 and é, jumps over line 4 and on and on and on  [5;1Hand on
+  5     the quick brown fox, 中文 and é, jumps over line 5 and on and on and on  [7;1Hand on and on
+  6     the quick brown fox, 中文 and é, jumps over line 6 and on and on and on  [9;1Hand on and on and on
+  7     the quick brown fox, 中文 and é, jumps over line 7 and on and on and on  [11;1Hand on and on and on and on
+  8     the quick brown fox, 中文 and é, jumps over line 8 and on and on and on  [13;1Hand on and on and on and on and on
+  9     the quick brown fox, 中文 and é, jumps over line 9 and on and on and on  [15;1Hand on and on and on and on and on and on
+ 10     the quick brown fox, 中文 and é, jumps over line 10 and on and on and onn[17;1H and on and on and on and on and on and on and on
+ 11     the quick brown fox, 中文 and é, jumps over line 11 and on and on and onn[19;1H and on and on and on and on and on and on and on and on
+ 12     the quick brown fox, 中文 and é, jumps over line 12 and on and on and onn[21;1H and on and on and on and on and on and on and on and on and on
+ 13     the quick brown fox, 中文 and é, jumps over line 13
+ 14     the quick brown fox, 中文 and é, jumps over line 14 and on[1;1H[?25h[?4m[?25l[27m[23m[29m[m[H[2J[1;2H13     the quick brown fox, 中文 and é, jumps over line 13
+ 14     the quick brown fox, 中文 and é, jumps over line 14 and on
+ 15     the quick brown fox, 中文 and é, jumps over line 15 and on and on
+ 16     the quick brown fox, 中文 and é, jumps over line 16 and on and on and onn[5;1H 
+ 17     the quick brown fox, 中文 and é, jumps over line 17 and on and on and onn[7;1H and on
+ 18     the quick brown fox, 中文 and é, jumps over line 18 and on and on and onn[9;1H and on and on
+ 19     the quick brown fox, 中文 and é, jumps over line 19 and on and on and onn[11;1H and on and on and on
+ 20     the quick brown fox, 中文 and é, jumps over line 20 and on and on and onn[13;1H and on and on and on and on
+ 21     the quick brown fox, 中文 and é, jumps over line 21 and on and on and onn[15;1H and on and on and on and on and on
+ 22     the quick brown fox, 中文 and é, jumps over line 22 and on and on and onn[17;1H and on and on and on and on and on and on
+ 23     the quick brown fox, 中文 and é, jumps over line 23 and on and on and onn[19;1H and on and on and on and on and on and on and on
+ 24     the quick brown fox, 中文 and é, jumps over line 24 and on and on and onn[21;1H and on and on and on and on and on and on and on and on
+ 25     the quick brown fox, 中文 and é, jumps over line 25 and on and on and onn[23;1H and on and on and on and on and on and on and on and on and on[1;2H[?25h[?25l[24;1H:q![?2004l[>4;m[23;2t[23;1t[24;1H[K[24;1H[?1004l[?2004l[?1l>[?1049l[23;0;0t[?25h[>4;m[?2004hann@garden:~$ echo after
+[?2004lafter
+[?2004hann@garden:~$ 
