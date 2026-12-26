@@ -93,7 +93,7 @@
 .pages-screen .dbtable td .dbpick:hover { background: var(--panel); }
 .pages-screen .prow .dbpick { flex-wrap: wrap; padding: 4px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); }
 .dbtag { display: inline-block; max-width: 220px; padding: 2px 8px; border-radius: 4px; font: 500 13px/1.4 var(--sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
-.dbdot { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(22, 48, 79, .15); }
+.dbdot { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--edge); }
 .pages-screen .dbtable td input.nodate:not(:focus-within),
 .pages-screen .prow .rowfield input.nodate:not(:focus-within) { color: transparent; }
 .pages-screen .dbtable td c-tick { margin: 0 14px; vertical-align: middle; }
