@@ -47,7 +47,17 @@ focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d
 says "Set a screen lock on this phone first" || { dump >&2; exit 1; }
 button 'Set a screen lock'
 settings() { local f; f=$(focus); grep -qF "com.android.settings" <<<"$f"; }
-most=60 until_ok "Android's screen lock settings" settings || { dump >&2; log >&2; exit 1; }
+most=60 until_ok "Android's screen lock settings" settings || {
+  # scratch: was the tap lost, or the call?
+  $adb logcat -d -v time 2>/dev/null | grep -iE "START u0|Phone  |chromium|Console|org.commonty|InputDispatcher|SetNewPassword" | tail -60 | sed 's/^/  probe: /' >&2
+  $adb shell dumpsys input 2>/dev/null | grep -A14 "RecentQueue" | sed 's/^/  probe: /' >&2
+  say "probe: middle is $(middle Button '"Set a screen lock"')"
+  button 'Set a screen lock'; sleep 10
+  say "probe: after a second tap: $(focus)"
+  $adb shell am start -a android.app.action.SET_NEW_PASSWORD >&2; sleep 6
+  say "probe: started by hand: $(focus)"
+  $adb logcat -d -v time -s ActivityTaskManager:I 2>/dev/null | tail -12 | sed 's/^/  probe: /' >&2
+  exit 1; }
 say "sign-in: without a screen lock, the button opened $(focus | awk '{print $NF}')"
 set_pin
 gone_on() { says "Join with an invite" || { settings && $adb shell input keyevent KEYCODE_BACK; false; }; }
