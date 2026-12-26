@@ -493,11 +493,14 @@ clear(slot)         drop a slot's cache before another session uses it
 
 ### Using it
 
-- An AI app, always on Home. Nobody has to download anything to begin: with
-  nothing there to answer yet, its first page asks for a provider key and
-  says where one is made, and the chat is ready once it is added. A model on
-  this device is an extra in AI's own Settings, which also hold the keys and
-  the programs and turn AI off. Off, nothing answers: not the chat, not the endpoint.
+- An AI app, always on Home. With nothing there to answer yet, its first page
+  offers this device's own model, which needs no account: one, the smallest
+  that is useful, with its size and how long that takes said before anything
+  is asked of the network, and what is left while it comes. A provider key is
+  the other way in, with where one is made, and nothing to download. Where no
+  model suits (too little memory, or not Linux yet) the page asks for a key.
+  The other models are in AI's own Settings, which also hold the keys and the
+  programs and turn AI off. Off, nothing answers: not the chat, not the endpoint.
 - Its screen: the chats, the open chat, and in the composer the model that
   answers next.
 - Words typed and not sent are kept in the member's space as they are typed,
@@ -1296,6 +1299,20 @@ Built (first pull request):
   for; on 2 cores both take twice as long. Loaded in 1 s. With two other
   programs busy the 2B says 4 to 5 words a second. Any computer's
   own: `cargo run --release -p commonty-ai-device --example speed`.
+  Why no smaller one is offered first: twelve everyday questions (a letter, a
+  summary, two translations, a sum, a fact) put once to each on 2026-12-26, on
+  4 cores of a 2.3 GHz Xeon with no graphics card, a slower computer than
+  above. Memory is the engine's most.
+
+  | Model | Download | At 100 Mbit/s | First word | Words a second | Memory | Answers |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Granite 4.0 350M (Q8_0) | 0.38 GB | 30 s | 0.3 s | 29 | 0.9 GB | Repeats itself, wrong translations |
+  | Qwen3.5 0.8B (Q4_K_M) | 0.53 GB | 43 s | 0.4 s | 14 | 1.0 GB | Sydney as Australia's capital, no vinegar in a kettle, a translation that means something else |
+  | Qwen3.5 2B (UD-IQ3_XXS) | 0.93 GB | 75 s | 2.0 s | 5 | 1.3 GB | Weaker than the 2B below, and slower |
+  | Granite 4.0 1B (Q4_K_M) | 1.02 GB | 82 s | 0.8 s | 11 | 3.0 GB | Good in English, a poor German letter |
+  | Qwen3.5 2B (Q3_K_M) | 1.11 GB | 89 s | 0.9 s | 8 | 1.8 GB | Nearly the 2B below |
+  | Qwen3.5 2B (Q4_K_M), offered first | 1.28 GB | 102 s | 0.8 s | 7 | 2.1 GB | The best of these |
+
 - `app/ai`, the AI app: turned on inside it, chats streamed, regenerate, edit
   and branch, pictures to a provider, delete with every version, provider keys,
   models on this device, words typed and answers kept over a lock, and the

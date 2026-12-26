@@ -159,7 +159,8 @@ mod here {
             "offered": true,
             "looked": hw.is_some(),
             "gpu": hw.and_then(|h| h.gpu.as_ref()).map(|g| g.0.clone()),
-            "suits": hw.and_then(models::suits).map(|m| m.id),
+            // (by the memory alone, so the first page knows it at once)
+            "suits": models::suits(&hw.cloned().unwrap_or_else(|| Hardware { gpu: None, ram: models::ram() })).map(|m| m.id),
             "models": models::all().iter().map(view).collect::<Vec<_>>(),
             "getting": held(&l.getting).is_some().then(|| *held(&l.wanted)),
         })
