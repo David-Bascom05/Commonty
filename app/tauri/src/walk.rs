@@ -1319,6 +1319,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_acme()?.push_example(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitBranchIn"].as_str() {
+            walk_acme()?.push_branch(repo, "beans")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(repo) = value["gitBranch"].as_str() {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
@@ -2618,7 +2622,16 @@ fn desktop() -> Vec<Step> {
         s("GitOrgOwner", "(() => { const c = document.querySelector('.owner-name c-select'); c.value = 'acme'; c.dispatchEvent(new CustomEvent('change', { detail: 'acme' })); })()", "=document.querySelectorAll('.new-form .choices input').length === 1 && document.querySelector('.new-form .choices').textContent.includes('Those with access to Git in acme')"),
         s("GitOrgMade", "__w.type('#repo-name', 'tools'); __w.click('.new-form button[type=submit]')", "=document.querySelector('c-repohead .repo')?.textContent === 'tools' && document.querySelector('c-repohead .owner')?.textContent === 'acme' && document.querySelector('.empty-repo .push') && !document.querySelector('.saving')"),
         s("GitOrgListed", "__w.click('.git-row .place', 'Repositories')", "=[...document.querySelectorAll('.git-home .main-col .repo-row')].map((r) => r.textContent).filter((t) => t.includes('acme') && t.includes('tools')).length === 1 && [...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent.includes('garden'))"),
-        s("GitOrgPushed", "__w.world({ gitPushIn: 'tools' }).then(() => { dispatchEvent(new CustomEvent('commonty-git-moved', { detail: 'tools' })); __w.click('.git-home .repo-row .rname', 'tools'); })", "=document.querySelectorAll('.tree-card .frow .fname').length > 0 && ![...document.querySelectorAll('c-repohead .tabs a')].some((a) => /^Issues/.test(a.textContent))"),
+        s("GitOrgPushed", "__w.world({ gitPushIn: 'tools' }).then(() => { dispatchEvent(new CustomEvent('commonty-git-moved', { detail: 'tools' })); __w.click('.git-home .repo-row .rname', 'tools'); })", "=document.querySelectorAll('.tree-card .frow .fname').length > 0"),
+        // its issues and pull requests, as in one's own
+        s("GitOrgIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.tools a.gbtn')?.textContent === 'New issue'"),
+        s("GitOrgNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
+        s("GitOrgIssueOpened", "__w.type('#issue-title', 'Slugs'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #1' && document.querySelector('c-repohead .owner')?.textContent === 'acme'"),
+        s("GitOrgIssueComment", "__w.type('#comment-text', 'Beer traps'); __w.click('.talk-box button[type=submit]')", "=document.querySelectorAll('.tcomment').length === 2"),
+        s("GitOrgPulls", "__w.world({ gitBranchIn: 'tools' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitOrgNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'beans' && document.querySelector('#pull-base')?.value === 'main'"),
+        s("GitOrgPullOpened", "__w.type('#pull-title', 'Beans'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #2' && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
+        s("GitOrgPullMerged", "__w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged'"),
         s("GitOrgDanger", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", "=[...document.querySelectorAll('.settings-side a')].map((a) => a.textContent).join() === 'General,Danger zone' && Boolean(document.querySelector('.danger-zone'))"),
         s("GitOrgDeleted", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'acme/tools'); __w.click('.confirm button', 'Delete')", "=document.querySelectorAll('.git-home .main-col .repo-row').length > 0 && ![...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent.includes('tools'))"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),

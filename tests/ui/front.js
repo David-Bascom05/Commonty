@@ -52,9 +52,9 @@ const TESTS = {
   async "an organisation's repository offers what is answered for it"() {
     const { asked } = await page({}, to.repo("ann", "garden"), { org: true });
     const tabs = [...box.querySelectorAll("c-repohead .tabs a")].map((a) => a.textContent).join();
-    must(tabs === "Code,Commits,Branches,Tags,Releases,Packages,Actions,Activity,Settings", tabs);
+    must(tabs === "Code,Issues,Pull requests,Commits,Branches,Tags,Releases,Packages,Actions,Activity,Settings", tabs);
     must(!box.querySelector(".watch-box, .gbtn.star"), "a star or a bell");
-    must(!asked("issues").length && !asked("watch").length && !asked("stars").length, "asked for what no one answers");
+    must(asked("issues").length === 2 && !asked("watch").length && !asked("stars").length, "asked for what no one answers");
     await page({}, to.settings("ann", "garden"), { org: true });
     const side = [...box.querySelectorAll(".settings-side a")].map((a) => a.textContent).join();
     must(side === "General,Danger zone", side);

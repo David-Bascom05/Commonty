@@ -1300,8 +1300,15 @@ Not yet:
   owned by an organisation yet. Private ones are: whoever has Write on Git
   in an organisation picks it as Owner on the New page, its repositories
   are listed beside one's own, and each page works in the space its address
-  names, whichever is picked in the header. Their issues, pull requests and
-  branch rules, and moving a repository into an organisation: next.
+  names, whichever is picked in the header. Their issues and pull requests
+  are kept in the space as its files are: each batch is signed by its
+  writer's device and judged by the rung the writer held when it was
+  written, so what someone wrote stays after they leave. Writing one is
+  writing to the space, so it takes Write; those with Read or Comment read
+  them. A merge and its record go out as one change; a change that comes
+  second to another member's is made again on theirs. Notifications, stars
+  and branch rules there, and moving a repository into an organisation:
+  next.
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).
