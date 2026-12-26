@@ -8,11 +8,11 @@ use base64::Engine;
 use commonty_app_device::device::Device;
 use commonty_photos_core::{library::View, pack};
 use commonty_photos_render::Glance;
-use commonty_photos_store::{Blobs, Photos};
+use commonty_photos_store::{Blobs, Photos, Shared};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const RECORD: &str = "glances";
@@ -74,15 +74,15 @@ impl Glances {
 
     /// Makes those that are missing, one pack at a time while the window asks
     /// for nothing. One such pass at a time; `on` says whether to go on.
-    pub fn make(&self, lib: &RwLock<Photos>, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String> {
+    pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String> {
         if self.making.swap(true, Ordering::SeqCst) { return Ok(()); }
         let done = self.missing(lib, b, reads, on);
         self.making.store(false, Ordering::SeqCst);
         done
     }
 
-    fn missing(&self, lib: &RwLock<Photos>, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String> {
-        let lib = || lib.read().unwrap_or_else(PoisonError::into_inner);
+    fn missing(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String> {
+        let lib = || lib.read();
         self.tidy(&lib())?;
         let now = lib().grid_packs();
         let mut made = 0;
@@ -95,7 +95,7 @@ impl Glances {
             }
             if !on() { return Ok(()); }
             let here = lib().pack_held(name);
-            // read with the library not held: a slow box holds up nobody
+            // a slow box holds up nobody
             let bytes = match here {
                 Some(b) => b,
                 None if reads => match b.get(name) { Ok(b) => Arc::new(b), Err(_) => continue }, // asked again at the next pass
@@ -145,7 +145,7 @@ impl Glances {
 }
 
 /// The pass behind the window, for this sitting.
-pub fn pass(device: &Device, lib: &RwLock<Photos>, g: &Glances) {
+pub fn pass(device: &Device, lib: &Shared, g: &Glances) {
     let Some(s) = device.this_sitting() else { return };
     if let Err(e) = g.make(lib, &Store(device), READS, || s.now()) { eprintln!("photos: glances not kept: {e}"); }
 }
@@ -167,12 +167,12 @@ mod tests {
     const T: i64 = 1_790_000_000;
     fn open(dir: &std::path::Path) -> Photos { Photos::open(dir, [1; 32], [2; 32]).unwrap() }
     // three photos over two months, in storage
-    fn world(b: &Mem) -> (tempfile::TempDir, RwLock<Photos>, Vec<[u8; 32]>) {
+    fn world(b: &Mem) -> (tempfile::TempDir, Shared, Vec<[u8; 32]>) {
         let dir = tempfile::tempdir().unwrap();
         let mut p = open(dir.path());
         let ups = [(40, T), (90, T + 60), (140, T - 40 * 86_400)].map(|(shade, at)| Upload { name: "a.jpg".into(), bytes: commonty_photos_render::sample(300, 200, shade), from: None, modified: at, given: Default::default() });
         let ids = p.add(b, ups.into(), T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, _ => panic!("not added") }).collect();
-        (dir, RwLock::new(p), ids)
+        (dir, Shared::new(p), ids)
     }
     // the answer taken apart: the months, and which photos have one
     fn apart(v: &[u8]) -> (Vec<(u32, u32)>, Vec<bool>) {
@@ -187,7 +187,7 @@ mod tests {
         let (dir, p, _) = world(&b);
         let g = Glances::default();
         g.make(&p, &b, true, || true).unwrap();
-        let lib = p.read().unwrap();
+        let lib = p.read();
         let v = g.view(&lib, View::Timeline).unwrap();
         let (months, has) = apart(&v);
         let grid = lib.summary(View::Timeline, false);
@@ -209,18 +209,18 @@ mod tests {
         let (dir, p, ids) = world(&b);
         let g = Glances::default();
         g.make(&p, &b, true, || true).unwrap();
-        p.write().unwrap().change(&b, &ids[0], T + 1, |l| l.hide(&ids[0], true)).unwrap();
+        p.write().change(&b, &ids[0], T + 1, |l| l.hide(&ids[0], true)).unwrap();
         // even before it is tidied, none is given
-        assert_eq!(apart(&g.view(&p.read().unwrap(), View::Timeline).unwrap()).1, [true; 2]);
-        g.tidy(&p.read().unwrap()).unwrap();
+        assert_eq!(apart(&g.view(&p.read(), View::Timeline).unwrap()).1, [true; 2]);
+        g.tidy(&p.read()).unwrap();
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "on the disk");
         g.make(&p, &b, true, || true).unwrap();
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "nor made again");
-        assert!(g.view(&p.read().unwrap(), View::Hidden).is_err());
+        assert!(g.view(&p.read(), View::Hidden).is_err());
         // shown again, it has one again
-        p.write().unwrap().change(&b, &ids[0], T + 2, |l| l.hide(&ids[0], false)).unwrap();
+        p.write().change(&b, &ids[0], T + 2, |l| l.hide(&ids[0], false)).unwrap();
         g.make(&p, &b, true, || true).unwrap();
-        assert_eq!(apart(&g.view(&p.read().unwrap(), View::Timeline).unwrap()).1, [true; 3]);
+        assert_eq!(apart(&g.view(&p.read(), View::Timeline).unwrap()).1, [true; 3]);
     }
 
     #[test]
@@ -231,18 +231,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut two = open(dir.path());
         two.refresh(&b).unwrap();
-        let (two, g) = (RwLock::new(two), Glances::default());
+        let (two, g) = (Shared::new(two), Glances::default());
         let reads = || b.1.load(Ordering::SeqCst);
         let before = reads();
         g.make(&two, &b, false, || true).unwrap();
-        assert_eq!((reads(), apart(&g.view(&two.read().unwrap(), View::Timeline).unwrap()).1), (before, vec![false; 3]));
+        assert_eq!((reads(), apart(&g.view(&two.read(), View::Timeline).unwrap()).1), (before, vec![false; 3]));
         // a lock ends the pass before it reads
         g.make(&two, &b, true, || false).unwrap();
         assert_eq!(reads(), before);
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
-        assert!(once > before && apart(&g.view(&two.read().unwrap(), View::Timeline).unwrap()).1 == [true; 3]);
+        assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
+    }
+
+    #[test]
+    fn a_photo_hidden_while_its_pack_is_read_leaves_nothing() {
+        let b = Mem::default();
+        let (dir, p, ids) = world(&b);
+        let g = Glances::default();
+        // asked before each pack is read, and after: hidden after the first
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let on = || {
+            if asked.fetch_add(1, Ordering::SeqCst) == 1 {
+                for id in &ids { p.write().change(&b, id, T + 1, |l| l.hide(id, true)).unwrap(); }
+                g.tidy(&p.read()).unwrap();
+            }
+            true
+        };
+        g.make(&p, &b, true, on).unwrap();
+        assert!(asked.load(Ordering::SeqCst) > 1);
+        assert!(read(&open(dir.path())).values().all(|k| k.of.is_empty()), "on the disk");
+        assert!(held(&g.packs).as_ref().unwrap().values().all(|k| k.of.is_empty()), "in memory");
     }
 }

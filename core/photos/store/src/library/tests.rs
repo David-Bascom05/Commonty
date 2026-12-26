@@ -918,3 +918,32 @@ fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
     let look = two.look().read(&b).unwrap();
     assert!(two.take(look).is_some() && two.lib.get(&a[0]).unwrap().favourite);
 }
+
+// a read holds no lock, so its bytes can come after a change let them go
+#[test]
+fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut change = before.clone();
+    change.turn += 1;
+    change.let_go("photos/s/gone");
+    let kept = |p: &Photos, name: &str| { let mut k = false; p.keeping(name, || k = true); k };
+    assert!(!kept(&before, "photos/s/gone"), "kept after its photo was gone");
+    assert!(kept(&before, "photos/s/other") && kept(&change, "photos/s/gone"));
+}
+
+// a change is made on a copy; one that broke off after it was written down
+// leaves the library before it, whose next note must not count as older
+#[test]
+fn a_note_after_a_copy_that_was_let_go_is_still_written() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+    let mut copy = one.clone();
+    for _ in 0..3 { copy.save().unwrap(); }
+    drop(copy);
+    one.change(&b, &a, T + 1, |l| l.hide(&a, true)).unwrap();
+    one.save().unwrap();
+    assert!(one.disk.get(SINCE).is_none_or(|s| s == b"[]"), "noted alone still: the whole was taken for an older one");
+    assert!(device(dir.path()).lib.get(&a).unwrap().hidden);
+}
