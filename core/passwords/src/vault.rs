@@ -122,6 +122,9 @@ pub const MOST_ATTACHMENT: u64 = 500 * 1024 * 1024;
 /// exports, what an import reads, a file Send
 pub const MOST_HELD: u64 = 50 * 1024 * 1024;
 
+// how long an entry stays in Trash
+const TRASH_MS: i64 = 30 * 86_400_000;
+
 /// Milliseconds since 1970
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -275,6 +278,9 @@ pub struct Vault {
     pub grants: BTreeMap<String, Value>,
     /// the account's revision date: moved on every change, local or synced
     pub revision: i64,
+    // when a version that empties Trash first saw an entry there
+    // (`trash/<id>.json`, one file for what one look found), by the file's id
+    seen: BTreeMap<String, Vec<Value>>,
     /// files that were not records (reported, never shown)
     pub skipped: Vec<String>,
 }
@@ -338,6 +344,14 @@ impl Vault {
                     None => v.skipped.push(s.name.clone()),
                 },
                 ("emergency", Some(_)) => {}
+                ("trash", None) => match parse_record(&s, "trash") {
+                    Some(r) => {
+                        v.seen.insert(r["id"].as_str().unwrap_or_default().to_string(), r["seen"].as_array().cloned().unwrap_or_default());
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                // each is written once under an id of its own: there is no second version
+                ("trash", Some(_)) => {}
                 // attachments are read when asked for, never indexed
                 ("files", _) => {}
                 _ => v.skipped.push(s.name.clone()),
@@ -348,7 +362,7 @@ impl Vault {
 
     /// Whether `other` was read from the very same versions
     pub fn same_versions(&self, other: &Vault) -> bool {
-        self.versions == other.versions && self.copies.keys().eq(other.copies.keys())
+        self.versions == other.versions && self.seen == other.seen && self.copies.keys().eq(other.copies.keys())
     }
 
     /// Read again from storage; whether it could be. The revision only goes on
@@ -587,16 +601,67 @@ impl Vault {
         Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
 
-    /// Items in the trash for longer than 30 days are purged
-    pub fn purge_old(&mut self, store: &dyn Store) -> usize {
-        let cutoff = now_ms() - 30 * 86_400_000;
-        let old: Vec<String> = self
-            .items
-            .iter()
-            .filter(|(_, r)| r.get("deletedDate").and_then(Value::as_str).and_then(parse_iso).is_some_and(|t| t < cutoff))
-            .map(|(id, _)| id.clone())
+    // when `id` was moved to Trash, if it goes from there by itself: not while
+    // another device's version of it waits for the person, nor with a date
+    // that cannot be read
+    fn trashed_at(&self, id: &str) -> Option<i64> {
+        let at = self.items.get(id)?.get("deletedDate")?.as_str().and_then(parse_iso)?;
+        let of = format!("items/{id}.json");
+        (!self.copies.values().any(|c| c.of == of)).then_some(at)
+    }
+
+    // whether a note is of `id` as it is now: any change of the entry since, by
+    // any version of Commonty, starts its days again
+    fn is_of(&self, note: &Value, id: &str) -> bool {
+        note["item"] == id && self.items.get(id).is_some_and(|r| r["revisionDate"].is_string() && r["revisionDate"] == note["revisionDate"])
+    }
+
+    fn first_seen(&self, id: &str) -> Option<i64> {
+        self.seen.values().flatten().filter(|n| self.is_of(n, id)).filter_map(|n| n["at"].as_i64()).min()
+    }
+
+    /// When an entry in Trash goes for good, in milliseconds since 1970: 30
+    /// days after it was moved there or was first seen there by a version that
+    /// empties Trash, whichever is later. None: it does not go by itself
+    pub fn goes_at(&self, id: &str) -> Option<i64> {
+        let trashed = self.trashed_at(id)?;
+        Some(trashed.max(self.first_seen(id).unwrap_or_else(now_ms)).saturating_add(TRASH_MS))
+    }
+
+    /// The entries whose time in Trash is over: they go (`Api::empty_trash`).
+    /// Never one that is seen there for the first time
+    pub fn long_in_trash(&self) -> Vec<String> {
+        let now = now_ms();
+        self.items.keys().filter(|id| self.first_seen(id).is_some() && self.goes_at(id).is_some_and(|t| t < now)).cloned().collect()
+    }
+
+    /// Notes what is seen in Trash for the first time, and drops notes of what
+    /// is there no more. A new file each time, never one changed: two devices
+    /// that look at once leave no conflict
+    pub fn note_trash(&mut self, store: &dyn Store) -> Result<(), VaultError> {
+        let now = now_ms();
+        let new: Vec<Value> = (self.items.iter())
+            .filter(|(id, _)| self.trashed_at(id).is_some() && self.first_seen(id).is_none())
+            .map(|(id, r)| json!({ "item": id, "revisionDate": r["revisionDate"], "at": now }))
             .collect();
-        old.iter().filter(|id| self.purge(store, id).is_ok()).count()
+        let over: Vec<String> = (self.seen.iter())
+            .filter(|(_, notes)| !notes.iter().any(|n| n["item"].as_str().is_some_and(|id| self.trashed_at(id).is_some() && self.is_of(n, id))))
+            .map(|(file, _)| file.clone())
+            .collect();
+        let mut changes: Vec<(String, Option<Vec<u8>>)> = over.iter().map(|file| (format!("trash/{file}.json"), None)).collect();
+        let file = crate::keys::uuid();
+        if !new.is_empty() {
+            changes.push((format!("trash/{file}.json"), Some(json!({ "id": file, "seen": new }).to_string().into_bytes())));
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        store.apply(&changes).map_err(VaultError::Storage)?;
+        self.seen.retain(|file, _| !over.contains(file));
+        if !new.is_empty() {
+            self.seen.insert(file, new);
+        }
+        Ok(())
     }
 
     pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError> {

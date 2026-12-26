@@ -49,6 +49,9 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     commonty_git::local_only();
+    // the control calls are to be refused for the lock: there is an address
+    // to refuse to ask, where nothing listens
+    commonty_app_device::signin::stand_in("controlUrl", "http://127.0.0.1:9");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         eprintln!("door test: no verdict within ninety seconds");
@@ -303,7 +306,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
-            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop",
+            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeRead", "madeClear",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[
