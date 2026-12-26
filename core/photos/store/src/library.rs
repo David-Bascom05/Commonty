@@ -580,14 +580,24 @@ impl Look {
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
         for id in gone { self.lib.drop_entry(&id); }
+        let listed_albums = Photos::folded(b, "photos/a/", joined::album)?;
+        // brought to this device, where the editor and a save look for them
+        let listed_marks = Photos::folded(b, marks::FOLDER, marks::join)?;
         // written to only when a name went: it is copied then
-        let names: BTreeSet<&String> = listed.iter().map(|(n, _)| n).collect();
-        if self.stamps.keys().any(|n| !names.contains(n)) { only_listed(&mut self.stamps, &listed); }
+        let all: Vec<(String, String)> = listed.iter().chain(&listed_albums).chain(&listed_marks).cloned().collect();
+        let names: BTreeSet<&String> = all.iter().map(|(n, _)| n).collect();
+        if self.stamps.keys().any(|n| !names.contains(n)) { only_listed(&mut self.stamps, &all); }
+        for (name, stamp) in listed_marks {
+            if self.stamps.get(&name) != Some(&stamp) && b.get(&name).is_ok() { self.stamps.insert(name, stamp); }
+        }
         let mut albums = BTreeMap::new();
-        for (name, _) in Photos::folded(b, "photos/a/", joined::album)? {
+        for (name, stamp) in listed_albums {
             let id = name.trim_start_matches("photos/a/").to_string();
+            if self.stamps.get(&name) == Some(&stamp) {
+                if let Some(a) = self.lib.albums.get(&id) { albums.insert(id, a.clone()); continue; }
+            }
             match read_json::<core::Album>(b, &name) {
-                Ok(a) => { albums.insert(id, a); }
+                Ok(a) => { self.stamps.insert(name, stamp); albums.insert(id, a); }
                 Err(e) => {
                     eprintln!("photos: {name} not read: {e}");
                     unread += 1;
@@ -806,7 +816,8 @@ impl Photos {
     // freed (and is there): never lean on bytes that may be going
     fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
-        if b.get(&mark(content)).is_ok() || !b.list(&kept_name)?.iter().any(|(n, _)| *n == kept_name) {
+        let there = |name: &str| b.list(name).map(|l| l.iter().any(|(n, _)| n == name));
+        if there(&mark(content))? || !there(&kept_name)? {
             return Err("this photo's original is no longer kept".into());
         }
         Ok(())
@@ -814,24 +825,22 @@ impl Photos {
 
     // `mine`, made from `before`, over what is stored now, which another
     // device may have changed since. The stored one as it then is
-    fn write_over<T: Serialize + serde::de::DeserializeOwned>(&self, b: &dyn Blobs, name: &str, join: commonty_storage::merged::Join, before: &T, mine: &T) -> Result<T, String> {
+    fn write_over<T: Serialize + serde::de::DeserializeOwned>(&mut self, b: &dyn Blobs, name: &str, join: commonty_storage::merged::Join, before: &T, mine: &T) -> Result<T, String> {
         let json = |v: &T| serde_json::to_vec(v).map_err(|e| e.to_string());
         let (before, mine) = (json(before)?, json(mine)?);
-        let wrote = b.update(name, join, &mut |now| {
-            let now = now.ok_or("another device removed it")?;
-            join(Some(&before), now, &mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
-        });
-        let bytes = match wrote {
-            Ok(v) => v.ok_or("another device removed it")?,
+        let seen = self.stamps.get(name).cloned();
+        let (stamp, bytes) = match b.change(name, join, seen.as_deref(), &before, &mine) {
+            Ok(v) => v,
             // it cannot be read now, but is what this device last read: `mine` is made from it
             Err(e) => {
-                let seen = self.stamps.get(name);
-                if seen.is_none() || !b.list(name)?.iter().any(|(n, stamp)| n == name && Some(stamp) == seen) { return Err(e); }
-                b.put(name, &mine)?;
-                mine
+                if seen.is_none() || !b.list(name)?.iter().any(|(n, stamp)| n == name && Some(stamp) == seen.as_ref()) { return Err(e); }
+                (b.put_stamped(name, &mine)?, mine)
             }
         };
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+        let now = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        // the next change is made from this one, and a refresh reads it from here
+        if let Some(stamp) = stamp { self.stamps.insert(name.into(), stamp); }
+        Ok(now)
     }
 
     /// Uploads added together, as an import adds them (`make`, `place`,
@@ -937,10 +946,10 @@ impl Photos {
             let id = item.id;
             let wrote = match grid.and_then(|_| blank.get(&month_of(&item))) {
                 Some(e) => Err(e.clone()),
-                None => serde_json::to_vec(&item).map_err(|e| e.to_string()).and_then(|x| b.put(&entry_name(&id), &x)),
+                None => serde_json::to_vec(&item).map_err(|e| e.to_string()).and_then(|x| b.put_stamped(&entry_name(&id), &x)),
             };
             out[at] = Some(match wrote {
-                Ok(()) => Added::Entry { id, shared },
+                Ok(stamp) => { if let Some(stamp) = stamp { self.stamps.insert(entry_name(&id), stamp); } Added::Entry { id, shared } }
                 Err(e) => { self.lib.drop_entry(&id); Added::Failed(format!("{name}: {e}")) }
             });
         }
@@ -1369,12 +1378,12 @@ impl Photos {
         Ok(None)
     }
 
-    // as storage has them, not as this device last looked; an entry that cannot
-    // be read now is what it last read
+    // as storage has them, not as this device last looked; what is not on this
+    // device is as it last read it: an edit there is joined later, and kept aside
     fn edits_now(&mut self, b: &dyn Blobs, id: &[u8; 32]) -> Result<marks::Edits, String> {
-        let there = b.update(&entry_name(id), joined::entry, &mut |_| Ok(None));
+        let there = b.update_here(&entry_name(id), joined::entry, &mut |_| Ok(None));
         if let Some(item) = there.ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) { self.lib.take(item); }
-        marks::read(b, self.lib.get(id).ok_or("no such photo")?)
+        marks::read_here(b, self.lib.get(id).ok_or("no such photo")?)
     }
 
     /// Save an edit, or none, over whatever is there.
@@ -1389,11 +1398,13 @@ impl Photos {
         if let Some(r) = &recipe { r.check()?; }
         let recipe = recipe.filter(|r| !r.is_empty());
         let stored = self.lib.get(id).ok_or("no such photo")?.clone();
-        let at = now.max(stored.changed.saturating_add(1));
+        // later than every edit this device knows of, and its record can know of
+        // one whose entry is not here yet: else that one is shown, and this one lost
+        let at = now.max(stored.changed.max(marks::latest(b, id)?).saturating_add(1));
         marks::save(b, &stored, recipe.as_ref(), seen, instead, at)?;
         if let Err(e) = self.change(b, id, at, |l| l.edit(id, recipe)) {
             // surely not written: what it would have been goes too
-            let there = b.get(&entry_name(id)).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok());
+            let there = b.update_here(&entry_name(id), joined::entry, &mut |_| Ok(None)).ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok());
             if there.is_some_and(|i| i.changed != at) { marks::take_back(b, id, at).map_err(|more| format!("{e}; {more}"))?; }
             return Err(e);
         }
@@ -1407,9 +1418,9 @@ impl Photos {
         let before = self.lib.albums.get(album).cloned();
         f(&mut self.lib)?;
         let name = album_name(album);
-        let wrote = match (&before, self.lib.albums.get(album)) {
+        let wrote = match (&before, &self.lib.albums.get(album).cloned()) {
             (Some(before), Some(mine)) => self.write_over(b, &name, joined::album, before, mine).map(Some),
-            (None, Some(mine)) => serde_json::to_vec(mine).map_err(|e| e.to_string()).and_then(|x| b.put(&name, &x)).map(|_| Some(mine.clone())),
+            (None, Some(mine)) => serde_json::to_vec(mine).map_err(|e| e.to_string()).and_then(|x| b.put_stamped(&name, &x)).map(|stamp| { if let Some(stamp) = stamp { self.stamps.insert(name.clone(), stamp); } Some(mine.clone()) }),
             (_, None) => b.delete(&name).map(|_| None),
         };
         // what is shown is what is stored: a change not written is taken back
