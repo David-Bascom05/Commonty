@@ -15,7 +15,7 @@ const wide = matchMedia("(min-width: 721px)");
 
 // body: where the lines stand; rows(): each line's element, in the order of the page;
 // items(i): the menu of line i, opened by menu(at, items, { label }); drop(i, { gap, column }): line i goes before line `gap`,
-// into that column; add(i, above): the "+" was pressed (no "+" without it); or drop(i, { by }): into a column of its own, right of line `by`,
+// into that column; add(i, above): the "+" was pressed (no "+" without it); `copies` (a third value of drop): Alt was held; or drop(i, { by }): into a column of its own, right of line `by`,
 // where `sides(i, by)` lets it
 export function handle({ body, rows, items, drop, sides, menu, add }) {
   const button = el("c-iconbutton", { icon: "grip", size: "small", label: "Line", popup: "menu" });
@@ -88,13 +88,13 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
     if (e.clientY < 90) scrollBy(0, -12); else if (e.clientY > innerHeight - 60) scrollBy(0, 12);
   });
   let dragged = false;
-  grip.addEventListener("pointerup", () => {
+  grip.addEventListener("pointerup", (e) => {
     if (!drag) return;
     const { to } = drag, i = place();
     stop();
     dragged = Boolean(to);
     // (the press that ends a drawing is none, the one after it is)
-    if (dragged) { setTimeout(() => { dragged = false; }, 100); drop(i, to); }
+    if (dragged) { setTimeout(() => { dragged = false; }, 100); drop(i, to, e.altKey); }
   });
   grip.addEventListener("pointercancel", stop);
   grip.addEventListener("click", () => { if (dragged) { dragged = false; return; } show(); });

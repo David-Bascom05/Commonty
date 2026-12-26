@@ -27,6 +27,9 @@
 .editor .blk .tick { margin: 0 4px; align-self: center; }
 .editor .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
 .editor .blk[hidden] { display: none; }
+.editor .blocks { outline: 0; }
+.editor .blk.picked { border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.editor-sweep { position: fixed; z-index: 4; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
 .editor .blocks { --step: 26px; }
 .editor .plines { position: relative; }
 /* columns side by side; one below the other where they would be too narrow */

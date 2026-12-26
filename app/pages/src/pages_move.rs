@@ -2,6 +2,13 @@
 // so that whatever goes wrong between leaves them twice and never nowhere
 use super::*;
 
+pub(super) struct Kept {
+    section: String,
+    blocks: Vec<Block>,
+    // the pictures of the person's own emoji in them
+    lent: Vec<(String, String)>,
+}
+
 impl Pages {
     /// `blocks`, in their order, to the page `to`: at its end, or behind `after`
     /// (null: at its top), the first `depth` deep, and in the columns `columns` there
@@ -92,6 +99,26 @@ impl Pages {
     /// page `from` (not the pages inside it), or `lines` with a kind and words each, and
     /// their marks, depth and tick if they have them.
     /// An empty line they are put at gives them its place. Gives their names
+    // `blocks` of a page as they are now, to be put somewhere (`put_template`, `kept`): cut,
+    // they are gone from the page by then. A page inside is not among them
+    pub(super) fn keep_lines(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
+        let (section, _) = self.find(page).ok_or("no such page")?;
+        let names: Vec<&str> = e["blocks"].as_array().ok_or("no blocks")?.iter().filter_map(Value::as_str).filter(|b| Self::line_of(b).is_none()).collect();
+        if names.len() > MAX_EDITS { return Err("too many lines".into()); }
+        let real = names.iter().map(|b| self.block(page, id, b)).collect::<Result<Vec<_>, _>>()?;
+        let d = self.page_doc(page)?;
+        let (all, lent) = (d.blocks(), own::pictures(d));
+        let mut blocks = real.iter().map(|b| all.iter().find(|x| x.id == *b).cloned().ok_or("no such block")).collect::<Result<Vec<_>, _>>()?;
+        let least = blocks.iter().map(|b| depth(b).unwrap_or(0)).min().unwrap_or(0);
+        for b in &mut blocks {
+            let n = depth(b).unwrap_or(0) - least;
+            b.props.insert("depth".into(), json!(n));
+            b.props.remove("column");
+        }
+        self.kept = Some(Kept { section, blocks, lent });
+        Ok(())
+    }
+
     pub(super) fn put_template(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
         let id = unhex(page).ok_or("not a page")?;
@@ -106,6 +133,10 @@ impl Pages {
                 if from == page || there != section || n.kind == "database" { return Err("not a page to copy from".into()); }
                 let d = self.page_doc(from)?;
                 (d.blocks().into_iter().filter(|b| b.kind != LINE).collect::<Vec<_>>(), own::pictures(d))
+            }
+            None if a["kept"] == true => {
+                let k = self.kept.as_ref().filter(|k| k.section == section).ok_or("nothing copied that can go there")?;
+                (k.blocks.clone(), k.lent.clone())
             }
             None => Default::default(),
         };
@@ -163,6 +194,29 @@ mod tests {
     fn read(p: &mut Pages, page: &str) -> Vec<Value> { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().clone() }
     fn words(p: &mut Pages, page: &str) -> Vec<String> { read(p, page).iter().map(|x| x["text"].as_str().unwrap_or(x["type"].as_str().unwrap_or("-")).to_string()).collect() }
     fn add(p: &mut Pages, parent: Option<&str>) -> String { p.handle(&json!({ "do": "add_page", "parent": parent, "section": "private" })).unwrap()["id"].as_str().unwrap().to_string() }
+
+    #[test]
+    fn lines_cut_here_go_into_another_page_whole_and_more_than_once() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let to = add(&mut p, None);
+        let t = read(&mut p, &to)[0]["id"].as_str().unwrap().to_string();
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "top" }, { "do": "add_block", "after": b, "new": "l", "type": "toggle" }, { "do": "set_text", "block": "l", "text": "in" }, { "do": "set_prop", "block": "l", "key": "depth", "value": 1 },
+            { "do": "add_block", "after": "l", "new": "g", "type": "text" }, { "do": "add_table", "block": "g", "words": [["a", "b"], ["c", "d"]] }]));
+        let had = words(&mut p, &page).len();
+        // gone from the page in the same edits, as a cut is
+        edit(&mut p, &page, json!([{ "do": "keep_lines", "block": "l", "blocks": ["l", "g"] }, { "do": "delete_block", "block": "l" }, { "do": "delete_block", "block": "g" }]));
+        assert_eq!((words(&mut p, &page)[0].as_str(), words(&mut p, &page).len()), ("top", had - 2));
+        p.handle(&json!({ "do": "put_template", "page": to, "after": t, "kept": true })).unwrap();
+        let now = read(&mut p, &to);
+        assert_eq!((&now[0]["type"], &now[0]["text"], now[0]["depth"].as_u64().unwrap_or(0)), (&json!("toggle"), &json!("in"), 0));
+        assert_eq!(now[1]["table"]["rows"][1]["cells"][0]["text"], "c");
+        // a second time, behind a line that has words
+        let l = now[0]["id"].clone();
+        p.handle(&json!({ "do": "put_template", "page": to, "after": l, "kept": true })).unwrap();
+        assert_eq!(read(&mut p, &to).iter().filter(|x| x["table"].is_object()).count(), 2);
+        assert!(pages().handle(&json!({ "do": "put_template", "page": page, "after": b, "kept": true })).is_err());
+    }
 
     #[test]
     fn a_template_is_copied_in_and_taken_back_as_one_step() {

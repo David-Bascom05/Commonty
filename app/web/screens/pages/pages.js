@@ -234,7 +234,7 @@ function turnBack(kind, v = active()) {
 function shaped(v, edit, to) {
   v.ed.closeMenu();
   step.cut();
-  v.send(edit);
+  for (const e of [edit].flat()) v.send(e);
   step.cut();
   reads.next(async () => {
     await flush();
@@ -244,7 +244,7 @@ function shaped(v, edit, to) {
     if (!v.title.isConnected) return;
     if (composing || edits.made() !== made) { takeLater(); return; }
     drawTaken(v, data);
-    const cell = to(v.mirror.blocks.find((b) => b.id === edit.block)?.table ?? { rows: [], cols: [] }, v.mirror.blocks);
+    const cell = to(v.mirror.blocks.find((b) => b.id === [edit].flat()[0].block)?.table ?? { rows: [], cols: [] }, v.mirror.blocks);
     if (cell?.id) v.ed.focusAt(cell.id, "end");
     if (data.more) takeLater();
   }).catch(fail);
@@ -1616,10 +1616,16 @@ async function setButton(b, mirror) {
 async function press(b, mirror) {
   const { adds } = await import("../../shared/editor/adds.js"), lines_ = adds(b.button ?? "");
   if (!lines_.length) { setButton(b, mirror); return; }
+  await linesUnder(b, lines_, mirror, 0);
+}
+// lines under one of the page, or in its place when it is empty
+async function linesUnder(b, all, mirror, at = -1, own = false) {
   await flush();
-  const r = await ask({ do: "put_template", page: mirror.id, after: b.id, lines: lines_ });
+  const put = (what) => ask({ do: "put_template", page: mirror.id, after: b.id, ...what });
+  // (copied in another section, only the words come along)
+  const r = await (own ? put({ kept: true }).catch(() => put({ lines: all })) : put({ lines: all }));
   await takeIn();
-  if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
+  if (onScreen(mirror)) mirror.v.ed.focusAt(r.made.at(at), "end");
 }
 
 // ---- people (people.js) ----
@@ -1782,6 +1788,7 @@ const hostOf = (v, aside) => ({
     v.own.paste(mirror, mirror.blocks.find((b) => b.id === e.target.closest?.("[data-id]")?.dataset.id), given);
     return true;
   },
+  lines: (b, all, mirror, own) => { if (own || all.length) linesUnder(b, all, mirror, -1, own).catch(fail); },
   above: () => v.title.focus(),
   // (a field in a table that stands here)
   keep() {
@@ -1901,6 +1908,10 @@ export const pages = {
     wrap.addEventListener("click", (e) => {
       const v = e.target.closest(".pbeside") ? beside : view, end = v?.ed.tail.getBoundingClientRect();
       if (end?.height && e.clientY > end.bottom && e.target.matches(".pcol, .pmain, .pbody, .pbeside") && getSelection().isCollapsed) v.ed.atEnd();
+    });
+    // drawn beside the lines: those it goes over are chosen
+    wrap.addEventListener("pointerdown", (e) => {
+      if (e.target.matches(".pcol, .pmain, .pbody, .pbeside, .plines, .tail")) (e.target.closest(".pbeside") ? beside : view)?.ed.sweep(e);
     });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that

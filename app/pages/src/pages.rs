@@ -45,6 +45,8 @@ pub struct Pages {
     // each page's dates that remind, as of that version of it
     reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
     last: Option<String>,
+    // the lines copied last in the window, for one paste after another
+    kept: Option<moving::Kept>,
     // documents changed since they were last journaled
     touched: Vec<DocId>,
     sync: Syncing,
@@ -127,7 +129,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), reminds: HashMap::new(), last: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), reminds: HashMap::new(), last: None, kept: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -1120,6 +1122,7 @@ impl Pages {
                     after = made;
                 }
             }
+            Some("keep_lines") => self.keep_lines(page, id, e)?,
             Some("delete_block") if Self::line_of(s("block")?).is_some() => self.delete_line(page, Self::line_of(s("block")?).unwrap_or_default())?,
             Some("delete_block") => {
                 let b = text_of(self, s("block")?)?;
