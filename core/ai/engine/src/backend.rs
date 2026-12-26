@@ -7,6 +7,7 @@ use commonty_ai_runtime::backend::{
 };
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 enum Loaded {
     Whisper(Whisper),
@@ -23,6 +24,8 @@ struct State {
 #[derive(Default)]
 pub struct Ggml {
     state: Mutex<Option<State>>,
+    /// not 0: the recognition that runs is to be given up
+    hurry: AtomicI32,
 }
 
 impl Ggml {
@@ -98,6 +101,7 @@ impl Backend for Ggml {
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
         let mut guard = self.state.lock().unwrap();
         let state = guard.as_mut().ok_or(Error::NotLoaded)?;
+        self.hurry.store(0, Relaxed);
         match (job, &mut state.model) {
             (Job::Transcribe { pcm, languages, .. }, Loaded::Whisper(w)) => {
                 // one pinned language is passed on; several or none are detected
@@ -131,10 +135,14 @@ impl Backend for Ggml {
                 let mut finish = Finish::Stop;
                 let mut count = 0;
                 for (start, end) in crate::asr_lang::windows(pcm) {
-                    let said = a.recognise(&pcm[start..end], &words, language).map_err(|e| match e {
+                    let said = a.recognise(&pcm[start..end], &words, language, &self.hurry).map_err(|e| match e {
                         crate::Error::Audio => Error::TooLong,
                         e => Error::Engine(e.to_string()),
                     })?;
+                    let Some(said) = said else {
+                        finish = Finish::Stopped;
+                        break;
+                    };
                     if said.text.is_empty() {
                         continue;
                     }
@@ -177,8 +185,15 @@ impl Backend for Ggml {
         }
     }
 
+    fn hurry(&self) {
+        self.hurry.store(1, Relaxed);
+    }
+
     fn clear(&self, _slot: u32) -> Result<(), Error> {
-        // nothing is kept between jobs (the chat starts from an empty cache each time)
+        // only the speech model keeps something between jobs: the recording that is being spoken
+        if let Some(State { model: Loaded::Asr(a), .. }) = self.state.lock().unwrap().as_mut() {
+            a.forget();
+        }
         Ok(())
     }
 }

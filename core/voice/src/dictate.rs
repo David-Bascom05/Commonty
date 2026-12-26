@@ -42,13 +42,16 @@ pub fn recognise(ears: &dyn Backend, pcm: &[f32], device: &Device, vocab: &Vocab
     }
     let job = Job::Transcribe { pcm: pcm.to_vec(), languages: device.languages.clone(), context: vocab.context(400) };
     let mut out = Vec::new();
-    ears.run(&job, &mut |e| {
+    let ran = ears.run(&job, &mut |e| {
         if let Event::Segment { start, end, text, lang } = e {
             out.push(Segment { start, end, text, lang });
         }
         Flow::Go
-    })
-    .map_err(|e| Refused::Engine(e.to_string()))?;
+    });
+    if let Job::Transcribe { mut pcm, .. } = job {
+        pcm.iter_mut().for_each(|s| *s = 0.0);
+    }
+    ran.map_err(|e| Refused::Engine(e.to_string()))?;
     Ok(out)
 }
 

@@ -98,6 +98,7 @@ crate::backend: impl std::fmt::Display for Error
 crate::backend: pub trait Backend: Send + Sync
 crate::backend: pub trait Backend: Send + Sync :: fn clear(&self, slot: u32) -> Result<(), Error>
 crate::backend: pub trait Backend: Send + Sync :: fn describe(&self) -> Described
+crate::backend: pub trait Backend: Send + Sync :: fn hurry(&self)
 crate::backend: pub trait Backend: Send + Sync :: fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error>
 crate::backend: pub trait Backend: Send + Sync :: fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
 crate::backend: pub trait Backend: Send + Sync :: fn unload(&self)

@@ -6,8 +6,10 @@
 pub mod asr_lang;
 pub mod backend;
 pub use backend::Ggml;
+use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
 use std::path::Path;
+use std::sync::atomic::AtomicI32;
 
 #[repr(C)]
 struct Raw {
@@ -45,7 +47,11 @@ native! {
     fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
     fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, why: *mut c_char, room: usize) -> *mut Raw;
     fn ce_asr_close(a: *mut Raw);
-    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
+    fn ce_asr_begin(a: *mut Raw, context: *const c_char) -> c_int;
+    fn ce_asr_back(a: *mut Raw, seconds: c_int);
+    fn ce_asr_hear(a: *mut Raw, pcm: *const c_float, n: c_int, skip: c_int, keep: c_int, hurry: *const c_int) -> c_int;
+    fn ce_asr_write(a: *mut Raw, language: *const c_char, max_new: c_int, hurry: *const c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int) -> c_int;
+    fn ce_asr_forget(a: *mut Raw);
     fn ce_gpu_report_c(out: *mut c_char, cap: usize);
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
@@ -168,6 +174,43 @@ impl Whisper {
 /// said, with its punctuation and capitals, in 30 languages and 22 Chinese dialects. The same words every time.
 pub struct Asr {
     raw: *mut Raw,
+    heard: Option<Heard>,
+}
+
+/// What the model has taken in of the recording that is being spoken: whole seconds, each known again by the hash of all up to it.
+struct Heard {
+    context: String,
+    seconds: Vec<u64>,
+    hash: DefaultHasher,
+}
+
+impl Heard {
+    fn samples(&self) -> usize {
+        self.seconds.len() * SAMPLE_RATE
+    }
+
+    /// `pcm` up to `samples` is taken in.
+    fn stays(&mut self, pcm: &[f32], samples: usize) {
+        for second in pcm[self.samples()..samples].as_chunks::<SAMPLE_RATE>().0 {
+            second.iter().for_each(|s| self.hash.write_u32(s.to_bits()));
+            self.seconds.push(self.hash.finish());
+        }
+    }
+
+    /// How many seconds of `pcm` are what was taken in, and their hash.
+    fn same(&self, pcm: &[f32]) -> Heard {
+        let mut same = Heard { context: self.context.clone(), seconds: Vec::new(), hash: DefaultHasher::new() };
+        for (known, second) in self.seconds.iter().zip(pcm.as_chunks::<SAMPLE_RATE>().0) {
+            let before = same.hash.clone();
+            second.iter().for_each(|s| same.hash.write_u32(s.to_bits()));
+            if same.hash.finish() != *known {
+                same.hash = before;
+                break;
+            }
+            same.seconds.push(*known);
+        }
+        same
+    }
 }
 
 // SAFETY: as Whisper: one thread at a time through `&mut self`.
@@ -198,34 +241,115 @@ impl Asr {
         if raw.is_null() {
             return Err(CStr::from_bytes_until_nul(&why).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
         }
-        Ok(Asr { raw })
+        Ok(Asr { raw, heard: None })
     }
 
     /// Recognises 16 kHz mono samples (at most about thirty seconds at once). `context`: words to expect; `language`:
-    /// the language's English name, or None to let the model say.
-    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error> {
+    /// the language's English name, or None to let the model say. A recording that begins as the last one did, with the same
+    /// words to expect, goes on from there (or from where the two part): only what is new is taken in, so it can be asked for again and again while it is
+    /// spoken. None: `hurry` was set, and the writing given up; what was taken in is not lost.
+    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, hurry: &AtomicI32) -> Result<Option<Said>, Error> {
         if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
             return Err(Error::Audio);
         }
-        let ctx = CString::new(context.replace('\0', " ")).map_err(|_| Error::Language)?;
+        let result = match self.listen(pcm, context, hurry) {
+            Ok(true) => self.write(pcm.len(), language, hurry),
+            Ok(false) => Ok(None),
+            Err(e) => Err(e),
+        };
+        if result.is_err() {
+            self.forget();
+        }
+        result
+    }
+
+    /// Forgets the last recording: its sound and its words are zeroed in the model's memory.
+    pub fn forget(&mut self) {
+        if self.heard.take().is_some() {
+            // SAFETY: raw is live while self is.
+            unsafe { ce_asr_forget(self.raw) }
+        }
+    }
+
+    /// Takes in what is new; false: `hurry` was set, and the rest of it is still to be taken in
+    fn listen(&mut self, pcm: &[f32], context: &str, hurry: &AtomicI32) -> Result<bool, Error> {
+        let mut heard = match self.heard.take() {
+            Some(h) if h.context == context && !h.same(pcm).seconds.is_empty() => {
+                let same = h.same(pcm);
+                // SAFETY: raw is live while self is.
+                unsafe { ce_asr_back(self.raw, same.seconds.len() as c_int) };
+                same
+            }
+            _ => {
+                let c = CString::new(context.replace('\0', " ")).map_err(|_| Error::Language)?;
+                // SAFETY: `c` is a NUL-terminated string for the call.
+                if unsafe { ce_asr_begin(self.raw, c.as_ptr()) } != 0 {
+                    return Err(Error::Engine);
+                }
+                Heard { context: context.to_string(), seconds: Vec::new(), hash: DefaultHasher::new() }
+            }
+        };
+        loop {
+            let (from, end, keep) = stretch(heard.samples(), pcm.len());
+            let part = &pcm[from..end];
+            // SAFETY: `part` is valid for its length, and `hurry` for the call.
+            let rc = unsafe { ce_asr_hear(self.raw, part.as_ptr(), part.len() as c_int, (heard.samples() - from) as c_int, (keep - from) as c_int, hurry.as_ptr()) };
+            if rc == 0 {
+                heard.stays(pcm, keep);
+            }
+            if rc != 0 || end == pcm.len() {
+                self.heard = Some(heard);
+                return match rc {
+                    0 => Ok(true),
+                    GIVEN_UP => Ok(false),
+                    _ => Err(Error::Engine),
+                };
+            }
+        }
+    }
+
+    fn write(&mut self, samples: usize, language: Option<&str>, hurry: &AtomicI32) -> Result<Option<Said>, Error> {
         let lang = CString::new(language.unwrap_or("").replace('\0', " ")).map_err(|_| Error::Language)?;
         let mut out = vec![0u8; 16 * 1024];
         let mut said = vec![0u8; 64];
-        let mut why = vec![0u8; 256];
         // longest answer: a person says about 5 words, 12 tokens, a second; a model that runs on is stopped well before a minute of that
-        let max_new = ((pcm.len() as f32 / 16_000.0) * 14.0) as c_int + 48;
-        // SAFETY: pcm and the strings are valid for the call; each out buffer has the room it is told.
+        let max_new = ((samples as f32 / 16_000.0) * 14.0) as c_int + 48;
+        // SAFETY: the string and the flag are valid for the call; each out buffer has the room it is told.
         let n = unsafe {
-            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
+            ce_asr_write(self.raw, lang.as_ptr(), max_new, hurry.as_ptr(), out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int)
         };
+        if n == GIVEN_UP {
+            return Ok(None);
+        }
         if n < 0 {
             return Err(Error::Engine);
         }
         out.truncate(n as usize);
         let text = String::from_utf8_lossy(&out).trim().to_string();
         let language = CStr::from_bytes_until_nul(&said).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Said { text, language })
+        Ok(Some(Said { text, language }))
     }
+}
+
+/// What the C layer answers when it was told to hurry
+const GIVEN_UP: c_int = -2;
+/// The encoder looks at eight seconds together
+const LOOK: usize = 8 * SAMPLE_RATE;
+/// A stretch that is shorter is given with what came before it, five seconds in all: as many word errors as with eight, in less time
+const AROUND: usize = 5 * SAMPLE_RATE;
+/// What is nearer to the end than this is heard again with what comes after it
+const UNSURE: usize = SAMPLE_RATE;
+
+/// The next stretch of a recording of `len` samples of which `kept` are taken in: where it begins (with what came before, for the
+/// encoder), where it ends, and up to where it stays. Whole seconds, but for the end.
+fn stretch(kept: usize, len: usize) -> (usize, usize, usize) {
+    if len - kept >= LOOK {
+        let end = kept + LOOK;
+        return (kept, end, if end == len { end - UNSURE } else { end });
+    }
+    let from = len.next_multiple_of(SAMPLE_RATE).saturating_sub(AROUND).min(kept);
+    let keep = (len.saturating_sub(UNSURE) / SAMPLE_RATE * SAMPLE_RATE).max(kept);
+    (from, len, keep)
 }
 
 /// What ggml found to compute on, one device a line, and which it uses ("[used]"): for the report a person can ask for when a

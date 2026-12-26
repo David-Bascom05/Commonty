@@ -66,6 +66,51 @@ fn a_recording_longer_than_a_window_is_cut_where_it_is_quiet_and_every_part_is_h
 }
 
 #[test]
+fn a_recording_asked_for_while_it_is_spoken_is_heard_to_its_end() {
+    let g = loaded(0);
+    let pcm = jfk();
+    let mut last = String::new();
+    for second in [1, 2, 4, 5, 8, 9, 11] {
+        let got = hear(&g, &pcm[..second * 16_000], &[], &[]);
+        last = got.iter().map(|g| g.2.as_str()).collect();
+    }
+    let said = "and so my fellow americans ask not what your country can do for you ask what you can do for your country";
+    assert_eq!(words(&last), said);
+    // the same again, a part of it, and all of it with other words to expect
+    assert_eq!(hear(&g, &pcm, &[], &[])[0].2, last);
+    let part = words(&hear(&g, &pcm[..5 * 16_000], &[], &[])[0].2);
+    assert!(said.starts_with(&part) && part.contains("americans") && !part.contains("country"), "{part}");
+    assert_eq!(words(&hear(&g, &pcm, &[], &["Commonty"])[0].2), said);
+    // another recording is no part of it, and neither is one after it was forgotten
+    let other: Vec<f32> = pcm[7 * 16_000..].to_vec();
+    let end = words(&hear(&g, &other, &[], &[])[0].2);
+    assert!(said.ends_with(&end) && !end.contains("americans"), "{end}");
+    g.clear(0).unwrap();
+    assert_eq!(words(&hear(&g, &pcm, &[], &[])[0].2), said);
+}
+
+#[test]
+fn a_recognition_that_is_no_longer_wanted_is_given_up_and_the_next_one_is_whole() {
+    let g = loaded(0);
+    let job = Job::Transcribe { pcm: jfk(), languages: vec![], context: vec![] };
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let (g, over) = (&g, &over);
+        s.spawn(move || {
+            // the first of these may come before the job has begun, which is no harm: it is asked until it ends
+            while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                g.hurry();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let done = g.run(&job, &mut |e| panic!("words of a job that was given up: {e:?}"));
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(done.unwrap().finish, commonty_ai_runtime::backend::Finish::Stopped);
+    });
+    assert!(words(&hear(&g, &jfk(), &[], &[])[0].2).contains("ask not what your country can do for you"));
+}
+
+#[test]
 fn silence_is_no_words() {
     let g = loaded(0);
     let got = hear(&g, &vec![0.0f32; 16_000 * 4], &[], &[]);
@@ -108,6 +153,7 @@ fn the_11_second_recording_is_recognised_on_the_processor_within_its_budget() {
     let budget = stated * slow;
     let mut best = f32::MAX;
     for _ in 0..3 {
+        g.clear(0).unwrap(); // each time as if it had never heard it
         let t = Instant::now();
         let got = hear(&g, &pcm, &[], &[]);
         best = best.min(t.elapsed().as_secs_f32());

@@ -261,6 +261,80 @@ fn the_words_so_far_come_while_a_dictation_is_spoken_and_are_gone_when_it_ends()
     assert_eq!(ears.0.lock().unwrap().len(), at_stop, "no pass after the recording ended");
 }
 
+/// An engine that says "Sentence N." for every second of loud sound and counts what it was asked for; told to forget, it says so.
+#[derive(Default)]
+struct Talking {
+    asked: std::sync::Mutex<Vec<usize>>,
+    forgot: AtomicBool,
+}
+
+impl commonty_ai_runtime::backend::Backend for Talking {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "t".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
+        self.asked.lock().unwrap().push(pcm.len());
+        // each sentence is a tone as loud as its number
+        let mut said: Vec<i32> = pcm.chunks(1600).map(|c| (c.iter().fold(0.0f32, |m, s| m.max(s.abs())) * 100.0).round() as i32).filter(|n| *n >= 10).collect();
+        said.dedup();
+        let text = said.iter().map(|n| format!("Sentence {n}.")).collect::<Vec<_>>().join(" ");
+        out(Event::Segment { start: 0.0, end: 1.0, text, lang: None });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        self.forgot.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Gives its samples ten times as fast as they are spoken, and says when it has given all.
+struct Fast(Vec<f32>, Arc<AtomicBool>);
+impl Source for Fast {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
+        let (pcm, all) = (self.0.clone(), self.1.clone());
+        std::thread::spawn(move || {
+            for chunk in pcm.chunks(1600) {
+                sink(chunk);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            all.store(true, Ordering::SeqCst);
+        });
+        Ok(Box::new(Open(Arc::new(AtomicBool::new(false)))))
+    }
+}
+
+#[test]
+fn what_was_said_is_written_down_while_it_is_spoken_and_only_the_last_stretch_is_left_at_the_end() {
+    let mut pcm = Vec::new();
+    for n in 1..=8 {
+        pcm.extend((0..16_000 * 3).map(|i| if i % 2 == 0 { 0.1 } else { -0.1 } * n as f32));
+        pcm.extend(vec![0.0; 8_000]);
+    }
+    let (whole, all) = (pcm.len(), Arc::new(AtomicBool::new(false)));
+    let ears = Arc::new(Talking::default());
+    let r = Recorder::with_engines(Arc::new(Fast(pcm, all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    r.start(Kind::Dictation, None).unwrap();
+    while !all.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let before = ears.asked.lock().unwrap().len();
+    let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
+    let each: Vec<String> = (1..=8).map(|n| format!("Sentence {}.", n * 10)).collect();
+    assert_eq!(done.outcome.raw, each.join(" "), "every sentence, once, in order");
+    let asked = ears.asked.lock().unwrap();
+    assert!(before > 0 && asked.iter().all(|n| *n <= 16_000 * 20), "{asked:?}");
+    let left: usize = asked[before..].iter().sum();
+    assert!(left < whole / 2, "{left} of {whole} samples were left to the end: {asked:?}");
+    assert!(ears.forgot.load(Ordering::SeqCst), "the engine is told to keep nothing of it");
+}
+
 #[test]
 fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
     let open = Arc::new(AtomicBool::new(false));

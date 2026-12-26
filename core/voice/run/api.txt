@@ -62,6 +62,13 @@ crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
 crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
+crate::live: impl Backend for Rest<'_>
+crate::live: impl Hearing
+crate::live: impl Hearing :: pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, (languages, context): (Vec<String>, Vec<String>)) -> Hearing
+crate::live: impl Hearing :: pub fn finish<'a>(mut self, ears: &'a dyn Backend, pcm: &[f32]) -> Rest<'a>
+crate::live: impl Hearing :: pub fn over(&self, ears: Option<&dyn Backend>)
+crate::live: impl Sentences
+crate::live: impl State
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub brain: bool
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub dir: String
@@ -76,5 +83,5 @@ crate::worker: impl Worker :: pub fn warm(self: &Arc<Worker>)
 crate::worker: impl Worker :: pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker
 crate::worker: pub const NOT_ANSWERING: &str
 crate::worker: pub fn default_deadline(job: &Job) -> Duration
-crate::worker: pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32
+crate::worker: pub fn serve(mut input: impl Read + Send + 'static, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32
 crate::worker: pub struct Worker

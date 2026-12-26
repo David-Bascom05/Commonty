@@ -12,6 +12,7 @@ crate: pub mod keys
 crate: pub mod library
 crate: pub mod meeting
 crate: pub mod models
+crate: pub mod pauses
 crate: pub mod pipeline
 crate: pub mod power
 crate: pub mod recording
@@ -294,6 +295,17 @@ crate::models: pub struct Wanted :: pub file: ModelFile
 crate::models: pub struct Wanted :: pub licence: &'static str
 crate::models: pub struct Wanted :: pub name: &'static str
 crate::models: pub struct Wanted :: pub role: Role
+crate::pauses: impl Default for Pauses
+crate::pauses: impl Pauses
+crate::pauses: impl Pauses :: pub fn end_at(&mut self, at: usize) -> bool
+crate::pauses: impl Pauses :: pub fn ended(&self) -> &[Piece]
+crate::pauses: impl Pauses :: pub fn has_all(&self, piece: Piece) -> bool
+crate::pauses: impl Pauses :: pub fn hear(&mut self, all: &[f32])
+crate::pauses: impl Pauses :: pub fn paused(&self) -> bool
+crate::pauses: impl Pauses :: pub fn rested(&self) -> Option<Piece>
+crate::pauses: impl Pauses :: pub fn speaking(&self, len: usize) -> Option<Piece>
+crate::pauses: pub struct Pauses
+crate::pauses: pub type Piece = (usize, usize)
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Clean
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Code

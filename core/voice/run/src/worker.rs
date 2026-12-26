@@ -32,6 +32,10 @@ enum Ask {
     Init(Init),
     /// the job, its samples (if it has any) following as one raw frame
     Run(Job),
+    /// the job that runs is no longer wanted (`Backend::hurry`); no answer
+    Hurry,
+    /// the recording is over: nothing of it is kept (`Backend::clear`); no answer
+    Clear,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,7 +82,7 @@ fn bytes_to_samples(b: &[u8]) -> Vec<f32> {
 
 /// The worker's side: loads what `make` gives for `Init`, then answers requests until its input ends.
 /// Returns the process's exit code.
-pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32 {
+pub fn serve(mut input: impl Read + Send + 'static, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32 {
     let Ok(first) = read_frame(&mut input) else { return 1 };
     let Ok(Ask::Init(init)) = serde_json::from_slice::<Ask>(&first) else { return 1 };
     let backend = match make(&init) {
@@ -91,12 +95,45 @@ pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&In
     if send(&mut output, &Answer::Ready).is_err() {
         return 1;
     }
-    while let Ok(frame) = read_frame(&mut input) {
-        let Ok(Ask::Run(mut job)) = serde_json::from_slice::<Ask>(&frame) else { return 1 };
-        if let Job::Transcribe { pcm, .. } = &mut job {
-            let Ok(raw) = read_frame(&mut input) else { return 1 };
-            *pcm = bytes_to_samples(&raw);
+    // the requests are read on a thread of their own, so that a job can be given up while it runs. It ends with the input,
+    // or with the process
+    let (tx, asked) = mpsc::channel();
+    let told = backend.clone();
+    std::thread::spawn(move || {
+        while let Ok(frame) = read_frame(&mut input) {
+            let ask = match serde_json::from_slice::<Ask>(&frame) {
+                Ok(Ask::Hurry) => {
+                    told.hurry();
+                    continue;
+                }
+                Ok(Ask::Run(mut job)) => {
+                    if let Job::Transcribe { pcm, .. } = &mut job {
+                        let Ok(mut raw) = read_frame(&mut input) else { break };
+                        *pcm = bytes_to_samples(&raw);
+                        raw.fill(0);
+                    }
+                    Some(Ask::Run(job))
+                }
+                Ok(Ask::Clear) => Some(Ask::Clear),
+                _ => None,
+            };
+            let bad = ask.is_none();
+            if tx.send(ask).is_err() || bad {
+                return;
+            }
         }
+        // nobody is there for the answer
+        told.hurry();
+    });
+    while let Ok(ask) = asked.recv() {
+        let mut job = match ask {
+            Some(Ask::Run(job)) => job,
+            Some(Ask::Clear) => {
+                let _ = backend.clear(0);
+                continue;
+            }
+            _ => return 1,
+        };
         let mut broken = false;
         let result = backend.run(&job, &mut |e| {
             if send(&mut output, &Answer::Event(e)).is_err() {
@@ -130,9 +167,12 @@ pub fn default_deadline(job: &Job) -> Duration {
     }
 }
 
+/// The process's input: a request is written whole before another
+type Mouth = Arc<Mutex<ChildStdin>>;
+
 struct Live {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Mouth,
     answers: Receiver<Answer>,
 }
 
@@ -154,6 +194,8 @@ pub struct Worker {
     /// how long the worker may take to load its models
     start: Duration,
     live: Mutex<Option<Live>>,
+    /// the input of the process that runs, for what is said to it during a request (`live` is held then)
+    mouth: Mutex<Option<Mouth>>,
     /// the processes ended for not answering, for the tests and the log
     ended: Mutex<Vec<u32>>,
     /// set once a process has failed to answer: the next ones are told to use the processor (the graphics card may be what failed)
@@ -165,7 +207,7 @@ const TRIES: usize = 2;
 
 impl Worker {
     pub fn new(command: Arc<dyn Fn() -> Command + Send + Sync>, init: Init) -> Worker {
-        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
+        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), mouth: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
     }
 
     pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker {
@@ -224,6 +266,8 @@ impl Worker {
             let _ = child.wait();
             return Err(Error::Engine("the engine process did not take its start-up".into()));
         }
+        let stdin = Arc::new(Mutex::new(stdin));
+        *self.mouth.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin.clone());
         let live = Live { child, stdin, answers };
         match live.answers.recv_timeout(self.start) {
             Ok(Answer::Ready) => Ok(live),
@@ -239,15 +283,29 @@ impl Worker {
         }
     }
 
+    /// Said to the process beside its requests, if one runs; nothing is waited for
+    fn say(&self, ask: &Ask) {
+        let mouth = self.mouth.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(m) = mouth {
+            let _ = send(&mut *m.lock().unwrap_or_else(|e| e.into_inner()), ask);
+        }
+    }
+
     /// One try on the process now running: its events and then how it ended; Err(()) when it did not answer.
     fn once(&self, live: &mut Live, job: &Job) -> Result<(Vec<Event>, Result<Done, Error>), ()> {
         let mut shell = job.clone();
         if let Job::Transcribe { pcm, .. } = &mut shell {
             pcm.clear();
         }
-        send(&mut live.stdin, &Ask::Run(shell)).map_err(|_| ())?;
-        if let Job::Transcribe { pcm, .. } = job {
-            write_frame(&mut live.stdin, &samples_to_bytes(pcm)).map_err(|_| ())?;
+        {
+            let mut stdin = live.stdin.lock().unwrap_or_else(|e| e.into_inner());
+            send(&mut *stdin, &Ask::Run(shell)).map_err(|_| ())?;
+            if let Job::Transcribe { pcm, .. } = job {
+                let mut raw = samples_to_bytes(pcm);
+                let sent = write_frame(&mut *stdin, &raw);
+                raw.fill(0);
+                sent.map_err(|_| ())?;
+            }
         }
         let limit = (self.deadline)(job);
         let mut events = Vec::new();
@@ -280,6 +338,7 @@ impl Backend for Worker {
     }
 
     fn unload(&self) {
+        self.mouth.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(l) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
             l.end();
         }
@@ -323,7 +382,12 @@ impl Backend for Worker {
         Err(last)
     }
 
+    fn hurry(&self) {
+        self.say(&Ask::Hurry);
+    }
+
     fn clear(&self, _: u32) -> Result<(), Error> {
+        self.say(&Ask::Clear);
         Ok(())
     }
 }

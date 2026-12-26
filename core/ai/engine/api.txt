@@ -24,13 +24,15 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Engine
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Language
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Model
 crate: impl Asr
+crate: impl Asr :: pub fn forget(&mut self)
 crate: impl Asr :: pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String>
-crate: impl Asr :: pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error>
+crate: impl Asr :: pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, hurry: &AtomicI32) -> Result<Option<Said>, Error>
 crate: impl Default for VadParams
 crate: impl Drop for Asr
 crate: impl Drop for Llama
 crate: impl Drop for Vad
 crate: impl Drop for Whisper
+crate: impl Heard
 crate: impl Llama
 crate: impl Llama :: pub fn chat(&mut self, system: &str, user: &str, max_new: usize) -> Result<String, Error>
 crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>

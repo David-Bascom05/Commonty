@@ -87,6 +87,27 @@ fn a_worker_that_hangs_is_ended_by_its_pid_and_started_again_with_the_same_audio
 }
 
 #[test]
+fn a_request_that_is_no_longer_wanted_is_given_up_in_the_process_and_the_same_process_takes_the_next() {
+    let w = Worker::new(command(&fresh("hurry"), 1, "wait"), Init { dir: String::new(), brain: false });
+    // with nothing running there is nobody to tell
+    w.hurry();
+    w.clear(0).unwrap();
+    std::thread::scope(|s| {
+        let first = s.spawn(|| w.run(&transcribe(16_000), &mut |e| panic!("{e:?}")));
+        while !first.is_finished() {
+            w.hurry();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(first.join().unwrap().unwrap().finish, commonty_ai_runtime::backend::Finish::Stopped);
+    });
+    let pid = w.pid();
+    assert_eq!(heard(&w, 8_000).unwrap(), ["heard 8000"]);
+    w.clear(0).unwrap();
+    assert_eq!(heard(&w, 4_000).unwrap(), ["heard 4000 cleared 1"], "told before the next request, taken before it");
+    assert!(w.pid() == pid && w.ended().is_empty());
+}
+
+#[test]
 fn a_worker_that_dies_is_started_again() {
     let w = worker(&fresh("exit"), 1, "exit");
     assert_eq!(heard(&w, 4000).unwrap(), ["heard 4000 on the processor"]);

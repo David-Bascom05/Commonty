@@ -8,7 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The stand-in: answers "heard N" for N samples, except as the environment says.
-struct Stand;
+#[derive(Default)]
+struct Stand {
+    hurried: std::sync::atomic::AtomicBool,
+    cleared: std::sync::atomic::AtomicUsize,
+}
 
 impl Backend for Stand {
     fn describe(&self) -> Described {
@@ -30,6 +34,13 @@ impl Backend for Stand {
             if runs <= bad {
                 match std::env::var("COMMONTY_TEST_HOW").as_deref() {
                     Ok("exit") => std::process::exit(9),
+                    // until it is told to hurry
+                    Ok("wait") => {
+                        while !self.hurried.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+                    }
                     Ok("fail") => return Err(Error::Engine("the model refused".into())),
                     _ => loop {
                         std::thread::sleep(Duration::from_secs(3600));
@@ -40,15 +51,23 @@ impl Backend for Stand {
         // the first event goes out before the hang could come: nothing of it may reach the caller twice
         assert!(pcm.iter().all(|s| s.is_finite()));
         let cpu = if std::env::var_os("COMMONTY_ENGINE_CPU").is_some() { " on the processor" } else { "" };
-        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}{cpu}", pcm.len()), lang: Some("en".into()) });
+        let cleared = match self.cleared.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => String::new(),
+            n => format!(" cleared {n}"),
+        };
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}{cpu}{cleared}", pcm.len()), lang: Some("en".into()) });
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
+    fn hurry(&self) {
+        self.hurried.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     fn clear(&self, _: u32) -> Result<(), Error> {
+        self.cleared.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }
 
 
 fn main() {
-    std::process::exit(serve(std::io::stdin().lock(), std::io::stdout().lock(), |_| Ok(Arc::new(Stand) as Arc<dyn Backend>)));
+    std::process::exit(serve(std::io::stdin(), std::io::stdout().lock(), |_| Ok(Arc::new(Stand::default()) as Arc<dyn Backend>)));
 }

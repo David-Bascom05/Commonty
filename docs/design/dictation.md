@@ -988,9 +988,16 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
   capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
   **in history only**: what is typed is never overwritten, because the person may have written on.
-- **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
-  takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
-  (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
+- **Written while it is spoken** (`core/voice/run/src/live.rs`). While the person speaks, a thread gives the engine what has been said so far, at each
+  pause and about once a second, and the bar shows the words. The engine goes on from where it was (`Asr::recognise`): only the new sound
+  is encoded and read, with the last second heard again now that something follows it, and the last answer is held up to the model as a guess, which it reads at once
+  instead of writing it word by word. At the end only the last stretch is left. A pass that the end makes useless is given up (`Backend::hurry`), and when the
+  recording is over the engine zeroes what it held of it (`Backend::clear`).
+- **Pieces** (`core/voice/src/pauses.rs`). What the model must read again grows with the length, so a sentence is set apart once it is whole: the person paused after it,
+  and a later answer, with more words, still ends it there. Without such a sentence a piece ends at a pause of half a second after 12 s, and after 20 s at the
+  quietest moment of its last five. The quiet between and after the words is given to nobody. How quiet a pause is, is measured against how loud this person speaks; in a room where nothing is
+  that quiet no pause is found, and all of the sound is recognised.
+- **A slow computer** keeps up less well and has more left at the end. When one pass takes over four seconds (1.1 s for Whisper, which begins anew each time), the thread stops and the rest is done at the end.
 - **Graphics cards.** No package has a graphics backend yet, so its sources are not in the tree: Dictation computes on the processor. In a build that has one, the device is the strongest by
   memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.
   The card makes its programs the first time it is asked (6 to 9 s on the RTX): that is done at load, with a second of quiet, so that the first dictation does not
@@ -1106,7 +1113,7 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   field of any kind has no microphone, and a field that asks for no personalised
   learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
 
-Not yet: words while the person speaks, helping between a member's own devices, the little floating window (a second window: the app's audit allows
+Not yet: helping between a member's own devices, the little floating window (a second window: the app's audit allows
 one; David to decide), Android's input method and recognition service in the
 APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
 nothing of it could be built or run here), GPU runs.
