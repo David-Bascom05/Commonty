@@ -419,6 +419,15 @@ fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture:
 // a photo's own pixels are held by its id; with its edits, by this
 fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
 
+/// The edits saved of it, whole: an entry may hold less of them (marks.rs).
+/// None for one without, and for a video; an error where they cannot be read
+pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
+    if shown_as(i).is_none() { return Ok(None); }
+    Ok(commonty_photos_store::marks::read(&Store(device), i)?.edits.filter(|r| !r.is_empty()))
+}
+/// What the edited photo is saved as: a JPEG beside its original
+pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
+
 /// How many of these photos have something blurred in their edits, saved or
 /// kept aside. One whose edits cannot be read now counts too.
 pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
@@ -439,6 +448,8 @@ pub trait PhotosExt {
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
     #[cfg(not(target_os="android"))]
     fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>;
@@ -573,7 +584,23 @@ impl PhotosExt for Device {
         lib.album(&b, &album, |l| l.album_add(&album, ids))
     }
 
-    /// A photo's original, byte for byte, and its name: what Download saves.
+    /// What Download saves, and its name: the photo with its edits, or the
+    /// original only where `what` says so. Edits that cannot be read or drawn
+    /// now are an error, never the original instead: something may be blurred.
+    #[cfg(not(target_os = "android"))]
+    fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
+        if action["what"] == "original" { return self.photos_original(action); }
+        self.photos_unlocked()?;
+        let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
+        let edits = whole_edit(self, &item)?;
+        let (name, original) = self.photos_original(action)?;
+        match edits {
+            Some(r) => Ok((edited_name(&name), commonty_photos_render::edited(&original, &r)?)),
+            None => Ok((name, original)),
+        }
+    }
+
+    /// A photo's original, byte for byte, and its name.
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;

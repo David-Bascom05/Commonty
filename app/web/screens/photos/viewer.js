@@ -101,6 +101,14 @@ export const photo = {
     }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
     const favourite = () => press(list[at], Boolean(list[at].flags & 1));
     const close = () => go("photos", { view, at: photos.lastScroll });
+    // with edits it is given as it shows; the original only when picked
+    const phone = /Android/.test(navigator.userAgent); // no place to save to there yet
+    const save = (button) => {
+      const id = list[at].id;
+      const get = (what) => invoke("photos", { action: { do: "download", id, what } }).then((r) => r?.saved && toast("Saved"), fail);
+      if (!editOf(id)) { get("edited"); return; }
+      import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
+    };
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
@@ -110,6 +118,7 @@ export const photo = {
         "details",
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
         act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
         view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
           : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
