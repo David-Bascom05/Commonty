@@ -204,6 +204,9 @@ one sender at one box          8     250   RELAY_SHARE: a quarter of the box's m
 members' devices at one box          600   all but RELAY_RESERVED (40%), which is kept for
                                            the fleet's boxes, this service and the fleet
                                            owner's devices
+what follows a piece                  60   RELAY_RECORDS: the last of the box's 1,000, for
+                                           the receipt, account and record a box sends
+                                           after a piece; 6 for each sender
 ```
 
 A box's 200 a day are shared out in this order (relay_budget.rs, service.rs):
@@ -228,6 +231,12 @@ checks             60 at most, spread over the day, none while a rebuild waits
 
 A box reached any other way is asked as always, at no cost here. Which stripes
 miss a piece a box reads from its own records, so finding out costs no frame.
+
+A piece is of no use at its box until its record comes. The last 60 frames of
+a mailbox's day take only writes of a receipt, an account or a record, so a
+piece the mailbox let through is not left without them until midnight UTC; a
+piece past the other 940 waits for the next day. One sender has six of the 60,
+enough for two pieces, whatever it sends. The day's 1,000 stay the most.
 
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).
