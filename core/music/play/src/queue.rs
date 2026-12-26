@@ -34,14 +34,20 @@ pub trait Library {
 /// The current queue's tracks and their file handles, and nothing more.
 /// Dropping it drops the handles, and with them the file keys.
 pub struct LockedQueue {
-    items: Vec<Arc<Item>>,
+    items: Vec<Queued>,
+}
+
+struct Queued {
+    item: Arc<Item>,
+    /// put in by the person after the queue was made: not of the list it plays from
+    by_hand: bool,
 }
 
 impl LockedQueue {
     /// Make a queue from the open library. Fails as a whole if any track
     /// cannot be had.
     pub fn build(library: &dyn Library, refs: &[TrackRef]) -> Result<LockedQueue, Error> {
-        let items = refs.iter().map(|r| library.item(r).map(Arc::new)).collect::<Result<Vec<_>, _>>()?;
+        let items = refs.iter().map(|r| library.item(r).map(|i| Queued { item: Arc::new(i), by_hand: false })).collect::<Result<Vec<_>, _>>()?;
         Ok(LockedQueue { items })
     }
 
@@ -54,12 +60,12 @@ impl LockedQueue {
     }
 
     pub fn refs(&self) -> Vec<TrackRef> {
-        self.items.iter().map(|i| i.track_ref.clone()).collect()
+        self.items.iter().map(|i| i.item.track_ref.clone()).collect()
     }
 
     /// Where a track sits in the queue, if it is there.
     pub fn index_of(&self, r: &TrackRef) -> Option<usize> {
-        self.items.iter().position(|i| &i.track_ref == r)
+        self.items.iter().position(|i| &i.item.track_ref == r)
     }
 
     pub(crate) fn append(&mut self, more: LockedQueue) {
@@ -67,7 +73,26 @@ impl LockedQueue {
     }
 
     pub(crate) fn item(&self, i: usize) -> Option<Arc<Item>> {
-        self.items.get(i).cloned()
+        self.items.get(i).map(|q| q.item.clone())
+    }
+
+    pub(crate) fn by_hand(&self, i: usize) -> bool {
+        self.items.get(i).is_some_and(|q| q.by_hand)
+    }
+
+    /// `more`, by hand, from place `i` on.
+    pub(crate) fn insert(&mut self, i: usize, more: LockedQueue) {
+        self.items.splice(i..i, more.items.into_iter().map(|q| Queued { by_hand: true, ..q }));
+    }
+
+    pub(crate) fn remove(&mut self, i: usize) {
+        self.items.remove(i);
+    }
+
+    /// The songs in the order of `order`, which names each once.
+    pub(crate) fn arrange(&mut self, order: &[usize]) {
+        let mut had: Vec<Option<Queued>> = std::mem::take(&mut self.items).into_iter().map(Some).collect();
+        self.items = order.iter().filter_map(|&i| had.get_mut(i)?.take()).collect();
     }
 }
 

@@ -12,7 +12,8 @@ const MOST = 100; // letters of a name
 
 // `library()` as it is now; `change(op, here)` keeps an op, `here` being the
 // library with it done; `menu(button, items)`; `show(view)`; `trash(song)`; `radio(song)`
-export function playlists({ library, change, menu, show, trash, radio }) {
+// `queueing(what, name)`: a menu's ways to put songs in the queue
+export function playlists({ library, change, menu, show, trash, radio, queueing }) {
   // a name asked for; `keep(name)` once there is one
   function ask(title, yes, value, keep) {
     const f = el("c-field", { label: "Name", value });
@@ -56,7 +57,7 @@ export function playlists({ library, change, menu, show, trash, radio }) {
   return {
     byName,
     plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
-    ofPlaylist: (button, p) => menu(button, [
+    ofPlaylist: (button, p) => menu(button, [...(p.tracks.length ? queueing({ tracks: p.tracks }, p.name) : []),
       { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },
       { label: "Move to a folder…", onpick: () => placeIn(button, p) },
       { label: "Delete…", onpick: () => confirmPopup({ title: `Delete ${p.name}?`, text: "Its songs stay in your music.", yes: "Delete", onyes: async () => {
@@ -67,7 +68,7 @@ export function playlists({ library, change, menu, show, trash, radio }) {
       { label: "Rename…", onpick: () => ask("Rename folder", "Rename", f.name, (name) => change({ op: "renameFolder", id: f.id, name }, (l) => ({ ...l, folders: l.folders.map((x) => (x.id === f.id ? { ...x, name } : x)) }))) },
       { label: "Remove folder", onpick: () => change({ op: "removeFolder", id: f.id }, (l) => ({ ...l, folders: l.folders.filter((x) => x.id !== f.id), playlists: l.playlists.map((p) => (p.folder === f.id ? { ...p, folder: null } : p)) })) }]),
     // a song's row; in a playlist, `at` is its place there
-    ofSong: (button, song, p, at) => menu(button, [
+    ofSong: (button, song, p, at) => menu(button, [...queueing({ tracks: [song] }),
       { label: "Start radio", onpick: () => radio(song) },
       { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
       p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null,
