@@ -38,6 +38,9 @@ pub struct Talk {
     pub accounts: Arc<BTreeMap<String, Vec<u8>>>,
     // their records, for branch protection (openings without tickets checked)
     pub recs: Arc<Vec<collab::Rec>>,
+    // the issues and pull requests as the site shows them: only those opened
+    // with a number the counter gave, as the app's readers judge them
+    pub shown: Arc<collab::Fold>,
 }
 
 fn recs_of(held: &[Held]) -> Vec<collab::Rec> {
@@ -49,6 +52,22 @@ fn recs_of(held: &[Held]) -> Vec<collab::Rec> {
         }
     }
     recs
+}
+
+// everyone a page names: who opened, spoke, reviewed, pushed or merged, whose
+// fork it is from, who is assigned
+pub fn people(f: &collab::Fold) -> BTreeSet<Key> {
+    let mut out = BTreeSet::new();
+    for t in &f.threads {
+        out.insert(t.author);
+        out.extend(t.assignees.iter().chain(&t.reviewers));
+        out.extend(t.comments.iter().map(|c| c.author));
+        out.extend(t.reviews.iter().map(|r| r.author));
+        out.extend(t.revisions.iter().map(|r| r.author));
+        out.extend(t.merged.iter().map(|m| m.by));
+        out.extend(t.head.iter().filter_map(|h| h.fork.as_ref()).map(|(k, _)| *k));
+    }
+    out
 }
 
 // every other member's batches for repositories, by (owner, repository):
@@ -105,6 +124,7 @@ type Held = (String, Key, Vec<u8>, talk::Opened);
 
 // Takes in what is new for one public repository and says what is kept.
 // `kept` is the owner's scope of the box's own store.
+#[allow(clippy::too_many_arguments)]
 pub fn intake(
     owner: &Key,
     repo: &str,
@@ -113,6 +133,7 @@ pub fn intake(
     others: &[(Key, String)],
     spaces: &BTreeMap<Key, Arc<dyn PieceStore>>,
     kept: &Arc<dyn PieceStore>,
+    names_key: Option<&Key>,
 ) -> Talk {
     let base = format!("git/pub/{repo}/talk/");
     let signers_of = |k: &Key| -> Signers {
@@ -271,7 +292,9 @@ pub fn intake(
         }
     }
     let recs = recs_of(&held);
+    let shown: Vec<collab::Rec> = held.iter().flat_map(|(_, _, b, o)| talk::recs(o, rid, b, names_key, None)).collect();
+    let shown = collab::fold(&talk::access(owner, true), &shown);
     let mut ids: Vec<String> = held.into_iter().map(|h| h.0).collect();
     ids.sort();
-    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts), recs: Arc::new(recs) }
+    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts), recs: Arc::new(recs), shown: Arc::new(shown) }
 }
