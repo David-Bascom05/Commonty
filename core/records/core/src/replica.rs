@@ -687,13 +687,27 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// two contents is a fork). The journal changes at once or not at all.
     pub fn rewrite_own(&mut self) -> Result<(), Refused> {
         let own: Vec<(u64, Vec<Op>)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, self.ops(&self.log, *n, v.first()?).into_owned()))).collect();
-        self.held.retain(|(log, _), _| *log != self.log);
+        let was = self.held.split_off(&(self.log, 0));
+        let (mine, others): (BTreeMap<_, _>, _) = was.into_iter().partition(|((log, _), _)| *log == self.log);
+        self.held.extend(others);
+        // said once all are written: until then nothing may settle on part
+        let ack = self.ack.take();
         self.refold();
         for (_, ops) in own {
-            let (n, plain, batch) = self.next(ops)?;
+            let (n, plain, batch) = match self.next(ops) {
+                Ok(next) => next,
+                Err(e) => {
+                    self.held.retain(|(log, _), _| *log != self.log);
+                    self.held.extend(mine);
+                    self.ack = ack;
+                    self.refold();
+                    return Err(e);
+                }
+            };
             let sealed = self.seal.seal(&self.log, n, &plain);
             self.take_own(n, &plain, sealed, batch);
         }
+        self.ack = ack;
         self.rewrite_journal();
         if self.broken {
             return Err(Refused::Disk);

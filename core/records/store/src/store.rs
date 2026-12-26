@@ -623,7 +623,11 @@ impl Syncing<'_> {
         if self.replica.stuck() {
             let dir = self.keys.log_dir(&self.replica.log);
             if self.away(|| able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty())))? {
-                self.replica.rewrite_own().map_err(Error::Refused)?;
+                match self.replica.rewrite_own() {
+                    // what it must see first has not come: at a later sync
+                    Ok(()) | Err(Refused::Behind) => {}
+                    Err(e) => return Err(Error::Refused(e)),
+                }
             }
         }
         // before anything says how much of this log there is
