@@ -44,6 +44,7 @@
     "allow-buckets",
     "allow-projects",
     "allow-passwords",
-    "allow-explain"
+    "allow-explain",
+    "allow-files"
   ]
 }
