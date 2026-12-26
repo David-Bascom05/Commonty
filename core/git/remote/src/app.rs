@@ -1423,7 +1423,16 @@ impl Local {
                     return Err(format!("git diff: {}", String::from_utf8_lossy(&out.stderr).trim()));
                 }
                 const MOST: usize = 4 << 20;
+                // the same change file by file, as a commit's page has it
+                let (base, head) = (crate::record::hex(&rev.base), crate::record::hex(&rev.head));
+                let from = Git::at(&self.bare(&repo)).cmd().args(["merge-base", &base, &head]).output().map_err(|e| format!("git: {e}"))?;
+                let from = String::from_utf8_lossy(&from.stdout).trim().to_string();
+                let (files, more) = Repo::open(&self.bare(&repo)).and_then(|r| r.between(&from, &head)).map_err(view)?;
                 Ok(json!({
+                    "from": from,
+                    "head": head,
+                    "files": files,
+                    "more": more,
                     "rev": rev.n,
                     "diff": String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(MOST)]),
                     "truncated": out.stdout.len() > MOST,
@@ -1935,6 +1944,7 @@ impl Local {
                 ["repos", _, _]
                     | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
                     | ["repos", _, _, "commit", _]
+                    | ["repos", _, _, "issues", _, "diff"]
                     | ["users", _, "repos"]
                     | ["search", "repos" | "code"]
             );

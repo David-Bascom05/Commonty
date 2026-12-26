@@ -474,6 +474,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
             owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages")
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
+        ["repos", o, r, "issues", n, "diff"] => owner_ok(o) && repo_ok(r) && n.len() <= 13 && n.parse::<u64>().is_ok_and(|n| n > 0),
         ["users", o, "repos"] => owner_ok(o),
         ["search", "repos" | "code"] => true,
         _ => false,
@@ -807,9 +808,10 @@ mod tests {
         assert!(public_ok("repos/ann/recipes", &q(&[])));
         assert!(public_ok("repos/ann/recipes/tree", &q(&[("ref", "main"), ("path", "a/b")])));
         assert!(public_ok("repos/ann/recipes/commit/f4e1770", &q(&[])));
+        assert!(public_ok("repos/ann/recipes/issues/3/diff", &q(&[])));
         assert!(public_ok("users/ann/repos", &q(&[])));
         assert!(public_ok("search/code", &q(&[("q", "x"), ("page", "2")])));
-        for bad in ["repos/ann", "repos/ann/recipes/raw", "repos/../x/y", "repos/ann/recipes/commit/zz", "users/ann", "admin", "repos/Ann/x", "search/users", "repos/ann/recipes/tree/x"] {
+        for bad in ["repos/ann", "repos/ann/recipes/raw", "repos/../x/y", "repos/ann/recipes/commit/zz", "users/ann", "admin", "repos/Ann/x", "search/users", "repos/ann/recipes/tree/x", "repos/ann/recipes/issues/0/diff", "repos/ann/recipes/issues/x/diff", "repos/ann/recipes/issues/3"] {
             assert!(!public_ok(bad, &q(&[])), "{bad}");
         }
         assert!(!public_ok("search/repos", &q(&[("token", "x")])));
