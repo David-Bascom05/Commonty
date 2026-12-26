@@ -7,16 +7,17 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
 
 ## Mark a PDF
 
-1. Open the PDF in Files and choose **Mark**.
-2. Choose what to put on the page:
+1. Open the PDF in Files.
+2. Choose what to put on the page, in the bar over it. Rest the mouse on a symbol to see its name. In a narrow window the symbols are in the menus **Mark up**, **Fill and sign** and **Arrange**.
    - **Highlight**: drag over the words, or click one. On a scanned page, drag a box.
    - **Underline** or **Strike out**: drag over the words, or click one.
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
    - **Text**: click where it goes and write. Choose its size and colour.
    - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
-3. Choose **Save**. You stay in the marks.
-4. Choose **Done** to go back to reading.
+   - **Signature**: click where it goes and draw it.
+3. Choose **Save**. You stay in the marks, and can choose another symbol.
+4. Choose **Done**, or the pressed symbol again, to go back to reading.
 
 To change a mark, click it. A highlight, an underline or a drawn line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
@@ -24,9 +25,15 @@ To change a mark, click it. A highlight, an underline or a drawn line then has *
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
 
+## Fill in a form
+
+1. Open the PDF in Files and choose **Fill in**. Only a PDF with a form has it.
+2. Type in the fields. **Next** goes to the next one that is empty.
+3. Choose **Save**, then **Done**.
+
 ## Change the text of a PDF
 
-1. Open the PDF in Files, choose **More** (the three dots), then **Edit text**.
+1. Open the PDF in Files and choose **Edit text**.
 2. Click a line, change its words and choose **Change**. The page shows the line as it will be.
 3. Choose **Save**. Until then, **Undo** takes the last change back.
 
@@ -62,7 +69,7 @@ The original keeps all its pages. The new PDF has nothing of the others in it, b
 
 Redacting takes words and pictures out of a PDF for good, so that you can hand it on.
 
-1. Open the PDF in Files, choose **More** (the three dots), then **Redact**.
+1. Open the PDF in Files and choose **Redact**.
 2. Drag over what is to go, or click a word. To take a cover off again, click it and choose **Uncover**.
 3. Choose **Save**. If a word you covered can still be read elsewhere in the PDF, Commonty names it and its pages. Choose **Back** to cover those too.
 4. Choose **Save** again. You get a new PDF beside the original, such as “lease (redacted).pdf”.
@@ -75,8 +82,7 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 ## Print or save a copy
 
-1. Open the PDF and choose **More** (the three dots).
-2. Choose **Print** or **Save a copy**.
+Open the PDF and choose **Print** or **Save a copy**. In a narrow window both are under **More** (the three dots).
 
 Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted: anyone who can open that folder can read it. Printing is not on Android yet.
 

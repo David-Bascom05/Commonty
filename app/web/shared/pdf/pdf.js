@@ -15,9 +15,9 @@
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
 //   in the bar (put it in a page...): the app's, not the viewer's. Save a copy and Print are the viewer's own
 // - arrange: true where the app can save the PDF changed (the shell's `save`
-//   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
-//   and, for a PDF with a form, Fill in (fill.js); More has Edit text (retype.js)
-//   and Redact (redact.js)
+//   action knows the file); the bar then has the groups Mark up and Fill and
+//   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
+//   (arrange.js), Edit text (retype.js) and Redact (redact.js)
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
@@ -28,9 +28,10 @@
 import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { confirmPopup } from "../../kit/popup.js";
+import "../../kit/toolbar.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
-import { pdfMarks } from "./marks.js";
+import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
@@ -40,6 +41,9 @@ const READ_AT_ONCE = 6;    // and with those of the page being read, which waits
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
+// how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; and below
+// which the search is a symbol too
+const ROW = 1080, ROW_READ = 720, SMALL = 620;
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -57,34 +61,87 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
   const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
   const count = el("span", { className: "pdfv-count" });
-  const less = el("c-iconbutton", { label: "Zoom out", icon: "minus", size: "small", className: "pdfv-by", onclick: () => step(-1) });
-  const more = el("c-iconbutton", { label: "Zoom in", icon: "plus", size: "small", className: "pdfv-by", onclick: () => step(1) });
+  const tool = (label, icon, onclick, more = {}) => el("c-iconbutton", { label, icon, size: "small", onclick, ...more });
+  const less = tool("Zoom out", "minus", () => step(-1));
+  const more = tool("Zoom in", "plus", () => step(1));
   const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
-  const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
-  const lists = el("c-iconbutton", { label: "Contents", icon: "menu", size: "small", hidden: true, onclick: () => listTo(side.hidden) });
-  const back = el("c-iconbutton", { label: "Back to where you were", icon: "back", size: "small", hidden: true, onclick: goBack });
-  const also = el("c-iconbutton", { label: "More", icon: "more", size: "small" });
-  import("../../kit/menu.js").then((m) => m.menuButton(also, () => [
-    { label: "Save a copy", onpick: saveCopy },
-    // a phone's window has no printing
-    ...(arrange ? [{ label: "Edit text", disabled: !sizes.length, onpick: openRetype }, { label: "Redact", disabled: !sizes.length, onpick: openRedact }] : []),
-    ...(PHONE ? [] : [{ label: "Print", disabled: !sizes.length || !tileUrl, onpick: print }]),
-  ], { label: "More", align: "end" })).catch(() => { also.hidden = true; }); // the rest works without it
+  const lists = tool("Contents", "menu", () => listTo(side.hidden), { hidden: true, none: true });
+  const back = tool("Back to where you were", "back", goBack, { hidden: true });
+
+  // what the person can do to the PDF, `key` while it is under way: a symbol each, and in a narrow window one for
+  // each group, with a menu of them. `none`: not in this PDF
+  const putOn = ({ key, label, icon }) => ({ key, label, icon, open: () => openMarks(key) });
+  const onPage = (keys) => TOOLS.filter((t) => keys.includes(t.key)).map(putOn);
+  const fills = { key: "fill", label: "Fill in", icon: "fill", open: openForm, none: true };
+  const groups = !arrange ? [] : [
+    { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "stamp"]) },
+    { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"])] },
+    { label: "Arrange", icon: "grid", things: [
+      { label: "Pages", icon: "grid", open: openPages },
+      { key: "retype", label: "Edit text", icon: "retype", open: openRetype },
+      { key: "redact", label: "Redact", icon: "redact", open: openRedact }] },
+  ];
+  let mode = null;   // the thing under way: { key, by }, `by` what of the viewer does it
+  for (const g of groups) {
+    for (const it of g.things) it.button = tool(it.label, it.icon, () => choose(it), it.key ? { pressed: false } : {});
+    g.all = el("span", { className: "pdfv-group", role: "group", ariaLabel: g.label }, g.things.map((it) => it.button));
+    g.one = tool(g.label, g.icon);
+  }
+  const copies = tool("Save a copy", "download", () => saveCopy());
+  const prints = tool("Print", "print", () => print());
+  const also = tool("More", "more");
+  import("../../kit/menu.js").then((m) => {
+    for (const g of groups) {
+      m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
+        ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
+    }
+    m.menuButton(also, () => [lists, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: b.onclick })), { label: "More", align: "end" });
+  }).catch(() => {}); // the symbols of a wide window work without it
+  // a phone's window has no printing
+  prints.none = PHONE || !tileUrl;
+
   const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
-  const searchbar = el("div", { className: "pdfv-search" }, find, found, hops);
-  const bar = el("div", { className: "pdfv-bar" }, onClose ? name : null,
-    el("div", { className: "pdfv-tools" },
-      el("span", { className: "pdfv-group" }, lists, where, count, back),
-      el("span", { className: "pdfv-group" }, less, size, more),
-      searchbar),
-    el("span", { className: "pdfv-acts" },
-      // the kit's button, never one made here
-      fills,
-      ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
-      ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
-      ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
-      also,
-      ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
+  const searchbar = el("span", { className: "pdfv-search" }, find, found, hops);
+  const seek = tool("Search", "search", () => seekTo(true));
+  const unseek = tool("Close the search", "x", () => { find.value = ""; find._last = null; search(""); seekTo(false); });
+  const view = el("span", { className: "pdfv-group", role: "group", ariaLabel: "View" }, lists, where, count, back, less, size, more);
+  // one row; what is not for this window's width is hidden by `fit`
+  const bar = el("c-toolbar", { className: "pdfv-tools", label: "PDF", items: [
+    ...(onClose ? [name] : []), view, ...groups.flatMap((g) => [null, g.all, g.one]), "fill", searchbar, seek, unseek, copies, prints, also,
+    ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
+    ...(onClose ? [tool("Close", "x", () => { close(); onClose(); }, { className: "pdfv-close" })] : [])] });
+  let seeking = false;   // whether the search has the row of a small window
+  function seekTo(is) {
+    seeking = is;
+    fit();
+    if (is) find.focus(); else rest();
+  }
+  function fit() {
+    const wide = root.clientWidth >= (groups.length ? ROW : ROW_READ), small = root.clientWidth < SMALL, only = small && seeking;
+    root.dataset.row = only ? "search" : wide ? "wide" : small ? "small" : "usual";
+    for (const g of groups) {
+      g.all.hidden = !wide;
+      g.one.hidden = wide || only;
+      for (const it of g.things) it.button.hidden = Boolean(it.none);
+    }
+    view.hidden = name.hidden = only;
+    lists.hidden = small || lists.none;
+    less.hidden = more.hidden = size.hidden = small;
+    searchbar.hidden = small && !seeking;
+    seek.hidden = !small || seeking;
+    unseek.hidden = !only;
+    copies.hidden = !wide;
+    prints.hidden = !wide || prints.none;
+    also.hidden = wide || only;
+  }
+  // to another thing to do, once the one under way is left; the one under way again: back to reading
+  function choose(it) {
+    if (!sizes.length) return;
+    if (!mode) { it.open(); return; }
+    if (mode.key === it.key) { mode.by.leave(); return; }
+    if (mode.by === marks && TOOLS.some((t) => t.key === it.key)) { marks.use(it.key); reading(it.key, marks); return; }
+    mode.by.leave(() => it.open());
+  }
   const why = el("div", { className: "pdfv-wrong" });
   const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, el("div", { className: "pdfv-desk" }, side, pages));
   host.replaceChildren(root);
@@ -124,6 +181,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     sharpen();
   });
   room.observe(pages);
+  const row = new ResizeObserver(fit);
+  row.observe(root);
   function sharpen() {
     clearTimeout(still);
     still = setTimeout(() => { if (!closed && !pages.hidden) state.forEach((_, i) => load(pages.children[i], i)); }, 120);
@@ -271,10 +330,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   // a reader's keys, wherever the focus is: not under a popup, nor once the viewer has gone
   function keys(e) {
-    if (root.isConnected && !pages.hidden && !bar.hidden && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
+    if (root.isConnected && !pages.hidden && !mode && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
     if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
-    const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
-      "s": bar.hidden ? null : saveCopy, "p": bar.hidden || PHONE || !sizes.length || !tileUrl ? null : print }[e.key.toLowerCase()];
+    const does = { "f": () => { if (searchbar.hidden) seekTo(true); find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
+      "s": mode ? null : saveCopy, "p": mode || prints.none || !sizes.length ? null : print }[e.key.toLowerCase()];
     if (!does) return;
     e.preventDefault();
     does();
@@ -289,7 +348,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   // two fingers, while it is read
   let pinch = null;
   const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  pages.addEventListener("touchstart", (e) => { pinch = e.touches.length === 2 && !bar.hidden && sizes.length ? { from: apart(e.touches), is: large() } : null; }, { passive: true });
+  pages.addEventListener("touchstart", (e) => { pinch = e.touches.length === 2 && !mode && sizes.length ? { from: apart(e.touches), is: large() } : null; }, { passive: true });
   pages.addEventListener("touchmove", (e) => {
     if (!pinch || e.touches.length !== 2) return;
     e.preventDefault();
@@ -499,7 +558,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } catch (e) { if (!gone()) { looking = false; found.textContent = "Could not search"; } }
   }
   find.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); rest(); return; }
+    if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); if (seeking) seekTo(false); else rest(); return; }
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (hits.length && find.value === find._last) go(e.shiftKey ? at - 1 : at + 1);
@@ -545,7 +604,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } finally { asking = false; }
   }
 
-  const reading = (is) => { bar.hidden = !is; root.classList.toggle("pdfv-busy", !is); };
+  // the bar stays while the person changes the PDF, with what is under way pressed; none: it is read
+  function reading(key = null, by = null) {
+    mode = key && { key, by };
+    root.classList.toggle("pdfv-busy", Boolean(mode));
+    for (const it of groups.flatMap((g) => g.things)) if (it.key) it.button.pressed = it.key === key;
+    // these are of the PDF as it was last saved
+    lists.disabled = copies.disabled = prints.disabled = Boolean(mode);
+  }
   const marks = pdfMarks(root, pages, {
     ask,
     onSaved: (id) => {
@@ -555,7 +621,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
         if (st.img && !(st.img.complete && st.img.naturalWidth)) { st.scale = 0; load(pages.children[i], i); }
       });
     },
-    onDone: () => reading(true),
+    onDone: () => reading(),
   });
   const form = pdfForm(root, pages, {
     ask,
@@ -563,12 +629,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       session = id;
       state.forEach((st, i) => { st.scale = 0; st.drawn = () => drawn(i); load(pages.children[i], i); });
     },
-    onDone: () => reading(true),
+    onDone: () => reading(),
   });
   const redact = pdfRedact(root, pages, {
     ask,
-    onReplaced: (id, now) => { session = id; sizes = now; lists.hidden = fills.hidden = side.hidden = true; lists.pressed = false; lay(); },
-    onDone: (says) => { reading(true); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+    onReplaced: (id, now) => { session = id; sizes = now; lists.none = fills.none = side.hidden = true; fit(); lists.pressed = false; lay(); },
+    onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
   // the pages as they are with text changed and not saved yet
   let draft = null;
@@ -582,27 +648,27 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       state.forEach((st) => { st.texted = false; });
       again();
     },
-    onDone: () => reading(true),
+    onDone: () => reading(),
   });
   function openRetype() {
     begin(async () => {
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its text would break the signature." })); return; }
-      reading(false);
+      reading("retype", retype);
       retype.open();
       state.forEach((_, i) => retype.load(pages.children[i], i, sizes[i]));
     });
   }
   function openRedact() {
-    begin(() => { reading(false); redact.open(); state.forEach((_, i) => redact.load(pages.children[i], i, sizes[i])); });
+    begin(() => { reading("redact", redact); redact.open(); state.forEach((_, i) => redact.load(pages.children[i], i, sizes[i])); });
   }
   function openForm() {
     begin(async () => {
       if (!await form.open()) { why.replaceChildren(el("c-notice", { text: "This PDF has no form that can be filled in here." })); return; }
-      reading(false);
+      reading("fill", form);
       state.forEach((_, i) => form.load(pages.children[i], i, sizes[i]));
     });
   }
-  function openMarks() { begin(() => { reading(false); marks.open(); }); }
+  function openMarks(key) { begin(() => { reading(key, marks); marks.open(key); }); }
 
   // the Pages view over this one, which stays as it was under it
   let arranging = null;
@@ -658,8 +724,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (closed || !root.isConnected) return;
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
-    fills.hidden = !(arrange && info.form);
-    lists.hidden = !info.contents;
+    fills.none = !info.form;
+    lists.none = !info.contents;
+    fit();
     lay();
     // so that the arrows, Page Down and End scroll it at once
     if (document.activeElement?.contains(host)) rest(); // nothing in it has the keys
@@ -671,6 +738,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     observer?.disconnect();
     widths.disconnect();
     room.disconnect();
+    row.disconnect();
     clearTimeout(still);
     document.removeEventListener("keydown", keys);
     going?.close();

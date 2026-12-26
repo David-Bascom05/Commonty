@@ -3,7 +3,7 @@
 // before Save, and Save leaves the person here.
 //
 //   pdfMarks(root, pages, { ask, onSaved, onDone })
-//     ->  { load(box, page, size), unload(page), lay(), open(), holds(), leave(), close() }
+//     ->  { load(box, page, size), unload(page), lay(), open(tool), use(tool), holds(), leave(then), close() }
 //
 // - ask(action): the viewer's way to the `pdf` command
 // - load, unload: a page comes near and goes; lay: the pages are others now
@@ -26,7 +26,9 @@ const MOVED = 4;           // the window's pixels a pointer goes before it draws
 const SIGN = 20;           // a note's sign on the page, in points
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
-const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "underline", label: "Underline" }, { key: "strike", label: "Strike out" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }, { key: "text", label: "Text" }, { key: "stamp", label: "Stamp" }, { key: "sign", label: "Signature" }];
+// what the person can put on a page: its place in the viewer's bar is the viewer's
+export const TOOLS = [{ key: "highlight", label: "Highlight", icon: "highlight" }, { key: "underline", label: "Underline", icon: "underline" }, { key: "strike", label: "Strike out", icon: "strike" }, { key: "note", label: "Note", icon: "comment" },
+  { key: "draw", label: "Draw", icon: "pen" }, { key: "stamp", label: "Stamp", icon: "stamp" }, { key: "text", label: "Text", icon: "text" }, { key: "sign", label: "Signature", icon: "sign" }];
 const NAMES = { highlight: "Highlight", underline: "Underline", strike: "Struck out", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
 const STAMPS = ["Approved", "Paid", "Draft", "Confidential", "Void"];
 const PRESSES = [{ key: 14, label: "Small" }, { key: 24, label: "Normal" }, { key: 40, label: "Large" }];
@@ -65,21 +67,19 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
-  const leaves = button("Done", leave);
+  const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const deletes = button("Delete", remove);
   const writes = button("Comment", () => { if (!saving && picked) write(picked); });
   const kindOf = (t) => t === "sign" ? "draw" : t;
-  const tools = el("c-tabs", { tabs: TOOLS, active: tool, ariaLabel: "What to put on the page" });
   const colors = el("c-tabs", { tabs: COLORS, active: chosen[kindOf(tool)], ariaLabel: "Colour" });
-  // in the place of the tools while a mark is picked
+  // while a mark is picked
   const picks = el("span", { className: "pdfv-acts", hidden: true }, writes, deletes);
+  const name = el("b", { className: "pdfv-name" });
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
   const bars = el("div", { className: "pdfv-marking" },
-    el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Mark" }), said,
-      el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
-    el("div", { className: "pdfv-bar" }, tools, picks, colors),
+    el("div", { className: "pdfv-bar" }, name, said, picks, colors, el("span", { className: "pdfv-acts" }, undoes, leaves, saves)),
     wrong);
 
   const holds = () => now.gone.length + now.fresh.length > 0;
@@ -179,7 +179,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     leaves.disabled = saving;
     const label = holds() ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
-    tools.hidden = Boolean(picked);
+    name.textContent = TOOLS.find((t) => t.key === tool).label;
     picks.hidden = !picked;
     const kind = picked?.kind ?? kindOf(tool), inks = kind === "highlight" || kind === "note" ? COLORS : INKS;
     if (colors.tabs !== inks) colors.tabs = inks;
@@ -409,11 +409,13 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (!picked || picked.color === color) { show(); return; }
     alter(picked, { color });
   });
-  tools.addEventListener("change", (e) => {
-    tool = e.detail;
+  // what is put on the page from here on
+  function use(key) {
+    if (saving) return;
+    tool = key;
     picked = null;
     show();
-  });
+  }
 
   // the words of a page, asked for once: [[left, top, right, bottom, run]]
   function words(page) {
@@ -568,8 +570,9 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (picked?.page === page) { picked = null; show(); }
   }
 
-  function open() {
+  function open(key) {
     marking = true;
+    tool = key;
     wrong.replaceChildren();
     pages.parentElement.before(bars);
     near.forEach((_, page) => words(page));
@@ -586,10 +589,11 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     onDone();
   }
 
-  function leave() {
+  // `then`: what the person goes on to
+  function leave(then) {
     if (saving) return;
-    if (!holds()) { stop(); return; }
-    confirmPopup({ title: "Discard your changes?", text: "The marks stay as they were when you last saved.", yes: "Discard", onyes: async () => stop() });
+    if (!holds()) { stop(); then?.(); return; }
+    confirmPopup({ title: "Discard your changes?", text: "The marks stay as they were when you last saved.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
   }
 
   async function save() {
@@ -622,5 +626,5 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
+  return { load, unload, open, use, holds, leave, lay() { near.clear(); }, close() { closed = true; root.removeEventListener("keydown", keys); bars.remove(); } };
 }

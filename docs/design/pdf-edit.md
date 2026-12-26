@@ -62,7 +62,7 @@ with who made it, its comment and the answers to it.
   be changed and undone without the page drawn again
   (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings, plain text
   boxes, for reading too. Other kinds are in the picture as they look, and cannot be changed yet.
-- `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
+- Mark up in the viewer's bar, and Text and Signature under Fill and sign, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
   keys go from word to word, with Shift over several, and Enter highlights.
@@ -98,7 +98,7 @@ with who made it, its comment and the answers to it.
 ## The page's own text (`retype.rs`)
 
 `typed` says which lines of a page can be changed, and `retype` changes them; the window's half is
-`app/web/shared/pdf/retype.js`, opened with Edit text under More. Tests: `tests/retype.rs`.
+`app/web/shared/pdf/retype.js`, opened with Edit text in the bar. Tests: `tests/retype.rs`.
 
 - A line is what the page writes one after another at one height. Spaces that are only left out between words are
   shown as spaces. Text in a form (`Do`), aslant, unseen, of a Type 3 font, or that does not say what it reads as is
@@ -119,7 +119,7 @@ with who made it, its comment and the answers to it.
 ## Forms
 
 `fields` says where a form is filled in and `fill` puts values there (`core/pdf/edit/src/forms.rs`); the window's
-half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has only for a PDF with a form.
+half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign has only for a PDF with a form.
 
 - Text, tick boxes, one of several, and lists. Not offered: what the form locks, passwords (they would be kept in
   the file), buttons, and signatures.

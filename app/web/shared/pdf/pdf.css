@@ -3,9 +3,13 @@
 .pdfv .pdfv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .pdfv .pdfv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--navy); }
 .pdfv .pdfv-acts { display: flex; flex-wrap: wrap; gap: 4px; }
-.pdfv .pdfv-tools, .pdfv .pdfv-group { display: flex; align-items: center; }
-.pdfv .pdfv-tools { flex: 1 1 420px; flex-wrap: wrap; gap: 6px 20px; }
-.pdfv .pdfv-group { gap: 6px; }
+/* the viewer's one row of tools */
+.pdfv .pdfv-tools { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.pdfv .pdfv-tools .line { margin: 0 4px; }
+.pdfv[data-row="small"] .line, .pdfv[data-row="search"] .line, .pdfv[data-row="search"] .fill { display: none; }
+.pdfv .pdfv-tools .pdfv-name { flex: 0 1 auto; max-width: 260px; margin-right: 8px; }
+.pdfv .pdfv-group { display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-group .pdfv-count { margin: 0 4px 0 2px; }
 .pdfv .pdfv-where { width: 56px; }
 .pdfv .pdfv-where input { height: 36px; padding: 0 6px; text-align: center; font-variant-numeric: tabular-nums; }
 .pdfv .pdfv-count, .pdfv .pdfv-found { color: var(--ink-3); font-size: var(--t-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -17,7 +21,10 @@
 .pdfv .pdfv-note { padding: 40px 20px; color: var(--ink-3); text-align: center; }
 .pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
 .pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); max-width: none; }
-.pdfv .pdfv-search { flex: 1 1 200px; max-width: 420px; display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-search { display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-search c-field { width: 170px; }
+.pdfv[data-row="search"] .pdfv-search { flex: 1; min-width: 0; }
+.pdfv[data-row="search"] .pdfv-search c-field { flex: 1; width: auto; min-width: 0; }
 .pdfv .pdfv-search input { height: 36px; }
 .pdfv .pdfv-found:not(:empty) { margin: 0 4px; }
 .pdfv .pdfv-up .icon { transform: rotate(180deg); }
@@ -124,9 +131,7 @@
 .pdfv .pdfv-side { position: absolute; inset: 0; z-index: 2; border: 0; }
 .pdfv .pdfv-side > * { padding-block: 12px; }
 .pdfv .pdfv-pages { padding: 8px; }
-.pdfv .pdfv-tools { display: contents; }
-.pdfv .pdfv-by { display: none; }
-.pdfv .pdfv-search { order: 1; max-width: none; flex: 1 1 150px; }
+.pdfv .pdfv-tools { padding: 6px; gap: 2px; }
 .pdfv .pdfv-bar > .pdfv-acts { order: 2; }
 /* two lines, said or not: the page stays under the finger */
 .pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; min-height: 2lh; }

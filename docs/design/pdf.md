@@ -126,7 +126,14 @@ page. Over each picture sits an invisible text layer for selecting: one span per
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
 page's lines.
 
-Reading, in one bar: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
+The viewer's bar is one `c-toolbar`: symbols, each with its name on hover, in the groups View, Mark up, Fill and sign and
+Arrange, then the search, Save a copy and Print. Below 1080 pixels (of the viewer, not the window) each group is one
+symbol with a menu of the same things; below 620 the search is a symbol too, which takes the row while it is used, and Contents is under More. The
+bar stays while the person changes the PDF: what is under way is pressed, pressed again it is left, and another tool
+leaves it first, with the question if something is not saved. Its own row below has what belongs to it: what to do, the
+colours, Undo, Done and Save. Only the Pages view takes the bar's place.
+
+Reading: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
 Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under the pointer kept; the search (Ctrl+F,
 Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves. It shows the first match while the rest is looked
 for, a few pages at a time, and keeps at most 20,000.
@@ -135,7 +142,7 @@ narrower keeps what was at the top.
 
 ### Save a copy, and Print
 
-Both are under More, also Ctrl+S and Ctrl+P. The copy is the PDF as it was last saved. The shell answers `copy`: it
+Both are in the bar, also Ctrl+S and Ctrl+P. The copy is the PDF as it was last saved. The shell answers `copy`: it
 knows the bytes and the name (without folders, always ending in `.pdf`), and the person picks the place in the system's
 dialog. The window names neither.
 
