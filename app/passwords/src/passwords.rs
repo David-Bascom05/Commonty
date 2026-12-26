@@ -478,9 +478,9 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
-            Some(what @ ("madeKeep" | "madeRead" | "madeClear")) => {
+            Some(what @ ("madeKeep" | "madeUsed" | "madeRead" | "madeClear")) => {
                 let done = p.api().ok_or("the app is still starting")?.made(&self.dir, action)?;
-                if what == "madeKeep" {
+                if what == "madeKeep" || what == "madeUsed" {
                     look_through(self);
                 }
                 Ok(done)

@@ -45,7 +45,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | Saves by hand from a form it missed | – | Right-click, popup | S | 1 |
 | Saves cards and addresses typed in a form | Items yes | The same question | M | 2 |
 | Easy-to-say passwords from words, in several languages; PINs | No | Word lists we may use, in the shared part | M | 2 |
-| History of made passwords | No | A short list in the app | S | 2 |
+| History of made passwords | **Built**, in the app's generator; one filled by the extension is in it | – | S | 2 |
 | Asks while locked, and saves after the unlock | **Built**; held three minutes, by the extension | – | M | 2 |
 | Finds a code's QR picture on the page and keeps it in the login | Codes yes, pictures no | Reading QR pictures (a library: to ask) | M | 2 |
 | Keeps keys and tokens shown on developer sites | Note and custom fields | A finder for each site | M | 4 |

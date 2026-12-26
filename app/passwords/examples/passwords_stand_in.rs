@@ -63,6 +63,10 @@ impl Backend for StandIn {
                 println!("make {length} {symbols}");
                 return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, symbols) })));
             }
+            Request::PasswordsUsed { password } => {
+                println!("used {password}");
+                return Ok(Reply::Json(Value::Null));
+            }
             _ => return Err("not in this stand-in".into()),
         };
         let said = |k: &str| action[k].as_str().map(str::to_string);

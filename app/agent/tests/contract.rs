@@ -50,6 +50,10 @@ fn a_browsers_request_is_one_site_and_one_login() {
     for n in [0, 7, 65, 1_000_000] {
         assert!(parse(json!({ "do": "passwords.make", "length": n, "symbols": true })).is_err(), "{n}");
     }
+    assert!(parse(json!({ "do": "passwords.used", "password": "a-made-up-one" })).unwrap().writes());
+    for p in ["", "short", "a b c d e f g", "l\u{f6}ngeres-wort", &"x".repeat(65)] {
+        assert!(parse(json!({ "do": "passwords.used", "password": p })).is_err(), "{p}");
+    }
     let keep = |more: serde_json::Value| {
         let mut v = json!({ "do": "passwords.keep", "origin": "https://a.example", "user": "ana", "password": "p" });
         v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
