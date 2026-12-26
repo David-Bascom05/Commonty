@@ -19,9 +19,11 @@ const ANSWERS = {
   issues: talk, about, contributors: about, watch: { level: "all" }, star: { starred: false, stars: 0 }, stars: { shown: true, tell: false, left: 0, repos: [] },
 };
 const asked = [];
+let empty = false; // before its first push: nothing that needs a commit answers
 const call = async (a) => {
   asked.push(a.do === "public" ? `public ${a.path}` : a.do);
   await settle(LATE);
+  if (empty && ["about", "images", "tree", "commits", "readme"].includes(a.do)) throw new Error("no commits yet");
   if (a.do === "repo" || a.do === "refresh") return repo("ann", a.repo);
   if (a.do !== "public") return structuredClone(ANSWERS[a.do] ?? null);
   const [, o, r, what] = a.path.split("/");
@@ -30,15 +32,19 @@ const call = async (a) => {
 
 const out = [];
 let failed = 0;
-for (const owner of ["ann", "bo"]) {
+for (const [owner, created] of [["ann"], ["bo"], ["ann", true]]) {
+  const whose = created ? "a new repository" : `${owner}'s`;
   let shown = null;
   let at = to.repo(owner, "garden");
   const host = { web: false, readOnly: false, me: () => "ann", go() {}, back() {}, redirect() {}, toast() {}, fail() {} };
   const draw = () => { const next = render(at, host); shown.replaceWith(next); shown = next; };
   host.data = appData(call, () => "ann", draw);
+  empty = !!created;
   shown = render(at, host);
   box.replaceChildren(shown);
   await settle(6 * LATE);
+  // opened before its first push, and drawn again when that came
+  if (created) { empty = false; host.data.moved("garden"); await settle(6 * LATE); }
   const tabs = [...box.querySelectorAll("c-repohead .tabs a")].map((a) => [a.textContent.replace(/[\d\s]+$/, ""), a.getAttribute("href")]);
   if (tabs.length !== (owner === "ann" ? 12 : 10)) { failed++; out.push(`FAIL ${owner}: ${tabs.length} tabs`); }
   for (const [name, href] of tabs) {
@@ -50,8 +56,8 @@ for (const owner of ["ann", "bo"]) {
     await settle(20);
     const waits = [...box.querySelectorAll("main .empty")].filter((e) => e.textContent === "Loading…");
     const bare = !box.querySelector("main").textContent.trim();
-    if (waits.length || bare) { failed++; out.push(`FAIL ${owner}'s ${name} waits; it asked ${[...new Set(asked)].join(", ")}`); }
-    else out.push(`ok ${owner}'s ${name}`);
+    if (waits.length || bare) { failed++; out.push(`FAIL ${whose} ${name} waits; it asked ${[...new Set(asked)].join(", ")}`); }
+    else out.push(`ok ${whose} ${name}`);
     await settle(3 * LATE);
   }
 }
