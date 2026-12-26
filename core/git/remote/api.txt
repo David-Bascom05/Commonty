@@ -155,7 +155,7 @@ crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
 crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
-crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
+crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
@@ -176,6 +176,7 @@ crate::app: pub struct Local :: pub username: String
 crate::app: pub trait Pieces: Send + Sync
 crate::app: pub trait Pieces: Send + Sync :: fn held(&self) -> Option<Handed>
 crate::app: pub trait Pieces: Send + Sync :: fn hold(&self, file: Option<Handed>)
+crate::app: pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>
 crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
 crate::area: impl Area for Public

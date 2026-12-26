@@ -87,7 +87,7 @@ crate::local: impl OfSitting for Handing
 crate::local: impl Pieces for InSitting
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces>
-crate::local: pub fn shapes(device: &Device) -> impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static
+crate::local: pub fn shapes(device: &Device) -> impl Fn(&str, Vec<u8>, commonty_git::app::Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static
 crate::local: pub fn site() -> String
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt

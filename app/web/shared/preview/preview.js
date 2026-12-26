@@ -104,7 +104,7 @@ function one(key, of) {
 const START = 1 << 16;
 function instead(bytes, plain) {
   return async () => {
-    const [{ solid }, got] = await Promise.all([import("./read/fg.js"), bytes().catch(() => null)]);
+    const [{ solid }, got] = await Promise.all([import("./read/fg.js"), bytes().catch(() => null)]); // then the app is asked for its solid, and says why there is none
     const first = [got].flat()[0] ?? "";
     const start = typeof first === "string" ? Uint8Array.from(atob(first.slice(0, START)), (c) => c.charCodeAt(0)) : new Uint8Array(first).subarray(0, START);
     return solid(start) ? null : plain();
