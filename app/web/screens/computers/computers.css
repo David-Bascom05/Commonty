@@ -92,6 +92,9 @@
 .cp-hero-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .cp-hero h1 { font-size: 30px; overflow-wrap: anywhere; }
 .cp-hero .cp-spec { font-size: 13.5px; white-space: normal; }
+.cp-backup { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--ink-3); font: 600 var(--t-sm) var(--sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.cp-backup:hover { color: var(--ink); }
+.cp-backup.bad { color: var(--danger); }
 .cp-why { margin: 0; color: var(--danger); font-size: 13.5px; overflow-wrap: anywhere; }
 .cp-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cp-acts > .c-btn { height: 40px; font-size: var(--t-sm); font-weight: 600; }

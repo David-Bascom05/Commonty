@@ -915,29 +915,60 @@ Built:
   (`compute_game`, `commonty.storage.computeGame`). Two asks at once a
   connection, 300 a minute, an ask at most 8 MiB.
 
+Backups of a computer (`app/computers/src/saves.rs` and `kept.rs`, the
+box's side `core/compute/box/src/saves.rs`):
+
+- Every computer's two disks are saved once a day, and on Back up now, into
+  its owner's own storage. The owner's app does it, as it does game worlds:
+  it takes the copy from the box over the private connection and saves it.
+  The box never has a key to the storage, and no new key or reader exists.
+  So a day passes without a save when none of the owner's desktops and
+  laptops is on and unlocked; a phone saves only when asked, for a first save
+  is gigabytes.
+- The asks go with `commonty/compute-now/1`, as `{"node", "save": {...}}`,
+  answered only for the owner's own devices (`compute_now::may_ask`).
+- One moment: the guest's filesystems are frozen through its agent, QEMU
+  begins a copy of what changed since the last save beside the disks
+  (`blockdev-backup` by a persistent dirty bitmap of 4 MiB), the guest is
+  thawed. A stopped computer's disks are copied by a QEMU with no machine. A
+  guest without an agent is saved as after a power cut. Where the bitmap is
+  gone (a power cut, a reset system) the whole disk is listed, each piece with
+  its hash, and only the pieces storage has not are taken.
+- In storage, `.commonty/computers/<id>/`: `packs/<name>`, up to eight pieces
+  of 4 MiB in one file, named by what is in it, written once and never
+  changed; `saves/<time>-<save>.json`, which names each disk's pieces by hash
+  and where each is (a piece not named is zeroes). The list is written last, so
+  a save cut short is not there, and the next one goes on from its packs.
+- A copy is not begun where the box has no room for it, and nothing is saved
+  that would leave the member less than a tenth of their storage free.
+- Going back stops the computer, saves it as it is, writes new disks beside
+  the old, reads every piece back, and only then changes them over; the old
+  disks stay until the next save is in storage. A new computer from a save is
+  made the same way, also when the first one's box is lost.
+- An order never waits long for a save: a save holds the computer for
+  seconds at a time, and a stop, a start or a resize ends the copy, which is
+  made again.
+- Which old saves would go is worked out by storage's own rule
+  (`saves::to_let_go`: all of 30 days, one a day for a year, then one a month),
+  and nothing removes them yet, as storage's own thinning is not on.
+- Tried in `app/computers/examples/saves.rs`, which its test runs (both sides on real encrypted disks
+  under QEMU, the box then lost) and in compute-boot (a real guest).
+
 Not yet, in the order they are built (David, 2026-12-26):
 
 1. Boxes building Ubuntu, Debian and Fedora from the shared library
    ([images.md](images.md), Other systems for computers).
-2. Backups. A computer's disks are on one box only: Save now freezes the
-   guest and marks the changed blocks, and nothing is copied out. Until it
-   is, losing the box loses the computer, and the form that makes one says
-   it has no backup yet. To build: the save key limited to that one
-   computer's folder, the changed blocks streamed into storage, automatic
-   saves and Save now as versions in storage's history, going back to an
-   earlier one, and the start on another box when its box is lost. A
-   restore goes beside what is there and never over the only good copy.
-3. Opening a website or program that runs on a computer from the app, over
+2. Opening a website or program that runs on a computer from the app, over
    the private network, no port opened (Remote computers, port forwarding).
-4. A desktop: a switch when a computer is made, and its screen, keyboard,
+3. A desktop: a switch when a computer is made, and its screen, keyboard,
    mouse and clipboard in the app over the same private network.
-5. One-click apps: a library of recipes that run in Docker on a computer,
+4. One-click apps: a library of recipes that run in Docker on a computer,
    each pinned by hash, its data in the computer's backup.
 
-How 2 is stored, how 4 carries the picture and the recipe format of 5 are
+How 3 carries the picture and the recipe format of 4 are
 designed here before they are built.
 
-Also not yet: always-on's restart on another box (it needs 2), a computer that stops on its own (a crash, the guest's own
+Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own
 shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the

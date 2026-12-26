@@ -11,6 +11,7 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
+import { backupLine } from "./backups.js";
 import { computerSettings, computersSettings } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
@@ -358,7 +359,6 @@ export function newComputer(like = null) {
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
     size,
-    el("p", { className: "cp-warn", text: "A computer has no backup yet." }),
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
@@ -564,6 +564,7 @@ export const computer = {
         ], { align: "end" }),
       ];
       parts.pill = pill(c, now);
+      parts.backup ??= el("button", { type: "button", className: "cp-backup", hidden: true, onclick: () => go("computerSettings", { id: p.id, tab: "backups" }) });
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
@@ -573,6 +574,7 @@ export const computer = {
           el("div", { className: "cp-hero-body" },
             el("div", { className: "cp-hero-title" }, el("h1", { text: c.name }), parts.pill),
             el("p", { className: "cp-spec mono", text: `${osName(c)} · ${plural(c.cores, "core")} · ${fmt(c.memory)} GB${c.box ? ` · on ${c.box}` : ""}` }),
+            parts.backup,
             c.ours === false ? el("p", { className: "cp-warn", text: LESS_SECURE }) : null,
             failed.has(c.id) ? el("p", { className: "cp-why", role: "alert", text: failed.get(c.id) })
               : c.failed ? el("p", { className: "cp-why", text: c.failed }) : null),
@@ -597,6 +599,15 @@ export const computer = {
       }
     };
     const find = (l) => l.find((x) => x.id === p.id);
+    // from this device's storage: what does not come leaves the line out
+    const backups = () => {
+      if (!last || gone(last)) return;
+      ask({ do: "saves", id: p.id }).then((v) => {
+        parts.backup.hidden = false;
+        parts.backup.textContent = backupLine(v);
+        parts.backup.classList.toggle("bad", Boolean(v.error));
+      }, () => {}); // the Backups page itself says why
+    };
     // with nothing kept to show, the page itself says what went wrong
     const refresh = () => load().then((l) => draw(find(l))).catch((e) => {
       if (last) { fail(e); return; }
@@ -606,7 +617,7 @@ export const computer = {
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
     if (c) { draw(c); lookNow(); } else root.append(back());
-    refresh().then(lookNow);
+    refresh().then(lookNow).then(backups);
     clearInterval(ticker);
     let n = 0;
     let told = false;
@@ -616,6 +627,7 @@ export const computer = {
       // while it does not come it is asked for again, and told of once
       if (last && busy(last)) load().then((l) => { told = false; draw(find(l)); }).catch((e) => { if (!told) fail(e); told = true; });
       lookNow();
+      if (n % 4 === 0) backups();
     }, 4000);
     return root;
   },

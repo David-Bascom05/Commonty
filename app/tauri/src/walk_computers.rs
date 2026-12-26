@@ -74,6 +74,8 @@ pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
 /// how long, in ms, a box takes to say what its computers do
 pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// the computer being saved, since when
+static SAVING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 /// until when the app has no connection to the boxes: a look fails at once
 pub(crate) static CONNECTS: Mutex<Option<Instant>> = Mutex::new(None);
 /// dev's numbers as kept on the device from three minutes ago
@@ -169,6 +171,30 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        // dev is saved each day; build's last did not work, old is long gone
+        "saves" => {
+            let day = |n: u64| json!({ "at": 1_797_050_000u64 - n * 86_400, "save": format!("{n:016x}") });
+            let dev = id == "0123456789abcdef";
+            let step = commonty_app_computers::saves::Step { what: "saving", done: 12, of: 40 };
+            let doing = SAVING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(i, at)| *i == id && at.elapsed().as_secs() < 3);
+            Ok(json!({ "saves": (0..if dev { 40 } else { 2 }).map(day).collect::<Vec<_>>(), "doing": if doing { json!("save") } else { Value::Null }, "step": step,
+                "error": if dev || doing { Value::Null } else { json!("your storage has no room for its save: it takes 12.4 GB") } }))
+        }
+        "savesKept" => Ok(json!({ "computers": [
+            { "id": "0123456789abcdef", "name": "dev", "here": true, "at": 1_797_050_000u64, "count": 40, "os": "nixos", "cores": 4.0, "memory": 8.0, "disk": 64 },
+            { "id": "f123456789abcdef", "name": "attic", "here": false, "at": 1_795_000_000u64, "count": 2, "os": "debian", "cores": 1.0, "memory": 2.0, "disk": 32 },
+        ] })),
+        "saveNow" | "goBack" => {
+            *SAVING.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, Instant::now()));
+            Ok(json!({ "doing": true }))
+        }
+        "createFrom" => {
+            let mut a = action.clone();
+            a["do"] = json!("create");
+            a["image"] = json!("nixos");
+            drop(w);
+            computers(&a)
+        }
         "access" => {
             let mut v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
             v["opened"] = json!({ "0123456789abcdef": 1_797_092_800u64 });

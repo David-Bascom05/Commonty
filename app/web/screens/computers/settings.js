@@ -8,6 +8,7 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
 import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
+import { allBackupsTab, backupsTab } from "./backups.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
 const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
@@ -147,6 +148,7 @@ export const computersSettings = {
   render(p) {
     return shell({ screen: "computersSettings", params: p, title: "Computers settings", up: () => go("computers"), upLabel: "Computers", tabs: [
       { key: "new", label: "New computers", icon: "plus", body: newTab },
+      { key: "backups", label: "Backups", icon: "clock", body: () => allBackupsTab(p.of, (of) => go("computersSettings", { tab: "backups", of })) },
       { key: "access", label: "Access", icon: "key", body: accessTab },
       { key: "allowance", label: "Allowance", icon: "box", body: allowanceTab }] });
   },
@@ -215,9 +217,11 @@ export const computerSettings = {
     const params = { id: p.id, ...(p.tab ? { tab: p.tab } : {}) };
     const draw = () => {
       const c = known.find((x) => x.id === p.id);
-      if (!c) { go("computers"); return; }
+      // after this page is in its place, so the list is not put behind it
+      if (!c) { setTimeout(() => go("computers")); return; }
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, of: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
+        { key: "backups", label: "Backups", icon: "clock", body: () => backupsTab(c) },
         { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
     };
     // its state and numbers as its box says them, while the page shows
@@ -236,7 +240,10 @@ export const computerSettings = {
       lookNow();
     }, 4000);
     if (known) { draw(); lookNow(); }
-    else load().then(draw).catch((e) => root.replaceChildren(says(el("div", { className: "empty" }), String(e))));
+    else {
+      root.append(el("div", { className: "empty", text: "Loading…" }));
+      load().then(draw).catch((e) => root.replaceChildren(says(el("div", { className: "empty" }), String(e))));
+    }
     this.id = p.id;
     return root;
   },
