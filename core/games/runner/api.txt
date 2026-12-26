@@ -6,6 +6,7 @@ crate: pub mod files
 crate: pub mod game
 crate: pub mod mods
 crate: pub mod players
+crate: pub mod query
 crate: pub mod rcon
 crate: pub mod serve
 crate: pub mod world
@@ -60,7 +61,7 @@ crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result
 crate::control: impl Control :: pub fn handle(&self, req: Request) -> Result<Value, String>
 crate::control: impl Control :: pub fn idle_look(&self) -> bool
 crate::control: impl Control :: pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control>
-crate::control: impl Control :: pub fn players(&self) -> Option<Vec<String>>
+crate::control: impl Control :: pub fn players(&self) -> Option<Online>
 crate::control: impl Control :: pub fn run(self: &Arc<Self>, save_every: Duration)
 crate::control: impl Control :: pub fn save(&self) -> Result<Value, String>
 crate::control: pub const PIECE: u64
@@ -119,6 +120,11 @@ crate::players: pub fn fill(template: &str, name: Option<&str>, text: Option<&st
 crate::players: pub fn is_name(s: &str) -> bool
 crate::players: pub fn listening(port: u16) -> bool
 crate::players: pub fn parse(game: &Game, answer: &str) -> Option<Vec<String>>
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online :: pub names: Vec<String>
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online :: pub on: u32
+crate::query: pub fn ask(port: u16) -> Option<Online>
+crate::query: pub fn ports(game: &Game, env: &Env) -> Vec<u16>
 crate::rcon: #[derive(Debug)] pub enum Error
 crate::rcon: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
 crate::rcon: #[derive(Debug)] pub enum Error :: Protocol(&'static str)

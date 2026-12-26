@@ -7,6 +7,7 @@
 use crate::confined::Folder;
 use crate::game::Server;
 use crate::rcon::Rcon;
+use crate::query::{self, Online};
 use crate::{mods, players, world};
 use commonty_games_core::idle::{AutoStop, Decision, Watch};
 use commonty_games_core::state::Status;
@@ -63,6 +64,8 @@ pub struct Control {
     pub want: Mutex<bool>,
     // auto-stop stopped the game: the box stops the VM, and a join wakes it
     pub asleep: AtomicBool,
+    // whether its query has counted a player since the game came up
+    counts: AtomicBool,
     lock: Mutex<()>,
     // the backup archives on their way out and in, beside the saves
     transfer: Folder,
@@ -88,6 +91,7 @@ impl Control {
             watch: Mutex::new(Watch::started(now())),
             want: Mutex::new(true),
             asleep: AtomicBool::new(false),
+            counts: AtomicBool::new(false),
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
@@ -115,10 +119,21 @@ impl Control {
         Ok(self.server.console.since(at).0.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n"))
     }
 
-    pub fn players(&self) -> Option<Vec<String>> {
-        let list = self.server.spec.game.commands.list.clone()?;
-        let answer = self.game_command(&list).ok()?;
-        players::parse(&self.server.spec.game, &answer)
+    /// Who is on: by the game's own list, else by the query Steam games
+    /// answer; None where it tells neither way
+    pub fn players(&self) -> Option<Online> {
+        self.who().map(|w| w.0)
+    }
+
+    // and whether it was the game's own list that said it
+    fn who(&self) -> Option<(Online, bool)> {
+        let game = &self.server.spec.game;
+        if let Some(list) = &game.commands.list {
+            if let Some(names) = self.game_command(list).ok().and_then(|a| players::parse(game, &a)) {
+                return Some((Online { on: names.len() as u32, names }, true));
+            }
+        }
+        query::ports(game, &self.server.spec.env).into_iter().find_map(query::ask).map(|o| (o, false))
     }
 
     fn templated(&self, which: Option<&String>, name: Option<&str>, text: Option<&str>) -> Result<String, String> {
@@ -249,7 +264,10 @@ impl Control {
                 json!({"lines": lines, "next": next})
             }
             Request::Command { line } => json!({"answer": self.game_command(&line)?}),
-            Request::Players => json!({"players": self.players()}),
+            Request::Players => {
+                let p = self.players();
+                json!({"players": p.as_ref().map(|p| &p.names), "on": p.as_ref().map(|p| p.on)})
+            }
             Request::Kick { name } => json!({"answer": self.templated(game.commands.kick.as_ref(), Some(&name), None)?}),
             Request::Ban { name } => json!({"answer": self.templated(game.commands.ban.as_ref(), Some(&name), None)?}),
             Request::Say { text } => json!({"answer": self.templated(game.commands.say.as_ref(), None, Some(&text))?}),
@@ -310,7 +328,13 @@ impl Control {
         if self.server.status() != Status::Running {
             return false;
         }
-        let n = self.players().map(|p| p.len() as u32);
+        // a query's nobody counts once it has counted somebody since the game
+        // came up: some games answer it and always say none
+        let who = self.who();
+        if who.as_ref().is_some_and(|w| w.0.on > 0) {
+            self.counts.store(true, Ordering::SeqCst);
+        }
+        let n = who.filter(|(o, listed)| o.on > 0 || *listed || self.counts.load(Ordering::SeqCst)).map(|w| w.0.on);
         let rule = *self.auto.lock().unwrap();
         self.watch.lock().unwrap().look(now(), n, rule) == Decision::BackUpAndStop
     }
@@ -331,7 +355,10 @@ impl Control {
                     self.server.start(Duration::from_secs(30 * 60))
                 });
                 match up {
-                    Ok(()) => *self.watch.lock().unwrap() = Watch::started(now()),
+                    Ok(()) => {
+                        self.counts.store(false, Ordering::SeqCst);
+                        *self.watch.lock().unwrap() = Watch::started(now());
+                    }
                     Err(why) => {
                         self.server.stop();
                         if self.server.failed_try(&why) {
@@ -412,6 +439,10 @@ mod tests {
     }
 
     fn control_with(dir: &std::path::Path, rcon_port: Option<u16>, list: &str) -> Arc<Control> {
+        control_of(dir, rcon_port, list, |_| {})
+    }
+
+    fn control_of(dir: &std::path::Path, rcon_port: Option<u16>, list: &str, change: impl FnOnce(&mut commonty_games_core::catalogue::Game)) -> Arc<Control> {
         let mut game = bundled().game("minecraft").unwrap().clone();
         game.recipe.install = "mkdir -p world; echo v1 > world/level.dat".into();
         game.recipe.startup = format!("echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo '{list}';; stop) exit 0;; *) echo \"? $l\";; esac; done");
@@ -428,6 +459,7 @@ mod tests {
             }
             None => game.rcon = None,
         }
+        change(&mut game);
         let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
@@ -445,7 +477,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(c.players().unwrap(), ["sam"]);
+        assert_eq!(c.players().unwrap().names, ["sam"]);
         // saves while the life loop looks: still one game, never a second copy
         for _ in 0..3 {
             c.handle(Request::Save).unwrap();
@@ -469,7 +501,7 @@ mod tests {
         let addr = crate::rcon::fake::serve("pw", |c| if c == "list" { "There are 2 of a max of 5 players online: a, b".into() } else { format!("ran {c}") });
         let tmp = tempfile::tempdir().unwrap();
         let c = control(tmp.path(), Some(addr.port()));
-        assert_eq!(c.players().unwrap(), ["a", "b"]);
+        assert_eq!(c.players().unwrap().names, ["a", "b"]);
         assert_eq!(c.handle(Request::Ban { name: "a".into() }).unwrap()["answer"], "ran ban a");
     }
 
@@ -581,6 +613,34 @@ mod tests {
         assert_eq!(c.server.status(), Status::Stopped);
         c.handle(Request::Start).unwrap();
         assert_eq!(c.handle(Request::Status).unwrap()["asleep"], false);
+    }
+
+    // a game with no list of its own is counted by its query; one that has only
+    // ever said nobody is never stopped for it, one that counted somebody is
+    #[test]
+    fn a_query_stops_a_server_only_once_it_has_counted_somebody() {
+        let said = Arc::new(Mutex::new((0u8, vec![])));
+        let port = crate::query::fake::serve(said.clone());
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control_of(tmp.path(), None, "", |g| {
+            g.commands.list = None;
+            g.ports.insert("QUERY_PORT".into(), port);
+        });
+        *c.auto.lock().unwrap() = AutoStop { enabled: true, after_secs: 0 };
+        c.server.install().unwrap();
+        c.server.start(Duration::from_secs(30)).unwrap();
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": [], "on": 0 }));
+        assert!(!c.idle_look(), "it has never counted anybody");
+        *said.lock().unwrap() = (2, vec!["ana"]);
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": ["ana"], "on": 2 }));
+        assert!(!c.idle_look(), "somebody plays");
+        *said.lock().unwrap() = (0, vec![]);
+        assert!(c.idle_look(), "they left");
+        c.server.stop();
+        // nothing answers: not known, never a reason to stop
+        let quiet = tempfile::tempdir().unwrap();
+        let c = control_of(quiet.path(), None, "", |g| g.commands.list = None);
+        assert_eq!(c.handle(Request::Players).unwrap(), json!({ "players": null, "on": null }));
     }
 
     #[test]
