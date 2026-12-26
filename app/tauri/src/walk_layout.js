@@ -270,27 +270,23 @@ window.__layoutCheck = (scope = document.body) => {
     if (it.node.nodeType === 3 && /^(null|undefined|NaN|\[object Object\])$/.test(it.node.data.trim())) out.add(`a stray word: ${say(it.node)}`);
   }
 
-  // Settings: one section after another, with nothing between them, keeps
-  // the standard gap (--sect-gap), however the sections are grouped
+  // Settings: one section under another, with nothing between them, keeps the
+  // standard gap (--sect-gap), however the sections are grouped. Under is what
+  // is seen: sections can lie in two columns, so each is measured from the
+  // lowest one above it that is over any of its width
   const settings = document.querySelector(".settings");
   if (settings && shown(settings)) {
     const want = parseFloat(css(settings).getPropertyValue("--sect-gap"));
-    const sects = [...settings.querySelectorAll(".sect")].filter((e) => shown(e) && e.getBoundingClientRect().height);
-    for (let i = 0; i + 1 < sects.length; i++) {
-      const a = sects[i], b = sects[i + 1];
-      if (a.contains(b)) continue;
-      // anything with a size between the two in the page's order
-      const walk = document.createTreeWalker(settings, NodeFilter.SHOW_ELEMENT);
-      walk.currentNode = a;
-      let between = false;
-      for (let n = walk.nextNode(); n && n !== b; n = walk.nextNode()) {
-        if (a.contains(n) || n.contains(b)) continue;
-        if (shown(n) && n.getBoundingClientRect().height) { between = true; break; }
-      }
-      if (between) continue;
-      // side by side, as a pair of columns
-      if (b.getBoundingClientRect().top < a.getBoundingClientRect().bottom) continue;
-      const gap = b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+    const over = (r, q) => r.left < q.right - 1 && r.right > q.left + 1;
+    const all = [...settings.querySelectorAll("*")].map((e) => [e, e.getBoundingClientRect()]).filter(([e, r]) => r.height && shown(e));
+    const sects = all.filter(([e]) => e.matches(".sect"));
+    for (const [b, q] of sects) {
+      const above = sects.filter(([a, r]) => a !== b && !a.contains(b) && !b.contains(a) && over(r, q) && r.bottom <= q.top + 1);
+      if (!above.length) continue;
+      const [a, r] = above.reduce((x, y) => (y[1].bottom > x[1].bottom ? y : x));
+      // anything with a size seen between the two
+      if (all.some(([n, m]) => !a.contains(n) && !b.contains(n) && !n.contains(a) && !n.contains(b) && over(m, q) && m.bottom > r.bottom + 1 && m.top < q.top - 1)) continue;
+      const gap = q.top - r.bottom;
       if (Math.abs(gap - want) > 1) out.add(`sections ${Math.round(gap)}px apart, not ${want}: ${say(a.querySelector("h2") || a)} and ${say(b.querySelector("h2") || b)}`);
     }
   }
@@ -338,27 +334,17 @@ window.__layoutCheck = (scope = document.body) => {
   return [...out];
 };
 
-// The page's short timers still to run: a screen that redraws after a resize
-// does it from one (Photos' grid, 80 ms after)
 {
-  const due = new Set();
-  const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
-  window.setTimeout = (f, ms, ...args) => {
-    if (typeof f !== "function" || !(ms <= 150)) return set(f, ms, ...args);
-    const id = set((...a) => { due.delete(id); f(...a); }, ms, ...args);
-    due.add(id);
-    return id;
-  };
-  window.clearTimeout = (id) => { due.delete(id); clear(id); };
-  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const { set, frame } = window.__unwrapped;
   const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
-  // once a new size is laid out: two frames drawn, no short timer due and
+  // once a new size is laid out: two frames drawn, no short timer due (a
+  // screen that redraws after a resize does it from one: Photos' grid) and
   // nothing still moving; 150 ms at the most. Without a new size (the phone's
   // walk) the 150 ms in full: what arrives in it is looked at too
   window.__laidOut = (resized) => new Promise((done) => {
     set(done, 150);
     if (resized) (async () => {
-      do { await frame(); await frame(); } while (due.size || moving());
+      do { await frame(); await frame(); } while (window.__shortDue() || moving());
       done();
     })();
   });
@@ -370,11 +356,11 @@ const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
   return `${e.localName}.${e.classList[0] ?? ""} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`;
 });
 
-// Asked by the walk after it set the window to `width`: says "wait" until
-// the page has that width, else looks (when asked to, once laid out) and says
-// "done". What it finds is kept by size, with the steps it was found on, for
-// the report. With `check`, it looks again 150 ms later and says in the walk's
-// notes what had still moved
+// Asked by the walk after it set the window to `width`: once the page has
+// that width, looks (when asked to, once laid out) and says "done", or
+// "wait" if it has not come in 10 s. What it finds is kept by size, with the
+// steps it was found on, for the report. With `check`, it looks again 200 ms
+// later and says in the walk's notes what had still moved
 // the same check with a popup's text a quarter larger, as with larger text
 // set in the system
 window.__layoutBig = () => {
@@ -389,6 +375,10 @@ window.__layoutBig = () => {
 };
 
 window.__layoutAt = async (step, size, width, look, check) => {
+  const { set, frame } = window.__unwrapped;
+  // the window is given its size by the system, some frames after it is asked
+  const until = Date.now() + 10000;
+  while (window.innerWidth !== width && Date.now() < until) await Promise.race([frame(), new Promise((done) => set(done, 50))]);
   let said = "wait";
   if (window.innerWidth === width) {
     said = "done";

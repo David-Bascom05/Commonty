@@ -28,6 +28,13 @@ Code, tests and OS use the same areas.
     `testing` (tests only: `commonty-test-agent`, answering for devices
     whose keys are in files).
     [Git](../design/git.md).
+  - `ai/`: Commonty AI ([ai](../design/ai.md)). `runtime` (`commonty-ai-runtime`):
+    the local-model runtime shared with Dictation: the signed model list,
+    the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
+    llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
+    (`commonty-ai-device`): models on this device, in a process of their own.
+    `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
+    shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
     `resolve.py` makes `core/src/catalogue.json` (every recipe) from Pelican's eggs and
     `curated.json` (what eggs do not say: ports, memory, world folders, mods,
@@ -123,6 +130,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `long-lists`       | Files' and Mail's long lists in Chromium: only the rows near the view laid out, all of them to find and focus |
+| `ai`               | AI: the runtime, routing, providers, chat, rules, allowance, the endpoint |
 | `app-states`       | An app's pages in Chromium, filled, empty, refused and not answered yet, at three sizes: nothing blank, cut off or over anything else |
 | `kit-picker`       | The kit's picker in Chromium: beside what was pressed, inside a 900x600 window and a phone's, by keyboard, 1,000 entries |
 | `games`            | Game servers' rules, and the runner's unit tests |
@@ -134,10 +142,12 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
+| `popups-window`    | Popups, menus and lists beside a button in Chromium, from a phone's size to a wide window: inside the window, as large as what is in them, and put right when it grows |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
 | `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens, the headings follow the reading |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `widths-window`    | Every app's settings in Chromium at five widths: they reach across the window, sections side by side where two fit |
 | `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |

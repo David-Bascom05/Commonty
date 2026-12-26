@@ -217,7 +217,7 @@ impl Users {
         }
         let t = self.t.clone();
         let (method, path, body) = (method.to_string(), path.to_string(), body.to_vec());
-        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err("no answer in time".into()))
+        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err(crate::away::no_answer("no answer in time")))
     }
 
     pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
