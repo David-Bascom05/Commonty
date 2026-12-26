@@ -391,6 +391,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Acti
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Activity
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Blob { repo: String, at: Option<String>, path: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Branches { repo: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Bytes { repo: String, at: Option<String>, path: String, from: u64}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: CacheDelete { repo: String, key: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Caches { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Comment { owner: Option<String>, repo: String, number: u64, text: String}

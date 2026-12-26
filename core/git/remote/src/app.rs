@@ -44,6 +44,16 @@ pub enum Action {
         reference: Option<String>,
         path: String,
     },
+    /// a file's bytes, for a viewer: base64, its Git LFS object where it is
+    /// one, from `from` on and no more than PIECE at once
+    Bytes {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        path: String,
+        #[serde(default)]
+        from: u64,
+    },
     Commits {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -382,6 +392,55 @@ pub enum Action {
     },
 }
 
+// The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
+// and of it at once: the window's page stands still while it takes an answer in
+const MOST_SHOWN: u64 = 64 << 20;
+const PIECE: usize = 3 << 20;
+const TOO_LARGE: &str = "it is too large to be shown here";
+
+/// The file being handed over in pieces, so that the later ones are not read
+/// from the repository anew
+#[derive(Clone)]
+pub struct Handed {
+    which: String,
+    // which bytes these are: the page puts no two versions together
+    id: String,
+    bytes: std::sync::Arc<Vec<u8>>,
+    // `ANEW` when it was read
+    since: u64,
+}
+
+impl Handed {
+    pub fn read(which: &str, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Handed, String> {
+        use sha2::Digest;
+        let since = ANEW.load(std::sync::atomic::Ordering::SeqCst);
+        let b = all()?;
+        if b.len() as u64 > MOST_SHOWN {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(Handed { which: which.into(), id: crate::record::hex(&sha2::Sha256::digest(&b)[..16]), bytes: std::sync::Arc::new(b), since })
+    }
+
+    // no repository moved since
+    fn stands(&self) -> bool {
+        self.since == ANEW.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Where it is held between them, one at a time: whoever runs `Local` says
+/// for how long, and lets go of it at a lock
+pub trait Pieces: Send + Sync {
+    fn held(&self) -> Option<Handed>;
+    fn hold(&self, file: Option<Handed>);
+}
+
+// how often some repository moved, was renamed or deleted: what was read
+// before is not handed on
+static ANEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn hand_over_anew() {
+    ANEW.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 // What the mirror does to its bare repository: by git where git is
 // installed, by gitoxide on phones, which have none and only read
 struct Ops {
@@ -459,6 +518,8 @@ pub fn changed_here(repo: &str) {
     m.0 += 1;
     let n = m.0;
     m.1.insert(commonty_git_core::name::repo_key(repo), n);
+    drop(m);
+    hand_over_anew();
 }
 
 // the window told the repository moved (a push through another process
@@ -470,6 +531,7 @@ pub fn tell_moved(repo: &str) {
     let n = m.0;
     m.1.insert(commonty_git_core::name::repo_key(repo), n);
     drop(m);
+    hand_over_anew();
     if let Some(tell) = MOVED_TOLD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         tell(repo);
     }
@@ -574,6 +636,7 @@ pub struct Local {
     // the number of the sitting this is for while it stands (the app's); a command's
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    pieces: Option<std::sync::Arc<dyn Pieces>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -608,6 +671,28 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
 }
 
 impl Local {
+    // a piece of the file `which` names, whose bytes `all` reads
+    fn piece(&self, which: String, from: u64, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String> {
+        use base64::Engine;
+        let held = || self.pieces.as_ref().and_then(|p| p.held()).filter(|h| h.which == which);
+        let h = match held().filter(|h| from > 0 && h.stands()) {
+            Some(h) => h,
+            None => Handed::read(&which, all)?,
+        };
+        let at = usize::try_from(from).unwrap_or(usize::MAX).min(h.bytes.len());
+        let end = h.bytes.len().min(at + PIECE);
+        let answer = json!({ "size": h.bytes.len(), "id": h.id, "data": base64::engine::general_purpose::STANDARD.encode(&h.bytes[at..end]) });
+        if let Some(p) = &self.pieces {
+            // its last piece taken; one that moved while it was read is not kept
+            if end < h.bytes.len() && h.stands() {
+                p.hold(Some(h));
+            } else if held().is_some() {
+                p.hold(None);
+            }
+        }
+        Ok(answer)
+    }
+
     pub fn new(dir: &Path, username: &str) -> Local {
         Local {
             dir: dir.to_path_buf(),
@@ -619,7 +704,14 @@ impl Local {
             names_key: None,
             names: None,
             still: std::sync::Arc::new(|| Some(0)),
+            pieces: None,
         }
+    }
+
+    /// where a file in pieces is held; without it each piece reads the file anew
+    pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local {
+        self.pieces = Some(pieces);
+        self
     }
 
     // for one sitting of the app: nothing is held in memory past it
@@ -814,6 +906,7 @@ impl Local {
             | Action::Tags { repo }
             | Action::Tree { repo, .. }
             | Action::Blob { repo, .. }
+            | Action::Bytes { repo, .. }
             | Action::Commits { repo, .. }
             | Action::Commit { repo, .. }
             | Action::Readme { repo, .. }
@@ -836,6 +929,11 @@ impl Local {
                 Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
                 Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
+                Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(repo, reference, path), *from, || {
+                    let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
+                    // a Git LFS object is in storage: read the usual way
+                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { Ok(b) }
+                }),
                 Action::Commits { reference, path, limit, after, .. } => {
                     to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
                 }
@@ -937,6 +1035,7 @@ impl Local {
 
     pub fn forget(&self, repo: &str) {
         self.cards(|m| m.remove(&self.bare(repo)));
+        hand_over_anew();
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
     }
 
@@ -1170,6 +1269,7 @@ impl Local {
             Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
+            Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
@@ -1824,6 +1924,35 @@ impl Local {
         Ok(())
     }
 
+    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str) -> String {
+        format!("{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    }
+
+    // a file's bytes for a viewer, its Git LFS object where it is one
+    fn whole(&self, c: &mut dyn Storage, repo: &str, reference: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
+        // the bytes themselves, not a JSON answer, out of the read
+        let found = std::cell::RefCell::new(Vec::new());
+        self.read_copy(c, repo, &|card, _| {
+            *found.borrow_mut() = Repo::open(&self.bare(repo)).map_err(view)?.raw(reference, &card.default_branch, path).map_err(view)?;
+            Ok(Value::Null)
+        })?;
+        let b = found.into_inner();
+        let Some((at, size)) = commonty_git_core::lfs::pointer(&b) else { return Ok(b) };
+        if size > MOST_SHOWN {
+            return Err(TOO_LARGE.into());
+        }
+        let oid = String::from_utf8_lossy(&b[at..at + 64]).into_owned();
+        // written here only while it is read
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let file = self.kept(repo).join(format!("shown-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(self.kept(repo)).map_err(|e| e.to_string())?;
+        let got = crate::lfs::fetch(c, repo, &oid, size, &file).and_then(|()| std::fs::read(&file).map_err(|e| e.to_string()));
+        let gone = std::fs::remove_file(&file);
+        let got = got?;
+        gone.map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(got)
+    }
+
     // the site's API, read for the page: only its GETs, nothing else
     pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String> {
         let site = self.site.as_ref().ok_or("this app knows no git site")?;
@@ -1833,7 +1962,7 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors"]
                     | ["repos", _, _, "commit", _]
                     | ["repos", _, _, "issues", _, "diff"]
                     | ["users", _, "repos"]
@@ -1969,6 +2098,74 @@ mod tests {
         local.mirrored("late-orchard", &got, 0, None);
         assert!(!held(&local));
         assert!(local.kept("late-orchard").join("card.json").exists());
+    }
+
+    // A file in pieces is read once for all of them, and let go of with its
+    // last piece or once its repository moved
+    #[test]
+    fn a_file_in_pieces_is_read_once_and_let_go() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct One(std::sync::Mutex<Option<Handed>>);
+        impl Pieces for One {
+            fn held(&self) -> Option<Handed> {
+                self.0.lock().unwrap().clone()
+            }
+            fn hold(&self, file: Option<Handed>) {
+                *self.0.lock().unwrap() = file;
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let one = std::sync::Arc::new(One::default());
+        let local = Local::new(tmp.path(), "david").with_pieces(one.clone());
+        let read = AtomicUsize::new(0);
+        let whole: Vec<u8> = (0..PIECE * 2 + 5).map(|i| (i % 251) as u8).collect();
+        let ask = |l: &Local, from: usize| {
+            l.piece("large".into(), from as u64, || {
+                read.fetch_add(1, Ordering::SeqCst);
+                Ok(whole.clone())
+            })
+            .unwrap()
+        };
+        let data = |v: &Value| {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap()).unwrap()
+        };
+        // another test's repository may move at any moment, and that has it
+        // read again too: until none did
+        let once = || {
+            for _ in 0..1000 {
+                let (before, moves) = (read.load(Ordering::SeqCst), ANEW.load(Ordering::SeqCst));
+                let got: Vec<Value> = (0..3).map(|i| ask(&local, PIECE * i)).collect();
+                if ANEW.load(Ordering::SeqCst) == moves {
+                    return (got, read.load(Ordering::SeqCst) - before);
+                }
+            }
+            panic!("some repository moves all the time");
+        };
+        let (got, reads) = once();
+        assert_eq!(got.iter().flat_map(data).collect::<Vec<u8>>(), whole);
+        assert_eq!((reads, got[0]["id"] == got[2]["id"]), (1, true));
+        assert!(one.held().is_none(), "its last piece taken");
+        // a repository moved, was renamed or deleted: read again
+        for gone in [&(|| tell_moved("orchard")) as &dyn Fn(), &|| changed_here("orchard"), &|| local.forget("orchard")] {
+            ask(&local, 0);
+            let before = read.load(Ordering::SeqCst);
+            gone();
+            ask(&local, PIECE);
+            assert_eq!(read.load(Ordering::SeqCst), before + 1);
+        }
+        // it moved while it was read: not kept
+        one.hold(None);
+        local.piece("large".into(), 0, || {
+            changed_here("orchard");
+            Ok(whole.clone())
+        })
+        .unwrap();
+        assert!(one.held().is_none());
+        // held nowhere: each piece is the file read anew, and the same
+        let bare = Local::new(tmp.path(), "david");
+        assert_eq!((0..3).flat_map(|i| data(&ask(&bare, PIECE * i))).collect::<Vec<u8>>(), whole);
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)

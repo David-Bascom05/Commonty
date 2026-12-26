@@ -104,6 +104,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Tags { .. }
         | Action::Tree { .. }
         | Action::Blob { .. }
+        | Action::Bytes { .. }
         | Action::Commits { .. }
         | Action::Commit { .. }
         | Action::Readme { .. }
