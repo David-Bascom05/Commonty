@@ -8,6 +8,7 @@
 
 import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
+import { networkSwitch } from "../settings/network.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
 let library = null;
@@ -18,13 +19,12 @@ let servers = null;
 // what friends show, and which of one's own are shown (people.md); null while
 // Friends does not work yet
 let shows = null;
-window.addEventListener("commonty-locked", () => { shows = null; });
 const pages = new Map();
 
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
+  sitting++; warming = null; held.clear(); came.clear(); servers = null; shows = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -51,13 +51,24 @@ const pictures = (() => {
 const came = new Set();
 const held = new Map();
 const HELD = 40, AT_ONCE = 6;
-let warming = null;
+let warming = null, sitting = 0;
 const source = (g) => g.cover ? `${pictures}games/gc/${g.cover}` : `screens/games/art/${g.id}.svg`;
 
 // every cover asked for ahead of the page that shows it, a few at a time: the
 // app keeps them on the device
 export function warm() {
   warming ??= loadLibrary().then(async (l) => {
+    // the person's servers too, their covers first: they stand above the
+    // library, and one that came later would push it down
+    const mine = sitting;
+    const theirs = people({ do: "servers" }).then((r) => { if (mine === sitting) shows ??= known(r); }).catch(() => {}); // the page asks again
+    await ask({ do: "servers" }).then((s) => {
+      if (mine !== sitting) return null;
+      servers ??= s;
+      return Promise.all([...s.mine, ...s.invited].map((x) => byId.get(x.game)).filter(Boolean)
+        .map((g) => el("img", { alt: "", src: source(g) }).decode().then(() => came.add(g.id))));
+    }).catch(() => {}); // the page asks again
+    await theirs;
     // in the grid's order, so the first screenful is there first
     const all = l;
     let n = 0;
@@ -91,7 +102,8 @@ function hue(id) {
 function cover(g, cls = "", tile = false, later = null) {
   // the name drawn by the style sheet, so the tile's text stays the caption's
   const box = el("div", { className: `cover ${cls}`, dataset: { hue: hue(g?.id ?? ""), name: g?.name ?? "" } });
-  if (!g) return box;
+  // a server whose game is not known yet: a drawing, never a bare colour
+  if (!g) { box.append(icon("game")); return box; }
   // none waits until it is scrolled to (no tile blanks or pops in), and only
   // the first screens' are decoded ahead: all of them at once would stall.
   // Those below them are put in just after the page is drawn (`later`), so
@@ -144,16 +156,32 @@ function showRow(s) {
     if (!shows) return;
     const on = el("c-toggle", { label: "Show to friends", checked: shows.mine.includes(s.name) });
     on.addEventListener("change", async (e) => {
-      try { shows = known(await people({ do: "showServer", server: s.name, game: s.game, on: e.detail })); } catch (x) { fail(x); }
+      const mine = sitting;
+      try {
+        const r = await people({ do: "showServer", server: s.name, game: s.game, on: e.detail });
+        if (mine === sitting) shows = known(r);
+      } catch (x) { fail(x); }
       draw();
     });
     at.replaceChildren(el("c-row", { icon: "person", title: "Show to friends", meta: "They see its name and game, and can join", end: on }));
   };
   draw();
-  people({ do: "servers" }).then((r) => { shows = known(r); draw(); }).catch(() => {}); // no Friends here: the row stays away
+  const mine = sitting;
+  people({ do: "servers" }).then((r) => { if (mine === sitting) { shows = known(r); draw(); } }).catch(() => {}); // no Friends here: the row stays away
   return at;
 }
 const known = (r) => (r.live ? r : null);
+
+// a deleted server: back again, or gone for good
+function trashRow(s, again) {
+  const going = s.state.state === "purging";
+  const row = el("c-row", { icon: "game", title: s.name, meta: going ? "Deleting" : byId.get(s.game)?.name ?? s.game,
+    action: going ? "" : "Delete forever", danger: true, confirm: "Delete forever? Its world on the server is erased.",
+    action2: going ? "" : "Restore" });
+  row.onaction = () => ask({ do: "purge", id: s.id }).then(again, fail);
+  row.onaction2 = () => ask({ do: "restore", id: s.id }).then(again, fail);
+  return row;
+}
 
 // one setting, by the egg's rules: a choice list, yes and no, a number, a password
 function field(f, value) {
@@ -272,7 +300,7 @@ function guestGames() {
   } }, link, el("c-button", { type: "submit", label: "Add" }));
   if (guestList) draw(guestList);
   guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
-  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add);
+  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Join through the system"));
   return page;
 }
 
@@ -349,10 +377,16 @@ export const games = {
       for (const t of tiles) { const hit = !s || t.dataset.n.includes(s); t.hidden = !hit; if (hit) n++; }
       none.hidden = n > 0;
     });
+    const trash = el("details", { className: "trash", hidden: true });
+    let again = null;
     const drawServers = (list) => {
       const all = [...list.mine, ...list.invited];
-      mine.hidden = all.length === 0;
-      mine.replaceChildren(el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard)));
+      const gone = list.trash ?? [];
+      mine.hidden = all.length + gone.length === 0;
+      trash.hidden = gone.length === 0;
+      trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "count", text: String(gone.length) })),
+        ...gone.map((s) => trashRow(s, () => again())));
+      mine.replaceChildren(...(all.length ? [el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard))] : []), trash);
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
@@ -371,9 +405,13 @@ export const games = {
     // the last answer at once, a newer one behind it while the page is open
     let seen = "";
     let said = "";
-    const again = () => {
+    let next = null;
+    again = () => {
+      clearTimeout(next);
       if (!page.isConnected && seen) return;
+      const mine = sitting;
       people({ do: "servers" }).then((r) => {
+        if (mine !== sitting) return;
         const now = JSON.stringify(r);
         if (now !== said && page.isConnected) drawFriends(r);
         said = now;
@@ -383,7 +421,7 @@ export const games = {
         const now = JSON.stringify(l);
         if (now !== seen && page.isConnected) drawServers(l);
         seen = now;
-      }).catch(() => {}).finally(() => { if (page.isConnected) setTimeout(again, 5000); });
+      }).catch(() => {}).finally(() => { if (page.isConnected) { clearTimeout(next); next = setTimeout(again, 5000); } });
     };
     again();
     page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),
@@ -506,6 +544,9 @@ function endingRow(s, again) {
       })));
 }
 
+// most games do not say who is on, which is not the same as nobody
+const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now" : "Who is on is not known");
+
 function playersSection(s, again) {
   const can = s.can;
   const list = el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n }),
@@ -517,7 +558,8 @@ function playersSection(s, again) {
     const text = say.value; say.value = "";
     ask({ do: "say", id: s.id, text }).catch(fail);
   });
-  const members = s.invited.filter((p) => !p.guest);
+  // the owner's guests are read from their book below; anyone else sees the names alone
+  const members = s.invited.filter((p) => !p.guest || !can.invite);
   const row = (p, remove) => el("li", {},
     el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
     can.invite && !p.guest && p.manager !== undefined ? btn(p.manager ? "Make member" : "Make manager", () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail)) : null,
@@ -542,7 +584,7 @@ function playersSection(s, again) {
   // lists the members
   const who = can.invite && s.known ? picker({ id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id), value: typed.get(s.id) ?? "", onType: (t) => typed.set(s.id, t) }) : null;
   return el("div", {},
-    s.unheard ? null : el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    s.unheard ? null : el("h3", { text: onNow(s) }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     can.delete ? showRow(s) : null,
@@ -605,6 +647,7 @@ function settingsSection(s, again) {
     } catch (err) { fail(err); }
   } }, box,
   el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
+  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: "Who is on is not known, so the server does not stop by itself now." }) : null,
   el("div", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
   update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
@@ -630,14 +673,14 @@ function chipSection(s, again) {
 
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
-    confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
+    !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
 function worldsSection(s, again) {
   const w = s.worlds ?? { kept: [], others: [] };
   return el("div", {},
-    el("div", { className: "row" }, doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false),
+    el("div", { className: "row" }, s.can.backUp ? doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false) : null,
       s.can.upload ? doing("Upload a world", { do: "upload", id: s.id }, (r) => { if (r?.rolling) toast("Putting it on: the server restarts with that world"); again(); }) : null),
     s.can.upload ? el("p", { className: "spec", text: "From another host: a zip of the world's folder or files, up to 2 GB. The world it has now is kept." }) : null,
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
@@ -679,11 +722,12 @@ function modsSection(s, again) {
     } catch (err) { fail(err); }
   });
   return el("div", {},
-    s.can.mods && g.mods !== "files" ? q : null, results, restart,
+    s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
+    s.can.modsNow && g.mods !== "files" ? q : null, s.can.modsNow ? results : null, restart,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
-      s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
-      s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
+      s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
+      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
 }
 
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
@@ -764,6 +808,9 @@ function consoleSection(s) {
   return box;
 }
 
+// a server that was stopped is not woken by joining: who can start it, in place of Join
+const stopped = (owner, up) => el("p", { className: "spec stopped", text: up ? `Stopped. ${owner} or a manager can start it.` : `Stopped. Only ${owner} can start it.` });
+
 // the panel at the top: the server, how to join it, Start and Stop
 function head(s, again) {
   const g = byId.get(s.game);
@@ -771,12 +818,12 @@ function head(s, again) {
   const st = s.state.state;
   const up = st === "running" || st === "starting";
   const owner = s.can.delete;
-  const join = s.can.join && !["running", "trash", "purging"].includes(st)
+  const join = s.can.join && ["asleep", "unknown"].includes(st)
     ? doing("Join", { do: "join", id: s.id }, () => { toast("Waking it: the game connects once it is up"); again(); }, !owner) : null;
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
       s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
@@ -788,6 +835,7 @@ function head(s, again) {
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
+      s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
 
@@ -800,9 +848,12 @@ function unheard(s, again) {
     s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
+// the tabs this person's place has
+const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+
 function serverPage(s, again, tab, pick) {
   const bodies = { players: playersSection, settings: settingsSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
-  const shown = SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+  const shown = sections(s);
   if (!shown.some(([k]) => k === tab)) tab = "players";
   const tabs = el("c-tabs", { tabs: shown.map(([key, label]) => ({ key, label })), active: tab });
   const body = el("div", { className: "gsection", dataset: { tab } }, bodies[tab](s, again));
@@ -810,6 +861,7 @@ function serverPage(s, again, tab, pick) {
   const page = el("div", { className: "server-page" },
     btn("Games", () => go("games"), { className: "back", icon: "back" }),
     head(s, again), unheard(s, again), tabs, body);
+  page.sections = String(shown);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
     page.querySelector(".spanel").replaceWith(head(n, again));
@@ -839,7 +891,8 @@ export const gameServer = {
       const now = JSON.stringify(s);
       if (now === seen) return;
       seen = now;
-      if (drawn?.isConnected) { drawn.update(s); return; }
+      // made a manager, or no longer one: other tabs, so the page anew
+      if (drawn?.isConnected && drawn.sections === String(sections(s))) { drawn.update(s); return; }
       root.querySelector(".gsection")?.firstChild?.stop?.();
       drawn = serverPage(s, refresh, tab, pick);
       root.replaceChildren(drawn);
@@ -872,6 +925,8 @@ export const guestServer = {
   search: false,
   render(p) {
     const root = el("div", { className: "games-page" });
+    // kept over a redraw, a question open in it too
+    const net = networkSwitch("Join through the system");
     const draw = (s) => {
       const join = main("Join", async () => {
         try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }
@@ -883,12 +938,15 @@ export const guestServer = {
             el("h2", { text: s.name }),
             el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
             copyable(s.address, "Address"),
-            el("div", { className: "row" }, join,
+            s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
+            el("p", { className: "spec", text: "Needs this device on the server's network." }),
+            net,
+            el("div", { className: "row" }, ["stopped", "failed"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
+          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : onNow(s) }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
           el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));

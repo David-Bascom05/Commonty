@@ -6,7 +6,9 @@ stamps: `core/accounts/worker/src/allowance.rs`; on the device: `app/people`; th
 screen: `app/web/screens/people`; picking a person: `app/web/shared/people` (Games'
 invites and adding someone to an organisation). Asking works once the users Worker gives stamps and the boxes take asks. Until one of a person's boxes has read
 the month's stamp key, the window has no Friends at all (`live` in
-`app/people/src/post.rs`); then it is there by itself.
+`app/people/src/post.rs`), and Docs leaves out the guides that say `needs: friends`
+and what links to them; then it is there by itself (tests:
+`nothing_of_friends_shows_until_an_ask_can_be_taken`, and the walk's FriendsNotLive steps).
 
 ## What it is
 

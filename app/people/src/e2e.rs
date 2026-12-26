@@ -75,14 +75,17 @@ struct World {
     _rt: tokio::runtime::Runtime,
 }
 
-fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]]) -> Box {
+// `inbox`: without it the box answers as one of before Friends
+fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]], inbox: bool) -> Box {
     let key = SigningKey::from_bytes(&[n; 32]);
     let store = Arc::new(DirStore::create(&dir.join(format!("disk{n}"))).unwrap());
     let server = PieceServer::new(store.clone(), key.clone(), accounts, &[], &[], 1 << 30);
     let state = dir.join(format!("state{n}"));
     std::fs::create_dir_all(&state).unwrap();
     let people = Arc::new(Inboxes::at(&state, store.clone()).unwrap());
-    let _ = server.people.set(people.clone());
+    if inbox {
+        let _ = server.people.set(people.clone());
+    }
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct(listener, Arc::new(server), key.clone()));
@@ -93,7 +96,7 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]])
 impl World {
     /// `names` signed up, each on a device; the boxes serve them all
     fn new(names: &[&str]) -> (World, Vec<Device>) {
-        let (w, people) = World::not_live(names);
+        let (w, people) = World::not_live(names, true);
         w.live();
         (w, people)
     }
@@ -107,7 +110,7 @@ impl World {
     }
 
     // the same, before the users service gives stamps
-    fn not_live(names: &[&str]) -> (World, Vec<Device>) {
+    fn not_live(names: &[&str], inboxes: bool) -> (World, Vec<Device>) {
         let tmp = tempfile::tempdir().unwrap();
         let (admin_file, admin) = commonty_app_device::testing::ssh_key(tmp.path());
         let names_signer = SigningKey::from_bytes(&[77; 32]);
@@ -128,7 +131,7 @@ impl World {
         // signed up before there are boxes: whom they serve is known then
         let people: Vec<Device> = names.iter().map(|n| w.sign_up(n)).collect();
         let accounts: Vec<[u8; 32]> = people.iter().map(|d| d.with_client(|c| Ok(c.owner())).unwrap()).collect();
-        w.boxes = [31, 32].iter().map(|n| a_box(&w._rt, w.tmp.path(), *n, &accounts)).collect();
+        w.boxes = [31, 32].iter().map(|n| a_box(&w._rt, w.tmp.path(), *n, &accounts, inboxes)).collect();
         for d in &people {
             w.reach(d);
         }
@@ -303,12 +306,24 @@ fn asked_by_name_answered_yes_and_ended() {
 // stays when no box is in reach
 #[test]
 fn nothing_of_friends_shows_until_an_ask_can_be_taken() {
-    let (w, p) = World::not_live(&["ann"]);
+    let nothing = |w: &World, d: &Device| {
+        rounds(d);
+        assert_eq!(d.people(&Ask::Count).unwrap()["count"], Value::Null);
+        assert_eq!(d.people(&Ask::Servers).unwrap()["live"], false);
+        assert_eq!(list(d)["unsent"], 0);
+        assert!(!crate::post::live(d));
+        assert!(w.boxes.iter().all(|b| b.store.list("").unwrap().iter().all(|n| !n.contains("/people/"))));
+    };
+    // the service gives stamps, the boxes are of before
+    let (w, p) = World::not_live(&["ann"], false);
+    nothing(&w, &p[0]);
+    w.live();
+    nothing(&w, &p[0]);
+    // the boxes have the inbox, the service gives no stamps
+    let (w, p) = World::not_live(&["ann"], true);
     let ann = &p[0];
+    nothing(&w, ann);
     let count = || ann.people(&Ask::Count).unwrap()["count"].clone();
-    rounds(ann);
-    assert_eq!((count(), list(ann)["unsent"].clone()), (Value::Null, json!(0)));
-    assert!(w.boxes.iter().all(|b| b.store.list("").unwrap().iter().all(|n| !n.contains("/people/"))));
     w.live();
     let again = || {
         ann.lock(commonty_app_core::lock::Why::Asked);
@@ -317,6 +332,7 @@ fn nothing_of_friends_shows_until_an_ask_can_be_taken() {
     again();
     w.reach(ann);
     w.until(&[ann], "it is there", || count() == 0);
+    assert_eq!(ann.people(&Ask::Servers).unwrap()["live"], true);
     w._rt.shutdown_background();
     again();
     assert_eq!(count(), 0);

@@ -19,6 +19,8 @@ picture() {
     GamesLibrary) echo apps/games/library ;;
     GamesRibbon) echo apps/games/start ;;
     GameServerPage) echo apps/games/server ;;
+    GameFriends) echo apps/games/friends ;;
+    Friends) echo sharing/friends ;;
     Mail) echo apps/mail/inbox ;;
     MailRead) echo apps/mail/message ;;
     MailCompose) echo apps/mail/write ;;

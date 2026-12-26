@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
+import { fitted, called, onPixel, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD, notched, TURN } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -34,6 +34,71 @@ test("100 % is one pixel for one, 400 % and more can be reached, never past the 
   assert.equal(far.x, 0);
   assert.equal(far.y, box.h - pic.h * 4);
   assert.equal(zoomed(start, 0.2, 0, 0, box, pic, 8).s, 1);
+});
+
+test("the size is Fit while all of it is shown, and else its percentage", () => {
+  assert.deepEqual([called(1, 46), called(1, 100), called(2.17, 100), called(3, 138)], ["Fit", "100 %", "100 %", "138 %"]);
+});
+
+test("a photo is laid on the screen's own pixels", () => {
+  for (const dpr of [1, 1.25, 2]) for (const n of [-1033.37, 0.49, 212.5]) {
+    const at = onPixel(n, dpr) * dpr;
+    assert.ok(Math.abs(at - Math.round(at)) < 1e-9 && Math.abs(onPixel(n, dpr) - n) <= 0.5 / dpr + 1e-9);
+  }
+});
+
+test("the wheel and a pinch are heard where they are said to be, around the pointer", () => {
+  globalThis.devicePixelRatio ??= 1;
+  const place = () => ({ on: {}, addEventListener(k, f) { this.on[k] = f; }, clientWidth: 1200, clientHeight: 800, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const stage = place(), over = place();
+  const eye = look(stage, { drawn() {}, over });
+  eye.resize();
+  eye.show(pic, original);
+  assert.ok(!stage.on.wheel && stage.on.pointerdown);
+  let kept = 0;
+  over.on.wheel({ ctrlKey: true, deltaMode: 0, deltaX: 0, deltaY: -25, clientX: 600, clientY: 20, preventDefault: () => { kept++; } });
+  assert.ok(Math.abs(eye.view.s - Math.exp(0.25)) < 1e-9);
+  assert.equal(kept, 1, "the window does nothing with it itself");
+});
+
+test("the wheel zooms, one turn does one thing, and two fingers move the photo", () => {
+  const stage = { on: {}, addEventListener(k, f) { this.on[k] = f; }, clientWidth: 1200, clientHeight: 800, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  let scrolled = 0, there = true, now = 1000;
+  const eye = look(stage, { drawn() {}, there: () => there, below: (down) => down || scrolled > 0 });
+  eye.resize();
+  eye.show(pic, original);
+  // whether the page was left to do what it does with the wheel
+  const wheel = (delta, after = 40, more = {}) => {
+    let own = true;
+    stage.on.wheel({ deltaMode: 0, deltaX: 0, deltaY: delta, wheelDeltaY: -Math.sign(delta) * 120, clientX: 600, clientY: 400, timeStamp: (now += after), preventDefault: () => { own = false; }, ...more });
+    return own;
+  };
+  assert.equal(wheel(-53), false);
+  assert.equal(wheel(-53), false);
+  assert.ok(eye.view.s > 1.5);
+  // out to Fit, and no further in the same turn
+  for (let i = 0; i < 9; i++) assert.equal(wheel(53), false);
+  assert.equal(eye.view.s, 1);
+  // a turn of its own is the page's, all of it, back up too
+  assert.equal(wheel(53, TURN + 1), true);
+  scrolled = 300;
+  assert.equal(wheel(53), true);
+  assert.equal(wheel(-53, TURN + 1), true);
+  scrolled = 0;
+  assert.equal(wheel(-53), true);
+  assert.equal(eye.view.s, 1);
+  assert.equal(wheel(-53, TURN + 1), false);
+  assert.ok(eye.view.s > 1);
+  // two fingers: the photo moves and is as large as it was
+  const { s, y } = eye.view;
+  assert.equal(wheel(12, 40, { wheelDeltaY: -27 }), false);
+  assert.equal(eye.view.s, s);
+  assert.ok(eye.view.y < y);
+  assert.ok(!notched({ deltaX: 3, wheelDeltaY: 120 }) && !notched({ deltaX: 0, wheelDeltaY: 0 }));
+  // a video, or no picture: nothing to zoom
+  there = false;
+  assert.equal(wheel(-53, TURN + 1), true);
+  assert.equal(eye.view.s, s);
 });
 
 test("a swipe is a quick finger mostly sideways", () => {
