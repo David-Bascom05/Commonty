@@ -73,6 +73,12 @@ with who made it, its comment and the answers to it.
   sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
   click on either shows them, with who wrote them and what others answered. Answers go with what they answer.
   Who made a note is not written into the file.
+- An answer is the PDF's own `Text` annotation with `/IRT`, the mark it answers, and hidden, as other programs write
+  theirs, so that none draws a sign for it. Any mark can be answered but a text or a stamp, whose words are the page's,
+  and not before it is saved. One answer can be taken off: what answered it then answers the mark. Who wrote an answer
+  is not written into the file either.
+- Comments in the viewer's bar lists the marks that hold words, or answers, page after page (`comments`, in portions as
+  the search is). One leads to its place. A mark that says nothing is not in it.
 - A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.

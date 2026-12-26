@@ -80,7 +80,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "unlock" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
+  `{ do: "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):

@@ -31,6 +31,10 @@ To change a mark, click it. A highlight, an underline or a drawn line then has *
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
 
+To answer it, choose **Answer** there, write, and choose **Change** and then **Save**. You can delete an answer in the same place. A mark can be answered once it is saved. Your name is not written into the PDF, so say who you are if others need to know.
+
+**Comments** in the bar lists every comment in the PDF with its answers. Click one to go to its place. In a narrow window it is under **More**.
+
 ## Fill in a form
 
 1. Open the PDF in Files and choose **Fill in**. Only a PDF with a form has it.

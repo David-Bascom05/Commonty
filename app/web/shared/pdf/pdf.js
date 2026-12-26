@@ -42,9 +42,9 @@ const READ_AT_ONCE = 6;    // and with those of the page being read, which waits
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
-// how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; and below
-// which the search is a symbol too
-const ROW = 1080, ROW_READ = 720, SMALL = 620;
+// how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; below
+// which the two lists are under More, and the search is a symbol too
+const ROW = 1160, ROW_READ = 800, LISTS = 800, SMALL = 720;
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -62,7 +62,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
   const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
   const count = el("span", { className: "pdfv-count" });
-  const tool = (label, icon, onclick, more = {}) => el("c-iconbutton", { label, icon, size: "small", onclick, ...more });
+  // `does`: what it does, for a menu that has it in a narrow window
+  const tool = (label, icon, does, more = {}) => Object.assign(el("c-iconbutton", { label, icon, size: "small", onclick: does, ...more }), { does });
   const less = tool("Zoom out", "minus", () => step(-1));
   const more = tool("Zoom in", "plus", () => step(1));
   const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
@@ -97,7 +98,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
-    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: b.onclick })), { label: "More", align: "end" });
+    m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() })), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -135,8 +136,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       for (const it of g.things) it.button.hidden = Boolean(it.none);
     }
     view.hidden = name.hidden = only;
-    lists.hidden = small || lists.none;
-    remarks.hidden = small;
+    const tucked = !wide && root.clientWidth < LISTS;   // under More
+    lists.hidden = tucked || lists.none;
+    remarks.hidden = tucked;
     less.hidden = more.hidden = size.hidden = small;
     searchbar.hidden = small && !seeking;
     seek.hidden = !small || seeking;

@@ -118,6 +118,7 @@ crate::lines: pub fn code(c: char) -> Option<u8>
 crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
 crate::lines: pub fn width(s: &str, size: f64) -> f64
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Answer(usize, String)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
@@ -128,8 +129,12 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Line { boxes:
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Stamp { at: [f64; 2], size: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Text { at: [f64; 2], size: f64, wide: f64 }
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub at: usize
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub by: String
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub text: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found
-crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<(String, String)>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<Answer>
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub at: usize
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub by: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mark: Mark

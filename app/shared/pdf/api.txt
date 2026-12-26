@@ -47,6 +47,7 @@ crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure>
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>

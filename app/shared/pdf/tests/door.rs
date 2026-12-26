@@ -142,6 +142,31 @@ fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
 }
 
 #[test]
+fn comments_are_told_page_by_page_and_answered() {
+    let s = Sessions::new();
+    let id = s.open(file(), &Cancel::new()).unwrap();
+    let does = |marks: Value| s.get(id).unwrap().changed(&json!({ "marks": marks }), &Default::default(), &Cancel::new()).map(|v| s.replace(id, v).unwrap());
+    let told = |id| s.handle(&json!({ "do": "comments", "session": id })).unwrap();
+    assert_eq!(told(id), json!({ "comments": [], "next": null }));
+    let highlight = |text: &str| json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10, 10, 50, 20]], "text": text });
+    // words on the page itself are no comment, nor is a mark that says nothing
+    let words = json!({ "page": 0, "kind": "text", "color": "#1a1a1a", "spot": [10, 50], "size": 12, "wide": 80, "text": "On the page" });
+    let id = does(json!({ "gone": [], "new": [highlight(""), highlight("Why?"), words] })).unwrap();
+    let there = told(id);
+    assert_eq!((there["comments"].as_array().unwrap().len(), &there["comments"][0]["text"], &there["comments"][0]["page"]), (1, &json!("Why?"), &json!(0)));
+    let at = there["comments"][0]["at"].clone();
+    // answered, and a mark that says nothing is a comment once it is answered
+    let v = s.get(id).unwrap().changed(&json!({ "marks": { "gone": [], "new": [], "answers": [[0, at, "So"], [0, 0, "Good"]] } }), &Default::default(), &Cancel::new()).unwrap();
+    let id = s.replace(id, v).unwrap();
+    let said: Vec<Value> = told(id)["comments"].as_array().unwrap().iter().map(|c| c["answers"][0]["text"].clone()).collect();
+    assert_eq!(said, [json!("Good"), json!("So")]);
+    // by a place that is none, or with nothing said: refused
+    for a in [json!([[0, 99, "x"]]), json!([[0, 0, ""]]), json!([[0, 0]]), json!([[9, 0, "x"]])] {
+        assert!(s.get(id).unwrap().changed(&json!({ "marks": { "gone": [], "new": [], "answers": a } }), &Default::default(), &Cancel::new()).is_err());
+    }
+}
+
+#[test]
 fn a_search_of_many_pages_goes_on_where_it_stopped_and_misses_none() {
     // a page of 60 lines, 40 times: more matches than one go gives
     let row = "(the rent) Tj 0 -10 Td ".repeat(60);
