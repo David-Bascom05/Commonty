@@ -4,6 +4,8 @@
 //! -mail, -git, -computers, -org, -updater) is built on it and adds to it
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
+/// The kind of an error when nobody answered
+pub use commonty_accounts::away;
 pub mod accountkey;
 pub mod allowance;
 #[cfg(target_os = "android")]
@@ -57,6 +59,8 @@ extern crate self as commonty_app_device;
 mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod careless;
 #[cfg(test)]

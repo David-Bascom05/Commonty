@@ -282,7 +282,7 @@ fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("{url}: not https"));
     }
-    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut r = agent().get(url).call().map_err(|e| commonty_app_device::away::asking(url, &e))?;
     r.body_mut().with_config().limit(cap).read_to_vec().map_err(|e| format!("{url}: {e}"))
 }
 
@@ -292,7 +292,7 @@ fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
 fn download(url: &str, apk: &std::path::Path, signature: &str, key: &str, listed: Version) -> Result<(), String> {
     use std::io::Write;
     let part = apk.with_extension("part");
-    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut r = agent().get(url).call().map_err(|e| commonty_app_device::away::asking(url, &e))?;
     let body = r.body_mut().with_config().limit(update::MOST_APK as u64).reader();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&part).map_err(|e| e.to_string())?);
     let checked = update::check_package_from(body, signature, key, listed, &mut |piece| {
