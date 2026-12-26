@@ -173,7 +173,7 @@ function graph(jobs, picked, pick) {
       many ? el("div", { className: "of" }, el("b", { text: job.id, title: job.id }), el("span", { text: `${over} of ${job.legs.length}` })) : null,
       el("div", { className: "legs" }, ...legsOf(job).map((leg) => el("button", { type: "button", className: "leg", ariaPressed: String(leg.name === picked), title: leg.name, onclick: () => pick(leg.name) },
         mark(leg.state), el("span", { className: "name", text: leg.name }), el("span", { className: "took", text: span(leg) })))));
-    Object.assign(node.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+    Object.assign(node.style, { marginLeft: `${box.x}px`, marginTop: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     plane.append(node);
   }
   return el("div", { className: "card run-graph" }, plane);
@@ -218,6 +218,8 @@ function lined(text, hits, length, current) {
     code.append(whole.slice(at));
     const piece = el("div", { className: "piece" }, el("pre", { className: "n", ariaHidden: "true", text: part.map((_, i) => from + i + 1).join("\n") }), code);
     piece.style.containIntrinsicSize = `auto ${part.length * 20}px`;
+    // WebKit does not scroll to a place in a piece it has not laid out
+    if (code.querySelector(".current")) piece.style.contentVisibility = "visible";
     body.append(piece);
     offset += whole.length + 1;
   }
