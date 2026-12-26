@@ -1044,7 +1044,7 @@ in
         HOME=$TMPDIR node --test model.test.mjs place.test.mjs
         # places.js names monty-w9.js where it lies in the app
         cp -r ${../app/web} web
-        HOME=$TMPDIR node --test web/monty/places.test.mjs
+        HOME=$TMPDIR node --test web/monty/places.test.mjs web/monty/tours.test.mjs
         touch $out
       '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought

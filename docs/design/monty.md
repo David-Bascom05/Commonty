@@ -532,6 +532,23 @@ sent anywhere, nothing made up. A question about something else gets none.
 Pressed, one opens in Docs, whose Back leads to where the person was. The
 guides are in English, so a question in another language finds none yet.
 
+### Tours in the panel
+
+"Show me around" gets this page's own tour as a button, or every app's where
+the page has none; a question ("how do I add a box?") gets the tour about it,
+found as the guides are. An empty panel offers the page's own. Played, a tour
+opens its page, draws a frame around each control it is about and says one
+line at a time, with Next and Stop tour; pressing a control a script waits for
+goes on too. Nobody but the person presses anything. It works with no box or
+model. A message, the panel's close and a lock end it.
+
+The scripts are the manifests' (Routines). The window plays them itself
+(`app/web/monty/tours.js`): it has no pause and resume, and offers only those
+all of whose steps it can play: pages that open, controls a screen marks, no
+question, action or condition. That is 11 today, of Files, Photos, Movies,
+Settings and Devices; the others show controls no screen marks yet. In a window
+narrower than 900 none is offered, since the panel would hide the page.
+
 ## Latency budgets
 
 Targets from David's "fast but useful"; numbers are fleet settings and the

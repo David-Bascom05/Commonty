@@ -27,12 +27,25 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// own manifest (`commonty-monty-all`), minus the apps the member (or the
 /// organisation, in its space) has switched off. The manifests are checked
 /// once; a registry that does not validate shows nothing rather than half.
-fn live_registry(off: &[String]) -> Registry {
+fn live() -> Option<&'static commonty_monty_all::api::Registry> {
     static LIVE: OnceLock<Option<commonty_monty_all::api::Registry>> = OnceLock::new();
-    match LIVE.get_or_init(|| commonty_monty_all::live().ok()) {
+    LIVE.get_or_init(|| commonty_monty_all::live().ok()).as_ref()
+}
+
+fn live_registry(off: &[String]) -> Registry {
+    match live() {
         Some(r) => commonty_monty::adapt::registry(&r.available(&commonty_monty_all::space_without(off))),
         None => Registry::default(),
     }
+}
+
+/// The apps' tours, each with its steps; the window plays those it can
+/// (monty/tours.js)
+fn tours(off: &[String]) -> Vec<serde_json::Value> {
+    let Some(r) = live() else { return vec![] };
+    let on = r.available(&commonty_monty_all::space_without(off));
+    let said = |(_, t): &(_, &commonty_monty_all::api::manifest::Routine)| serde_json::json!({ "id": t.id, "title": t.title, "description": t.description, "steps": t.steps });
+    on.routines.iter().filter(|(_, t)| t.params.is_empty()).map(said).collect()
 }
 
 struct Inner {
@@ -225,7 +238,7 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             if let Some(s) = sitting {
                 open(s, can, off);
             }
-            return Ok(serde_json::json!({}));
+            return Ok(serde_json::json!({ "tours": tours(off) }));
         }
         _ => {}
     }
@@ -398,6 +411,20 @@ mod t {
         assert_eq!(table, places);
         assert_eq!(super::openable(super::live_registry(&["mail".into()]), &table).places.iter().filter(|p| p.id.starts_with("mail.")).count(), 0);
         assert!(super::openable(super::live_registry(&[]), &["mail.sent".into()]).places.len() == 1);
+    }
+
+    #[test]
+    fn the_window_gets_the_tours_of_the_apps_that_are_on() {
+        let ids = |off: &[&str]| -> Vec<String> { super::tours(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|t| t["id"].as_str().unwrap().to_string()).collect() };
+        for id in ["files.tour", "photos.tour", "movies.tour", "settings.connect-box", "devices.add-device"] {
+            assert!(ids(&[]).iter().any(|i| i == id), "{id}");
+        }
+        assert!(!ids(&["movies"]).iter().any(|i| i.starts_with("movies.")));
+        // as monty/tours.js reads them
+        let all = super::tours(&[]);
+        let steps = &all.iter().find(|t| t["id"] == "photos.where-import").unwrap()["steps"];
+        assert_eq!((&steps[0]["step"], &steps[0]["place"]), (&json!("go"), &json!("photos.timeline")));
+        assert_eq!((&steps[2]["event"]["on"], &steps[2]["event"]["control"]), (&json!("clicked"), &json!("photos.import-tab")));
     }
 
     #[test]

@@ -112,6 +112,7 @@
 #monty .m-opt:hover { border-color: var(--m-bar); }
 #monty .m-card { width: 100%; padding: 10px 11px; display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); font-size: 14px; }
 #monty .m-card p { width: 100%; margin: 0; }
+#monty .m-ring { position: fixed; z-index: 37; border: 3px solid var(--amber); border-radius: var(--r); pointer-events: none; }
 #monty .m-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); }
 #monty .m-in { flex: 1; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 14px var(--sans); }
 #monty .m-send { height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--green); color: #fff; font: 600 14px var(--sans); }
