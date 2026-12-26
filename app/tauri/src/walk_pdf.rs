@@ -91,14 +91,18 @@ const LOCKED: &str = "255044462d312e370a25bff7a2fe0a312030206f626a0a3c3c202f4578
 /// How many pages were drawn since the walk began
 static DRAWN: AtomicUsize = AtomicUsize::new(0);
 
-pub fn open(name: &str) -> Result<Value, String> {
+pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
     let bytes = match name.rsplit('/').next() {
         Some("scans.pdf") => scans(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
     };
-    sessions().open(bytes, &commonty_pdf::Cancel::new()).map(|id| json!(id)).map_err(|e| e.to_string())
+    let id = sessions().open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    if let Some(draw) = sessions().get(id).and_then(|v| v.begin(room)) {
+        std::thread::spawn(draw);
+    }
+    Ok(json!(id))
 }
 
 pub fn handle(action: &Value) -> Result<Value, String> {
@@ -177,9 +181,7 @@ pub fn scheme(path: String, responder: tauri::UriSchemeResponder) {
 }
 
 fn picture(path: &str) -> tauri::http::Response<Vec<u8>> {
-    let mut it = path.trim_start_matches('/').split('/');
-    let asked = (|| Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?)))();
-    let png = asked.and_then(|(id, page, scale)| sessions().tile(id, page, scale, &commonty_pdf::Cancel::new()).ok());
+    let png = commonty_shared_pdf::asked(path).and_then(|(id, which)| sessions().get(id)?.picture(which, &commonty_pdf::Cancel::new()).ok());
     let mut r = tauri::http::Response::new(png.unwrap_or_default());
     if r.body().is_empty() {
         *r.status_mut() = tauri::http::StatusCode::NOT_FOUND;

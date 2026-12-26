@@ -26,6 +26,10 @@ scheme, only for the pages in view. Fonts never go to the web view: outlines are
 pixels on WebKitGTK, WebView2, WKWebView and Android, and tests that compare pictures in plain Rust. Text
 for selecting, copying and searching comes from the parser, with positions.
 
+A picture's rows are shared among up to four cores (`bands.rs`), and come out the same on one. A scan is brought to the
+page's dots once and laid on them as it is, not blended a second time, which made it soft. A document keeps the fonts its
+pages use and their letters' outlines, up to 256 fonts and 32 MB.
+
 A layer the PDF has off as it opens (`layers.rs`, 8.11) is left out everywhere alike: the picture, the text and its
 search, links, marks and form fields, and what a redaction takes over. What is written in it still moves the pen, so that
 what follows stays in its place. There is no list of layers to turn on yet.
@@ -112,9 +116,10 @@ worker and answers with the bytes; it is not in the JSON door, which carries no 
 
 ### The window half
 
-`mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
-for a page's PNG (the shell's `pdf:` scheme). The PNG is packed quickly rather than small, as it only goes to the window
-beside it, and in gray where the page has no colours. The viewer asks for three pages at a time, the nearest to what is
+`mountPdf(host, { session, call, tileUrl, begunUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
+for a page's PNG (the shell's `pdf:` scheme). The PNG only goes to the window
+beside it: up to four million bytes are not packed at all, more are packed quickly, and it is in gray where the page has
+no colours. The viewer asks for three pages at a time, the nearest to what is
 read first, and for the page being read even when three are on their way, so a page scrolled past is not drawn and holds
 nothing up. Its words and links are asked for with its picture. Where a page lies is looked up once a scroll and not for
 each picture: with hundreds of pages, each such look lays them all out. Only a page near the view is a layer of its own
@@ -125,7 +130,12 @@ and lets go of the rest, at scales in steps of a quarter so a resize does not as
 page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
 page's lines.
-The first page's picture is asked for before the pages are laid out, and its words and links after it is there. What
+The first page's picture is begun in Rust as soon as the file is open (`Viewer::begin`): the window says with the opening
+how wide it is (`roomOf`), and takes the picture from `begunUrl`. If the window turned out another size, the page is asked
+for as any other. Of a long PDF three pages are laid out first and the others once the first is painted; its words and
+links come after it too. After a step of the zoom the pages in view are asked for before the new size is laid out; a pinch
+or a turning wheel asks when it stops. The pages are plain blocks with a line around them: a flex column takes twice as
+long to lay out, and a soft shadow without a graphics card longer to paint than the page. What
 is written into the bar, such as the page number, is written after all is measured, and the pages are laid out apart from
 the bar (`contain`): each measurement after a change would lay out every page again.
 

@@ -170,7 +170,7 @@ pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize, most: O
             return Ok(fine_photo(doc, d, &j, depth, most, cancel)?.map(|p| Picture { damaged: p.damaged || j.damaged, ..p }));
         }
         let Some((px, n, w, h)) = jpeg(&dec.data, doc.limits().picture_pixels) else { return Ok(None) };
-        smaller(w, h, most, false, cancel, |y, out| {
+        smaller(w, h, most, false, cancel, || |y: usize, out: &mut [u8]| {
             for (o, p) in out.chunks_exact_mut(4).zip(px[y * w * n..][..w * n].chunks_exact(n)) {
                 o.copy_from_slice(&if n == 3 { [p[0], p[1], p[2], 255] } else { [p[0], p[0], p[0], 255] });
             }
@@ -221,8 +221,7 @@ fn fine_photo(doc: &Document, d: &Dict, j: &jpx::Jpx, depth: usize, most: Option
     }).collect());
     // whether what shows through is told by the picture itself
     let alpha = j.alpha.as_ref().filter(|_| doc.dict_get(d, "SMaskInData").and_then(|v| v.as_i64()).unwrap_or(0) > 0);
-    let mut c = vec![0.0; planes.len()];
-    let pic = smaller(j.w, j.h, most, false, cancel, |y, out| {
+    let pic = smaller(j.w, j.h, most, false, cancel, || { let mut c = vec![0.0; planes.len()]; let (known, decode, sp, bright) = (&known, &decode, &sp, &bright); move |y: usize, out: &mut [u8]| {
         for (x, o) in out.chunks_exact_mut(4).enumerate() {
             let i = y * j.w + x;
             let rgb = match &known {
@@ -244,7 +243,7 @@ fn fine_photo(doc: &Document, d: &Dict, j: &jpx::Jpx, depth: usize, most: Option
             o[..3].copy_from_slice(&rgb);
             o[3] = alpha.map_or(255, |a| (bright(a, i) * 255.0 + 0.5) as u8);
         }
-    })?;
+    } })?;
     if alpha.is_some() {
         return Ok(Some(pic));
     }
@@ -287,11 +286,9 @@ fn plain(doc: &Document, d: &Dict, dec: &Samples, (w, h): (usize, usize), stenci
         let c = sp.rgb(comps);
         [c[0], c[1], c[2], 255]
     };
-    let mut comps = vec![0.0f64; n];
-    let mut raw = vec![0.0f64; n];
     // one number to a sample, and few of them: each colour is worked out once
-    let known: Option<Vec<[u8; 4]>> = (n == 1 && bpc <= 8).then(|| (0..1usize << bpc).map(|v| colour(&[v as f64], &mut comps)).collect());
-    let picture = smaller(w, h, most, stencil, cancel, |y, out| {
+    let known: Option<Vec<[u8; 4]>> = (n == 1 && bpc <= 8).then(|| (0..1usize << bpc).map(|v| colour(&[v as f64], &mut [0.0])).collect());
+    let picture = smaller(w, h, most, stencil, cancel, || { let (mut raw, mut comps) = (vec![0.0f64; n], vec![0.0f64; n]); let (dec, known, colour) = (&dec, &known, &colour); move |y: usize, out: &mut [u8]| {
         let row = dec.data.get(y * row_bytes..).map(|r| &r[..r.len().min(row_bytes)]).unwrap_or(&[]);
         // the idx-th sample of the row, missing data reads as 0
         let sample = |idx: usize| -> u32 {
@@ -315,13 +312,13 @@ fn plain(doc: &Document, d: &Dict, dec: &Samples, (w, h): (usize, usize), stenci
             };
             o.copy_from_slice(&c);
         }
-    })?;
+    } })?;
     Ok(Some(picture))
 }
 
-// a picture of `w` by `h` whose rows `row` gives, no larger than `most`: each sample is the mean of all it
-// stands for, with those on its edge by the part of them that is its own
-fn smaller(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: &Cancel, mut row: impl FnMut(usize, &mut [u8])) -> Result<Picture> {
+// a picture of `w` by `h`, no larger than `most`: each sample is the mean of all it stands for, with those on
+// its edge by the part of them that is its own. `rows` makes what gives the rows, once for each core at work
+fn smaller<R: FnMut(usize, &mut [u8])>(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: &Cancel, rows: impl Fn() -> R + Sync) -> Result<Picture> {
     let side = |n: usize, to: f64| if to.is_finite() && to < n as f64 { (to.ceil() as usize).clamp(1, n) } else { n };
     let (nw, nh) = most.map_or((w, h), |(a, b)| (side(w, a), side(h, b)));
     let mut rgba = vec![0u8; nw * nh * 4];
@@ -332,49 +329,68 @@ fn smaller(w: usize, h: usize, most: Option<(f64, f64)>, stencil: bool, cancel: 
         (at, (to - over) as f32 / n as f32, over as f32 / n as f32)
     };
     let across: Vec<(usize, f32, f32)> = (0..w).map(|x| share(x, w, nw)).collect();
-    let mut line = vec![0u8; w * 4];
-    let mut one = vec![[0f32; 4]; nw + 1];
-    let (mut now, mut next) = (one.clone(), one.clone());
-    for y in 0..h {
-        if y % 64 == 0 {
-            cancel.check()?;
-        }
+    crate::bands::each(&mut rgba, nw * 4, crate::bands::runs(nh, w * h), |run, out| {
+        let mut row = rows();
         if (nw, nh) == (w, h) {
-            row(y, &mut rgba[y * w * 4..][..w * 4]);
-            continue;
-        }
-        row(y, &mut line);
-        one.fill([0.0; 4]);
-        for ((at, a, b), p) in across.iter().zip(line.chunks_exact(4)) {
-            let to = &mut one[*at];
-            for k in 0..4 {
-                to[k] += a * f32::from(p[k]);
+            for (y, o) in run.zip(out.chunks_exact_mut(w * 4)) {
+                if y % 64 == 0 && cancel.stopped() {
+                    return;
+                }
+                row(y, o);
             }
-            // most stand for one alone
-            if *b > 0.0 {
-                let to = &mut one[*at + 1];
-                for k in 0..4 {
-                    to[k] += b * f32::from(p[k]);
+            return;
+        }
+        // whole rows are added up first, which goes many samples at a time, and each sum is gathered across once
+        let mut line = vec![0u8; w * 4];
+        let (mut now, mut next) = (vec![0f32; w * 4], vec![0f32; w * 4]);
+        let mut one = vec![[0f32; 4]; nw + 1];
+        // from the row of the picture that this run's first row begins in, which may be the end of the run before
+        for y in run.start * h / nh..h {
+            if y % 64 == 0 && cancel.stopped() {
+                return;
+            }
+            let (at, a, b) = share(y, h, nh);
+            if at >= run.end {
+                return;
+            }
+            let mine = at >= run.start;
+            if mine || b > 0.0 {
+                row(y, &mut line);
+                if mine {
+                    now.iter_mut().zip(&line).for_each(|(n, p)| *n += a * f32::from(*p));
+                }
+                if b > 0.0 {
+                    next.iter_mut().zip(&line).for_each(|(n, p)| *n += b * f32::from(*p));
                 }
             }
-        }
-        let (at, a, b) = share(y, h, nh);
-        for ((n, m), o) in now.iter_mut().zip(&mut next).zip(&one) {
-            for k in 0..4 {
-                n[k] += a * o[k];
-                m[k] += b * o[k];
-            }
-        }
-        if (y + 1) * nh / h > at {
-            for (n, o) in now.iter().zip(rgba[at * nw * 4..].chunks_exact_mut(4).take(nw)) {
-                for k in 0..4 {
-                    o[k] = (n[k] + 0.5) as u8;
+            if (y + 1) * nh / h > at {
+                if mine {
+                    one.fill([0.0; 4]);
+                    for ((at, a, b), p) in across.iter().zip(now.chunks_exact(4)) {
+                        let to = &mut one[*at];
+                        for k in 0..4 {
+                            to[k] += a * p[k];
+                        }
+                        // most stand for one alone
+                        if *b > 0.0 {
+                            let to = &mut one[*at + 1];
+                            for k in 0..4 {
+                                to[k] += b * p[k];
+                            }
+                        }
+                    }
+                    for (n, o) in one.iter().zip(out[(at - run.start) * nw * 4..].chunks_exact_mut(4).take(nw)) {
+                        for k in 0..4 {
+                            o[k] = (n[k] + 0.5) as u8;
+                        }
+                    }
                 }
+                std::mem::swap(&mut now, &mut next);
+                next.fill(0.0);
             }
-            std::mem::swap(&mut now, &mut next);
-            next.fill([0.0; 4]);
         }
-    }
+    });
+    cancel.check()?;
     Ok(Picture { width: nw, height: nh, rgba, stencil, damaged: false })
 }
 

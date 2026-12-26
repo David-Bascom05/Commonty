@@ -18,6 +18,7 @@ use commonty_pdf_edit::lines::{lines, width, PAD};
 use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many PDFs one window keeps open at once
@@ -107,12 +108,49 @@ impl Info {
     }
 }
 
+// a page's PNG
+type Picture = Result<Vec<u8>, Failure>;
+
+/// A picture of a page the window asks for
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Which {
+    /// the first page's, begun as the file was opened
+    Begun,
+    /// a page, from 0, and its scale
+    Page(usize, f64),
+}
+
+/// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>" or "/<session>/begun"
+pub fn asked(path: &str) -> Option<(u64, Which)> {
+    let (id, which) = path.trim_start_matches('/').split_once('/')?;
+    let which = if which == "begun" { Which::Begun } else {
+        let (page, scale) = which.split_once('/')?;
+        Which::Page(page.parse().ok()?, scale.parse().ok()?)
+    };
+    Some((id.parse().ok()?, which))
+}
+
+// the scale the window will ask for (`scaleFor` in app/web/shared/pdf/pdf.js)
+fn first_scale(p: &commonty_pdf::Page, (wide, dots): (f64, f64)) -> Option<f64> {
+    // before `min` and `max`, which pass over what is no number
+    if !wide.is_finite() || !dots.is_finite() {
+        return None;
+    }
+    let (w, h) = p.size();
+    let across = (wide - 32.0).min(w * 1.5);
+    let most = (16e6 / (w * h)).sqrt().min(8.0);
+    let scale = (across * dots / w / 0.25).round().min((most / 0.25).floor()).max(1.0) * 0.25;
+    (across > 0.0 && dots > 0.0 && scale.is_finite()).then_some(scale)
+}
+
 pub struct Viewer {
     doc: Document,
     pages: Vec<commonty_pdf::Page>,
     info: Info,
     /// where its links go, read at the first that is asked for
     places: OnceLock<Places>,
+    // the first page's picture, begun as the file was opened
+    begun: Mutex<Option<Receiver<Picture>>>,
 }
 
 /// One line of a page's text, where it is on the page as shown (points from the top left)
@@ -161,7 +199,7 @@ impl Viewer {
             pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
             warnings: doc.warnings().len(),
         };
-        Ok(Viewer { doc, pages, info, places: OnceLock::new() })
+        Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None) })
     }
 
     /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
@@ -193,6 +231,32 @@ impl Viewer {
             }
         }
         Ok((hits, None))
+    }
+
+    /// The first page's picture for a window `room` wide, in its own dots and how many of the screen's each has:
+    /// what is given back draws it, on a thread of the caller's, while the window is still being told of the
+    /// file. It is asked for as `Which::Begun`. None: the window has not said how wide it is
+    pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static> {
+        let scale = first_scale(self.pages.first()?, room?)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.begun.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
+        let me = self.clone();
+        // nobody waits for it any more: the file was closed
+        Some(move || drop(tx.send(me.tile(0, scale, &Cancel::new()))))
+    }
+
+    /// The picture the window asks for (`asked`)
+    pub fn picture(&self, which: Which, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        match which {
+            Which::Begun => self.begun(),
+            Which::Page(n, scale) => self.tile(n, scale, stop),
+        }
+    }
+
+    /// The picture `begin` began, once: waited for if it is still being drawn
+    fn begun(&self) -> Result<Vec<u8>, Failure> {
+        let rx = self.begun.lock().unwrap_or_else(|e| e.into_inner()).take();
+        rx.and_then(|rx| rx.recv().ok()).unwrap_or(Err(Failure::Fixed("no picture was begun")))
     }
 
     /// Page `n` (from 0) drawn at `scale` pixels per point as a PNG. It runs on the caller's thread, which is

@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::object::{Dict, ObjId, Object, Span};
 use crate::filters;
+use crate::font::Font;
 use crate::lexer::{Lexer, Token, TokenKind};
 use crate::object::{Name, StreamData};
 use crate::parse::{find, Parser};
@@ -71,7 +72,13 @@ pub struct Document {
     objstms: Mutex<HashMap<u32, Arc<ObjStm>>>,
     // objects of object streams, parsed when asked for
     compressed: Mutex<HashMap<u32, Arc<Object>>>,
+    // fonts, read once for all pages, and how many bytes of font programs they hold
+    fonts: Mutex<(HashMap<ObjId, Arc<Font>>, usize)>,
 }
+
+// what the kept fonts may hold together; past either, they are let go and read again as pages ask for them
+const FONTS: usize = 256;
+const FONT_BYTES: usize = 32 << 20;
 
 // an object stream's decoded bytes and where each object starts in them
 struct ObjStm {
@@ -139,7 +146,7 @@ impl Document {
     fn empty(data: Arc<Vec<u8>>, header: Header, limits: Limits) -> Document {
         Document {
             data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
-            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()),
+            warnings: vec![], limits, crypt: None, owners: HashMap::new(), trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()), fonts: Mutex::default(),
         }
     }
 
@@ -440,6 +447,28 @@ impl Document {
                 Ok(o)
             }
         }
+    }
+
+    /// The font that an entry of a page's `/Font` names
+    pub(crate) fn font(&self, entry: &Object, cancel: &Cancel) -> Option<Arc<Font>> {
+        let id = if let Object::Ref(r) = entry { Some(*r) } else { None };
+        let kept = || self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = id.and_then(|id| kept().0.get(&id).cloned()) {
+            return Some(f);
+        }
+        let f = Arc::new(Font::load(self, self.resolve(entry).as_dict()?, cancel));
+        // one read while the work was stopped may lack its letters
+        if let (Some(id), false) = (id, cancel.stopped()) {
+            let size = f.held();
+            let mut k = kept();
+            if k.0.len() >= FONTS || k.1 + size > FONT_BYTES {
+                *k = Default::default();
+            }
+            if size <= FONT_BYTES && k.0.insert(id, f.clone()).is_none() {
+                k.1 += size;
+            }
+        }
+        Some(f)
     }
 
     /// An object, or what a reference leads to (a chain of them, bounded), or null

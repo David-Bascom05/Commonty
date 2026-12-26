@@ -2,7 +2,7 @@
 // viewer's door). It imports the kit and nothing of any app: the app that
 // shows a PDF hands it everything.
 //
-//   mountPdf(host, { session, call, tileUrl, title, actions, arrange, onClose })  ->  { close(), holds() }
+//   mountPdf(host, { session, call, tileUrl, begunUrl, title, actions, arrange, onClose })  ->  { close(), holds() }
 //
 // - host: the element it fills
 // - session: the id the app got from its own command, from `Sessions::open`
@@ -10,6 +10,7 @@
 //   as the app has it; the viewer adds `session` to every action
 // - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme
 //   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
+// - begunUrl: the address of the first page's picture, if the app began it while it opened the file (`roomOf`)
 // - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
 //   the file's own title is used when none
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
@@ -51,7 +52,12 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` });
 const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
 
-export function mountPdf(host, { session, call, tileUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
+// how wide the pages will be in `host`, told as the file is opened, so that its first page is drawn meanwhile
+export const roomOf = (host) => [host.clientWidth, window.devicePixelRatio || 1];
+
+const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src });
+
+export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
@@ -216,12 +222,23 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     pages.scrollTo(pages.scrollLeft, b.offsetTop + to.fy * b.offsetHeight);
   }
 
-  // "wide", "page", or how large: what is at (x, y) of the view stays there
+  // the pages in view as sharp as they are large now, or will be at `to`; those beside them once it is still
+  function sharp(to = null) {
+    if (!tileUrl || !sizes.length) return;
+    const from = spot(0).i, last = spot(pages.clientHeight).i;
+    const mine = [...state.keys()].filter((i) => i >= from && i <= last).map((i) => [i, to ? sizes[i].w * to * INCH : pages.children[i].offsetWidth]);
+    mine.forEach(([i, across]) => load(pages.children[i], i, across));
+  }
+
+  // "wide", "page", or how large: what is at (x, y) of the view stays there. A pinch or a turning wheel says so
+  // again and again (`going`): its pictures are asked for when it stops
   let zoom = "wide";
-  function zoomTo(to, x, y) {
+  function zoomTo(to, x, y, going = false) {
     if (!sizes.length || pages.hidden) return;
     const at = spot(y, x);
     zoom = Number(to) ? Math.min(ZOOMS.at(-1), Math.max(ZOOMS[0], Math.round(to * 100) / 100)) : to;
+    // asked for before the pages are laid out at their new size: the app draws meanwhile
+    if (!going && Number(zoom)) { sharp(zoom); draw(); }
     pages.dataset.zoom = Number(zoom) ? "set" : zoom;
     pages.style.setProperty("--zoom", Number(zoom) ? zoom * INCH : 1);
     const b = pages.children[at.i];
@@ -229,6 +246,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (Number(zoom) && !ZOOMS.includes(zoom)) size.options = [...FITS, ...[...ZOOMS, zoom].sort((a, b) => a - b).map(percent)];
     shown();
     size.value = String(zoom);
+    if (!going) sharp();
     sharpen();
   }
   const large = () => Number(zoom) || (() => { const { i } = spot(); return pages.children[i].offsetWidth / sizes[i].w / INCH; })();
@@ -264,6 +282,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   pages.addEventListener("scroll", () => { moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
+    whole();
     const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
     if (!box) { pages.scrollTo(pages.scrollLeft, b.offsetTop - 16); return; }
     const left = b.offsetLeft + box[0] * pt, right = b.offsetLeft + box[2] * pt;
@@ -273,6 +292,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   // to where a link or a heading leads, and back from there
   let trail = [];
   function follow(page, down) {
+    whole();
     trail.push(spot(0));
     back.hidden = false;
     if (down === null || down === undefined) turnTo(page);
@@ -388,7 +408,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!e.ctrlKey || !sizes.length) return;
     e.preventDefault();
     const r = pages.getBoundingClientRect();
-    zoomTo(large() * Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 20 : e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top);
+    zoomTo(large() * Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 20 : e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top, true);
   }, { passive: false });
   // two fingers, while it is read
   let pinch = null;
@@ -398,7 +418,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!pinch || e.touches.length !== 2) return;
     e.preventDefault();
     const r = pages.getBoundingClientRect(), [a, b] = e.touches;
-    zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+    zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top, true);
   }, { passive: false });
 
   function scaleFor(i, across) {
@@ -419,18 +439,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     // once all pages that come near together are here
     if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
   }
-  // the first page's picture is asked for before the pages are laid out, which takes as long as drawing it does
+  // the first page's picture, which the app began as it opened the file: it is unpacked beside the window's own
+  // thread, which lays out the pages meanwhile. `there`: whether it can be shown
   let early = null;
-  function first() {
-    if (!tileUrl || early || !sizes.length) return;
-    const across = Math.min(pages.clientWidth - 32, sizes[0].w * 1.5), sc = across > 0 && scaleFor(0, across);
-    if (!sc) return;
-    early = { sc, img: picture(0, sc) };
-    // and what lies over the pages waits for it
-    seen = new Promise((done) => { for (const e of ["load", "error"]) early.img.addEventListener(e, () => setTimeout(done, 0)); setTimeout(done, 1000); });
+  if (begunUrl) {
+    const img = tile(begunUrl);
+    early = { img, there: img.decode().then(() => true, () => false) };
   }
-  let seen = Promise.resolve();
-  const picture = (i, sc) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+  // what lies over the pages waits for it, but not for one that takes long
+  const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
+  const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc));
   function draw() {
     if (closed || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
@@ -445,7 +463,6 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     const img = make();
     img.addEventListener("load", done);
     img.addEventListener("error", done);
-    if (img.complete && img.naturalWidth) done(); // the first page's may be there already
     draw();
   }
 
@@ -467,13 +484,22 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       widths.observe(box);
       state.set(i, st);
     }
+    if (i === 0 && early) {
+      const { img, there } = early;
+      early = null;
+      st.scale = sc;
+      there.then((ok) => {
+        if (closed || state.get(i) !== st || st.scale !== sc) return;
+        // the window turned out as wide as was said when the file was opened
+        if (ok && Math.abs(img.naturalWidth - sizes[i].w * sc) <= 1) { st.img = img; box.prepend(img); st.number?.remove(); } else { st.scale = 0; load(box, i); }
+      });
+    }
     if (st.scale !== sc) {
       st.scale = sc;
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
       queue(i, () => {
-        const img = i === 0 && early?.sc === sc ? early.img : picture(i, sc);
-        if (i === 0) early = null;
+        const img = picture(i, sc);
         img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
         img.addEventListener("load", () => st.number?.remove());
         const last = st.img;
@@ -629,8 +655,13 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     else { find._last = find.value; search(find.value); }
   });
 
-  // the pages of the PDF, laid out anew
-  function lay() {
+  // the pages of the PDF, laid out anew. Of a long one just opened the first few alone, and the others once those
+  // are painted (`whole`) or wanted: laying out hundreds holds up the first page's picture
+  const FEW = 3;
+  let whole = () => {};
+  const paper = (from, to) => sizes.slice(from, to).map((p, k) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${from + k + 1}`,
+    style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(from + k + 1) } }));
+  function lay(few = sizes.length) {
     searching++;
     hits = [];
     at = -1;
@@ -646,8 +677,15 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     back.hidden = true;
     if (listed) listTo(listed);
     marks.lay();
-    pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
-      style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
+    pages.replaceChildren(...paper(0, few));
+    whole = () => {
+      whole = () => {};
+      if (closed || few >= sizes.length) return;
+      const more = paper(few);
+      pages.append(...more);
+      more.forEach((b) => observer?.observe(b));
+      shown();
+    };
     count.textContent = `of ${sizes.length}`;
     watch();
     shown();
@@ -658,6 +696,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   async function begin(how) {
     if (asking || !sizes.length) return;
     asking = true;
+    whole();
     try {
       await ask({ do: "arrange" });
       if (closed) return;
@@ -826,8 +865,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     fills.none = !info.form;
     lists.none = !info.contents;
     fit();
-    first();
-    lay();
+    lay(early ? FEW : undefined);
+    if (early) Promise.race([early.there, new Promise((done) => setTimeout(done, 150))]).then(() => setTimeout(() => whole(), 30)); // a frame, and its painting
     // so that the arrows, Page Down and End scroll it at once
     if (free()) rest();
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });

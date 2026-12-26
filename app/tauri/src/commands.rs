@@ -41,19 +41,19 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
 #[tauri::command(async)]
-pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
-    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::begun(&device, crate::pdf::open(&device, device.page_file(&name)?)?, room); }
     if device.settings().space.is_some() { return Err("not shown here".into()); }
-    crate::pdf::open_file(&device, name)
+    crate::pdf::begun(&device, crate::pdf::open_file(&device, name)?, room)
 })}
 
 /// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then offers only Save)
 #[tauri::command(async)]
-pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     let (name, bytes) = device.attachment(&id, index)?;
-    crate::pdf::open_attached(&device, name, bytes)
+    crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
 })}
 
 #[tauri::command(async)]

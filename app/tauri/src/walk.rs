@@ -474,7 +474,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 None => crate::walk_files::files(&args["action"]),
             }
         }
-        "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(args["name"].as_str().unwrap_or_default()),
+        "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(args["name"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {

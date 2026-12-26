@@ -1,5 +1,5 @@
 use commonty_pdf::Cancel;
-use commonty_shared_pdf::{placed, Failure, Sessions, Viewer, MAX_OPEN};
+use commonty_shared_pdf::{asked, placed, Failure, Sessions, Viewer, Which, MAX_OPEN};
 use serde_json::{json, Value};
 
 fn file() -> Vec<u8> {
@@ -353,4 +353,31 @@ fn pages_that_are_not_the_files_are_refused() {
     let v = commonty_shared_pdf::Viewer::open(broken, &Cancel::new()).unwrap();
     assert!(matches!(v.may_arrange(&Cancel::new()), Err(Failure::Fixed(_))));
     assert!(matches!(v.may_delete(&Cancel::new()), Err(Failure::Fixed(_))));
+}
+
+#[test]
+fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
+    assert_eq!(asked("/3/begun"), Some((3, Which::Begun)));
+    assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
+    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x"] {
+        assert_eq!(asked(bad), None, "{bad}");
+    }
+    let s = Sessions::new();
+    let id = s.open(file(), &Cancel::new()).unwrap();
+    let v = s.get(id).unwrap();
+    // the window has not said how wide it is, or nothing that can be: it asks for the page as for any other
+    for room in [None, Some((0.0, 1.0)), Some((20.0, 1.0)), Some((f64::NAN, 1.0)), Some((900.0, 0.0)), Some((900.0, f64::INFINITY))] {
+        assert!(v.begin(room).is_none(), "{room:?}");
+    }
+    assert!(v.picture(Which::Begun, &Cancel::new()).is_err());
+    // 400 points across at one and a half dots each: what the window works out for this room
+    let draw = v.begin(Some((900.0, 1.0))).unwrap();
+    let there = std::thread::spawn(draw);
+    let png = v.picture(Which::Begun, &Cancel::new()).unwrap();
+    there.join().unwrap();
+    assert_eq!(png, v.picture(Which::Page(0, 1.5), &Cancel::new()).unwrap());
+    assert!(v.picture(Which::Begun, &Cancel::new()).is_err(), "given once");
+    // work that was never done, as when the device was locked, keeps nobody waiting
+    drop(v.begin(Some((900.0, 1.0))));
+    assert!(v.picture(Which::Begun, &Cancel::new()).is_err());
 }

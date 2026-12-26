@@ -203,7 +203,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
-        ("open_pdf", json!({ "name": format!("{MARKER}.pdf") })),
+        ("open_pdf", json!({ "name": format!("{MARKER}.pdf"), "room": [900, 1] })),
         ("open_mail_pdf", json!({ "id": key, "index": 0 })),
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
