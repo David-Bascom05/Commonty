@@ -86,7 +86,10 @@ if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
   [ -z "$p" ] && exit 0
   sleep 3 # painted, and any passing notice gone
-  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip +dither -colors 256 "PNG8:$guide/$p.png"
+  # a photo has more colours than a palette holds
+  case $p in apps/photos/*) set -- PNG24 ;; *) set -- PNG8 +dither -colors 256 ;; esac
+  to=$1; shift
+  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip "$@" "$to:$guide/$p.png"
   exit 0
 fi
 
