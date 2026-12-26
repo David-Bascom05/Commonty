@@ -276,6 +276,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-project-row:hover, .pj-cycle:hover { background: var(--bar); }
 .pj-project-row .name, .pj-cycle .name { font-weight: 600; color: var(--navy); }
 .pj-project-row .name { padding: 0; border: 0; background: none; font-size: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-project-row .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.pj-projects .pj-group { position: static; padding: 0 var(--s3) 0 32px; } .pj-projects:has(> .pj-group) { gap: 0; }
 .pj-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--s2); }
 .pj-cycle.now { background: var(--picked); }
 .pj-cycle.past { color: var(--ink-4); }

@@ -179,8 +179,9 @@ Labels, statuses    named, limits, a label's colour,      -
 Relations           blocks, blocked by, related,          -
                     duplicates, follows, sub-issue of
 Templates           issues, recurring issues              projects from one
-Projects            page as a document, symbols, "/",     grouping the list of them
-                    links, milestones, members, health
+Projects            page as a document, symbols, "/",     -
+                    links, milestones, members, health,
+                    listed by how far they are
 Project updates     health and text, notified             changing or deleting one, answering
 Keyboard            every action, Find                    -
 ```

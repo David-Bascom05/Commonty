@@ -2264,9 +2264,16 @@ function drawProjects() {
   const rows = (roadmapAns?.projects ?? []).filter((p) => p.team === place.team);
   const known = m?.projects ?? [];
   const list = el("div", { className: "pj-projects" });
-  for (const p of known) {
-    const r = rows.find((x) => x.id === p.id) ?? { ...p, issues: 0, done: 0 };
-    list.append(projectRow({ ...r, ...p, team: place.team }));
+  // by how far they are, the ones under way first; a group folds to its head
+  const at = `${placeKey()} state`, shut = foldedAt.get(at) ?? foldedAt.set(at, new Set()).get(at);
+  for (const state of ["started", "planned", "paused", "completed", "cancelled"]) {
+    const of = known.filter((p) => (p.state ?? "planned") === state);
+    if (!of.length) continue;
+    const flip = () => { if (!shut.delete(state)) shut.add(state); draw(); root.querySelector(`.pj-group[data-key="${state}"] .pj-fold`)?.focus({ preventScroll: true }); };
+    list.append(el("div", { className: "pj-group", dataset: { key: state }, onclick: flip },
+      el("button", { type: "button", className: "pj-fold", ariaExpanded: String(!shut.has(state)), ariaLabel: STATE_WORD[state], title: shut.has(state) ? "Unfold" : "Fold" }, icon("down", 12)), // as a list's groups
+      PROJECT_SYMBOLS.State.mark(m, state), el("span", { className: "name", text: STATE_WORD[state] }), el("span", { className: "n", text: String(of.length) })));
+    if (!shut.has(state)) for (const p of of) list.append(projectRow({ ...(rows.find((x) => x.id === p.id) ?? { ...p, issues: 0, done: 0 }), ...p, team: place.team }));
   }
   if (!known.length) list.append(el("div", { className: "pj-none", text: "No projects yet" }));
   if (!roadmapAns) ask({ do: "roadmap" }).then((a) => { roadmapAns = a; if (place.kind === "projects") draw(); }, fail);
