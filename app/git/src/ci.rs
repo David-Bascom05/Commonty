@@ -1307,11 +1307,41 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// Sends what is queued on this device at once, not with the next look: `send`
+/// is called with the turn taken, once for all that was queued by then, until
+/// `ends`
+pub fn send_as_queued(mut send: impl FnMut(), ends: impl Fn() -> bool) {
+    use commonty_git::changes::wait_queued;
+    let mut seen = wait_queued(None, std::time::Duration::ZERO);
+    while !ends() {
+        let count = wait_queued(Some(seen), std::time::Duration::from_secs(3600));
+        if count == seen {
+            continue;
+        }
+        // one under way may have looked before the job was there
+        while !ci_turn(now()) {
+            if ends() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        seen = wait_queued(None, std::time::Duration::ZERO);
+        send();
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1401,6 +1431,30 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let ends = std::sync::Arc::new(AtomicBool::new(false));
+        let (sent, sends) = std::sync::mpsc::channel();
+        assert!(ci_turn(now()), "a round is under way");
+        let over = ends.clone();
+        let sender = std::thread::spawn(move || send_as_queued(|| sent.send(()).unwrap(), || over.load(Ordering::SeqCst)));
+        // the thread may not wait yet: told until it is seen to have heard
+        for _ in 0..5 {
+            commonty_git::changes::tell_queued();
+            assert!(sends.recv_timeout(Duration::from_millis(100)).is_err(), "not beside another round");
+        }
+        ci_done();
+        sends.recv_timeout(Duration::from_secs(5)).expect("sent once the round is over");
+        assert!(!ci_due(now()), "and the next look is a while away");
+        commonty_git::changes::tell_queued();
+        sends.recv_timeout(Duration::from_secs(5)).expect("the next one at once, however short ago that was");
+        ends.store(true, Ordering::SeqCst);
+        commonty_git::changes::tell_queued();
+        sender.join().unwrap();
     }
 
     #[test]

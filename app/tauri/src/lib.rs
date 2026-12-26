@@ -631,6 +631,19 @@ pub fn run() {
                     }
                 }
             });
+            // a job queued here is sent at once (docs/design/ci.md)
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let send = || {
+                    let device = handle.state::<Device>();
+                    if device.with_client(|_| Ok(())).is_ok() {
+                        if let Err(e) = device.ci_tick(false) {
+                            eprintln!("CI: {e}");
+                        }
+                    }
+                };
+                commonty_app_git::ci::send_as_queued(send, testexit::stopping)
+            });
             #[cfg(desktop)]
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
