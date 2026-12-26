@@ -35,6 +35,11 @@ let time = 0;
 let about = () => ({}), explain = null;
 export function tells(f, words = null) { about = f; explain = words; }
 
+// whether one may be kept now (app.js: only while the app is open): some come to
+// be kept a moment after they were shown, and the app may be locked by then
+let may = () => true;
+export function keepWhile(f) { may = f; }
+
 class Failure {
   constructor(o) { Object.assign(this, o); }
   toString() { return this.text; }
@@ -73,6 +78,7 @@ function learn(f) {
 // the last ones, newest first; the same one again counts up instead, and one
 // said in more words ("Not saved: <e>") takes the place of what it is from
 export function keep(f) {
+  if (!may()) return f;
   if (kept.includes(f) || past(f)) return f;
   f.times = (kept.find((k) => k.text === f.text)?.times ?? 0) + 1;
   kept = [f, ...kept.filter((k) => k.text !== f.text && k.id !== f.id)].slice(0, KEEP);
