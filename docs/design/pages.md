@@ -530,6 +530,10 @@ keeps Owner.
 - The row's name and the page's title are one: a change of either is a change
   of both, and the name in the table is what is shown. Its fields are the
   row's cells, kept nowhere else.
+- It opens beside its table, which stays in sight and follows what is typed; on
+  a phone or in a narrow window it takes the whole place, as "Open as full page"
+  does anywhere. Two pages are open at once then: each has its own editor, and
+  undo is of the one the cursor is in.
 - A row and its page go and come back together. The sidebar does not list
   rows; search, links and "Linked from" find them.
 - An older app shows such a page inside the database in its sidebar, as a
