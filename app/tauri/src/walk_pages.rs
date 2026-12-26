@@ -101,6 +101,43 @@ pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> V
     Ok(places(|e| e.wrote(place)))
 }
 
+// what is in the files put into a page here, by their names
+static FILES: Mutex<Option<std::collections::HashMap<String, Vec<u8>>>> = Mutex::new(None);
+
+/// Files from this device in the walk, as commands.rs has it: the same dialog, the same reading.
+/// The one that is chosen (`pick`) is made here first
+#[cfg(not(target_os = "android"))]
+pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+    use base64::Engine as _;
+    let page = action["page"].as_str().unwrap_or_default();
+    let dir = std::env::temp_dir().join("walk-picks");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (name, bytes) = match action["only"].as_str() {
+        Some("image") => ("beach.png", base64::engine::general_purpose::STANDARD.decode(DOT).map_err(|e| e.to_string())?),
+        Some("pdf") => ("tiles.pdf", b"%PDF-1.4".to_vec()),
+        _ => ("plan.txt", b"abc".to_vec()),
+    };
+    let file = dir.join(name);
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let picked = {
+        crate::walk_dialog::answer(Some(file), "PagesFileDialog");
+        crate::commands::page_files_ask(app, action["only"].as_str().unwrap_or_default())
+    };
+    // (nobody presses anything in another system's dialog here)
+    #[cfg(not(target_os = "linux"))]
+    let picked = { let _ = app; vec![file] };
+    Ok(crate::commands::page_files_read(picked, |name, f| {
+        let (name, mut had) = (file_path(page, name)?, vec![]);
+        std::io::Read::read_to_end(f, &mut had).map_err(|e| e.to_string())?;
+        let size = had.len();
+        FILES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(name.clone(), had);
+        Ok(json!({ "name": name, "size": size }))
+    }))
+}
+// one point of colour
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 /// The window's `pages` command in the walk. `spaces`: what the walk's `org` says of the spaces
 pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String> {
     let mut guard = WORLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -140,8 +177,16 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;
             return Ok(json!({ "name": name, "size": action["base64"].as_str().unwrap_or_default().len() / 4 * 3 }));
         }
-        // (one point of colour, whatever the picture)
-        "file_show" => return Ok(json!({ "mime": "image/png", "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" })),
+        // (what was chosen in the dialog as it is; one point of colour, whatever the picture pasted)
+        "file_show" => {
+            use base64::Engine as _;
+            let name = action["name"].as_str().unwrap_or_default();
+            let had = FILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.get(name)).map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+            return Ok(match had {
+                Some(b) => json!({ "mime": commonty_app_core::message::mime_for(name), "base64": b }),
+                None => json!({ "mime": "image/png", "base64": DOT }),
+            });
+        }
         // no website is asked in the walk
         "web_preview" => {
             let url = action["url"].as_str().unwrap_or_default();
