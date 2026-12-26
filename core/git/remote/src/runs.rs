@@ -114,7 +114,8 @@ impl Live {
     }
 }
 
-/// The runs still going, as entries of a repository's run list
+/// What a repository's run list starts with, neither of them a run with a
+/// record: the workflow files that could not start, then the runs still going
 pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
     let queue = crate::dispatch::Queue::at(dir);
     let runs = queue.runs();
@@ -125,11 +126,47 @@ pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
         .filter(|s| s.repo == repo && runs.unreadable(s) && held.insert(s.run_key.clone()))
         .map(|s| serde_json::json!({ "commit": s.commit, "workflow": s.workflow, "job": null, "conclusion": "failed, this run's record on this device cannot be read, so it is not sent", "live": true }))
         .collect::<Vec<_>>();
-    runs.live(repo)
-        .iter()
-        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
-        .chain(unreadable)
-        .collect()
+    let mistakes = runs
+        .mistakes()
+        .unwrap_or_else(|e| {
+            eprintln!("git: {repo}: the workflows that could not start are not listed: {e}");
+            Vec::new()
+        })
+        .into_iter()
+        .rev()
+        .filter(|m| m.repo == repo)
+        .map(|m| serde_json::json!({ "commit": m.commit, "workflow": m.workflow, "job": null, "conclusion": INVALID, "why": m.why, "live": true }));
+    let going = runs
+        .live(repo)
+        .into_iter()
+        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }));
+    mistakes.chain(going).chain(unreadable).collect()
+}
+
+/// The conclusion of a workflow file that could not start
+pub const INVALID: &str = "invalid";
+
+/// A workflow file that could not start, and why: in the run list until its
+/// branch is looked at again
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mistake {
+    pub repo: String,
+    /// github.ref of the event that read it
+    pub reference: String,
+    pub commit: String,
+    pub workflow: String,
+    pub why: String,
+}
+
+const MISTAKES: &str = "mistakes.json";
+const MOST_MISTAKES: usize = 50;
+// a reason may quote the file
+const MOST_WHY: usize = 500;
+
+// a branch stays until it is pushed or deleted; a tag, a pull request and a
+// queue's candidate have no such later moment
+fn lasts(reference: &str) -> bool {
+    reference.starts_with("refs/heads/") && !reference.starts_with("refs/heads/queue/")
 }
 
 /// A run that failed, kept for the notification
@@ -191,7 +228,11 @@ fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, St
     let mut spec = run.jobs.get(&ready.job).cloned().ok_or("a job the run does not have")?;
     if ready.leg > 0 {
         // '#' is in no job id, so no job's name is another's leg
-        spec.job = job_id(&spec.repo, &spec.commit, &spec.workflow, &format!("{}#{}", spec.job_name, ready.leg), &spec.event, spec.run_id);
+        let leg = format!("{}#{}", spec.job_name, ready.leg);
+        spec.job = match &spec.once {
+            Some(run) => job_id(run, "", &spec.workflow, &leg, "once", 0),
+            None => job_id(&spec.repo, &spec.commit, &spec.workflow, &leg, &spec.event, spec.run_id),
+        };
     }
     spec.runs_on = ready.runs_on.clone();
     spec.image = images::pick(&images::builtin(), &ready.runs_on).map(|i| i.name.clone());
@@ -384,7 +425,7 @@ impl Runs {
     /// them): the ones that need nothing are queued
     pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
         let first = specs.first().ok_or("a run of no job")?;
-        let key = job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id);
+        let key = first.once.clone().unwrap_or_else(|| job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id));
         let graph = Graph::parse(source)?;
         let run = Run {
             source: String::from_utf8(source.to_vec()).map_err(|_| "the workflow is not text")?,
@@ -612,6 +653,21 @@ impl Runs {
         self.advance(key, &graph, run, queue, now)
     }
 
+    /// Another device has this run (`JobSpec::once`): nothing of it goes on
+    /// here
+    pub fn leave(&self, spec: &JobSpec, queue: &Queue) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return queue.take(&spec.job).map(drop) };
+        for waiting in queue.list().into_iter().filter(|s| s.run_key.as_ref() == Some(key)) {
+            queue.take(&waiting.job)?;
+        }
+        let _ = std::fs::remove_dir_all(self.artifacts(key)?);
+        match std::fs::remove_file(self.path(key)?) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// Whether a leg queued or sent is to be stopped now, and the failed job
     /// it is stopped for (none: its matrix's `fail-fast`)
     pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
@@ -654,6 +710,58 @@ impl Runs {
     /// The runs that failed lately, newest last
     pub fn notices(&self) -> Vec<Notice> {
         std::fs::read(self.dir.with_file_name(NOTICES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// The workflow files that could not start, newest last. A list that is
+    /// damaged starts again: the next push of each branch fills it
+    pub fn mistakes(&self) -> Result<Vec<Mistake>, String> {
+        let kept = commonty_storage::kept::read(&self.dir.with_file_name(MISTAKES)).map_err(|e| e.to_string())?;
+        Ok(kept.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+    }
+
+    /// The workflow files at `commit` were read for an event of `reference`:
+    /// `invalid` could not start, with why. What was said of the reference
+    /// before goes, and a branch takes with it what no later event would. A
+    /// list that cannot be kept is said here and stops no job
+    pub fn looked(&self, repo: &str, reference: &str, commit: &str, invalid: &[(String, String)]) {
+        let kept = self.mistakes().and_then(|before| self.keep_mistakes(&before, &Self::after(&before, repo, reference, commit, invalid)));
+        if let Err(e) = kept {
+            eprintln!("git: {repo}: the workflows that could not start were not kept: {e}");
+        }
+    }
+
+    fn after(before: &[Mistake], repo: &str, reference: &str, commit: &str, invalid: &[(String, String)]) -> Vec<Mistake> {
+        let mut all = before.to_vec();
+        all.retain(|m| m.repo != repo || (m.reference != reference && (!lasts(reference) || lasts(&m.reference))));
+        for (workflow, why) in invalid {
+            // a pull request of a branch already said to be wrong adds nothing
+            if !all.iter().any(|m| m.repo == repo && m.commit == commit && &m.workflow == workflow) {
+                // the entry names the file already
+                let why = why.strip_prefix(&format!("{workflow}: ")).unwrap_or(why).chars().take(MOST_WHY).collect();
+                all.push(Mistake { repo: repo.into(), reference: reference.into(), commit: commit.into(), workflow: workflow.clone(), why });
+            }
+        }
+        all.drain(..all.len().saturating_sub(MOST_MISTAKES));
+        all
+    }
+
+    /// A repository deleted or renamed: nothing is said under its old name
+    pub fn gone(&self, repo: &str) {
+        let kept = self.mistakes().and_then(|before| {
+            let all: Vec<Mistake> = before.iter().filter(|m| m.repo != repo).cloned().collect();
+            self.keep_mistakes(&before, &all)
+        });
+        if let Err(e) = kept {
+            eprintln!("git: {repo}: its run list was not tidied: {e}");
+        }
+    }
+
+    fn keep_mistakes(&self, before: &[Mistake], all: &[Mistake]) -> Result<(), String> {
+        if before == all {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        commonty_storage::kept::write(&self.dir.with_file_name(MISTAKES), &serde_json::to_vec(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
 
     /// A commit's failures are to be said again: it runs once more
@@ -769,6 +877,39 @@ jobs:
     steps: [{run: done}]
 "#;
 
+    // the run list says a file could not start until its branch is looked at
+    // again, and nothing of another repository's
+    #[test]
+    fn a_mistake_is_listed_until_its_branch_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runs = Queue::at(tmp.path()).runs();
+        let bad = |w: &str| vec![(w.to_string(), "no jobs".to_string())];
+        let listed = |repo: &str| cards(tmp.path(), repo).iter().map(|c| (c["commit"].as_str().unwrap().to_string(), c["workflow"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        let at = |c: &str, w: &str| (c.to_string(), w.to_string());
+        runs.looked("tool", "refs/heads/main", "c1", &bad("ci.yml"));
+        runs.looked("tool", "refs/heads/fix", "c2", &[("ci.yml".into(), "ci.yml: no jobs".into())]);
+        runs.looked("other", "refs/heads/main", "c3", &[]);
+        assert_eq!(listed("tool"), [at("c2", "ci.yml"), at("c1", "ci.yml")], "newest first");
+        assert_eq!(cards(tmp.path(), "tool")[0]["why"], "no jobs");
+        assert!(listed("other").is_empty());
+        // its pull request says no more than the branch did; a tag's own is
+        // said until the next push of a branch
+        runs.looked("tool", "refs/pull/1/merge", "c2", &bad("ci.yml"));
+        runs.looked("tool", "refs/tags/v1", "c4", &bad("release.yml"));
+        assert_eq!(listed("tool"), [at("c4", "release.yml"), at("c2", "ci.yml"), at("c1", "ci.yml")]);
+        runs.looked("tool", "refs/heads/main", "c5", &[]);
+        assert_eq!(listed("tool"), [at("c2", "ci.yml")]);
+        runs.gone("tool");
+        assert!(listed("tool").is_empty());
+        // kept short, however many and however long
+        for n in 0..60 {
+            runs.looked("tool", &format!("refs/heads/b{n}"), &format!("d{n}"), &[("ci.yml".into(), "é".repeat(5000))]);
+        }
+        let kept = runs.mistakes().unwrap();
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[0].why.chars().count(), 500);
+    }
+
     fn start(dir: &Path) -> (Queue, Vec<JobSpec>) {
         let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
         let event = Event::push(&repo, "refs/heads/main", ZERO, &"b".repeat(40), false, "ann", None, vec![]);
@@ -776,7 +917,7 @@ jobs:
         let settings = Settings::default();
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
-            allowance_left: false, now: 10, actions: None, pull: None,
+            allowance_left: false, now: 10, actions: None, pull: None, once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), WORKFLOW.to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
@@ -811,7 +952,7 @@ jobs:
         let settings = Settings::default();
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
-            allowance_left: false, now: 10, actions: None, pull: None,
+            allowance_left: false, now: 10, actions: None, pull: None, once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event_of, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
@@ -1062,6 +1203,7 @@ jobs:
             let d = Dispatch {
                 repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
                 allowance_left: false, now: 10, actions: None, pull: None,
+                once: None,
             };
             let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow(cancel).into_bytes())], &event, &queue).unwrap();
             assert!(invalid.is_empty(), "{invalid:?}");
@@ -1119,6 +1261,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
+            once: None,
         };
         dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), true)]);
@@ -1134,6 +1277,7 @@ jobs:
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
             allowance_left: false, now: 10, actions: None, pull: None,
+            once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
