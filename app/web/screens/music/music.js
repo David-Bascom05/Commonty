@@ -672,11 +672,11 @@ function lookupChoice() {
 }
 
 // Home is a list of parts (`fill`): what did not change stays as it stands, scrolled where the person left it
-function homeParts(l, played) {
+function homeParts(l, played, now) {
   const recent = [...l.albums].sort((a, b) => (b.added ?? 0) - (a.added ?? 0));
   const quick = [...recent.slice(0, 4).map((a) => ({ name: a.title, art: a.art, to: { kind: "album", id: a.id } })),
     ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } }))].slice(0, 6);
-  const { rows = [], songs: some = [], asking = true } = shelves ?? {};
+  const { rows = [], songs: some = [], asking = true } = now ?? {};
   // the first time: a row on its way has its place already, so what stands under it stays there
   const coming = (name, here) => asking && !here && { name: `coming:${name}`, draw: comingShelf };
   // the makers of what was played, then of what is popular: there is something to go on with from the first visit
@@ -726,8 +726,17 @@ function homeView() {
   home.addEventListener("pointerdown", () => { held = true; letGo(() => { held = false; if (home.isConnected && lib) drawHome(); }); });
   // a song played now is in the rows at the next visit: they do not move under the pointer that started it
   let played = null;
-  home.__again = (l) => { if (!held) { if (shelves) played ??= shelves.played ?? []; fill(home, homeParts(l, played ?? [])); } return home; };
-  home.__anew = () => { played = null; };
+  // and so with what the catalogues say now: a row that stands stays for this visit, only longer at its end
+  const stood = new Map();
+  const stands = (name, items) => {
+    const was = stood.get(name), key = (x) => `${x.source ?? x.found?.source}/${x.found?.id ?? ""}/${x.id}`;
+    if (was?.length && !(items.length >= was.length && was.every((x, i) => key(x) === key(items[i])))) return was;
+    stood.set(name, items);
+    return items;
+  };
+  const steady = (h) => h && { ...h, songs: stands("songs", h.songs ?? []), rows: h.rows.map((r) => ({ ...r, items: stands(`${r.source}:${r.key}`, r.items) })) };
+  home.__again = (l) => { if (!held) { if (shelves) played ??= shelves.played ?? []; fill(home, homeParts(l, played ?? [], steady(shelves))); } return home; };
+  home.__anew = () => { played = null; stood.clear(); };
   return home;
 }
 function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); markNow(); }
@@ -1285,7 +1294,8 @@ const nowId = () => {
 };
 function markNow() {
   const id = nowId();
-  for (const row of page?.querySelectorAll(".mu-table tbody tr[data-id]") ?? []) {
+  // the rows of the song that plays, and those marked before: a press does not go through a long list
+  for (const row of page?.querySelectorAll(`.mu-table tbody tr:is(.now, .playing${id ? `, [data-id="${CSS.escape(id)}"]` : ""})`) ?? []) {
     const now = row.dataset.id === id;
     const sounding = now && Boolean(status?.playing);
     row.classList.toggle("now", now);
@@ -1497,8 +1507,8 @@ function drawBar() {
   // what changes every second, in place
   const { big, t1, t2, seek } = barBits;
   if (barBits.playing !== playing) { barBits.playing = playing; big.ariaLabel = playing ? "Pause" : "Play"; big.replaceChildren(icon(playing ? "pause" : "play")); page.querySelector(".mu-panel-over")?.classList.toggle("playing", playing); }
-  t1.textContent = on ? clock(s.ms) : "";
-  t2.textContent = on ? clock(s.length) : "";
+  // the words in place, not a new node each second: all that watches the page's nodes would look at it again
+  for (const [t, ms] of [[t1, s?.ms], [t2, s?.length]]) { const now = on ? clock(ms) : ""; if (t.firstChild) { if (t.firstChild.data !== now) t.firstChild.data = now; } else t.append(now); }
   if (!seeking) {
     seek.value = String(on && s.length ? Math.round((s.ms / s.length) * 1000) : 0);
     seek.style.setProperty("--p", `${on && s.length ? Math.min(100, (s.ms / s.length) * 100) : 0}%`);
