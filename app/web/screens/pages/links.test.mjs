@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, commandAsked, emojiAsked, goneWords, linkOf, pageIn, pagesFor, places } from "./links.js";
 
 test("a page is asked for behind @ and [[, right before the cursor", () => {
   const ask = (t, at = t.length) => asked(t, at);
@@ -39,4 +39,24 @@ test("a page's link is known when it is pasted, alone", () => {
   const id = "ab".repeat(16);
   assert.equal(pageIn(` ${linkOf(id)}\n`), id);
   for (const t of [`see ${linkOf(id)}`, "commonty://ann/garden", linkOf("ab")]) assert.equal(pageIn(t), null);
+});
+
+test("a deleted page is said with the pages inside it, at any depth", () => {
+  const tree = [["a", null], ["b", "a"], ["c", "b"], ["d", null], ["e", "d"], ["f", null]].map(([id, parent]) => ({ id, parent }));
+  assert.equal(goneWords(tree, "a", "Reno"), "Reno and the 2 pages inside it are in Deleted");
+  assert.equal(goneWords(tree, "d", ""), "Untitled and the page inside it are in Deleted");
+  assert.equal(goneWords(tree, "f", "Costs"), "Costs is in Deleted");
+});
+
+const tree = [["home", null, "Home"], ["reno", "home", "Reno"], ["tiles", "reno", "Tiles"], ["costs", null, "Costs"], ["trip", null, "Trip", "s1"]]
+  .map(([id, parent, title, section = "private"]) => ({ id, parent, title, section }));
+
+test("a page goes inside any other of its section, never itself, what is in it, or where it is", () => {
+  const ids = (...a) => places(tree, ...a).map((n) => n.id);
+  assert.deepEqual(ids("costs"), ["home", "reno", "tiles"]);
+  assert.deepEqual(ids("home"), ["costs"]);
+  assert.deepEqual(ids("tiles"), ["home", "costs"]);
+  assert.deepEqual([ids("trip"), ids("gone")], [[], []]);
+  assert.deepEqual(ids("costs", " TI"), ["tiles"]);
+  assert.equal(places(tree, "costs", "tiles")[0].in, "Home / Reno");
 });
