@@ -324,6 +324,73 @@ pub(crate) fn put(d: &Device, moves: &[MailMove]) -> Result<Vec<MailMove>, Strin
     })
 }
 
+// cut to `most` characters, where a name may end
+fn cut(name: &str, most: usize) -> String {
+    name.chars().take(most).collect::<String>().trim().to_string()
+}
+
+/// Labels of old mail (old.rs) as folders, made where there is none of that
+/// name: what each is called here. One that is a label of the person's stays
+/// that, and one there is no room for is a label
+pub(crate) fn brought(d: &Device, labels: &BTreeSet<String>) -> Result<BTreeMap<String, String>, String> {
+    if labels.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let before = read(d)?;
+    let mut there = before.names();
+    let (index, _) = lists::here(d, &crate::mail::last_list(d, &d.account_key()?))?;
+    let all = index.all();
+    let had: BTreeMap<String, String> = d.with_client(|c| Ok(lists::labels(c, &all)))?.into_iter().filter(|l| !there.contains(l)).map(|l| (l.to_lowercase(), l)).collect();
+    let (mut out, mut new) = (BTreeMap::new(), BTreeSet::new());
+    for label in labels {
+        let parts: Vec<&str> = label.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+        // deeper than folders go: the rest in one name
+        let (upper, rest) = parts.split_at(parts.len().min(DEEPEST - 1));
+        let mut names: Vec<String> = upper.iter().map(|p| cut(p, LONGEST)).collect();
+        names.extend((!rest.is_empty()).then(|| cut(&rest.join(" - "), LONGEST)));
+        if let Some(n) = names.first_mut().filter(|n| TAKEN.contains(&n.to_lowercase().as_str())) {
+            *n = cut(&format!("{n} (old)"), LONGEST);
+        }
+        let mut whole = String::new();
+        let mut made = Vec::new();
+        let mut stays = names.is_empty().then(|| cut(label, LONGEST / 4));
+        for name in names {
+            let next = if whole.is_empty() { name } else { format!("{whole}/{name}") };
+            let low = next.to_lowercase();
+            if let Some(l) = had.get(&low) {
+                stays = Some(l.clone());
+                break;
+            }
+            whole = match there.iter().find(|n| n.to_lowercase() == low) {
+                Some(n) => n.clone(),
+                None => {
+                    made.push(next.clone());
+                    next
+                }
+            };
+        }
+        if stays.is_none() && there.len() + made.len() > MOST {
+            // (a label is 40 bytes at most)
+            stays = Some(cut(label, LONGEST / 4));
+        }
+        if let Some(l) = stays {
+            out.insert(label.clone(), l);
+            continue;
+        }
+        there.extend(made.iter().cloned());
+        new.extend(made);
+        out.insert(label.clone(), whole);
+    }
+    // what is still filed under such a name from before goes its way first
+    if new.iter().any(|n| before.folders.contains_key(n)) {
+        change_index(d, &before)?;
+    }
+    if !new.is_empty() {
+        update(d, |f| f.folders.extend(new.into_iter().map(|n| (n.clone(), n))))?;
+    }
+    Ok(out)
+}
+
 /// A label put on a message: a folder's name is none, and one a folder had
 /// once is a label like any other from now on
 pub(crate) fn labelled(d: &Device, label: &str) -> Result<(), String> {

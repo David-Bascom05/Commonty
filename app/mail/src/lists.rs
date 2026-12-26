@@ -563,7 +563,8 @@ pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
 /// Whom mail came from or went to between members, the latest first, each once;
 /// nobody by mail that was marked as spam
 pub(crate) fn people(list: &[&Entry]) -> Vec<String> {
-    let mut mail: Vec<_> = list.iter().filter(|e| e.sent || (e.member && e.spam != Some(true))).collect();
+    // (sent mail out of a file went from another address)
+    let mut mail: Vec<_> = list.iter().filter(|e| (e.sent && !e.unverified) || (e.member && e.spam != Some(true))).collect();
     mail.sort_by_key(|e| std::cmp::Reverse(e.received));
     let mut met = std::collections::HashSet::new();
     let whom = |e: &Entry| if e.sent { crate::send::names(&e.to).map(String::from).collect() } else { vec![e.from.clone()] };

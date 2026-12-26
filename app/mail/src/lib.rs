@@ -9,6 +9,7 @@ mod e2e_mail;
 mod fetchers;
 mod lists;
 pub mod mail;
+mod old;
 mod opened;
 mod outside;
 mod folders;

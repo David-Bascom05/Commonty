@@ -172,6 +172,23 @@ Mail that is here already is left alone unless the person asks; then a message
 whose text is not on the device is counted and not fetched. An older app leaves
 the file alone and does nothing by it.
 
+**Old mail.** Brought in from an mbox file, or the zip Google Takeout makes
+with one in it, chosen in Mail's settings on a computer. It is read on the
+device, piece by piece behind the window, and sent nowhere but, sealed, to the
+person's own boxes.
+
+- Takeout writes Gmail's labels in each message (`X-Gmail-Labels`): Inbox, Sent
+  and Unread stay what they were, the person's labels become their folders, and
+  Spam, Trash, drafts and chats are left out, and said to be. Of a message with
+  several labels, the first by name is its folder; the others are shown on it.
+  In a file without such labels (Thunderbird) the file's name is the folder.
+- A message's id is made from its bytes, so the same file chosen again, or one
+  that holds some of the same mail, adds only what is missing. That is also how
+  one stopped half way goes on. What the person did with a message stands.
+- Nobody vouches for it: it is unverified whatever its headers say, and never a
+  member's. Filters and the spam filter are not asked, and no phone is told.
+- With less than 1 GB free it waits until the boxes have some of it.
+
 ## A large mailbox
 
 What is asked for by the screen costs the same however much mail there is,
