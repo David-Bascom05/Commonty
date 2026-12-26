@@ -1,5 +1,5 @@
-//! What a repository is built with, found from its top folder. Only files are
-//! read, nothing of the repository's is run.
+//! What a repository is built with, found from its top folder or one in it.
+//! Only files are read, nothing of the repository's is run.
 
 use crate::rules::Rules;
 use serde_json::Value;
@@ -10,7 +10,9 @@ pub struct Plan {
     pub framework: Option<&'static str>,
     pub install: Option<String>,
     pub build: Option<String>,
-    /// The folder the files are in once built, "." for the repository itself.
+    /// The repository's folder it is built in, "" for the repository itself.
+    pub folder: String,
+    /// The folder in that one the files are in once built, "." for itself.
     pub output: String,
     /// Where the package manager keeps what it downloaded, and the file that
     /// says when that is out of date.
@@ -90,11 +92,15 @@ fn manager(package: &Value, has: &dyn Fn(&str) -> bool) -> (&'static str, &'stat
     }
 }
 
-/// `files` are the names in the top folder; `read` gives one's text.
+/// What a workspace keeps in its top folder for all the packages in it.
+pub const LOCKS: [&str; 5] = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
+
+/// `files` are the names in the folder it is built in; `read` gives one's text.
 pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not> {
     let has = |n: &str| files.contains(&n);
     let plain = |framework, install: Option<&str>, build: Option<&str>, output: &str| Plan {
         framework,
+        folder: String::new(),
         install: install.map(Into::into),
         build: build.map(Into::into),
         output: output.into(),
@@ -132,6 +138,7 @@ pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<P
             };
             return Ok(Plan {
                 framework: found.map(|f| f.name),
+                folder: String::new(),
                 install: Some(install.into()),
                 build: Some(build),
                 output: found.map_or("dist", |f| f.output).into(),

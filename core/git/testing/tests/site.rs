@@ -93,6 +93,7 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert!(file.contains("npm run build") && file.contains("branches: [\"main\"]"), "{file}");
     assert_eq!(std::fs::read(w.p("a/package.json")).unwrap(), PACKAGE);
 
+    in_a_folder(&w);
     push("b", "notes", "index.html", b"hello");
     assert!(site("notes", set_up("blog")).unwrap_err().contains("another repository"));
     assert_eq!(site("My_Blog", Some(json!({ "to": "mineOnly", "on": true }))).unwrap()["site"]["mineOnly"], true);
@@ -106,6 +107,38 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert_eq!(sites::gone(&mut c, "My_Blog").as_deref(), Some("blog--ann"));
     // the address is free again
     assert_eq!(site("notes", set_up("blog")).unwrap()["site"]["label"], "blog--ann");
+}
+
+// a site in a folder is found where the top one has none, and built there; a
+// package of a workspace is installed from the lock the workspace keeps
+fn in_a_folder(w: &World) {
+    let files: [(&str, &[u8]); 6] = [
+        ("package.json", br#"{"workspaces":["apps/*"],"scripts":{"build":"turbo run build"}}"#),
+        ("package-lock.json", b"{}"),
+        ("apps/web/package.json", PACKAGE),
+        ("docs/index.html", b"hello"),
+        ("tools/run.sh", b"true"),
+        (".hidden/index.html", b"no"),
+    ];
+    w.git("m", &["init", "-q", "-b", "main"]);
+    for (name, bytes) in files {
+        std::fs::create_dir_all(w.p("m").join(name).parent().unwrap()).unwrap();
+        std::fs::write(w.p("m").join(name), bytes).unwrap();
+    }
+    w.git("m", &["add", "-A"]);
+    w.git("m", &["commit", "-q", "-m", "all"]);
+    w.git("m", &["remote", "add", "origin", "commonty://ann/many"]);
+    w.git("m", &["push", "-q", "origin", "main"]);
+    let v = w.site("many", None).unwrap();
+    assert_eq!((&v["plan"]["folder"], &v["plan"]["framework"], &v["plan"]["install"]), (&json!("apps/web"), &json!("Vite"), &json!("npm ci")));
+    let folders: Vec<_> = v["plans"].as_array().unwrap().iter().map(|p| p["folder"].as_str().unwrap()).collect();
+    assert_eq!(folders, ["apps/web", "docs", ""]);
+    let set_up = |folder: &str| Some(json!({ "to": "setUp", "name": "many", "build": "npm run build", "folder": folder, "output": "dist" }));
+    assert!(w.site("many", set_up("nowhere")).unwrap_err().contains("no folder nowhere"));
+    w.site("many", set_up("/apps/web/")).unwrap();
+    w.git("m", &["pull", "-q", "origin", "main"]);
+    let file = std::fs::read_to_string(w.p("m").join(commonty_git::siteapp::FILE)).unwrap();
+    assert!(file.contains("working-directory: \"apps/web\"") && file.contains("path: \"apps/web/dist\""), "{file}");
 }
 
 // each deployment has the log of the build it came from; the last build says

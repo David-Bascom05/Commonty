@@ -57,7 +57,7 @@ try {
 
   await page(to.site("david", "garden"));
   const fields = [...work.querySelectorAll(".site-form c-field")];
-  is(fields.map((f) => `${f.label}=${f.value}`).join(), "Name=garden,Install=npm ci,Build=npm run build,Folder with the built files=dist", "the form");
+  is(fields.map((f) => `${f.label}=${f.value}`).join(), "Name=garden,Folder in the repository=,Install=npm ci,Build=npm run build,Folder with the built files=dist", "the form");
   const name = fields[0];
   name.value = "Gar den";
   name.input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -82,6 +82,19 @@ try {
   is(work.textContent.includes("Builds run only on your own boxes"), true, "and where it is built is said");
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
+  const plans = [{ folder: "web", framework: "Astro", install: "npm ci", build: "npm run build", output: "dist" }, { folder: "docs", framework: null, install: null, build: null, output: "." }];
+  now = { ...base, plan: plans[0], plans, site: null };
+  await page(to.site("david", "garden"));
+  is($(".site-form").previousElementSibling.textContent.startsWith("Astro found in web."), true, "where the site was found");
+  const at = [...work.querySelectorAll(".site-form c-field")];
+  at[1].value = "docs/";
+  at[1].input.dispatchEvent(new Event("input", { bubbles: true }));
+  is(at.slice(2).map((f) => f.value).join(), ",,.", "another folder has its own settings");
+  at[1].value = "web";
+  at[1].input.dispatchEvent(new Event("input", { bubbles: true }));
+  await press(".site-form button", "Make the site");
+  is(asked.pop(), "setUp garden npm ci npm run build dist web", "and it is built there");
+  now = { ...base, site: null };
 
   now = { ...base, site: { ...site, deployments: [], building: { commit: "e".repeat(40), summary: "First page", waits: true, workflow: "site.yml" } } };
   await page(to.site("david", "garden"));

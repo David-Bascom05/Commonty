@@ -192,13 +192,14 @@ pub const COMMANDS: &[Command] = &[
     // a repository's site
     Command { group: "site", verb: "show", usage: "<repo>", note: "(its deployments, and which is live)", about: "Shows a repository's site.", opts: &[], does: Does::Reads, prints: SITE },
     Command {
-        group: "site", verb: "set-up", usage: "<repo> [--name <name>] [--install <command>] [--build <command>] [--output <folder>]", note: "(asked in the app first)",
+        group: "site", verb: "set-up", usage: "<repo> [--name <name>] [--install <command>] [--build <command>] [--folder <folder>] [--output <folder>]", note: "(asked in the app first)",
         about: "Gives a repository a site, or changes how its site is built. What you leave out is found from the repository's files.",
         opts: &[
             opt("name", "<name>", "The first part of its address."),
             opt("install", "<command>", "What installs what the build needs."),
             opt("build", "<command>", "What builds it."),
-            opt("output", "<folder>", "The folder the build leaves its files in."),
+            opt("folder", "<folder>", "Where in the repository the site is."),
+            opt("output", "<folder>", "The folder in that one the build leaves its files in."),
         ],
         does: Does::Asks, prints: SITE,
     },
