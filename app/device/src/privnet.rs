@@ -12,6 +12,7 @@
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
 use commonty_network::addr::NetId;
+use commonty_network::home::Switch;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::userspace::Stack;
 use commonty_network::Router;
@@ -25,6 +26,7 @@ use std::time::Duration;
 
 pub const RECORDS_FILE: &str = "network-records.json";
 pub const SETTINGS_FILE: &str = "network.json";
+pub const HOME_FILE: &str = "network-home.json";
 /// forwarded ports, at most
 pub const MOST_FORWARDS: usize = 32;
 
@@ -59,9 +61,7 @@ impl Settings {
     }
 
     fn write(&self, dir: &Path) -> Result<(), String> {
-        let tmp = dir.join(format!("{SETTINGS_FILE}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(SETTINGS_FILE)).map_err(|e| e.to_string())
+        write(dir, SETTINGS_FILE, self)
     }
 }
 
@@ -157,6 +157,63 @@ pub struct Privnet {
     // the person's choices (the same as on disk)
     settings: Arc<Mutex<Settings>>,
     dir: Mutex<Option<PathBuf>>,
+    /// devices at home switched and not yet with their box
+    pub home: Switches,
+}
+
+/// The devices at home switched since their box last took a list, by the
+/// box's key, kept on disk (homes.rs)
+#[derive(Clone, Default)]
+pub struct Switches {
+    waiting: Arc<Mutex<BTreeMap<String, Vec<Switch>>>>,
+    dir: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl Switches {
+    pub fn of(&self, on: &[u8; 32]) -> Vec<Switch> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).get(&hex::encode(on)).cloned().unwrap_or_default()
+    }
+
+    /// The last word on a device is the one that counts
+    pub fn add(&self, on: &[u8; 32], s: Switch) -> Result<(), String> {
+        self.change(on, |of| {
+            of.retain(|x| x.device.mac != s.device.mac);
+            of.push(s);
+        })
+    }
+
+    /// These are in a list the box took; one switched again since stays
+    pub fn done(&self, on: &[u8; 32], took: &[Switch]) {
+        if let Err(e) = self.change(on, |of| of.retain(|x| !took.contains(x))) {
+            eprintln!("home: what the box took, not kept: {e}");
+        }
+    }
+
+    fn change(&self, on: &[u8; 32], f: impl FnOnce(&mut Vec<Switch>)) -> Result<(), String> {
+        let mut now = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = now.clone();
+        f(next.entry(hex::encode(on)).or_default());
+        next.retain(|_, of| !of.is_empty());
+        if next != *now {
+            if let Some(dir) = self.dir.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                write(dir, HOME_FILE, &next)?;
+            }
+            *now = next;
+        }
+        Ok(())
+    }
+
+    fn read(&self, dir: &Path) {
+        let kept = std::fs::read(dir.join(HOME_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = kept;
+        *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    }
+}
+
+fn write(dir: &Path, name: &str, what: &impl Serialize) -> Result<(), String> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(what).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
 }
 
 /// The controller's key as fleet.json names it
@@ -188,6 +245,7 @@ impl Privnet {
             }
             *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = s;
             *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+            self.home.read(dir);
         }
         k.clone()
     }
@@ -698,6 +756,27 @@ mod tests {
         assert!(back.system && back.forwards == vec![f.clone()]);
         p.unforward(f.local).unwrap();
         assert!(Settings::read(dir.path()).forwards.is_empty());
+    }
+
+    #[test]
+    fn a_switch_at_home_waits_for_its_box_over_a_restart_and_the_last_word_counts() {
+        use commonty_network::home::Device;
+        let dir = tempfile::tempdir().unwrap();
+        let sw = |on, port| Switch { device: Device { name: String::new(), title: "HP".into(), kind: "printer".into(), mac: "3c:2a:f4:00:00:01".into(), ports: vec![port] }, on };
+        let s = Switches::default();
+        s.read(dir.path());
+        s.add(&[1; 32], sw(true, 631)).unwrap();
+        let sent = s.of(&[1; 32]);
+        // switched off while the box is being told it is on
+        s.add(&[1; 32], sw(false, 631)).unwrap();
+        s.done(&[1; 32], &sent);
+        let again = Switches::default();
+        again.read(dir.path());
+        assert_eq!(again.of(&[1; 32]), vec![sw(false, 631)]);
+        assert!(again.of(&[2; 32]).is_empty());
+        again.done(&[1; 32], &[sw(false, 631)]);
+        again.read(dir.path());
+        assert!(again.of(&[1; 32]).is_empty());
     }
 
     #[test]
