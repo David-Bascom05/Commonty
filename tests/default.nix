@@ -661,6 +661,9 @@ in
       settings = builtins.fromJSON box.environment.etc."commonty-sites/box.json".source.text;
       front = box.commonty.storage.copies;
       unit = box.systemd.services.commonty-sites.serviceConfig;
+      # the fleet's one word on sites, and a box whose facts only name them
+      owners = storageOf (service // { sites = { domain = "commonty.invalid"; zone = "z"; ownerOnly = true; }; }) (place // { sites = { }; }) none;
+      ownersSettings = builtins.fromJSON owners.environment.etc."commonty-sites/box.json".source.text;
       # with the control agent, which keeps the keys of the sites' tunnel
       control = {
         controlUrl = "https://control.invalid";
@@ -681,6 +684,15 @@ in
     # the sites' tunnel reaches the front door for sites alone, and a member's
     # own domain is served by the controller's word
     assert front.member_sites.front == "127.0.0.1:7498";
+    # one setting says it to the box's two programs, as it does to the app and
+    # the controller; without it the domain is not Commonty's own
+    assert !settings.owner_only && !front.member_sites.owner_only;
+    assert ownersSettings.owner_only && owners.commonty.storage.copies.member_sites.owner_only;
+    assert ownersSettings.domain == "commonty.invalid" && owners.commonty.storage.copies.member_sites.domain == "commonty.invalid";
+    # visitors use up neither the box's memory nor its storage's handles
+    # (core/storage/net/src/front.rs, VISITORS)
+    assert unit.MemoryMax == "1G" && unit.TasksMax == 256 && unit.LimitNOFILE == 4096;
+    assert box.systemd.services.commonty-storage.serviceConfig.LimitNOFILE == 16384;
     assert settings.control_key == box.commonty.fleet.controlKey;
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
@@ -1509,6 +1521,7 @@ in
       exec ${pkgs.bash}/bin/bash ${./ci/windows-one-level.sh} "$@"
     '';
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
+  site-ci-vm = vm "ci" "site-ci-vm" { timeout = 1200; env.example = "${../docs/examples/site-build}"; };
   # a public job through the controller, from the device to a box no one
   # claimed (docs/design/ci.md, Carrying a public job)
   public-ci-vm = vm "ci" "public-ci-vm" { timeout = 1500; };

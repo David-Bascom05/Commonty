@@ -21,4 +21,5 @@ Git keeps your repositories. You read code, file issues and merge pull requests 
 - [Issues](issues.md)
 - [Pull requests](pull-requests.md)
 - [Releases and packages](releases.md)
+- [Make a site](site.md)
 - [Settings: public, rename, delete](settings.md)
