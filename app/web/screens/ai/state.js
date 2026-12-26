@@ -20,7 +20,11 @@ export const ai = {
 
 export const localModels = () => ai.state?.local?.models ?? [];
 export const readyModel = () => localModels().find((m) => m.ready) ?? null;
-export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || ai.state.keys.length || ai.state.chatgpt.signedIn));
+// the person's own boxes that can hold a model: off until they turn it on
+export const boxes = () => (ai.state?.boxes ?? []).filter((b) => b.up && (b.model || !b.on));
+export const readyBox = () => boxes().find((b) => b.model?.ready) ?? null;
+export const modelName = (id) => [...localModels(), ...boxes().map((b) => b.model).filter(Boolean)].find((m) => m.id === id)?.name ?? id;
+export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || readyBox() || ai.state.keys.length || ai.state.chatgpt.signedIn));
 
 export async function loadState() { ai.state = await ask({ do: "state" }); }
 export async function loadChats() { ai.chats = (await ask({ do: "chats" })).chats; }
@@ -58,6 +62,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
     ai.draw?.("download");
     return;
   }
+  if (d.reading) { ai.draw?.("reading", d.reading); return; }
   if (d.done) {
     const c = ai.opened.get(d.chat);
     if (c) { c.records.set(d.done.id, d.done); c.leaf = d.done.id; }
@@ -68,6 +73,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   }
   const at = ai.live.get(d.id) ?? { chat: d.chat, id: d.id, text: "" };
   at.text = d.whole ?? at.text + (d.text ?? "");
+  at.far = d.far ?? at.far;
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
 });

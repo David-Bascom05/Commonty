@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
-import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, readyBox, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
 import { aiSettings, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -18,7 +18,7 @@ const PLACE = { device: "This device", helpers: "Your", own: "Your box", family:
 export function provenanceLine(p) {
   if (!p) return "";
   const place = p.route === "provider" ? `${p.name} · your ${p.name === "ChatGPT" ? "plan" : "key"}` : p.route === "community" ? PLACE.community : `${PLACE[p.route] ?? ""} ${p.name}`.trim();
-  const model = p.model ? localModels().find((m) => m.id === p.model.id)?.name ?? p.model.id : p.providerModel ?? "";
+  const model = p.model ? modelName(p.model.id) : p.providerModel ?? "";
   const bits = [place, model];
   if (p.proof === "promised") bits.push("signed image, not proven");
   if (p.leftOut?.length) bits.push(`${p.leftOut.join(", ")} left out`);
@@ -27,7 +27,16 @@ export function provenanceLine(p) {
 
 // links shown as their words and whole address, never followed
 const plainLinks = (s) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, t, u) => `${t} (${u})`);
-const body = (text) => el("div", { className: "ai-text" }, markdown(plainLinks(text), { link: () => null }));
+const copies = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { fail("Could not copy"); } };
+const body = (text) => {
+  const all = el("div", { className: "ai-text md" }, markdown(plainLinks(text), { link: () => null }));
+  for (const pre of all.querySelectorAll("pre")) {
+    const box = el("div", { className: "ai-code" });
+    pre.replaceWith(box);
+    box.append(pre, el("c-iconbutton", { icon: "copy", label: "Copy code", size: "small", onclick: () => copies(pre.textContent) }));
+  }
+  return all;
+};
 
 function path(c) {
   const out = [];
@@ -52,25 +61,31 @@ function leafUnder(c, id) {
   }
 }
 
+// how much of a long text this device's model has read
+const reading = (far) => el("c-meter", { percent: Math.round(far * 100), text: `${Math.round(far * 100)}%`, note: "read" });
+const answered = (live) => live.text ? body(live.text) : live.far ? reading(live.far) : el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" });
+
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
-// Where the next answer runs: this device's model, or a key and its model.
+// Where the next answer runs: the person's box, this device's model, or a key and its model.
 // The chat's own, else what the person last picked here, else the first
 const CHATGPT = "chatgpt";
 let picked = null;
 function picker(meta, changed) {
   const sel = el("c-select", { className: "ai-pick", label: "Model", bare: true, size: "small", options: [] });
-  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : "");
+  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
   const pin = () => {
     const [provider, model] = (sel.value ?? "").split("\n");
-    return provider ? { provider, model } : {};
+    return provider === "own" ? { routes: ["own"] } : provider ? { provider, model } : {};
   };
   let mine = meta?.pin ?? picked;
   sel.onchange = () => { mine = picked = pin(); changed(pin()); };
   let made = "";
   const fill = async () => {
     const own = readyModel();
-    const opts = own ? [{ value: "", label: `${own.name} · this device` }] : [];
+    const box = readyBox();
+    const opts = box ? [{ value: "own", label: `${box.model.name} · your box` }] : [];
+    if (own) opts.push({ value: "", label: `${own.name} · this device` });
     for (const k of ai.state?.keys ?? []) {
       if (!ai.names.has(k.id)) {
         try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
@@ -91,7 +106,7 @@ function picker(meta, changed) {
   };
   // filled again when a model or a key came or went
   const refresh = () => {
-    const now = JSON.stringify([readyModel()?.id, (ai.state?.keys ?? []).map((k) => k.id), ai.state?.chatgpt.signedIn && ai.state.chatgpt.email]);
+    const now = JSON.stringify([readyModel()?.id, readyBox()?.model.id, (ai.state?.keys ?? []).map((k) => k.id), ai.state?.chatgpt.signedIn && ai.state.chatgpt.email]);
     if (now !== made) { made = now; fill(); }
   };
   return { el: sel, pin, refresh };
@@ -101,13 +116,12 @@ function picker(meta, changed) {
 // takes what is being typed
 function composer(chatId, meta) {
   const kept = draft(chatId);
-  const editing = { on: false, parent: null };
   let images = [];
   const box = el("textarea", { rows: 1, placeholder: "Message", ariaLabel: "Message", autofocus: true }); // grows with what is typed, in the composer's own frame
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 260)}px`; };
   const refused = el("div", { className: "ai-refused" });
   kept.said = () => refused.replaceChildren(...(kept.refused ? [el("c-notice", { tone: "warn", text: `Not saved: ${kept.refused}` })] : []));
-  kept.read().then((text) => { if (!box.value && text) { box.value = text; grow(); } kept.said(); }).catch(fail);
+  kept.read().then((text) => { if (!box.value && text) { box.value = text; grow(); canSend(); ahead(); } kept.said(); }).catch(fail);
   const attached = el("div", { className: "ai-attached" });
   const fileIn = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", multiple: true, hidden: true }); // the system's file chooser, never shown
   fileIn.onchange = () => {
@@ -117,6 +131,7 @@ function composer(chatId, meta) {
       rd.onload = () => {
         const [head, data] = String(rd.result).split(",");
         images.push({ mime: head.slice(5, head.indexOf(";")), data });
+        canSend();
         attached.append(el("img", { className: "ai-thumb", alt: f.name, src: rd.result }));
       };
       rd.readAsDataURL(f);
@@ -126,26 +141,69 @@ function composer(chatId, meta) {
   const attach = el("c-iconbutton", { icon: "plus", label: "Attach a picture", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
   const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }));
-  // this device's model reads text only, and ChatGPT takes no pictures from apps
-  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; });
-  const send = async (again = null) => {
-    if (writing(chatId) || (!again && !box.value.trim() && !images.length)) return;
-    const c = chatId ? ai.opened.get(chatId) : null;
-    const text = again ? "" : box.value;
-    const sent = again ? [] : images;
-    const parent = again ? again.parent : editing.on ? editing.parent : c?.leaf ?? null;
+  // a device's and a box's model read text only, and ChatGPT takes no pictures from apps
+  const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
+  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; ahead(); });
+  // A long text is read by this device's model as soon as it is there, not only once it is sent
+  const LONG = 800;
+  const read = { text: "", parent: null, refused: null, done: false, timer: 0 };
+  const far = el("div", { className: "ai-reading", hidden: true });
+  const showFar = (of) => {
+    far.hidden = of === null;
+    if (of !== null) far.replaceChildren(reading(of), el("c-button", { label: "Cancel", variant: "quiet", size: "small", onclick: () => { read.refused = read.text; stopAhead(); } }));
+  };
+  const stopAhead = () => {
+    if (!read.text) return;
+    read.text = "";
+    showFar(null);
+    ask({ do: "readStop" }).catch(fail);
+  };
+  const parentNow = () => (chatId ? ai.opened.get(chatId)?.leaf : null) ?? null;
+  const ahead = () => {
+    clearTimeout(read.timer);
+    // changed while it is read: that ends at once, and what is there after a pause is read on from what stayed the same
+    if (read.text && !read.done && box.value !== read.text) stopAhead();
+    read.timer = setTimeout(async () => {
+      const [text, parent] = [box.value, parentNow()];
+      if (!box.isConnected || writing(chatId)) return;
+      if (read.refused !== null && !text.startsWith(read.refused)) read.refused = null;
+      const goesOn = read.text && text.startsWith(read.text) && parent === read.parent;
+      if (text.length < LONG || elsewhere() || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
+      if (goesOn && text.length - read.text.length < LONG) return;
+      Object.assign(read, { text, parent, done: false });
+      try {
+        await kept.read();
+        // changed, sent or left meanwhile
+        if (read.text !== text || !box.isConnected) return;
+        await ask({ do: "read", chat: chatId ?? kept.chat, parent, text });
+      } catch { showFar(null); } // sent, it is read all the same
+    }, 500);
+  };
+  const empty = () => !box.value.trim() && !images.length;
+  const canSend = () => { if (!writing(chatId)) act.disabled = empty(); };
+  // what was typed; an answer to be given again; or an earlier message with other words, and what was typed stays
+  const send = async ({ again = null, edited = null } = {}) => {
+    if (writing(chatId) || (!again && !edited && empty())) return;
+    const text = again ? "" : edited ? edited.text : box.value;
+    const sent = again ? [] : edited ? edited.images : images;
+    const parent = (again ?? edited)?.parent ?? (again || edited ? null : parentNow());
     act.disabled = true;
     try {
       await kept.read();
       await kept.save();
       const r = await ask({ do: "send", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin: where.pin() });
-      if (!again) {
+      if (!again && !edited) {
         kept.sent();
         box.value = "";
+        Object.assign(read, { text: "", refused: null });
+        showFar(null);
         images = [];
         attached.replaceChildren();
-        editing.on = false;
         grow();
+      } else if (box.value) {
+        // the app lets a chat's draft go with any message: what is still typed here is kept again
+        kept.on = null;
+        kept.type(box.value);
       }
       let oc = ai.opened.get(r.chat);
       if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
@@ -159,38 +217,64 @@ function composer(chatId, meta) {
       ai.chats = [{ id: r.chat, title: r.meta.title, at: r.meta.at }, ...(ai.chats ?? []).filter((x) => x.id !== r.chat)];
       if (chatId !== r.chat) go("ai", { chat: r.chat });
       else ai.draw?.();
-    } catch (e) { fail(e); } finally { act.disabled = false; }
+      return true;
+    } catch (e) { fail(e); return false; } finally { act.disabled = false; canSend(); }
   };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-  box.addEventListener("input", () => { grow(); kept.type(box.value); });
-  const wrap = el("div", { className: "ai-composer" }, attached, box, el("div", { className: "ai-bar" },
+  box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
+  const wrap = el("div", { className: "ai-composer" }, attached, box, far, el("div", { className: "ai-bar" },
     attach, where.el, el("span", { className: "grow" }),
     act), fileIn);
   const button = () => {
     where.refresh();
+    ahead();
     const w = writing(chatId);
     // made again only when it changes: it keeps its focus
-    if (act.label !== (w ? "Stop" : "Send")) act.update({ label: w ? "Stop" : "Send", icon: w ? "x" : "up" });
+    if (act.label !== (w ? "Stop" : "Send")) act.update({ label: w ? "Stop" : "Send", icon: w ? "stop" : "up" });
+    if (w) act.disabled = false;
+    canSend();
     act.onclick = w ? () => ask({ do: "stop", id: w.id }).catch(fail) : () => send();
   };
   button();
   return {
     el: el("div", { className: "ai-foot-bar" }, refused, plan, wrap),
     button, send,
-    edit(r) {
-      box.value = words(r);
-      Object.assign(editing, { on: true, parent: r.parent ?? null });
-      grow();
-      box.focus();
+    far(of) {
+      if (of.chat !== (chatId ?? kept.chat) || !read.text) return;
+      read.done = of.far === null;
+      showFar(of.far);
     },
+    // the page is left: what is typed is kept, and read on from there when it is back
+    leave() { clearTimeout(read.timer); if (!read.done) stopAhead(); },
   };
 }
 
-function message(c, r, comp, redraw) {
+// an earlier message, changed where it stands
+function editor(r, comp, close) {
+  const box = el("textarea", { ariaLabel: "Edit message", rows: 1, value: words(r) }); // grows with its words, in the message's own frame
+  const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 400)}px`; };
+  const images = (r.parts ?? []).filter((p) => p.type === "image").map(({ mime, data }) => ({ mime, data }));
+  const send = async () => { if (box.value.trim() && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images } })) close(); };
+  box.addEventListener("input", grow);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+  });
+  const node = el("div", { className: "ai-you ai-editing" }, box, el("div", { className: "ai-edit-foot" },
+    el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close }), el("c-button", { label: "Send", size: "small", onclick: send })));
+  return { id: r.id, node, focus() { grow(); box.focus(); } };
+}
+
+function message(c, r, comp, redraw, edit) {
   if (r.role === "user") {
+    if (edit.now?.id === r.id) return edit.now.node;
     const pics = (r.parts ?? []).filter((p) => p.type === "image").map((p) => el("img", { className: "ai-pic", alt: "Attached picture", src: `data:${p.mime};base64,${p.data}` }));
     return el("div", { className: "ai-you" }, pics.length ? el("div", { className: "ai-pics" }, ...pics) : null, words(r),
-      el("c-iconbutton", { className: "ai-edit", icon: "pen", label: "Edit", size: "small", onclick: () => comp.edit(r) }));
+      el("c-iconbutton", { className: "ai-edit", icon: "pen", label: "Edit", size: "small", onclick: () => {
+        edit.now = editor(r, comp, () => { edit.now = null; redraw(); });
+        redraw();
+        edit.now.focus();
+      } }));
   }
   const sib = siblings(c, r);
   const at = sib.findIndex((x) => x.id === r.id);
@@ -198,14 +282,23 @@ function message(c, r, comp, redraw) {
     words(r) ? body(words(r)) : null,
     r.error ? el("c-notice", { tone: "warn", text: r.error }) : null,
     el("div", { className: "ai-foot" },
-      r.provenance ? el("span", { className: "ai-where", text: provenanceLine(r.provenance) }) : null,
-      el("span", { className: "grow" }),
       sib.length > 1 ? el("span", { className: "ai-branch" },
         el("c-iconbutton", { icon: "back", label: "Previous answer", size: "small", disabled: at === 0, onclick: () => { if (at > 0) { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } } }),
         `${at + 1}/${sib.length}`,
         el("c-iconbutton", { icon: "next", label: "Next answer", size: "small", disabled: at === sib.length - 1, onclick: () => { if (sib[at + 1]) { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } } })) : null,
-      el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: async () => { try { await navigator.clipboard.writeText(words(r)); toast("Copied"); } catch { fail("Could not copy"); } } }),
-      el("c-iconbutton", { icon: "again", label: "Answer again", size: "small", onclick: () => comp.send(r) })));
+      el("c-iconbutton", { icon: "copy", label: "Copy", size: "small", onclick: () => copies(words(r)) }),
+      el("c-iconbutton", { icon: "again", label: "Answer again", size: "small", onclick: () => comp.send({ again: r }) }),
+      r.provenance ? el("span", { className: "ai-where", text: provenanceLine(r.provenance) }) : null));
+}
+
+// the chats by when they were last used, the newest first
+function byDay(chats) {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const since = [["Today", 0], ["Yesterday", 1], ["Previous 7 days", 7], ["Older", Infinity]];
+  const groups = since.map(([label, days]) => ({ label, from: day.getTime() / 1000 - days * 86400, chats: [] }));
+  for (const c of chats) groups.find((g) => c.at >= g.from).chats.push(c);
+  return groups.filter((g) => g.chats.length);
 }
 
 // beside every page of AI's: New chat, the chats, Settings
@@ -218,7 +311,7 @@ export function sidebar(here, current) {
   const chats = ai.chats ?? [];
   return el("aside", { className: "ai-side" },
     nav([{ key: "new", label: "New chat", icon: "plus" }], here === "ai" && !current ? "new" : "", "AI", () => go("ai")),
-    el("div", { className: "ai-recents" }, chats.length ? nav(chats.map((c) => ({ key: c.id, label: c.title || "New chat" })), current ?? "", "Chats", (id) => go("ai", { chat: id })) : null),
+    el("div", { className: "ai-recents" }, ...byDay(chats).flatMap((g) => [el("h2", { text: g.label }), nav(g.chats.map((c) => ({ key: c.id, label: c.title || "New chat" })), current ?? "", `Chats, ${g.label}`, (id) => go("ai", { chat: id }))])),
     nav([{ key: "settings", label: "Settings", icon: "gear" }], here === "settings" ? "settings" : "", "AI's settings", () => go("aiSettings")));
 }
 
@@ -233,19 +326,25 @@ const aiScreen = {
     let shown = "";
     let thread = null;
     let scroller = null;
+    let down = null;
+    const edit = { now: null };
+    const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+    const toEnd = () => { scroller.scrollTop = scroller.scrollHeight; };
     const main = el("main", { className: "ai-main" });
     const redraw = (what, live) => {
       // a word: only the answer it belongs to, and the page follows it if it was at its end
       if (what === "words") {
         const node = thread?.querySelector(`[data-live="${live.id}"]`);
         if (node) {
-          const end = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
-          node.replaceChildren(body(live.text));
-          if (end) scroller.scrollTop = scroller.scrollHeight;
+          const end = atEnd();
+          node.replaceChildren(answered(live));
+          if (end) toEnd();
+          down.hidden = atEnd();
           return;
         }
         if (live.chat !== chatId) return;
       }
+      if (what === "reading") { comp?.far(live); return; }
       if (!ai.state) return;
       const now = canAnswer() ? "chat" : "start";
       if (now === "start") {
@@ -263,7 +362,9 @@ const aiScreen = {
         shown = now;
         comp = composer(chatId, chatId ? ai.opened.get(chatId)?.meta : null);
         thread = el("div", { className: "ai-column" });
-        scroller = el("div", { className: "ai-scroll" }, thread);
+        scroller = el("div", { className: "ai-scroll", onscroll: () => { down.hidden = atEnd(); } }, thread);
+        down = el("c-iconbutton", { className: "ai-down", icon: "down", label: "To the end", variant: "edge", size: "small", hidden: true, onclick: toEnd });
+        comp.el.prepend(down);
         main.className = `ai-main${chatId ? "" : " middle"}`;
         main.replaceChildren(...(chatId ? [scroller] : []), comp.el);
         fresh = true;
@@ -278,16 +379,21 @@ const aiScreen = {
       const c = chatId ? ai.opened.get(chatId) : null;
       if (c) {
         const w = writing(chatId);
+        // what is read stays where it is; a new question is followed
+        const end = fresh || atEnd() || (w && !thread.querySelector(`[data-live="${w.id}"]`));
+        const typing = edit.now?.node.contains(document.activeElement);
         thread.replaceChildren(
           el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
             el("c-iconbutton", { icon: "trash", label: "Delete this chat", onclick: () => removeChat(chatId) })),
-          ...path(c).map((r) => message(c, r, comp, redraw)),
-          ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, w.text ? body(w.text) : el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" }))] : []));
-        requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
+          ...path(c).map((r) => message(c, r, comp, redraw, edit)),
+          ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, answered(w))] : []));
+        if (typing) edit.now?.focus();
+        if (end) requestAnimationFrame(toEnd);
       }
       comp.button();
     };
     ai.draw = redraw;
+    ai.left = () => comp?.leave();
     // the chat's own model is known before its composer is made
     const known = !chatId || ai.opened.has(chatId);
     if (known) redraw();
@@ -300,7 +406,7 @@ const aiScreen = {
     const { draw } = ai;
     Promise.all([loadState(), loadChats()]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
   },
-  leave() { ai.draw = null; sendNow(); },
+  leave() { ai.left?.(); ai.left = ai.draw = null; sendNow(); },
 };
 
 function removeChat(id) {

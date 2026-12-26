@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 pub mod chatgpt;
 pub mod endpoint;
+pub mod boxes;
 mod keys;
 mod local;
 pub use local::{engine_process, ENGINE_FLAG};
@@ -253,8 +254,8 @@ fn sent(r: &Request, whole: Option<Duration>) -> Result<(u16, Box<dyn BufRead + 
     }
 }
 
-/// Runs a job where the router chose: a provider with the member's key.
-/// or this device's own model
+/// Runs a job where the router chose: a provider with the member's key,
+/// this device's own model, or the member's own box
 pub struct AppRunner<'a> {
     pub device: &'a Device,
     /// a chat's next message is read on from the last; a program's request
@@ -278,14 +279,28 @@ impl Runner for AppRunner<'_> {
                 Ok((done, Ran { provider_model: Some(on.model.clone()), request_id: id, name: Some(name.to_string()), ..Default::default() }))
             }
             Route::Device => local::run(self.device, &on.model, job, self.remember, out),
+            Route::Own => boxes::run(self.device, on, job, self.remember, out),
             _ => Err("this route is not reachable from this device yet".into()),
         }
     }
 }
 
-/// The candidates this device can offer: its own model, and each provider key for the model asked
+/// The model already on this device that may answer another part of the app
+/// (Monty), where AI is on and may run here. Nothing is downloaded for it
+pub fn on_this_device(d: &Device) -> Option<String> {
+    let set = d.ai_settings();
+    (set.on && set.where_.allows(Route::Device)).then(|| local::candidates(d).into_iter().next().map(|c| c.model))?
+}
+
+/// `job` asked of the `on_this_device` model
+pub fn run_on_this_device(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String> {
+    local::run(d, model, job, false, out).map(|(done, _)| done)
+}
+
+/// The candidates this device can offer: its own model, the member's boxes, and each provider key for the model asked
 pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate> {
     let mut all = local::candidates(d);
+    all.extend(boxes::candidates(d));
     if let Some(model) = model {
         all.extend(keys.iter().map(|k| at_provider(&k.id, model)));
     }
@@ -294,6 +309,15 @@ pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidat
 
 fn at_provider(name: &str, model: &str) -> Candidate {
     Candidate { route: Route::Provider, name: name.into(), model: model.into(), rank: 100, good: true, wait: 1.0, speed: 50.0, proof: Proof::Own }
+}
+
+/// Nothing chosen: this device's own model where it has one, as the page
+/// says, so a chat never goes to a box because one became ready. A model asked
+/// for by its name is answered where it is
+fn here_first(limit: &mut Limit, all: &[Candidate]) {
+    if limit.routes.is_none() && limit.provider.is_none() && all.iter().any(|c| c.route == Route::Device && limit.model.as_ref().is_none_or(|m| *m == c.model)) {
+        limit.routes = Some(vec![Route::Device]);
+    }
 }
 
 fn tell(detail: &Value) {
@@ -515,6 +539,7 @@ trait AiDevice {
     fn ai_chat(&self, id: &str) -> Result<Chat, String>;
     fn ai_meta(&self, id: &str) -> Meta;
     fn ai(&self, action: &Value) -> Result<Value, String>;
+    fn ai_read(&self, action: &Value) -> Result<Value, String>;
     fn ai_send(&self, action: &Value) -> Result<Value, String>;
 }
 
@@ -616,6 +641,7 @@ impl AiDevice for Device {
                     "endpoint": { "offered": endpoint::OFFERED, "port": endpoint::port(self) },
                     "chatgpt": chatgpt::state(self),
                     "local": local::state(self),
+                    "boxes": boxes::state(self),
                 }))
             }
             Some("set") => {
@@ -707,6 +733,12 @@ impl AiDevice for Device {
             Some("pause") => local::pause(),
             Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
             Some("warm") => local::warm(self),
+            Some("read") => self.ai_read(action),
+            Some("readStop") => {
+                local::stop_reading();
+                Ok(json!({ "ok": true }))
+            }
+            Some(what @ ("boxOn" | "boxOff" | "boxGet" | "boxStop" | "boxRemove")) => boxes::model(self, action["box"].as_str().ok_or("which box")?, &what[3..].to_lowercase()),
             Some("open") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 let ch = self.ai_chat(id)?;
@@ -776,6 +808,21 @@ impl AiDevice for Device {
         }
     }
 
+    /// A long message still being typed, read by this device's model before it is sent. Nothing of it is kept
+    /// here, and the model has it as it has a chat: until a lock, or until it is let go
+    fn ai_read(&self, action: &Value) -> Result<Value, String> {
+        let text = action["text"].as_str().filter(|t| t.len() <= MOST_TEXT).ok_or("no text to read")?;
+        if !self.ai_settings().on {
+            return Err("Turn AI on first".into());
+        }
+        let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
+        let mut ch = self.ai_chat(&chat_id)?;
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: false };
+        let id = q.id.clone();
+        ch.add(q);
+        local::read(self, ch.messages(&id), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+    }
+
     /// A message sent: kept at once, answered behind, streamed to the window
     fn ai_send(&self, action: &Value) -> Result<Value, String> {
         let text = action["text"].as_str().unwrap_or("");
@@ -820,11 +867,11 @@ impl AiDevice for Device {
             }
         }
         if meta.pin.provider.is_none() {
-            if local::candidates(self).is_empty() {
+            if local::candidates(self).is_empty() && boxes::candidates(self).is_empty() && meta.pin.routes.is_none() {
                 return Err("Download a model or add a provider key first".into());
             }
             if parts.iter().any(|p| matches!(p, Part::Image { .. })) {
-                return Err("The model on this device reads text only".into());
+                return Err("This model reads text only".into());
             }
         }
         // the question kept first (unless the last answer is asked again)
@@ -853,6 +900,11 @@ impl AiDevice for Device {
         write(self, &chat_id, &ch, meta.pin.clone(), r)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
+}
+
+/// The same for a message read before it is sent and for its answer: the room left for one decides what is read
+fn limits() -> Limits {
+    Limits { max_output: 16_000, ..Default::default() }
 }
 
 /// How often an answer is saved while it is written, against a crash; a lock saves it as it is
@@ -887,17 +939,22 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
         note_writing(d);
         let id = held(&w.record).id.clone();
         let (keys, model) = (d.ai_keys(), pin.model.clone().filter(|_| pin.provider.is_some()));
+        if pin.routes.as_deref() == Some(&[Route::Own]) {
+            boxes::wait_for(s, &|| held(&w.stop).is_none());
+        }
         let mut cands = candidates(d, &keys, model.as_deref());
         if let Some(model) = model.as_deref().filter(|_| pin.provider.as_deref() == Some(api::ID)) {
             cands.push(at_provider(api::ID, model));
         }
+        let mut pin = pin;
+        here_first(&mut pin, &cands);
         let runner = AppRunner { device: d, remember: true, keys: &keys, http: &Https };
         let mut said = so_far;
         if !said.is_empty() {
             tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
         }
         let mut kept = Instant::now();
-        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { max_output: 16_000, ..Default::default() } };
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: limits() };
         let result = engine::answer(ask, &runner, &mut |e| {
             // once stopped, by the person or a lock, nothing more is added
             let stop = held(&w.stop);
@@ -908,6 +965,9 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
                 said.push_str(text);
                 held(&w.record).parts = vec![Part::Text { text: said.clone() }];
                 tell(&json!({ "chat": w.chat, "id": id, "text": text }));
+            }
+            if let Event::Reading { read, all } = e {
+                tell(&json!({ "chat": w.chat, "id": id, "far": f64::from(read) / f64::from(all.max(1)) }));
             }
             drop(stop);
             if kept.elapsed() > KEPT_EVERY {

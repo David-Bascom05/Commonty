@@ -90,6 +90,19 @@ impl Default for Limits {
     }
 }
 
+/// What an answer is held to (Monty's decisions, docs/design/monty.md)
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Shape {
+    /// GBNF, its rule `root`: the answer can be nothing else
+    pub grammar: String,
+    /// an answer that begins with this makes a choice right after it, up to
+    /// the next space or bracket: told with what else it could have been
+    /// (`Event::Choice`)
+    #[serde(default)]
+    pub choice: String,
+}
+
 /// How to load a checked model file: what fitting it to the hardware
 /// decided (AI's `fit` makes one; Dictation's is fixed per model).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,7 +135,17 @@ pub enum Job {
         /// session uses it
         #[serde(default)]
         slot: Option<u32>,
+        #[serde(default)]
+        shape: Option<Shape>,
+        /// the first message is the same in many asks: what the model read of
+        /// it is kept for the next one, and must hold nothing of a person
+        #[serde(default)]
+        start: bool,
     },
+    /// a conversation whose last message is still being typed, read and not
+    /// answered: the `Generate` of it with a slot and the same limits goes on
+    /// from there. Only this device's own engine does it
+    Read { messages: Vec<Message>, limits: Limits },
     Embed { texts: Vec<String> },
     /// text to speech on the device (answer 10)
     Speak { text: String, voice: String },
@@ -142,8 +165,13 @@ pub enum Job {
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum Event {
     Text { text: String },
+    /// the conversation is still being read: tokens, of those not read before
+    Reading { read: u32, all: u32 },
     /// a tool call, whole (backends gather the streamed pieces)
     ToolCall { call: ToolCall },
+    /// what could have stood at `Shape::choice`, with its probability, the
+    /// likeliest first
+    Choice { options: Vec<(String, f64)> },
     Embedding { index: usize, vector: Vec<f32> },
     /// 16-bit mono PCM at `rate` Hz
     Audio { rate: u32, samples: Vec<i16> },

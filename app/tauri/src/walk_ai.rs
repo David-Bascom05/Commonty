@@ -20,12 +20,18 @@ struct World {
     getting: bool,
     /// ChatGPT: "", "waiting" for the browser, or "in"
     chatgpt: &'static str,
+    /// the person's box: none yet, and what it has of its model
+    here: Option<(u64, bool)>,
+    /// whether the person turned AI on there
+    box_on: bool,
     /// the answers being written: their chat and record
     writing: Vec<(String, Value)>,
 }
 
 const LARGE: u64 = 2_740_937_888;
 const MODEL: u64 = 1_280_835_840;
+/// a box's
+const BOX: u64 = 12_109_566_624;
 
 fn local(w: &World) -> Value {
     let m = |id: &str, name: &str, size: u64, got: u64, missing: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size, "missing": missing });
@@ -62,6 +68,8 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             got: 0,
             getting: false,
             chatgpt: "",
+            here: None,
+            box_on: false,
             writing: vec![],
         });
     }
@@ -78,6 +86,16 @@ static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10
 
 fn next() -> String {
     hex(NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+}
+
+/// AI is on, and the person's box has its model
+pub fn box_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.box_on && w.here == Some((BOX, false)))
+}
+
+/// AI is on, and this device has its model
+pub fn device_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.got == MODEL)
 }
 
 pub fn ai(action: &Value) -> Result<Value, String> {
@@ -136,6 +154,26 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             });
             Ok(json!({ "ok": true }))
         }
+        // the walk's own: a box is the person's from here on
+        Some("walkBox") => {
+            w.here = Some((0, false));
+            drop(g);
+            tell(json!({ "local": true }));
+            Ok(json!({ "ok": true }))
+        }
+        Some(what @ ("boxOn" | "boxOff")) => {
+            w.box_on = what == "boxOn";
+            Ok(json!({ "ok": true }))
+        }
+        // half of it at first, all of it once it is asked for again
+        Some("boxGet") => {
+            w.here = Some(if w.here.is_some_and(|h| h.0 > 0) { (BOX, false) } else { (BOX / 2, true) });
+            Ok(json!({ "ok": true }))
+        }
+        Some("boxStop") => {
+            w.here = w.here.map(|h| (h.0, false));
+            Ok(json!({ "ok": true }))
+        }
         Some("pause") => {
             w.getting = false;
             drop(g);
@@ -147,12 +185,27 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         Some("warm") => Ok(json!({ "ok": true })),
+        // a quarter is read, and the rest a moment later; one that asks to be cancelled waits for that
+        Some("read") => {
+            let (chat, waits) = (action["chat"].clone(), action["text"].as_str().unwrap_or("").starts_with("Cancel"));
+            std::thread::spawn(move || {
+                tell(json!({ "reading": { "chat": chat, "far": 0.25 } }));
+                if !waits {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    tell(json!({ "reading": { "chat": chat, "far": null } }));
+                }
+            });
+            Ok(json!({ "ok": true }))
+        }
+        Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
             "local": local(w),
+            "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "on": w.box_on, "getting": getting, "error": null,
+                "model": if !w.box_on { Value::Null } else { json!({ "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": BOX, "got": got, "ready": *got == BOX }) } })).collect::<Vec<_>>(),
         })),
         Some("set") => {
             if let Some(on) = action.get("on") {
@@ -267,6 +320,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
             let provider = meta["pin"]["provider"].is_string();
+            let own = meta["pin"]["routes"][0] == "own";
             let (chat2, a2, q2) = (chat.clone(), a.clone(), q.clone());
             std::thread::spawn(move || {
                 let text = "Measure the shelf twice, then mark the wall with a level. Drill into the studs, not the plaster between them: a stud sounds dull when you knock. Put the first screw in loosely, hang the shelf, and check the level again before you tighten both.";
@@ -286,6 +340,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     tell(json!({ "chat": chat2, "id": a2, "text": word }));
                 }
                 let mut prov = json!({ "route": "device", "name": "", "proof": "own", "model": { "id": "qwen3.5-2b", "quant": "Q4_K_M", "sha256": "" }, "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
+                if own {
+                    prov["route"] = json!("own");
+                    prov["name"] = json!("home");
+                    prov["model"]["id"] = json!("gpt-oss-20b");
+                }
                 if provider {
                     prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 }

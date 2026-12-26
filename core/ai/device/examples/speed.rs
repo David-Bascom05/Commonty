@@ -17,7 +17,7 @@ fn main() {
     let began = Instant::now();
     turn.load("", path.as_ref(), true).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
+    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None, shape: None, start: false };
     // about a page: 500 words
     let page = include_str!("../../../../docs/design/ai.md");
     let page = page.split_whitespace().take(500).collect::<Vec<_>>().join(" ");
@@ -37,4 +37,18 @@ fn main() {
         let (first, whole) = (first.unwrap_or_default().as_secs_f32(), began.elapsed().as_secs_f32());
         println!("{what}, {} words: first word after {first:.2} s, {:.1} words a second", text.split_whitespace().count(), all.split_whitespace().count() as f32 / (whole - first));
     }
+    // pasted, read while the question is typed, and sent when that is done
+    let Job::Generate { messages, limits, .. } = ask(&page, 120) else { return };
+    let began = Instant::now();
+    turn.run(&Job::Read { messages, limits }, &mut |_| Flow::Go).expect("read");
+    println!("the page read ahead: {:.1} s", began.elapsed().as_secs_f32());
+    let (began, mut first) = (Instant::now(), None);
+    turn.run(&ask(&long, 120), &mut |e| {
+        if matches!(e, Event::Text { .. }) {
+            first.get_or_insert_with(|| began.elapsed());
+        }
+        Flow::Go
+    })
+    .expect("an answer");
+    println!("then sent: first word after {:.2} s", first.unwrap_or_default().as_secs_f32());
 }

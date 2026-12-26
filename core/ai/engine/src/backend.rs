@@ -1,7 +1,7 @@
 //! The ggml engine as a `core/ai/runtime` backend: a loaded whisper model
 //! answers `Transcribe` jobs, a loaded GGUF chat model answers `Generate`
 //! jobs. One job at a time; the runtime's scheduler decides who goes next.
-use crate::{Ended, Llama, Sampling, Whisper};
+use crate::{Ended, Held, Llama, Sampling, Told, Whisper};
 use commonty_ai_runtime::backend::{
     Backend, Described, Done, Error, Event, Finish, Flow, Job, LoadSpec, Message, Role, Usage,
 };
@@ -137,27 +137,38 @@ impl Backend for Ggml {
                 }
                 Ok(Done { usage: Usage { prompt: 0, output: words }, finish })
             }
-            (Job::Generate { messages, tools, limits, slot }, Loaded::Llama(l)) => {
-                if !tools.is_empty() {
-                    return Err(Error::Unsupported("tool calls"));
-                }
+            (Job::Generate { messages, limits, .. } | Job::Read { messages, limits }, Loaded::Llama(l)) => {
+                let (only_read, remember, held) = match job {
+                    Job::Generate { tools, .. } if !tools.is_empty() => return Err(Error::Unsupported("tool calls")),
+                    Job::Generate { slot, shape, start, .. } => (false, slot.is_some(), Held { grammar: shape.as_ref().map(|s| s.grammar.as_str()), choice: shape.as_ref().map_or("", |s| &s.choice), start: *start }),
+                    _ => (true, true, Held::default()),
+                };
                 if messages.iter().any(|m| m.has_images()) {
                     return Err(Error::Unsupported("pictures"));
                 }
                 let mut turns = turns(messages);
                 let how = Sampling { temperature: limits.temperature.unwrap_or(0.0), top_p: limits.top_p.unwrap_or(1.0), seed: limits.seed.map_or_else(seed, |s| s as u32) };
-                // an empty piece is only the question whether to go on
-                let mut said = |t: &str| out(Event::Text { text: t.to_string() }) == Flow::Go;
+                let out = std::cell::RefCell::new(out);
+                let mut said = |t: Told<'_>| {
+                    let e = match t {
+                        Told::Read(read, all) => Event::Reading { read, all },
+                        Told::Text(t) => Event::Text { text: t.to_string() },
+                    };
+                    (out.borrow_mut())(e) == Flow::Go
+                };
+                let mut chose = |options| { (out.borrow_mut())(Event::Choice { options }); };
                 let answered = loop {
                     let said_to: Vec<(&str, &str)> = turns.iter().map(|(r, t)| (*r, t.as_str())).collect();
-                    match l.answer(&said_to, limits.max_output as usize, how, &mut said) {
+                    let most = limits.max_output as usize;
+                    let answered = if only_read { l.read(&said_to, most, &mut said) } else { l.answer_held(&said_to, most, how, held, &mut chose, &mut said) };
+                    match answered {
                         // a long chat goes on without its oldest messages
                         Err(crate::Error::Audio) if shorter(&mut turns) => {}
                         r => break r,
                     }
                 };
                 // only a chat that asked for a slot is remembered between its messages; anything else leaves nothing
-                if slot.is_none() {
+                if !remember {
                     l.forget();
                 }
                 let a = answered.map_err(|e| match e {
@@ -172,7 +183,7 @@ impl Backend for Ggml {
                 Ok(Done { usage: Usage { prompt: a.prompt, output: a.output }, finish })
             }
             (Job::Transcribe { .. }, _) => Err(Error::Unsupported("speech to text on this model")),
-            (Job::Generate { .. }, _) => Err(Error::Unsupported("chat on this model")),
+            (Job::Generate { .. } | Job::Read { .. }, _) => Err(Error::Unsupported("chat on this model")),
             (Job::Embed { .. }, _) => Err(Error::Unsupported("embeddings")),
             (Job::Speak { .. }, _) => Err(Error::Unsupported("speaking")),
         }
@@ -183,6 +194,23 @@ impl Backend for Ggml {
             l.forget();
         }
         Ok(())
+    }
+}
+
+impl Ggml {
+    /// What the model read of the newest `start`, given once
+    pub fn take_start(&self) -> Option<Vec<u8>> {
+        match self.state.lock().unwrap().as_mut() {
+            Some(State { model: Loaded::Llama(l), .. }) => l.take_start(),
+            _ => None,
+        }
+    }
+
+    /// What `take_start` gave when this same model was loaded before
+    pub fn give_start(&self, bytes: &[u8]) {
+        if let Some(State { model: Loaded::Llama(l), .. }) = self.state.lock().unwrap().as_mut() {
+            l.give_start(bytes);
+        }
     }
 }
 
