@@ -565,31 +565,39 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // graphics chip decodes) until then
   const heldPicture = before ?? el("canvas", { className: "mv-before", hidden: true, ariaHidden: "true" });
   if (before) video.addEventListener("playing", () => { if (nextSeek === null && leaving === null) letPictureGo(); }, { once: true });
-  let holding = 0, letGoAt = -Infinity;
-  // drawn, not only asked for: two frames of the page on (a hidden window
+  let holding = 0, letGoAt = -Infinity, landedAt = Infinity;
+  // handed to the screen, not only asked for: a task after the page's next
+  // frame (the frame after it cost each jump 20 ms more; a hidden window
   // draws none, and one that stopped drawing holds no jump back for long)
-  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
+  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => setTimeout(() => { clearTimeout(late); ok(); })); });
   // Whether the window gives the picture it shows: for a moment after a jump
   // it copies as nothing, and nothing would be held (black)
   const probe = el("canvas", { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
-  const gives = () => {
+  const gives = (of = video) => {
     probe.clearRect(0, 0, 1, 1);
-    probe.drawImage(video, 0, 0, 1, 1);
+    probe.drawImage(of, 0, 0, 1, 1);
     return probe.getImageData(0, 0, 1, 1).data[3] > 0;
   };
   const copyPicture = () => {
     const scale = Math.min(1, (overlay.clientWidth * devicePixelRatio) / video.videoWidth, (overlay.clientHeight * devicePixelRatio) / video.videoHeight);
-    heldPicture.width = Math.max(1, Math.round(video.videoWidth * scale));
-    heldPicture.height = Math.max(1, Math.round(video.videoHeight * scale));
-    heldPicture.getContext("2d").drawImage(video, 0, 0, heldPicture.width, heldPicture.height);
+    const [w, h] = [video.videoWidth, video.videoHeight].map((n) => Math.max(1, Math.round(n * scale)));
+    const g = heldPicture.getContext("2d");
+    // (made anew only for another size: it takes as long as the copy)
+    if (heldPicture.width !== w || heldPicture.height !== h) { heldPicture.width = w; heldPicture.height = h; } else g.clearRect(0, 0, w, h);
+    g.drawImage(video, 0, 0, w, h);
     heldPicture.full = true;
   };
   const holdPicture = async () => {
     const mine = ++holding;
     // (one begun again after its decoder stopped can stand there with nothing in it)
     if ((!heldPicture.hidden && heldPicture.full) || video.readyState < 2 || !video.videoWidth) return;
-    for (const since = performance.now(); !gives(); await new Promise((ok) => setTimeout(ok, 30))) if (performance.now() - since > 600 || mine !== holding) return;
-    copyPicture();
+    for (const since = performance.now(); ; await new Promise((ok) => setTimeout(ok, 30))) {
+      if (performance.now() - since > 600 || mine !== holding) return;
+      copyPicture();
+      // (played on for a while, it gives its picture)
+      if ((!video.paused && performance.now() - landedAt > 500) || gives(heldPicture)) break;
+      heldPicture.full = false;
+    }
     heldPicture.hidden = false;
     await drawn();
   };
@@ -635,6 +643,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     setTimeout(() => { if (mine === holding && !video.paused) go(); }, 10_000);
   };
   video.addEventListener("seeked", () => {
+    landedAt = performance.now();
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
     if (nextSeek === null) { letPictureGo(); return; }
     // the next one only once this one's picture is out: a jump begun in the
