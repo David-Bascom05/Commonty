@@ -17,7 +17,8 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed, PASSWORDS};
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
@@ -133,6 +134,8 @@ fn service_label(s: Service) -> &'static str {
         Service::Git => "Git",
         Service::Photos => "Photos",
         Service::Movies => "Movies",
+        PASSWORDS => "Passwords",
+        Service::Later(_) => "An app this version does not know",
     }
 }
 
@@ -143,6 +146,8 @@ fn thing_word(s: Service) -> &'static str {
         Service::Git => "Repository",
         Service::Photos => "Album",
         Service::Movies => "Library",
+        PASSWORDS => "Folder",
+        Service::Later(_) => "Item",
     }
 }
 
@@ -152,6 +157,15 @@ fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
         Where::Service(s) => (Some(*s), service_label(*s).into(), format!("All of {title}'s {}", service_label(*s))),
         // services do not name their things to the record: a short id
         Where::Thing(s, t) => (Some(*s), format!("{} {}", thing_word(*s), &hex::encode(t)[..8]), thing_word(*s).into()),
+    }
+}
+
+// a grant this version can show: one of a kind it has no name for counts in the
+// record like the rest (access.rs, `Later`), and is left out of the page
+fn shown(at: &Where) -> bool {
+    match at {
+        Where::Everything => true,
+        Where::Service(s) | Where::Thing(s, _) => *s == PASSWORDS || !matches!(s, Service::Later(_)),
     }
 }
 
@@ -275,7 +289,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let grants: Vec<Value> = a
                 .grants
                 .iter()
-                .filter(|g| matches!(g.who, AWho::Person(p) if p == k))
+                .filter(|g| matches!(g.who, AWho::Person(p) if p == k) && shown(&g.at))
                 .map(|g| grant_view(a, me, g, &title))
                 .collect();
             let roles: Vec<Value> = ROLES
@@ -309,7 +323,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let grants: Vec<Value> = a
                 .grants
                 .iter()
-                .filter(|g| matches!(g.who, AWho::Team(x) if x == t.id))
+                .filter(|g| matches!(g.who, AWho::Team(x) if x == t.id) && shown(&g.at))
                 .map(|g| grant_view(a, me, g, &title))
                 .collect();
             teams.push(json!({
@@ -325,7 +339,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
     }
     // the things the record knows of, for a grant on one of them
     let mut things: Vec<Value> = Vec::new();
-    for at in a.grants.iter().map(|g| g.at).chain(a.keys.iter().map(|k| k.at)) {
+    for at in a.grants.iter().map(|g| g.at).chain(a.keys.iter().map(|k| k.at)).filter(shown) {
         if let Where::Thing(s, _) = at {
             let j = where_json(&at);
             if !things.iter().any(|t| t["at"] == j) {
@@ -596,9 +610,68 @@ pub trait OrgExt {
     fn save_org_pins(&self, pins: &Pins) -> Result<(), String>;
     fn load_access_seen(&self, users: &Users) -> Result<(), String>;
     fn save_access_seen(&self, users: &Users) -> Result<(), String>;
+    /// The checked record a shared space is of, this account, and whose it is
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
+    /// Who sees one shared thing, with what they may do, and who may be added:
+    /// an album's people, a password folder's
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String>;
+    /// Somebody given one shared thing, to read it or to write in it, or
+    /// (None) taken off it again: asks for the PIN. The people as they are then
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String>;
 }
 
 impl OrgExt for Device {
+    fn thing_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let record = ns.parsed().map_err(|e| e.message())?.0;
+        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
+        Ok((chain.access, account, chain.create.whose))
+    }
+
+    fn thing_people(&self, ns: &Namespace) -> Result<Value, String> {
+        let (a, me, _) = self.thing_access(ns)?;
+        let (_, service, thing) = ns.parsed().map_err(|e| e.message())?;
+        let at = Where::Thing(service, thing);
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]));
+        let mut people: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
+        for g in &a.grants {
+            if let AWho::Person(p) = g.who { if !people.contains(&p) { people.push(p); } }
+        }
+        let manage = allows(&a, &me, &at, Rung::Manage);
+        let mut members = Vec::new();
+        let mut others = Vec::new();
+        for k in people {
+            let l = rung_level(&a, &k, &at);
+            let invited = a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == k) && g.at == at);
+            if l >= level(Rung::Read) {
+                members.push(json!({ "key": hex::encode(k), "username": name_of(&k), "me": k == me,
+                    "rung": if l >= level(Rung::Write) { "write" } else { "read" },
+                    "invited": invited, "canRemove": manage && invited && k != me }));
+            } else if manage {
+                others.push(json!({ "key": hex::encode(k), "username": name_of(&k) }));
+            }
+        }
+        Ok(json!({ "members": members, "others": others, "canManage": manage }))
+    }
+
+    fn thing_share(&self, ns: &Namespace, person: &str, rung: Option<&str>, pin: Option<Zeroizing<String>>) -> Result<Value, String> {
+        hex_key(person)?;
+        let (id, at, who) = (ns.record.clone(), commonty_app_core::org::At::Thing(ns.service.clone(), ns.thing.clone()), commonty_app_core::org::Who::Person(person.into()));
+        let made = self.org(&match rung {
+            Some(r) => Org::Grant { id, who, rung: if r == "write" { "write" } else { "read" }.into(), at, pin },
+            None => Org::Ungrant { id, who, at, pin },
+        })?;
+        // the grant is made: what cannot be read back is not its failure
+        let mut v = self.thing_people(ns).unwrap_or_else(|e| json!({ "unkept": e }));
+        if let Some(e) = made["syncError"].as_str() {
+            v["unkept"] = json!(e);
+        }
+        Ok(v)
+    }
+
     /// Settings, an organisation: listing, reading, founding and every
     /// change. The action was checked at the window's edge (core's org.rs)
     fn org(&self, action: &Org) -> Result<Value, String> {

@@ -3,6 +3,8 @@
 //! unlock (the key store's PIN step) and its settings, built on the device
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
+pub mod checks;
+pub mod folders;
 pub mod icons;
 pub mod passwords;
 
@@ -11,6 +13,7 @@ pub mod prelude {
     pub use crate::passwords::PasswordsExt;
 }
 
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
@@ -32,6 +35,16 @@ impl Service for Passwords {
     // after a sync: the files of attachments no entry names any more
     fn client_synced(&self, device: &Device, _: &Client) {
         passwords::let_files_go(device);
+    }
+    // after the unlock's sync, and whenever one changes: the folders shared with the member
+    fn after_unlock(&self, device: &Device) {
+        passwords::folders_read(device, None);
+    }
+    fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
+        folders::is_one(ns).then(|| {
+            passwords::folders_read(device, Some(ns));
+            Ok(())
+        })
     }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {

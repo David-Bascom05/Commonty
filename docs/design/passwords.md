@@ -431,6 +431,16 @@ Commonty decides; Bitwarden displays.
   the same dialog as Files: to people, a team, a family or an
   organisation, at Read (view) or Write (edit). Guests cannot be chosen.
   Sharing with someone new asks the PIN again (accounts.md, Signing in).
+- As built (`app/passwords`, `folders.rs`): a folder is a shared space of the
+  record's kind `kind-4`, made in an organisation or a family. In it `name` is
+  the folder's name and `items/<id>.json` an entry. "New shared folder" is
+  offered by itself where the users service, everybody's app and the boxes say
+  they know the kind (accounts.md, The access record). What was last read is
+  kept on the device sealed to its key, and goes with the grant or when
+  Passwords is turned off. An entry changed by two people at once is kept twice,
+  the second named "(changed at the same time)". Not yet: a team chosen in the
+  screen, files attached to an entry in a folder, the list of what somebody
+  taken off could see, and a leaving member's own copies.
 - The folder's items live in its namespace, whose keys go only to those
   the grant reaches, through MLS (accounts.md, Keys follow grants). That
   is where other people's keys come in, and only from their signed account
@@ -696,6 +706,28 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   nothing is read. Turning it off on this device keeps the tile and the
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
+
+### Weak and reused passwords
+
+Worked out on the device each time the entries are read (`app/passwords`,
+`checks.rs`): nobody is asked, nothing is kept, and the window is told which
+entries, never a password. Weak: on the list of common passwords the app has,
+or fewer than 10^8 guesses with the entry's name and user name known. Reused:
+the same password on another login, shared folders included, Trash not. Such an
+entry says so, with the names of the others that have the same one, and "Weak or
+reused" lists them, in the sidebar only while there are any.
+
+### Leaked passwords
+
+Only where a person turns on "Look for leaked passwords" in Passwords' settings,
+as it asks an outside service, haveibeenpwned.com (`core/passwords`, `leaks.rs`).
+It is given the first five characters of a password's SHA-1 and answers with
+every hash it knows that begins so, some hundreds; the device looks for its own
+among them. Neither a password nor a whole hash leaves the device, nor a name, a
+website or who asks beyond the address the question comes from. The answer is
+padded, so that its length says nothing on the line. What was found is kept in
+memory until Passwords closes. A lookup that fails says so: it is never taken
+for a password that did not leak.
 
 ### An unfinished entry
 
