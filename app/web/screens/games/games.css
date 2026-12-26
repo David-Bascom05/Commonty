@@ -79,8 +79,11 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .games-page .open .fields.end { mask-image: none; }
 .games-page .open .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; text-align: right; min-width: 190px; }
-.games-page .open .refusal { margin: 0; color: var(--del-ink); font-weight: 600; }
+/* as wide as its column is without it, so the settings beside it never move */
+.games-page .open .refusal { margin: 0; color: var(--del-ink); font-weight: 600; width: 0; min-width: 100%; }
 .games-page .spec { font-size: 13px; color: var(--ink-4); margin: 0; max-width: 260px; }
+.games-page .move-offer { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.games-page .move-offer .spec { max-width: 520px; }
 @media (max-width: 1100px) {
   .games-page .open { grid-template-columns: 300px minmax(0, 1fr) auto; gap: 32px; padding: 28px 36px; height: 400px; }
   .games-page .cover.big { width: 300px; margin-block: -80px; }
@@ -89,6 +92,8 @@
 @media (max-width: 900px) {
   .games-page .open { grid-template-columns: 220px minmax(0, 1fr) auto; gap: 24px; padding: 28px; }
   .games-page .cover.big { width: 220px; margin-block: 0; }
+  /* a long refusal lifts Start: clear of the close button */
+  .games-page .open .actions { padding-top: 36px; }
 }
 @media (max-width: 760px) {
   .games-page .ribbon { top: var(--header); bottom: 0; transform: none; overflow: auto; }
@@ -96,7 +101,7 @@
   .games-page .cover.big { width: 180px; margin-block: 0; }
   .games-page .open .body { height: auto; }
   .games-page .open .fields { flex: none; overflow: visible; mask-image: none; padding-bottom: 0; }
-  .games-page .open .actions { align-items: flex-start; text-align: left; }
+  .games-page .open .actions { align-items: flex-start; text-align: left; padding-top: 0; }
 }
 
 /* the settings form */

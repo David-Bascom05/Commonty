@@ -110,6 +110,10 @@ pub struct Record {
 /// stand-in in tests
 pub type TimeFn = Arc<dyn Fn(&Policy, &[u8; 32]) -> std::io::Result<Evidence> + Send + Sync>;
 
+/// What runs before a running game server's VM goes off for an order: its
+/// game stopped and its world copied out (commonty-games-box gives it)
+pub type OffFn = Arc<dyn Fn(&Config, &Record) + Send + Sync>;
+
 fn roughtime() -> TimeFn {
     Arc::new(|p: &Policy, n: &[u8; 32]| commonty_storage::time_evidence::collect(p, n))
 }
@@ -240,6 +244,7 @@ pub struct Job {
     /// a stop that puts a game server to sleep, not its owner's
     pub sleep: bool,
     pub time: TimeFn,
+    pub off: Option<OffFn>,
 }
 
 /// What a finished job does to the record
@@ -256,6 +261,7 @@ pub struct Host {
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
     time: TimeFn,
+    off: Option<OffFn>,
 }
 
 impl Host {
@@ -274,10 +280,15 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime(), off: None })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
+    pub fn with_off(mut self, off: OffFn) -> Host {
+        self.off = Some(off);
+        self
+    }
+
     pub fn with_time(mut self, time: TimeFn) -> Host {
         self.time = time;
         self
@@ -376,7 +387,7 @@ impl Host {
             _ => {}
         }
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone(), off: self.off.clone() })
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -816,6 +827,10 @@ impl Job {
             self.halt();
             return Err(e);
         }
+        // the game plays on: the last power off's copy is not its world now
+        if r.settings.os == Os::Games {
+            crate::games::forget_copy(&self.dirs().disks);
+        }
         r.running = true;
         r.asleep = false;
         Ok((Change::Set(r), json!({"running": self.id()})))
@@ -824,6 +839,13 @@ impl Job {
     /// Asked to shut down; stopped outright if it has not in `secs`
     fn shut_down(&self, r: &Record, secs: u64) {
         if self.running() {
+            // a game server's game stops first, its world copied out (one
+            // put to sleep has done both)
+            if r.settings.os == Os::Games && !self.sleep {
+                if let Some(off) = &self.off {
+                    off(&self.config, r);
+                }
+            }
             let asked = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"system_powerdown"}"#));
             if let Err(e) = asked {
                 eprintln!("{}: not asked to shut down: {e}", self.id());
@@ -1096,7 +1118,7 @@ mod tests {
         })).unwrap();
         r.settings.id = id.into();
         fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
-        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
+        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone(), off: None };
         // no signed time: the close is not noted, and the controller asks again
         assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run().is_err());
         signed.store(1_000_000, Ordering::SeqCst);

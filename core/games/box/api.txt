@@ -25,6 +25,7 @@ crate: pub const LINE_MAX: u64
 crate: pub const PIECE: u64
 crate: pub const WATCH_EVERY: Duration
 crate: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
+crate: pub fn before_power_off(c: &Config, r: &Record)
 crate: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String>
 crate: pub fn deadline(req: &Value) -> Duration
 crate: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value

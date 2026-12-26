@@ -16,11 +16,13 @@ let loading = null;
 // the last answer for the servers, and for each server's page
 let servers = null;
 const pages = new Map();
+// a server whose box cannot run it: the move offered until answered
+const offers = new Map();
 
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  sitting++; warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
+  sitting++; warming = null; held.clear(); came.clear(); servers = null; pages.clear(); offers.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -206,6 +208,11 @@ function ribbon(g, close) {
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
   // why it was not made stays by the button, not in a passing word
   const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
+  // room for it nowhere: said ahead, and Start still asks, as a box may have it by then
+  let room = {};
+  const fits = () => { refusal.textContent = room[where.value] ?? ""; refusal.hidden = !room[where.value]; };
+  where.addEventListener("change", fits);
+  ask({ do: "room", game: g.id }).then((r) => { room = r; if (refusal.hidden) fits(); }).catch(() => {}); // Start asks
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
@@ -339,11 +346,12 @@ export const games = {
     const drawServers = (list) => {
       const all = [...list.mine, ...list.invited];
       const gone = list.trash ?? [];
-      mine.hidden = all.length + gone.length === 0;
+      const unread = !list.listed && list.failed ? el("p", { className: "spec", role: "status", text: `Your servers could not be listed: ${list.failed}` }) : null;
+      mine.hidden = all.length + gone.length === 0 && !unread;
       trash.hidden = gone.length === 0;
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "count", text: String(gone.length) })),
         ...gone.map((s) => trashRow(s, () => again())));
-      mine.replaceChildren(...(all.length ? [el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard))] : []), trash);
+      mine.replaceChildren(...(all.length || unread ? [el("h2", { text: "My servers" })] : []), ...(unread ? [unread] : []), ...(all.length ? [el("div", { className: "servers" }, ...all.map(serverCard))] : []), trash);
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
@@ -611,7 +619,7 @@ function chipSection(s, again) {
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
     !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
-    w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
+    w.version && s.can.download ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
 function worldsSection(s, again) {
@@ -728,6 +736,18 @@ function consoleSection(s) {
   return box;
 }
 
+// its box cannot run it: move it to one that can, saying what comes along
+function moveOffer(s, offer, again) {
+  const words = [`${offer.why[0].toUpperCase()}${offer.why.slice(1).replace(/\.$/, "")}. Or move it to another box?`,
+    offer.at ? `It starts with the world backed up ${when(offer.at)}.` : "It has no backed-up world yet, so it starts with a new one.",
+    offer.at && offer.unsure ? "Its box holds no copy from its last stop: anything played since then stays behind." : "",
+    offer.mods ? "Its mods stay behind: add them again after." : "",
+    "Passwords are made anew."];
+  const done = () => { offers.delete(s.id); again(); };
+  return el("div", { className: "move-offer" }, el("p", { className: "spec", text: words.filter(Boolean).join(" ") }),
+    el("div", { className: "row" }, doing("Move and start", { do: "move", id: s.id }, done, false),
+      btn("Not now", done)));
+}
 // a server that was stopped is not woken by joining: who can start it, in place of Join
 const stopped = (owner, up) => el("p", { className: "spec stopped", text: up ? `Stopped. ${owner} or a manager can start it.` : `Stopped. Only ${owner} can start it.` });
 
@@ -743,7 +763,7 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
+      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, (r) => { if (r?.move) offers.set(s.id, r); again(); }, false) : null) : null,
       s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
@@ -753,6 +773,9 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      s.moving ? el("p", { className: "spec", role: "status", text: "Moving to another box: the world goes there once the game is installed." }) : null,
+      s.rollFailed && s.moving ? el("p", { className: "spec", text: s.rollFailed }) : null,
+      offers.has(s.id) && !up && !s.moving ? moveOffer(s, offers.get(s.id), again) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
@@ -808,7 +831,7 @@ export const gameServer = {
     let seen = "";
     let drawn = null;
     const draw = (s) => {
-      const now = JSON.stringify(s);
+      const now = JSON.stringify([s, offers.get(s.id) ?? null]);
       if (now === seen) return;
       seen = now;
       // made a manager, or no longer one: other tabs, so the page anew

@@ -147,7 +147,7 @@ fn restore(host: &Mutex<Host>, tries: u32, first: Duration) -> u32 {
 fn serve(path: &str) -> Result<String, String> {
     let c = config(path)?;
     let sock = c.run.join("orders.sock");
-    let host = Arc::new(Mutex::new(Host::open(c)?));
+    let host = Arc::new(Mutex::new(Host::open(c)?.with_off(Arc::new(games::before_power_off))));
     // what the owners left running runs again, beside the orders
     let again = host.clone();
     std::thread::spawn(move || restore(&again, RESTORE_TRIES, Duration::from_secs(5)));
