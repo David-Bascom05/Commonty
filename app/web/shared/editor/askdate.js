@@ -6,6 +6,7 @@ import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/notice.js";
+import { place } from "../../kit/layer.js";
 import { popover } from "../../kit/popover.js";
 import "../../kit/select.js";
 import { choices, due, inDays, read, write } from "./dates.js";
@@ -24,7 +25,7 @@ export function askDate(anchor, { now = "", done }) {
   const value = () => write({ day: day.value, time: time.value.slice(0, 5), before: chosen() });
   // one that will never come is said here, not found out later
   const late = el("c-notice", { tone: "warn", text: "That time has passed: there will be no reminder", hidden: true });
-  const look = () => { const at = due(value()); late.hidden = at === null || at > Date.now(); };
+  const look = () => { const at = due(value()); late.hidden = at === null || at > Date.now(); place(p.el, anchor); };
   time.addEventListener("input", () => { offer(chosen()); look(); });
   day.addEventListener("input", look);
   remind.addEventListener("change", look);

@@ -17,7 +17,7 @@ export const cameDue = (all, from, now) => all.map((r) => ({ ...r, at: due(r.dat
 
 // `ask()`: { reminders, shut }, `shut` while no document is open; `say(r)` shows one;
 // look() is to be called every now and then, changed() once something was written
-export function reminders({ ask, say, clock = Date.now, store = localStorage }) {
+export function reminders({ ask, say, clock = () => Date.now(), store = localStorage }) {
   let all = null, busy = false;
   const until = () => { try { return Number(store.getItem(KEPT)) || null; } catch { return null; } };
   const keep = (t) => { try { store.setItem(KEPT, String(t)); } catch { /* said again after a start */ } };
