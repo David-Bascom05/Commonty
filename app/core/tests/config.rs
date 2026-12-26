@@ -333,7 +333,7 @@ fn no_screens_css_reaches_outside_its_screen() {
 // another branch: until it lands its tab is the one left, and this list is where it comes off.
 #[test]
 fn no_app_has_a_tab_in_commonty_settings() {
-    const APPS: [&str; 10] = ["music", "movies", "pages", "passwords", "photos", "mail", "files", "games", "git", "projects"];
+    const APPS: [&str; 11] = ["music", "movies", "pages", "dictation", "passwords", "photos", "mail", "files", "games", "git", "projects"];
     const UNTIL_ITS_OWN_PAGE: [&str; 0] = [];
     let mut found: Vec<String> = vec![];
     for (name, text) in scripts() {

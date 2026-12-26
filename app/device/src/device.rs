@@ -2260,8 +2260,12 @@ impl Device {
         let mut next = inner.settings.clone();
         next.apps = apps;
         keep_settings(&self.dir, &next)?;
-        inner.settings = next.clone();
+        let (was, is) = (std::mem::replace(&mut inner.settings, next.clone()).apps, next.apps.clone());
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        drop(inner);
+        let on = commonty_app_core::apps::on;
+        let turned: Vec<String> = is.keys().chain(was.keys()).filter(|a| on(&was, a) != on(&is, a)).cloned().collect();
+        crate::hooks::switched(self, &turned);
         Ok(())
     }
 

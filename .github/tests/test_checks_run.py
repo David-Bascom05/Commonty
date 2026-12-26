@@ -35,7 +35,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "ai", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
             "projects-monty", "provenance", "updates"}
 

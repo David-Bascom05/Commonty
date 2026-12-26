@@ -78,6 +78,7 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
@@ -226,6 +227,7 @@ crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
 crate::walk_dialog: pub fn answer(folder: Option<PathBuf>, name: &'static str)
+crate::walk_dictation: pub fn dictation(action: &Value) -> Result<Value, String>
 crate::walk_emoji: pub fn emoji(action: &Value) -> Result<Value, String>
 crate::walk_emoji: pub fn picture(id: &str) -> Option<(String, String)>
 crate::walk_files: pub fn files(action: &Value) -> Result<Value, String>

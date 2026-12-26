@@ -61,6 +61,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
         // every screen that draws them: the window's own list (shared/emoji)
         Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
         Some(_) => vec!["home", "settings"],
@@ -70,10 +71,11 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
 }
 
 // the app registered under the first folder of `name`. A folder named projects
-// or music may be the person's own: only the app's own files there are its
+// or music may be the person's own: only the app's own files there are its. One
+// named dictation always is: Dictation keeps nothing outside `.commonty/`
 fn own(name: &str) -> Option<&'static str> {
     let (folder, _) = name.split_once('/')?;
-    if ["projects", "music"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
+    if folder == "dictation" || ["projects", "music"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
         return None;
     }
     crate::hooks::registered(folder)
@@ -207,6 +209,8 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (".commonty/dictation/history/2026-12/a.json", &["dictation"]),
+            ("dictation/letter.txt", &["files", "home"]),
             (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),

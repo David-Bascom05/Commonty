@@ -645,7 +645,7 @@ export const settings = {
   render(p) {
     // Passwords is no tab here: its settings are its own page, and an old link to the tab opens it
     // no app has a tab here: an app's settings are its own page, and an old link to such a tab opens it
-    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings" }[p.tab];
+    const own = { passwords: "passwordsSettings", music: "musicSettings", movies: "moviesSettings", pages: "pagesSettings", dictation: "dictationSettings" }[p.tab];
     if (own) {
       queueMicrotask(() => go(own));
       return el("div", { className: "settings" });

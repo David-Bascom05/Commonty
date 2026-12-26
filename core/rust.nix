@@ -122,6 +122,13 @@ in
   workspace =
     sources:
     let
+      # what a member's own build script needs: the ggml engine builds whisper.cpp and llama.cpp with CMake
+      ownTools = {
+        commonty-ai-engine = {
+          nativeBuildInputs = [ pkgs.cmake ];
+          dontUseCmakeConfigure = true;
+        };
+      };
       overrides =
         pkgs.defaultCrateOverrides
         # crate2nix reads reqwest's `dep:rustls` as its feature `rustls`, which
@@ -159,6 +166,7 @@ in
           // lib.optionalAttrs (lib.hasSuffix "-worker" name) {
             features = lib.remove "library" (attrs.features or [ ]);
           }
+          // (ownTools.${name} or { })
         ) dirs;
       cargo = import ../Cargo.nix {
         inherit pkgs rootFeatures;

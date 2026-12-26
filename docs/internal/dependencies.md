@@ -209,3 +209,25 @@ commonty-retention, commonty-ci-evidence, commonty-ci-source-guard and a
 hardware audit tool (serde, serde_json, hex, zeroize, tempfile, tokio
 `test-util`), and a vendored iroh under `vendor/iroh`. To be audited against
 this table when it lands.
+
+## Dictation engine (2026-12-22, PR #366)
+
+- whisper.cpp v1.9.6 and llama.cpp b9999 (MIT), vendored in
+  `core/ai/engine/vendor/` with one ggml (llama.cpp's, the newer; whisper.cpp
+  builds against it): only what Linux, Windows and both Macs compile (x86 and
+  ARM processors), with the headers and the licences; no other processor, no
+  graphics card, no example, test, tool or server, no miniaudio, no stb.
+  `vendor/FILES` names the exact commits and every file with its hash.
+  `core/ai/engine/vendor.py` writes the folder: an update is a new commit in
+  it and one run. A file is changed only by a patch in `patches/`: threads
+  that wait for long sleep, and no backend is ever loaded from a folder. The
+  rule tests check the hashes; the Nix check `ai` makes the folder again from
+  upstream and compares. Built from source by `core/ai/engine/build.rs`
+  (CMake) and linked statically behind our own C layers (`native/shim.cpp`,
+  `native/shim_llama.cpp`), as approved by David on 2026-12-20.
+- `core/ai/engine` tests also use `sha2` and `ureq` (already in the tree) to
+  fetch and hash-check the pinned test model.
+- `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
+  `core/voice/mic`, opened only while a dictation runs. On Linux it needs
+  ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's
+  override).

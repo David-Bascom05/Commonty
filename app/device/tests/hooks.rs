@@ -62,6 +62,9 @@ impl Service for Ear {
     fn after_unlock(&self, _: &Device) {
         heard("after_unlock");
     }
+    fn switched(&self, _: &Device) {
+        heard("switched");
+    }
     fn shared_changed(&self, _: &Device, _: &Namespace) -> Option<Result<(), String>> {
         heard("shared_changed");
         Some(Err("not this time".into()))
@@ -168,6 +171,14 @@ fn every_call_reaches_a_registered_service() {
     hooks::users_ready(&device);
     hooks::after_sync(&device);
     hooks::after_unlock(&device);
+    hooks::switched(&device, &["another app".into()]);
+    hooks::switched(&device, &["ear".into()]);
+    // it waits for no service: heard a moment later, and before the lock below ends the sitting
+    let began = std::time::Instant::now();
+    while !HEARD.lock().unwrap().iter().any(|h| h == "switched") {
+        assert!(began.elapsed() < std::time::Duration::from_secs(60), "switched is not passed on");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::synced(&device, &BTreeSet::new());
     hooks::records_changed(&device);

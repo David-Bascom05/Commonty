@@ -1,0 +1,457 @@
+//! What Dictation keeps, on a real device: none of it shows in Files, and a folder the
+//! person calls `dictation` stays theirs (docs/design/dictation.md, What is kept, and where).
+use super::*;
+use commonty_app_core::names::{keeper, shown};
+use commonty_app_device::testing::{PIN, alone};
+use commonty_voice::history::Record;
+use std::collections::BTreeSet;
+
+// every command that keeps something, and every record a stop in the middle leaves
+fn keep_everything(d: &Device) {
+    let id = device_id(d).unwrap();
+    let own = Own::new(d);
+    let api = Api { files: &own, now: 1_798_000_000, device: &id, mac: false };
+    let state = api.run(&json!({ "do": "state" })).unwrap();
+    api.run(&json!({ "do": "setAccount", "account": state["account"] })).unwrap();
+    api.run(&json!({ "do": "setDevice", "device": state["device"] })).unwrap();
+    api.run(&json!({ "do": "setVocabulary", "vocabulary": { "words": [], "corrections": [] } })).unwrap();
+    api.run(&json!({ "do": "put", "entry": { "id": "n1", "kind": "transcript", "folder": "Recordings", "title": "a.m4a", "text": "said", "created": 1, "edited": 1 } })).unwrap();
+    api.keep_dictation(&Record { id: "d1".into(), text: "hello".into(), raw: "hello".into(), lang: None, mode: commonty_voice::pipeline::Mode::Raw, app: None, device: id.clone(), at: api.now }).unwrap();
+    api.keep_meeting(&commonty_voice::meeting::Meeting { id: "m1".into(), title: "Standup".into(), started: 1, lines: vec![], notes: vec![], summary: None }).unwrap();
+    // cut off: a meeting's notes so far, a recording being transcribed, what the desktop allowed
+    own.put(&live_path("m2"), b"{\"device\":\"\",\"at\":1,\"notes\":[[1.0,\"typed so far\"]]}").unwrap();
+    own.put(&commonty_voice::claims::claim_path("f1"), b"{}").unwrap();
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    own.put(&wayland::token_path(&id), b"token").unwrap();
+}
+
+#[test]
+fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_the_persons() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    // the person's own, some under the very names Dictation uses in its own folder
+    let theirs = ["dictation/letter.txt", "dictation/settings/account", "dictation/history/2026-12/d9.json", "dictation/library/n9.json", "dictation"];
+    for name in theirs {
+        d.with_client_mut(|c| c.put(name, name.as_bytes()).map(drop).map_err(|e| e.to_string())).unwrap();
+    }
+
+    keep_everything(&d);
+
+    let kept: Vec<String> = d.saves(APP).waiting().into_iter().filter_map(|w| w.name).collect();
+    let kinds: BTreeSet<&str> = kept.iter().map(|n| n.strip_prefix(".commonty/dictation/").unwrap_or_else(|| panic!("{n}")).split(['/', '-']).next().unwrap()).collect();
+    let mut every = BTreeSet::from(["settings", "history", "library", "live", "claims"]);
+    if cfg!(target_os = "linux") {
+        every.insert("portal");
+    }
+    assert_eq!(kinds, every);
+    // as the boxes and every other device get them
+    for name in &kept {
+        assert!(keeper(name).is_some(), "{name}");
+        assert_eq!(commonty_app_core::names::find(name, |n| (n == name).then(|| name.clone())), None, "found by no name in Files or its search");
+        let bytes = Own::new(&d).get(name).unwrap();
+        d.with_client_mut(|c| c.put(name, &bytes).map(drop).map_err(|e| e.to_string())).unwrap();
+    }
+    let seen: BTreeSet<String> = d.personal_things().unwrap().into_iter().map(|t| shown(&t.name)).collect();
+    assert_eq!(seen, theirs.iter().map(|n| n.to_string()).collect());
+
+    // cleared, and the person's own is neither read nor touched
+    let own = Own::new(&d);
+    let api = Api { files: &own, now: 1_798_000_000, device: "ab12", mac: false };
+    let before = api.run(&json!({ "do": "state" })).unwrap();
+    assert_eq!((&before["counts"]["history"], &before["counts"]["library"]), (&json!(1), &json!(2)));
+    api.run(&json!({ "do": "clearHistory" })).unwrap();
+    for name in theirs {
+        assert!(own.put(name, b"x").is_err() && own.remove(name).is_ok(), "{name}");
+        assert_eq!(d.with_client(|c| c.get(name).map_err(|e| e.to_string())).unwrap(), name.as_bytes(), "{name}");
+    }
+    d.lock(commonty_app_core::lock::Why::Asked);
+}
+
+fn turn(d: &Device, on: bool) {
+    d.apps(&json!({ "do": "set", "app": APP, "on": on })).unwrap();
+}
+
+fn until(what: &str, mut so: impl FnMut() -> bool) {
+    let began = std::time::Instant::now();
+    while !so() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(60), "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn no_decoder(_: &str, _: u64, _: Read) -> Option<Vec<f32>> {
+    None
+}
+
+// shortcuts held now, as a system's own part holds one
+static HELD: AtomicU64 = AtomicU64::new(0);
+fn hold(sitting: &Sitting) {
+    HELD.fetch_add(1, Ordering::SeqCst);
+    while working(sitting) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    HELD.fetch_sub(1, Ordering::SeqCst);
+}
+
+#[test]
+fn turned_off_there_is_no_shortcut_and_every_request_is_refused() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    // the shortcut `after_unlock` holds where there is a display, and one that needs none
+    until("begun", || d.this_sitting().is_some());
+    let _ = sitting(&d).unwrap().memory(|l: &mut Live| l.hotkey = false);
+    shortcut(&d, hold);
+    until("no shortcut", || HELD.load(Ordering::SeqCst) == 1);
+    shortcut(&d, hold);
+
+    recorder(&d).unwrap();
+    turn(&d, false);
+    until("the shortcut is still held", || HELD.load(Ordering::SeqCst) == 0);
+    until("the recorder is still held", || sitting(&d).unwrap().memory(|l: &mut Live| l.recorder.is_none()) == Some(true));
+    assert_eq!(recorder(&d).err().unwrap(), OFF, "and none is made again");
+    for action in ["state", "start", "models", "level", "stop"] {
+        assert_eq!(d.dictation(&json!({ "do": action }), no_decoder).unwrap_err(), OFF, "{action}");
+    }
+    assert_eq!(d.dictation_transcribe(&[0.0; 16], &|| true).err().unwrap(), OFF);
+
+    // locked and unlocked again while off: nothing begins
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    hooks::after_unlock(&d);
+    shortcut(&d, hold);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(HELD.load(Ordering::SeqCst), 0);
+
+    // on again: it answers, and the shortcut can be held
+    turn(&d, true);
+    d.dictation(&json!({ "do": "state" }), no_decoder).unwrap();
+    until("no shortcut after it was turned on", || {
+        let _ = sitting(&d).unwrap().memory(|l: &mut Live| l.hotkey = false);
+        shortcut(&d, hold);
+        HELD.load(Ordering::SeqCst) > 0
+    });
+    d.lock(commonty_app_core::lock::Why::Asked);
+    until("held past the lock", || HELD.load(Ordering::SeqCst) == 0);
+}
+
+#[test]
+fn with_no_speech_model_here_nothing_is_recorded() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    for mode in ["dictate", "meeting"] {
+        let said = d.dictation(&json!({ "do": "start", "mode": mode }), no_decoder).unwrap_err();
+        assert!(said.contains("speech model"), "{said}");
+    }
+    assert!(recorder(&d).unwrap().recording().is_none());
+    d.lock(commonty_app_core::lock::Why::Asked);
+}
+
+// an engine that hears "Good morning." and, while it is at it, does `meanwhile`
+struct Hears<F>(F);
+impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Hears<F> {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "test".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, _: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish};
+        (self.0)();
+        out(Event::Segment { start: 0.0, end: 1.0, text: "Good morning.".into(), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+// a second of sound at once
+struct Second;
+impl commonty_voice_run::Capture for Second {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl commonty_voice_run::Source for Second {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
+        sink(&[0.1; 16_000]);
+        Ok(Box::new(Second))
+    }
+}
+
+struct Nowhere;
+impl host::Platform for Nowhere {
+    fn active_app(&mut self) -> Option<String> {
+        None
+    }
+    fn type_text(&mut self, _: &str, _: commonty_voice::pipeline::Mode) -> Result<(), commonty_voice::dictator::TypeError> {
+        Ok(())
+    }
+    fn paste_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+// what the shortcut's thread is given to type, when `meanwhile` happens as the engine is at it
+fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Result<String, String> {
+    use commonty_voice::dictator::Host;
+    let id = device_id(d).unwrap();
+    let engines = commonty_voice_run::Engines { ears: Arc::new(Hears(meanwhile)), brain: None, vad: None, warm: None };
+    let rec = Arc::new(Recorder::with_engines(Arc::new(Second), engines));
+    sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(rec.clone())).unwrap();
+    let run = rec.start(Kind::Dictation, None).unwrap();
+    drop(rec);
+    host::Hosted { device: d, id: &id, platform: &mut Nowhere }.finish(run, None)
+}
+
+#[test]
+fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_when_turned_off() {
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let said = |d: &Device| d.dictation(&json!({ "do": "status" }), no_decoder).unwrap()["said"].as_u64().unwrap();
+    assert_eq!(said(&d), 0);
+    assert_eq!(given_to_type(&d, || {}).unwrap(), "Good morning.");
+    assert_eq!(said(&d), 1, "the Record page loads its list again");
+
+    let off = d.clone();
+    assert!(given_to_type(&d, move || turn(&off, false)).is_err(), "turned off meanwhile");
+    turn(&d, true);
+    let locks = d.clone();
+    assert!(given_to_type(&d, move || locks.lock(commonty_app_core::lock::Why::Asked)).is_err(), "locked meanwhile");
+}
+
+// a microphone that gives so many seconds of sound at once, and says whether it is open
+struct Gives(usize, Arc<std::sync::atomic::AtomicBool>);
+struct Closes(Arc<std::sync::atomic::AtomicBool>);
+impl commonty_voice_run::Capture for Closes {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl Drop for Closes {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+impl commonty_voice_run::Source for Gives {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
+        sink(&vec![0.1; self.0 * 16_000]);
+        self.1.store(true, Ordering::SeqCst);
+        Ok(Box::new(Closes(self.1.clone())))
+    }
+}
+
+// a device whose recorder has this engine and hears so many seconds
+fn hearing(dir: &std::path::Path, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend::Backend>) -> Device {
+    register();
+    let d = alone(dir);
+    d.unlock(Some(PIN)).unwrap();
+    hears(&d, seconds, ears);
+    d
+}
+
+fn hears(d: &Device, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend::Backend>) -> Arc<std::sync::atomic::AtomicBool> {
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None });
+    sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
+    open
+}
+
+fn begin_as(d: &Device, kind: Kind) -> u64 {
+    let id = device_id(d).unwrap();
+    begin_recording(d, &Api { files: &Own::new(d), now: now(), device: &id, mac: false }, kind, None).unwrap()
+}
+
+fn ask(d: &Device, action: Value) -> Result<Value, String> {
+    d.dictation(&action, no_decoder)
+}
+
+fn meetings(d: &Device) -> Value {
+    ask(d, json!({ "do": "library", "folder": "", "query": "", "sort": "newest", "kinds": ["meeting"] })).unwrap()
+}
+
+#[test]
+fn the_shortcut_neither_ends_nor_types_a_meeting() {
+    use commonty_voice::dictator::{Dictator, Edge};
+    // the meeting's own Stop, below, is what ends it
+    struct Types(Vec<String>);
+    impl host::Platform for Types {
+        fn active_app(&mut self) -> Option<String> {
+            None
+        }
+        fn type_text(&mut self, text: &str, _: commonty_voice::pipeline::Mode) -> Result<(), commonty_voice::dictator::TypeError> {
+            self.0.push(text.into());
+            Ok(())
+        }
+        fn paste_text(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let id = device_id(&d).unwrap();
+    begin_as(&d, Kind::Meeting);
+    ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
+    let (mut types, mut chord) = (Types(vec![]), Dictator::default());
+    let s = std::time::Duration::from_secs;
+    for (edge, at) in [(Edge::Down, s(1)), (Edge::Up, s(3)), (Edge::Down, s(5)), (Edge::Up, s(5)), (Edge::Down, s(7)), (Edge::Up, s(9))] {
+        chord.edge_at(&mut host::Hosted { device: &d, id: &id, platform: &mut types }, edge, at);
+    }
+    assert!(types.0.is_empty(), "{:?}", types.0);
+    assert_eq!(recorder(&d).unwrap().recording().map(|r| r.0), Some(Kind::Meeting), "it goes on");
+    let text = ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("ask Sam") && text.contains("Good morning."), "{text}");
+}
+
+#[test]
+fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_offered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // while the meeting is recognised its notes are still on the disk
+    let (disk, seen) = (Arc::new(std::sync::Mutex::new(None::<Device>)), there.clone());
+    let of = disk.clone();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(move || {
+        let d = of.lock().unwrap().clone().unwrap();
+        seen.store(!Own::new(&d).list(LIVE).is_empty(), Ordering::SeqCst);
+    })));
+    *disk.lock().unwrap() = Some(d.clone());
+    begin_as(&d, Kind::Meeting);
+    ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
+    assert_eq!(meetings(&d)["left"], json!([]), "a meeting going on is not left over");
+    // Record pressed again, in another window: refused, and it takes nothing
+    let id = device_id(&d).unwrap();
+    assert!(begin_recording(&d, &Api { files: &Own::new(&d), now: now(), device: &id, mac: false }, Kind::Meeting, None).is_err());
+    ask(&d, json!({ "do": "note", "text": "and Kim" })).unwrap();
+    let text = ask(&d, json!({ "do": "stop" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(there.load(Ordering::SeqCst), "kept until the meeting is saved");
+    assert!(text.contains("ask Sam") && text.contains("and Kim"), "{text}");
+    let list = meetings(&d);
+    assert_eq!((list["entries"].as_array().unwrap().len(), &list["left"]), (1, &json!([])));
+    let own = Own::new(&d);
+    assert!(own.list(LIVE).iter().all(|p| own.get(p).is_none()), "and gone after it");
+
+    // a lock in the middle of the next one, and then other recordings
+    begin_as(&d, Kind::Meeting);
+    ask(&d, json!({ "do": "note", "text": "the pier" })).unwrap();
+    d.lock(commonty_app_core::lock::Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    hears(&d, 1, Arc::new(Hears(|| {})));
+    for kind in [Kind::Dictation, Kind::Meeting] {
+        begin_as(&d, kind);
+        ask(&d, json!({ "do": "stop" })).unwrap();
+    }
+    let list = meetings(&d);
+    assert_eq!((list["entries"].as_array().unwrap().len(), list["left"].as_array().unwrap().len()), (2, 1), "{list}");
+    let left = list["left"][0]["id"].clone();
+    let kept = ask(&d, json!({ "do": "keepNotes", "id": left })).unwrap();
+    assert!(kept["entry"]["text"].as_str().unwrap().contains("the pier"), "{kept}");
+    let list = meetings(&d);
+    assert_eq!((list["entries"].as_array().unwrap().len(), &list["left"]), (3, &json!([])));
+    assert!(ask(&d, json!({ "do": "keepNotes", "id": left })).is_err(), "once");
+    // a removal that was cut off: the meeting is saved, so its notes are not offered again
+    own.put(&live_path(left.as_str().unwrap()), json!({ "device": id, "at": 1, "notes": [[1.0, "the pier"]] }).to_string().as_bytes()).unwrap();
+    assert_eq!(meetings(&d)["left"], json!([]));
+    // another device's meeting may still go on
+    own.put(&live_path("x1"), json!({ "device": "other", "at": now(), "notes": [[1.0, "theirs"]] }).to_string().as_bytes()).unwrap();
+    assert_eq!(meetings(&d)["left"], json!([]));
+}
+
+#[test]
+fn a_recording_the_engine_fails_is_kept_with_its_notes_and_the_person_is_told() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    // no model and no engine: as where it cannot be loaded
+    let rec = Recorder::new(Arc::new(Gives(1, Default::default())));
+    sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
+    begin_as(&d, Kind::Meeting);
+    ask(&d, json!({ "do": "note", "text": "ask Sam" })).unwrap();
+    for how in ["stop", "retry"] {
+        let e = ask(&d, json!({ "do": how })).unwrap_err();
+        assert!(e.contains("Try again"), "{e}");
+        assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["kept"], true);
+        assert_eq!(meetings(&d)["left"], json!([]), "its notes wait with it");
+    }
+}
+
+#[test]
+fn a_forgotten_dictation_ends_where_nothing_more_is_kept_with_its_text_kept_and_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    let open = hears(&d, commonty_voice::audio::MAX_SECONDS + 1, Arc::new(Hears(|| {})));
+    let told = |d: &Device| ask(d, json!({ "do": "status" })).unwrap()["notice"].as_str().unwrap_or("").to_string();
+    begin_as(&d, Kind::Dictation);
+    until("it ends by itself", || !told(&d).is_empty());
+    assert!(told(&d).contains("stopped after 10 minutes") && told(&d).contains("history"), "{}", told(&d));
+    // what keeps the app from locking itself is a recording going on
+    assert_eq!(ask(&d, json!({ "do": "level" })).unwrap()["recording"], Value::Null);
+    assert!(!open.load(Ordering::SeqCst), "the microphone is closed");
+    assert_eq!(ask(&d, json!({ "do": "history" })).unwrap()["records"][0]["text"], "Good morning.");
+    // with no history kept, it is a note: nobody has seen the text yet
+    let mut account = ask(&d, json!({ "do": "state" })).unwrap()["account"].clone();
+    account["history"] = json!("off");
+    ask(&d, json!({ "do": "setAccount", "account": account })).unwrap();
+    begin_as(&d, Kind::Dictation);
+    until("the second", || told(&d).contains("Notes"));
+    let notes = ask(&d, json!({ "do": "library", "kinds": ["dictation"] })).unwrap();
+    assert_eq!(notes["entries"][0]["text"], "Good morning.");
+}
+
+// a decoder that asks for a piece in the middle and one past the end
+static PIECES: AtomicU64 = AtomicU64::new(0);
+fn reads_pieces(ext: &str, total: u64, read: Read) -> Option<Vec<f32>> {
+    let right = (ext, total) == ("m4a", 3 << 20) && read(1 << 20, 4).is_ok_and(|b| b.len() == 4) && read(total, 1).is_err();
+    PIECES.store(u64::from(right), Ordering::SeqCst);
+    None
+}
+
+fn big_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()) {
+        if e.path().is_dir() {
+            out.extend(big_files(&e.path()));
+        } else if e.metadata().unwrap().len() > 100_000 {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_recording_is_measured_before_it_is_read_and_read_in_the_pieces_asked_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 1, Arc::new(Hears(|| {})));
+    // (bytes that do not compress away)
+    let mut x = 1u64;
+    let bytes: Vec<u8> = (0..3u32 << 20).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 32) as u8 }).collect();
+    let name = "Recordings/talk.m4a";
+    d.with_client_mut(|c| c.put(name, &bytes).map(drop).map_err(|e| e.to_string())).unwrap();
+    // what the file is made of is put away: whoever reads a byte of it fails
+    let away: Vec<PathBuf> = big_files(tmp.path());
+    assert!(!away.is_empty());
+    for p in &away {
+        std::fs::rename(p, p.with_extension("away")).unwrap();
+    }
+    assert!(d.with_client(|c| c.get(name).map_err(|e| e.to_string())).is_err());
+    assert!(in_pieces(&d, name, (3 << 20) - 1).err().unwrap().contains("too large"));
+    assert!(in_pieces(&d, "Recordings/none.m4a", MOST_FILE).is_err());
+    for p in &away {
+        std::fs::rename(p.with_extension("away"), p).unwrap();
+    }
+    assert!(d.dictation(&json!({ "do": "transcribe", "path": name }), reads_pieces).is_err());
+    assert_eq!(PIECES.load(Ordering::SeqCst), 1);
+    let (total, read) = in_pieces(&d, name, MOST_FILE).unwrap();
+    assert_eq!(read(1 << 20, 4).as_deref(), Ok(&bytes[1 << 20..(1 << 20) + 4]));
+    assert_eq!(read(total - 2, 100).as_deref(), Ok(&bytes[bytes.len() - 2..]));
+    d.lock(commonty_app_core::lock::Why::Asked);
+    assert!(read(0, 4).is_err(), "nothing of the file is held: a lock ends the reading");
+}

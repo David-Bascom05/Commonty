@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -35,6 +35,7 @@ WALKED = {
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
+    "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-updater": ["shell"],
 }
@@ -53,6 +54,7 @@ SCREENS = {
     "app/web/screens/passwords": ["passwords"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
+    "app/web/screens/dictation": ["dictation"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
@@ -74,6 +76,7 @@ WALK_FILES = {
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_music.rs": ["music"],
+    "app/tauri/src/walk_dictation.rs": ["dictation"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
@@ -269,7 +272,8 @@ def plan(files, names, deps, walked=None):
 # these. Measured on GitHub's machines, 2026-12-25
 SHARDS = 3
 SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
-           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215}
+           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215, "dictation": 30}
+# (Dictation's: a guess from its steps, not measured there yet.)
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)

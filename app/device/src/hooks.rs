@@ -67,6 +67,10 @@ pub trait Service: Sync + Send {
     fn after_sync(&self, _device: &Device) {}
     /// After the unlock's sync, behind Home: the service's own passes
     fn after_unlock(&self, _device: &Device) {}
+    /// The person turned this app on or off (Settings, Apps), here or on
+    /// another device: `Device::app_on` says which. What the service does by
+    /// itself begins or ends now. An unlock is not one: `after_unlock` looks
+    fn switched(&self, _device: &Device) {}
     /// A shared space of the service's changed (a feed signal); None when
     /// the space is not the service's
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
@@ -588,6 +592,16 @@ pub fn after_sync(device: &Device) {
 
 pub fn after_unlock(device: &Device) {
     tell_sitting(device, "after_unlock", "after_unlock", WAIT_BEHIND, |s, d| s.after_unlock(d));
+}
+
+/// The apps of these names were turned on or off; never waits, for a sync
+/// may be what brought it
+pub fn switched(device: &Device, apps: &[String]) {
+    let Some(sitting) = device.sitting() else { return };
+    for (name, s) in services().into_iter().filter(|(n, _)| apps.iter().any(|a| a == n)) {
+        let d = device.clone();
+        ask(name, "switched", &device.dir, "switched".into(), &["switched"], move || in_sitting(&d, sitting, name, s, || s.switched(&d)));
+    }
 }
 
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {

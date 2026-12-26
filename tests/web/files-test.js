@@ -56,7 +56,8 @@ const doing = {
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
-  status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
+  status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" }, apps: ["dictation"] }),
+  dictation: ({ action }) => { device.asked.push(action); return { name: `${action.path}.transcript.vtt` }; },
   files: async ({ action }) => {
     if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
@@ -132,6 +133,20 @@ const tests = {
       window.dispatchEvent(new CustomEvent("commonty-drop", { detail: "dropped" }));
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
+  },
+  async "a recording can be transcribed from its menu, and no other file"() {
+    await fresh(["call.m4a", "notes.txt"]);
+    const menu = () => all(".c-menu").pop()?.querySelectorAll("button") ?? [];
+    const open = async (name) => {
+      const before = all(".c-menu").pop();
+      row(name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+      await until("the menu", () => menu().length && all(".c-menu").pop() !== before);
+      return [...menu()];
+    };
+    check("notes", !(await open("notes.txt")).some((b) => b.textContent === "Transcribe"));
+    (await open("call.m4a")).find((b) => b.textContent === "Transcribe").click();
+    await until("the asking", () => device.asked.length);
+    check("what is asked", JSON.stringify(device.asked) === '[{"do":"transcribe","path":"call.m4a"}]', device.asked);
   },
   async "New opens its menu though the page is drawn again meanwhile"() {
     await fresh(["a.txt"]);

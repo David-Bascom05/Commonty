@@ -133,7 +133,7 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
 }
 
 /// The person did something in the window (app.js: a key, a press, the wheel).
-/// This and a film playing (`movies`) are what counts as use
+/// This, a film playing (`movies`) and a recording being spoken (`dictation`) are what counts as use
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
@@ -937,6 +937,23 @@ fn sync_soon(app: &tauri::AppHandle) {
     });
 }
 
+/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
+/// library of meetings and notes, recording. Movies' decoder is handed over
+/// here: one app never uses another, the window puts them together
+#[tauri::command(async)]
+pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    let answer = commonty_app_dictation::DictationExt::dictation(&*device, &action, commonty_app_movies::movies::decode_audio);
+    if action["do"] == "level" && answer.as_ref().is_ok_and(speaking) {
+        device.activity();
+    }
+    answer
+})}
+
+// a meeting is spoken with no key pressed, for as long as one is recorded at most; the bar asks every second whether one is
+fn speaking(level: &serde_json::Value) -> bool {
+    level["recording"].as_f64().is_some_and(|s| s < commonty_app_dictation::MEETING_SECONDS as f64)
+}
+
 // a film is watched with no key pressed: its place kept as it plays here, or
 // what the TV says while it plays there
 fn watching(what: &str, answer: &serde_json::Value) -> bool {
@@ -953,6 +970,12 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     let what = action["do"].as_str().unwrap_or_default().to_string();
     let answer = match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
+        // subtitles for a film: its sound from Movies, the words from Dictation, kept with it by
+        // Movies: the window puts the two together, as one app never uses another
+        Some("makeSubtitles") => device.movie_make_subtitles(&app, &action, &|pcm, still| {
+            let t = commonty_app_dictation::DictationExt::dictation_transcribe(&*device, pcm, still)?;
+            Ok((commonty_voice::recording::language_code(&t), t.vtt))
+        }),
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
@@ -1269,14 +1292,24 @@ mod use_tests {
         }
     }
 
+    // the recorder bar asks every second on every screen: with nothing recorded, or past the longest recording, the app
+    // locks as it would without Dictation
+    #[test]
+    fn only_a_running_recording_counts_as_use() {
+        assert!(super::speaking(&serde_json::json!({ "recording": 3.5 })));
+        for idle in [serde_json::json!({ "recording": null, "level": 0.2 }), serde_json::json!({}), serde_json::json!({ "recording": 7200.0 })] {
+            assert!(!super::speaking(&idle), "{idle}");
+        }
+    }
+
     // a new command counts as use only where it is named here
     #[test]
-    fn only_the_person_and_a_film_playing_count_as_use() {
+    fn only_the_person_a_film_playing_and_a_recording_count_as_use() {
         let source = include_str!("commands.rs");
         let code = &source[..source.find("\n#[cfg(test)]").unwrap()];
         let of: Vec<&str> = code.match_indices(".activity()")
             .map(|(at, _)| code[..at].rsplit("\npub fn ").next().unwrap().split('(').next().unwrap())
             .collect();
-        assert_eq!(of, ["activity", "movies"]);
+        assert_eq!(of, ["activity", "dictation", "movies"]);
     }
 }

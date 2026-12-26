@@ -1,0 +1,208 @@
+//! Typing into a real X11 window: an Xvfb server of its own, a window of
+//! `xev` under the pointer, and what it reports read back. Needs Xvfb and
+//! xev on the path and libX11 and libXtst findable (the Nix check provides
+//! them; no real screen is ever used).
+use commonty_voice::pipeline::Mode;
+use commonty_voice::typing::{plan, Action};
+use commonty_voice_typex::{Error, Typer};
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+struct Kill(Child);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn display_number() -> u32 {
+    // one per test, far from a real session's
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    1000 + (std::process::id() % 3000) * 16 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A server and an xev window at 0,0; returns the display name and the xev's lines.
+fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
+    let name = format!(":{}", display_number());
+    let mut server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    // `-noreset`: by default the server resets itself when its last client goes (the probe below is one),
+    // and a client that comes in that moment is refused: a test that opened its display at once failed 1 in 60
+    // a server takes seconds to start when other tests start theirs, and more on a busy builder:
+    // wait for it as long as it is alive, and say so when it died
+    let end = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        if Typer::open(Some(&name)).is_ok() {
+            break;
+        }
+        if let Ok(Some(status)) = server.0.try_wait() {
+            panic!("Xvfb {name} ended at once: {status}");
+        }
+        assert!(std::time::Instant::now() < end, "Xvfb {name} did not open in two minutes");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut xev = Command::new("stdbuf").args(["-oL", "xev", "-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
+    let out = xev.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    (name, server, Kill(xev), rx)
+}
+
+/// Puts the pointer into xev's window and waits until xev says the pointer came in:
+/// from then on the window has the keyboard, and not a moment before.
+fn pointer_in(t: &mut Typer, rx: &mpsc::Receiver<String>) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut x = 100;
+    while std::time::Instant::now() < end {
+        // the window may not be mapped yet: move again until it answers
+        t.pointer_to(x, 100);
+        x = if x == 100 { 120 } else { 100 };
+        let until = std::time::Instant::now() + Duration::from_millis(300);
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(line) if line.starts_with("EnterNotify") || line.starts_with("FocusIn") => return,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+    panic!("the pointer never entered xev's window");
+}
+
+#[test]
+fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).expect("the display opens");
+    pointer_in(&mut t, &rx);
+    let p = plan("Hello, World 42!\nok", Mode::Clean);
+    t.type_plan(&p).unwrap();
+    // KeyPress lines carry the keysym; releases are separate lines and are not counted
+    let seen: String = {
+        let mut s = String::new();
+        let mut presses = 0;
+        let mut last_press = false;
+        while presses < 19 {
+            let Ok(line) = rx.recv_timeout(Duration::from_secs(5)) else { break };
+            if line.starts_with("KeyPress") { last_press = true; continue; }
+            if line.starts_with("KeyRelease") { last_press = false; continue; }
+            if last_press && line.contains("keysym 0x") {
+                let rest = line.split("keysym 0x").nth(1).unwrap();
+                let code = u32::from_str_radix(rest.split(',').next().unwrap(), 16).unwrap();
+                last_press = false;
+                match code {
+                    0xffe1 | 0xffe2 => continue,
+                    0xff0d => s.push('\n'),
+                    0x20..=0x7e => s.push(char::from_u32(code).unwrap()),
+                    _ => {}
+                }
+                presses += 1;
+            }
+        }
+        s
+    };
+    assert_eq!(seen, "Hello, World 42!\nok");
+}
+
+#[test]
+fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
+    // xeyes sets a class (xev sets none): "XEyes", under a pointer that is not focused anywhere
+    let name = format!(":{}", display_number());
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let mut t = None;
+    for _ in 0..100 {
+        if let Ok(x) = Typer::open(Some(&name)) {
+            t = Some(x);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut t = t.expect("the display opens");
+    assert_eq!(t.active_app(), None, "nothing under the pointer yet");
+    let _eyes = Kill(Command::new("xeyes").args(["-display", &name, "-geometry", "300x300+0+0", "-title", "My secret passwords"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xeyes on the path"));
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut got = None;
+    while std::time::Instant::now() < end && got.is_none() {
+        t.pointer_to(100, 100);
+        std::thread::sleep(Duration::from_millis(100));
+        got = t.active_app();
+        t.pointer_to(120, 100);
+    }
+    assert_eq!(got.as_deref(), Some("XEyes"));
+}
+
+#[test]
+fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    t.type_plan(&plan("é你😀a", Mode::Clean)).unwrap();
+    // one press for each character, on a key of its own for each that the layout lacks.
+    // (What xev says of a lent key's symbol is not asked: it reads the symbol when it gets round to the
+    // press, and tells "no symbol" for every other lent key whatever was lent. Real programs follow the
+    // mapping news; the lend and the give-back are checked on the server below.)
+    let mut keycodes = Vec::new();
+    let mut last_press = false;
+    while keycodes.len() < 4 {
+        let Ok(line) = rx.recv_timeout(Duration::from_secs(5)) else { break };
+        if line.starts_with("KeyPress") { last_press = true; continue; }
+        if line.starts_with("KeyRelease") { last_press = false; continue; }
+        if last_press && line.contains("keycode ") {
+            let rest = line.split("keycode ").nth(1).unwrap();
+            keycodes.push(rest.split_whitespace().next().unwrap().parse::<u32>().unwrap());
+            last_press = false;
+        }
+    }
+    assert_eq!(keycodes.len(), 4, "{keycodes:?}");
+    // 'a' is on the layout, the others each on their own lent key
+    assert_eq!(keycodes[3], 38);
+    let lent = &keycodes[..3];
+    assert!(lent[0] != lent[1] && lent[1] != lent[2] && lent[0] != lent[2], "{lent:?}");
+    // and every lent key is given back with no symbol
+    std::thread::sleep(Duration::from_millis(500));
+    for k in lent {
+        assert_eq!(t.symbol_of(*k), 0, "key {k} was not given back");
+    }
+    // a control character is never a key
+    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())]), Err(Error::NoKey('\u{7}')));
+}
+
+#[test]
+fn no_display_is_told_so() {
+    assert_eq!(Typer::open(Some(":59999")).err(), Some(Error::NoDisplay));
+}
+
+#[test]
+fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
+    use commonty_voice_typex::hotkey::{Edge, Error as HkError, Hotkey};
+    let name = format!(":{}", display_number());
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let mut typer = None;
+    for _ in 0..100 {
+        if let Ok(t) = Typer::open(Some(&name)) {
+            typer = Some(t);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut typer = typer.expect("the display opens");
+    assert_eq!(Hotkey::grab(Some(&name), "Space").err(), Some(HkError::NotAChord));
+    let mut hk = Hotkey::grab(Some(&name), "Ctrl+Alt+Space").expect("grabbed");
+    // Ctrl_L, Alt_L, then Space held 150 ms: a press, then the release
+    typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(150)).unwrap();
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
+    // the same key without the modifiers is not the chord, nor is another chord
+    typer.chord(&[], 0x20, Duration::from_millis(50)).unwrap();
+    typer.chord(&[0xffe3], 0x20, Duration::from_millis(50)).unwrap();
+    assert_eq!(hk.next(Duration::from_millis(600)), None);
+    // again after: it keeps working
+    typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(50)).unwrap();
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
+}

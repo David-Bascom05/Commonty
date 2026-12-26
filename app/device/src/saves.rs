@@ -244,9 +244,9 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder
+// a name of the app's own folder: `<app>/`, or `.commonty/<app>/`, which Files does not show
 fn under(app: &str, name: &str) -> bool {
-    name.strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
+    name.strip_prefix(commonty_app_core::apps::FOLDER).unwrap_or(name).strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
 }
 
 fn file_of(name: &str) -> String {
@@ -732,7 +732,7 @@ impl Folder {
     }
 }
 
-/// An app's own saves: names under its folder, no other
+/// An app's own saves: names under its folder (`<app>/`, or `.commonty/<app>/`), no other
 pub struct Saves {
     device: Device,
     app: &'static str,
@@ -1064,10 +1064,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (a, _b) = two_devices(tmp.path());
         let f = at(&a);
-        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1"] {
+        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1", ".commonty/apps", ".commonty/photos/1", ".commonty/mail", ".commonty/mailbox/1", ".commonty/mail/../apps", ".commonty/.commonty/mail/1"] {
             assert!(matches!(f.save("mail", name, b"x", None, true), Err(NotSaved::Refused(_))), "{name}");
             assert!(f.read(&a, "mail", name).is_err() && f.remove("mail", name, Stamp { at: 0, base: None }).is_err(), "{name}");
         }
+        let hidden = ".commonty/mail/1";
+        f.save("mail", hidden, b"x", None, true).unwrap();
+        let kept = f.read(&a, "mail", hidden).unwrap().expect("its folder that Files does not show is its own too");
+        assert_eq!(kept.bytes, b"x");
+        assert!(f.read(&a, "pages", hidden).is_err(), "and no other app's");
+        f.remove("mail", hidden, kept.stamp).unwrap();
         assert_eq!(f.save("mail", N, &vec![0; MOST_BYTES + 1], None, true), Err(NotSaved::TooLarge));
         let big = vec![7; MOST_BYTES];
         for i in 0..64 {
