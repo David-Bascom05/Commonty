@@ -401,6 +401,13 @@ function photoScope(albums) {
     },
   };
 }
+// The words with the site in them set apart: whole, however long, and most
+// of all the part at its end that says whose it is
+function askWords(q) {
+  const [before, own] = q.site ?? [], at = q.site ? q.words.indexOf(before + own) : -1;
+  if (at < 0) return el("p", { className: "words", text: q.words });
+  return el("p", { className: "words" }, q.words.slice(0, at), el("span", { className: "ask-site" }, before, el("b", { text: own })), q.words.slice(at + before.length + own.length));
+}
 function renderAsk(q) {
   asked = q;
   $("agent-ask")?.remove();
@@ -424,7 +431,7 @@ function renderAsk(q) {
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
-      el("p", { className: "words", text: q.words }),
+      askWords(q),
       el("p", { className: "path", text: q.path }),
       scope?.node,
       pin,
