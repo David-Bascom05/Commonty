@@ -60,7 +60,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("projects") => vec!["projects"],
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
-        Some(_) if name.starts_with(".commonty/people/") => vec!["people"],
+        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") => vec!["people"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
         Some(_) => vec!["home", "settings"],
         // a person's own, whatever its folder is called

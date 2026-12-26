@@ -1,6 +1,7 @@
 # commonty-people: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub const DAY: u64
 crate: pub const SKEW: u64
+crate: pub mod face
 crate: pub mod item
 crate: pub mod link
 crate: pub mod list
@@ -10,6 +11,18 @@ crate: pub trait Facts :: fn has_device(&self, account: &Key, device: &Key) -> b
 crate: pub trait Facts :: fn is_person(&self, account: &Key) -> bool
 crate: pub type Id = [u8; 16]
 crate: pub type Key = [u8; 32]
+crate::face: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Face
+crate::face: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Face :: pub name: String
+crate::face: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Face :: pub picture: String
+crate::face: impl Face
+crate::face: impl Face :: pub fn is_empty(&self) -> bool
+crate::face: pub const MOST_NAME: usize
+crate::face: pub const MOST_PICTURE: usize
+crate::face: pub const SIDE: u16
+crate::face: pub fn name(typed: &str) -> Result<String, String>
+crate::face: pub fn parse(text: &[u8]) -> Option<Face>
+crate::face: pub fn picture(tries: &[String]) -> Result<String, String>
+crate::face: pub fn text(face: &Face) -> Result<Vec<u8>, String>
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Ahead
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadSignature
@@ -21,6 +34,7 @@ crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: To
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ask(Pass)
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ended
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Face([u8; 32])
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Join([u8; 32])
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Servers([u8; 32])
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Withdrawn

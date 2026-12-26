@@ -34,6 +34,25 @@ then join it (games.md, Friends' servers): that choice, for that server, is the 
 - It lives in the account menu, with a count while an ask waits; no Home tile. No
   ages are asked, so the safe defaults are everyone's.
 
+## Names and pictures
+
+A person may set a name and a picture that their friends see. There is neither until
+they set it, and nobody but friends is ever told: not who asks, not who opens a link.
+Each friend is told in a sealed item like any other, when it changes and again once a
+week, and everything is taken away the same way (tests:
+`a_name_and_picture_show_to_friends_alone_and_only_once_set`,
+`another_devices_name_is_told_and_a_damaged_file_stops_nothing_else`).
+
+- The name stands beside the username, never in its place: anyone can call themself
+  anything. What asks before something is done names the username.
+- The picture is made on the device: the middle of the chosen one, 96 by 96, at most
+  2700 bytes of JPEG, so it fits one item with the name. Where it was taken and
+  whatever else stood beside it is left out, and a friend's device takes only one
+  that is so (`core/people/src/face.rs`).
+- Kept in the person's own storage, `.commonty/people-faces/`, one sealed file for
+  each of their devices: what they set, what each friend was last told, and what
+  friends show. What a friend showed goes when the friendship ends.
+
 ## How it works
 
 The list is in the owner's own storage, one sealed file for each of their devices,
@@ -78,6 +97,8 @@ wrong box would be taken for refused.
 | A friend treated as having access | a pass writes one item to an inbox; no grant is ever read from the list. A game server its owner shows to friends is joined by its invite list, like any other |
 | A friend learns who the other friends are | a server shown to friends has none of them on its list until they join |
 | A box that has yet to hear of a pass or a link ends a friendship | it only says it does not know that key; the yes waits, and is over when the ask or link would be |
+| A friend's picture harms the device that shows it | one size, one kind, nothing beside it; drawn by the window like any picture |
+| A friend calls themself like another | the username always stands with the name |
 | A flood of asks | stamps; a full inbox refuses new asks, never answers |
 | A link opened by the wrong person, or twice | one answer; its maker is told who, with Remove |
 | Someone declined or blocked can tell | the asker's screen is the same as for no answer |
@@ -86,5 +107,5 @@ wrong box would be taken for refused.
 
 Later: who is on and what they play (a box carrying it could see which devices
 listen to each other), introductions, guests as friends (they have no storage for
-a list), names and pictures of friends. A block leaves shared albums as they are:
+a list). A block leaves shared albums as they are:
 one comes from a family or organisation both are in, and holds everybody's photos.

@@ -1,6 +1,6 @@
 //! What one person's device sends another person: an ask, a yes, a
-//! withdrawal, an end, or, between friends, the game servers shown to them
-//! and a wish to join one. Sealed to the other account's published mail key,
+//! withdrawal, an end, or, between friends, the game servers, the name and the
+//! picture shown to them and a wish to join a server. Sealed to the other account's published mail key,
 //! with the sender's name and signature inside, so what carries or keeps it
 //! reads neither. Every item is `SEALED` bytes long, whatever it says.
 
@@ -59,6 +59,9 @@ pub enum Say {
     Servers([u8; 32]),
     /// to a friend: let me join the server you showed me under this id
     Join([u8; 32]),
+    /// to a friend: the name and picture shown to them, in the text beside it
+    /// (face.rs), whose hash this is
+    Face([u8; 32]),
 }
 
 impl Say {
@@ -70,6 +73,7 @@ impl Say {
             Say::Ended => (4, [0; 32]),
             Say::Servers(h) => (5, *h),
             Say::Join(id) => (6, *id),
+            Say::Face(h) => (7, *h),
         }
     }
     fn of(kind: u8, pass: [u8; 32]) -> Option<Say> {
@@ -80,6 +84,7 @@ impl Say {
             4 if pass == [0; 32] => Say::Ended,
             5 => Say::Servers(pass),
             6 => Say::Join(pass),
+            7 => Say::Face(pass),
             _ => return None,
         })
     }
@@ -117,7 +122,7 @@ impl Item {
     // whether `text` is what this item says goes beside it
     fn fits(&self, text: &[u8]) -> bool {
         match self.say {
-            Say::Servers(h) => !text.is_empty() && blake3::hash(text) == h,
+            Say::Servers(h) | Say::Face(h) => !text.is_empty() && blake3::hash(text) == h,
             _ => text.is_empty(),
         }
     }
@@ -141,7 +146,7 @@ impl Item {
         self.seal_with(b"", mail_key, device, sign)
     }
 
-    /// The same with the text of `Say::Servers`. The signature covers its hash
+    /// The same with the text of `Say::Servers` or `Say::Face`. The signature covers its hash
     pub fn seal_with(&self, text: &[u8], mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String> {
         if text.len() > MOST_TEXT || !self.fits(text) {
             return Err("that text is not this item's".into());

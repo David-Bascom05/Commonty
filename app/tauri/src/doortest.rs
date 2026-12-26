@@ -478,6 +478,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"unlink","address":"https://commonty.org/friend#x"}"#,
             r#"{"do":"look","link":"https://commonty.org/friend#x"}"#,
             r#"{"do":"listAgain"}"#,
+            r#"{"do":"setName","name":"Bo"}"#,
+            r#"{"do":"setPicture","pictures":[]}"#,
             r#"{"do":"open","link":"https://commonty.org/friend#x"}"#,
         ]
         .map(String::from),

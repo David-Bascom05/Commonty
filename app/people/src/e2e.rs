@@ -793,14 +793,94 @@ fn what_comes_before_the_yes_it_belongs_to_waits_for_it() {
     };
     let early = w.put(ann, &phone.pass, &"1".repeat(32), &shows("midgard", "ab"));
     rounds(ann);
+    let named = br#"{"name":"Ben"}"#;
+    let name = phone.says_with(Say::Face(*blake3::hash(named).as_bytes()), named);
+    w.put(ann, &phone.pass, &"0".repeat(32), &name);
+    rounds(ann);
     assert_eq!((w.there(&early), seen(ann)), (true, vec![]), "it waits, and shows nothing");
     // the yes is read after it, in the same round
     w.put(ann, &phone.pass, &"2".repeat(32), &phone.says(Say::Yes(Pass([8; 32]))));
-    w.until(&[ann], "it counts", || seen(ann) == ["ben midgard valheim false"]);
+    w.until(&[ann], "it counts", || seen(ann) == ["ben midgard valheim false"] && face(ann, ben)["name"] == "Ben");
     w.until(&[ann], "and is done with", || !w.there(&early));
     // no friend any more: nothing of theirs waits
     ann.people(&Ask::Block { person: id(ben) }).unwrap();
     let late = w.put(ann, &phone.pass, &"3".repeat(32), &shows("asgard", "cd"));
     w.until(&[ann], "it is thrown away", || !w.there(&late));
     assert!(seen(ann).is_empty());
+}
+
+// A JPEG of 96 by 96
+const PICTURE: &str = "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCABgAGADASIAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAAAAIBBf/EABUQAQEAAAAAAAAAAAAAAAAAAAAR/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAQG/8QAFREBAQAAAAAAAAAAAAAAAAAAABL/2gAMAwEAAhEDEQA/AOVSppUkNZSqVNKQUqlTSkFKpU0pBSqVNKQUqlTSkFMpU0quE1qpU0pBaqVNKQWqlTSkFqpU0pBaqVNKQWmlZSq4S02lZSkFNpWUpBTaVlKQU2lZSkFNpWUpBSaVgrhNTaVgQU2lYEFNpWBBTaVgQU2lYEFJpU0qqEtKpU0pBSqVNKQUqlTSkFKpU0pBSqVNKQUylTSq4TUqlTSkFKpU0pBSqVNKQUqlTSkFKpU0pBT/2Q==";
+
+fn face(d: &Device, of: &Device) -> Value {
+    let who = id(of);
+    list(d)["friends"].as_array().unwrap().iter().find(|p| p["id"] == who.as_str()).map(|p| p["face"].clone()).unwrap_or(Value::Null)
+}
+
+// Friends see a name and picture once they are set, whoever became a friend
+// later too, nobody else does, and both can be taken away again
+#[test]
+fn a_name_and_picture_show_to_friends_alone_and_only_once_set() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    befriend(&w, ben, ann, &all);
+    rounds(ann);
+    rounds(ben);
+    assert_eq!((face(ben, ann), list(ann)["face"].clone()), (json!({}), json!({})), "nothing by itself");
+    assert!(ann.people(&Ask::SetPicture { pictures: vec!["iVBORw0KGgo=".into()] }).is_err());
+    let mine = ann.people(&Ask::SetName { name: " Ann  Lee ".into() }).unwrap()["face"].clone();
+    assert_eq!(mine, json!({ "name": "Ann Lee" }));
+    let mine = ann.people(&Ask::SetPicture { pictures: vec![PICTURE.into()] }).unwrap()["face"].clone();
+    assert!(mine["name"] == "Ann Lee" && mine["picture"].as_str().unwrap().len() > 100);
+    w.until(&all, "ben sees both", || face(ben, ann) == mine);
+    // one who asks is told nothing yet, and a friend from then on is
+    cat.people(&Ask::Ask { person: id(ann) }).unwrap();
+    w.until(&all, "cat asks", || names(ann, "asks") == ["cat"]);
+    rounds(ann);
+    rounds(cat);
+    assert!(!list(cat).to_string().contains("Ann Lee"));
+    ann.people(&Ask::Accept { person: id(cat) }).unwrap();
+    w.until(&all, "cat sees both", || face(cat, ann) == mine);
+    // what the boxes hold says none of it
+    for b in &w.boxes {
+        assert!(b.store.list("").unwrap().iter().all(|n| !b.store.get(n).unwrap().windows(7).any(|x| x == b"Ann Lee")));
+    }
+    // no friend any more: ben's device keeps none of it, and hears no more
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    w.until(&all, "the end comes", || names(ben, "friends").is_empty());
+    rounds(ben);
+    let kept = ben.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(".commonty/people-faces/")).collect::<Vec<_>>())).unwrap();
+    assert!(kept.iter().all(|n| !String::from_utf8(ben.get_file(n).unwrap()).unwrap().contains("Ann Lee")));
+    // taken away again, one and then the other
+    ann.people(&Ask::SetPicture { pictures: vec![] }).unwrap();
+    w.until(&all, "the picture is gone", || face(cat, ann) == json!({ "name": "Ann Lee" }));
+    ann.people(&Ask::SetName { name: "  ".into() }).unwrap();
+    w.until(&all, "the name too", || face(cat, ann) == json!({}));
+    // friends again: nothing old shows
+    befriend(&w, ben, ann, &all);
+    rounds(ann);
+    rounds(ben);
+    assert_eq!(face(ben, ann), json!({}));
+}
+
+// What another device of the same person set counts, and names and pictures
+// that cannot be read stop neither the list nor what else is sent
+#[test]
+fn another_devices_name_is_told_and_a_damaged_file_stops_nothing_else() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let all = [ann, ben, cat];
+    befriend(&w, ben, ann, &all);
+    ann.people(&Ask::SetName { name: "Ann".into() }).unwrap();
+    w.until(&all, "ben sees it", || face(ben, ann) == json!({ "name": "Ann" }));
+    let file = format!(".commonty/people-faces/{}", "ab".repeat(32));
+    ann.save_file(&file, &serde_json::to_vec(&json!({ "mine": { "at": now() + 9, "what": { "name": "Annie" } } })).unwrap()).unwrap();
+    assert_eq!(list(ann)["face"], json!({ "name": "Annie" }));
+    w.until(&all, "the phone's is told", || face(ben, ann) == json!({ "name": "Annie" }));
+    ann.save_file(&file, b"{\"mine\": 7}").unwrap();
+    assert!(ann.people(&Ask::SetName { name: "Eve".into() }).is_err());
+    assert_eq!(names(ann, "friends"), ["ben"]);
+    ann.people(&Ask::Ask { person: id(cat) }).unwrap();
+    w.until(&all, "an ask still goes", || names(cat, "asks") == ["ann"]);
 }

@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod face;
 pub mod item;
 pub mod link;
 pub mod list;

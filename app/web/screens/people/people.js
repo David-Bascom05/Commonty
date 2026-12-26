@@ -34,7 +34,10 @@ async function act(action, said) {
 }
 
 const nameOf = (p) => p.name ?? "A closed account";
-const avatar = (p) => el("span", { className: "avatar", text: (p.name ?? "?").slice(0, 1).toUpperCase(), ariaHidden: "true" });
+// their picture, if they set one, or the first letter
+const avatar = (p) => el("span", { className: "avatar", ariaHidden: "true" }, p.face?.picture
+  ? el("img", { src: `data:image/jpeg;base64,${p.face.picture}`, alt: "" })
+  : [...(p.face?.name || p.name || "?")][0].toUpperCase());
 function button(label, onclick, variant = "secondary") {
   const b = el("c-button", { label, variant, size: "small" });
   b.onclick = async () => {
@@ -44,9 +47,13 @@ function button(label, onclick, variant = "secondary") {
   };
   return b;
 }
+// a friend by the name they set, and always by their username too: anyone can
+// call themself anything
 function row(p, meta, ...acts) {
+  const name = p.face?.name || nameOf(p);
+  if (p.face?.name) meta ??= nameOf(p);
   return el("div", { className: "who-row", dataset: { person: p.id } }, avatar(p),
-    el("span", { className: "body" }, el("span", { className: "name", text: nameOf(p), title: nameOf(p) }),
+    el("span", { className: "body" }, el("span", { className: "name", text: name, title: name }),
       meta ? el("span", { className: "meta", text: meta }) : null),
     el("span", { className: "acts" }, ...acts));
 }
@@ -108,6 +115,56 @@ function blockedPart(blocked) {
   return all;
 }
 
+const SIDE = 96; // face.rs, SIDE
+// the middle of a picture, small, at a few qualities for the app to pick from
+async function small(file) {
+  const img = el("img", { src: await new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => no(r.error);
+    r.readAsDataURL(file);
+  }) });
+  await img.decode();
+  let from = img, side = Math.min(img.naturalWidth, img.naturalHeight), x = (img.naturalWidth - side) / 2, y = (img.naturalHeight - side) / 2, at;
+  // halved until it is small: in one step fine lines would break up
+  do {
+    const next = Math.max(SIDE, Math.min(1024, Math.ceil(side / 2)));
+    at = el("canvas", { width: next, height: next });
+    const c = at.getContext("2d");
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, next, next);
+    c.imageSmoothingQuality = "high";
+    c.drawImage(from, x, y, side, side, 0, 0, next, next);
+    [from, side, x, y] = [at, next, 0, 0];
+  } while (side > SIDE);
+  return [0.85, 0.75, 0.65, 0.55, 0.45, 0.35, 0.25, 0.15].map((q) => at.toDataURL("image/jpeg", q).split(",")[1]);
+}
+
+async function choosePicture(file) {
+  if (!file) return;
+  let pictures;
+  try { pictures = await small(file); } catch { fail("That picture cannot be read. Choose a JPEG or PNG."); return; }
+  await act({ do: "setPicture", pictures }, "Picture saved").catch(() => {}); // act said it
+}
+
+// what friends see of this person; nothing until they set it
+function mePart() {
+  const file = el("input", { type: "file", accept: "image/*", hidden: true, ariaLabel: "Picture" });
+  file.addEventListener("change", async () => { await choosePicture(file.files?.[0]); file.value = ""; });
+  const name = parts.name = el("c-field", { id: "friend-my-name", label: "Name", maxlength: 40 });
+  const save = el("c-button", { label: "Save", type: "submit", variant: "secondary" });
+  parts.face = el("span", { className: "face" });
+  parts.noPicture = button("Remove picture", () => act({ do: "setPicture", pictures: [] }, "Picture removed"), "quiet");
+  return el("section", { className: "sect", dataset: { part: "me" } }, el("h2", { text: "What friends see of you" }),
+    el("div", { className: "card me" }, parts.face,
+      el("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        await act({ do: "setName", name: name.value }, "Saved").then(() => { name.value = list.face.name ?? ""; }, () => {}); // act said it
+      } }, name, save),
+      el("div", { className: "more" }, button("Choose picture", () => file.click()), parts.noPicture, file)),
+    el("p", { className: "hint", text: "Only your friends see your name and picture." }));
+}
+
 const parts = {};
 function drawFound() {
   parts.found.hidden = !found;
@@ -134,6 +191,11 @@ function draw() {
       action: "Take back" })), "links"),
     l.blocked.length ? blockedPart(l.blocked) : null,
   ].filter(Boolean));
+  parts.face.replaceChildren(avatar({ name: l.me, face: l.face }));
+  parts.noPicture.hidden = !l.face.picture;
+  // what is being typed stays
+  if (parts.name.value === (parts.nameWas ?? "")) parts.name.value = l.face.name ?? "";
+  parts.nameWas = l.face.name ?? "";
   if (parts.who.value !== l.who) parts.who.value = l.who;
 }
 
@@ -143,6 +205,7 @@ const friends = {
   search: false,
   render() {
     found = null;
+    parts.nameWas = "";
     const field = parts.field = el("c-field", { id: "friend-name", label: "Exact username or friend link", placeholder: "ann" });
     const add = el("form", { onsubmit: (e) => { e.preventDefault(); look(field.value); } }, field, el("c-button", { label: "Find", type: "submit" }));
     const scan = status?.canScan ? el("c-button", { label: "Scan a friend's code", icon: "camera", variant: "secondary", size: "small" }) : null;
@@ -164,6 +227,7 @@ const friends = {
     page = el("div", { className: "friends" }, el("h1", { text: "Friends" }),
       el("section", { className: "card add" }, add, el("div", { className: "more" }, link, scan), parts.found),
       parts.lists,
+      mePart(),
       el("section", { className: "sect" }, el("h2", { text: "Who can ask me" }), parts.who,
         el("p", { className: "hint", text: "Being friends shares nothing by itself. It only puts you first in each other's lists." })));
     queueMicrotask(draw);

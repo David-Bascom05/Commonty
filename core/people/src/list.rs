@@ -464,7 +464,7 @@ impl Record {
                 _ => self.over(pair, item.id, theirs, now),
             },
             // servers.rs takes those; they change nothing between the two
-            Say::Servers(_) | Say::Join(_) => None,
+            Say::Servers(_) | Say::Join(_) | Say::Face(_) => None,
             Say::Withdrawn | Say::Ended if old && !same => None,
             // It is over from their side: what they sent before no longer
             // counts, whatever order it comes in. A yes here and a withdrawal

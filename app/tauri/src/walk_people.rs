@@ -1,5 +1,6 @@
 // The walk's Friends (docs/design/people.md), made up: two friends, one who
 // asks, and people only an exact username finds
+use commonty_app_people::face::{self, Face};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
@@ -14,6 +15,8 @@ struct World {
     // Games: the person's own servers they show, and what a friend shows
     shown: Vec<String>,
     joined: bool,
+    // what friends see of the walk's person
+    face: Face,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -26,6 +29,7 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         links: vec![],
         shown: vec![],
         joined: false,
+        face: Face::default(),
     }))
 }
 
@@ -57,8 +61,10 @@ pub fn blocked(name: &str) -> bool {
 
 fn list(w: &World) -> Value {
     let at = commonty_app_people::now();
-    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at })).collect() };
-    json!({ "me": "david", "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
+    // ann set a name, cleo nothing
+    let face = |p: &Person| if p.1 == "ann" { json!({ "name": "Ann Lindqvist" }) } else { json!({}) };
+    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at, "face": face(p) })).collect() };
+    json!({ "me": "david", "face": w.face, "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
         "links": w.links.iter().map(|a| json!({ "address": a, "until": at + 86_400 })).collect::<Vec<_>>(),
         "who": w.who, "unsent": 0, "usedUp": false })
 }
@@ -68,6 +74,11 @@ pub fn people(action: &Value) -> Result<Value, String> {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
             "list" | "listAgain" => {}
+            "setName" => w.face.name = face::name(action["name"].as_str().unwrap_or(""))?,
+            "setPicture" => {
+                let tries: Vec<String> = serde_json::from_value(action["pictures"].clone()).map_err(|e| e.to_string())?;
+                w.face.picture = if tries.is_empty() { String::new() } else { face::picture(&tries)? };
+            }
             "servers" => return Ok(servers(w)),
             "showServer" => {
                 let name = action["server"].as_str().unwrap_or("").to_string();

@@ -134,6 +134,10 @@ fn round(sitting: &Sitting) -> Result<(), String> {
     let me = sitting.device().account_key()?;
     crate::servers::settle(sitting, &me);
     crate::servers::tell(sitting, &me)?;
+    // no reason to hold back what else waits
+    if let Err(e) = crate::faces::tell(sitting, &me) {
+        eprintln!("people: a name and picture are not told yet: {e}");
+    }
     // what came may have made a pass for somebody: known before they are told
     if crate::reading(sitting)?.all.settings.is_some() {
         give(sitting, &boxes)?;
@@ -243,6 +247,15 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
             Ok((item, text)) => {
                 let shows = match item.say {
                     Say::Servers(_) | Say::Join(_) => n.door == By::Pass && crate::servers::take(sitting, &me, &item, &text)?,
+                    Say::Face(_) if n.door == By::Pass => match crate::faces::take(sitting, &me, &item, &text) {
+                        Ok(shows) => shows,
+                        // it stays where it is, and holds up nothing
+                        Err(e) => {
+                            eprintln!("people: a name and picture wait: {e}");
+                            continue;
+                        }
+                    },
+                    Say::Face(_) => false,
                     _ => take(sitting, &me, &n, &item)?,
                 };
                 if shows {
@@ -270,7 +283,7 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
 
 // what a friend says from somebody who is not known as one yet
 fn early(sitting: &Sitting, me: &Key, item: &Item) -> Result<bool, String> {
-    if !matches!(item.say, Say::Servers(_) | Say::Join(_)) {
+    if !matches!(item.say, Say::Servers(_) | Say::Join(_) | Say::Face(_)) {
         return Ok(false);
     }
     let r = crate::reading(sitting)?;
@@ -391,10 +404,19 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
     };
     let mut o = o.clone();
     if o.sealed.is_none() {
+        let text = match (&o.text, o.send.item.say) {
+            (Some(t), _) => t.clone().into_bytes(),
+            (None, Say::Face(hash)) => match crate::faces::beside(sitting, &hash)? {
+                Some(t) => t,
+                // another device of theirs set a newer one, which is told by itself
+                None => return Ok(Left::Taken),
+            },
+            _ => vec![],
+        };
         let users = device.users()?;
         let (_, key) = users.verified_mail_key(&device.fresh_state()?, &to)?;
         let signer = device.with_client(|c| Ok(c.device_key()))?;
-        o.sealed = Some(STANDARD.encode(o.send.item.seal_with(o.text.as_deref().unwrap_or_default().as_bytes(), &key, &signer.public(), &|m| signer.sign(m))?));
+        o.sealed = Some(STANDARD.encode(o.send.item.seal_with(&text, &key, &signer.public(), &|m| signer.sign(m))?));
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {

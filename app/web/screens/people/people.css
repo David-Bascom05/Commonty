@@ -10,6 +10,12 @@
 .friends .found { border-top: 1px solid var(--line-soft); margin: 0 -20px -20px; }
 .friends .found[hidden] { display: none; }
 .friends .avatar { width: 36px; height: 36px; font-size: var(--t-sm); }
+.friends .avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.friends .me { padding: 20px; display: flex; align-items: center; flex-wrap: wrap; gap: 14px 16px; }
+.friends .me .avatar { width: 64px; height: 64px; font-size: var(--t-lg); }
+.friends .me form { flex: 1 1 260px; display: flex; align-items: flex-end; gap: 10px; }
+.friends .me c-field { flex: 1 1 120px; min-width: 0; }
+.friends .me .more { flex-basis: 100%; display: flex; gap: 10px; flex-wrap: wrap; }
 .friends .who-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; min-height: 68px; padding: 12px 20px; }
 .friends .who-row .body { flex: 1 1 90px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .friends .who-row .name { font-size: var(--t); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -7,6 +7,7 @@
 //! whole, in the names log this device holds, and either is somebody's or is not
 #[cfg(all(test, unix))]
 mod e2e;
+mod faces;
 pub mod kept;
 mod post;
 mod servers;
@@ -18,6 +19,8 @@ pub use commonty_app_device::device::now;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::{OfSitting, Sitting};
+/// The rules of a name and a picture, for the walk's stand-in
+pub use commonty_people::face;
 use commonty_people::item::Say;
 use commonty_people::link::{Code, Link, LIFE, MOST_OPEN};
 use commonty_people::list::{passes, Change, Pair, Record, Settings, State, Who};
@@ -66,6 +69,11 @@ pub enum Ask {
     ShowServer { server: String, game: String, on: bool },
     /// let me join the server a friend shows under this id
     JoinServer { id: String },
+    /// the name friends are shown; empty takes it away
+    SetName { name: String },
+    /// the picture friends are shown, as JPEGs in base64, the best first: the
+    /// first that fits is kept. None takes it away
+    SetPicture { pictures: Vec<String> },
     /// a friend's link read with this phone's camera, as if pasted
     Scan,
 }
@@ -74,6 +82,7 @@ pub enum Ask {
 #[derive(Default)]
 pub(crate) struct Held {
     line: Arc<Mutex<()>>,
+    pub(crate) faces: Arc<Mutex<()>>,
     pub(crate) post: post::Memory,
     pub(crate) bare: servers::Bare,
 }
@@ -197,7 +206,19 @@ impl PeopleExt for Device {
         let list = || {
             let r = reading(&sitting)?;
             let used_up = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
-            Ok(shown(self, &me, &r.all, &st, r.mine.out.iter().filter(|o| !o.unknown).count(), used_up))
+            let mut v = shown(self, &me, &r.all, &st, r.mine.out.iter().filter(|o| !o.unknown).count(), used_up);
+            // names and pictures that cannot be read hide no friend
+            let faces = faces::faces(&sitting).unwrap_or_else(|e| {
+                eprintln!("people: {e}");
+                Default::default()
+            });
+            v["face"] = json!(faces.mine.what);
+            for f in v["friends"].as_array_mut().into_iter().flatten() {
+                let who = f["id"].as_str().unwrap_or_default().to_string();
+                let floor = r.all.people.get(&who).map_or(0, |r| r.floor);
+                f["face"] = json!(faces::of(&faces, &who, floor).cloned().unwrap_or_default());
+            }
+            Ok(v)
         };
         // a choice about one person, by `rule`
         let choose = |them: Key, link: Option<String>, rule: &dyn Fn(&Record, Pair) -> Result<Change, String>| {
@@ -224,6 +245,18 @@ impl PeopleExt for Device {
                 servers::join(&sitting, &me, id)?;
                 self.people_post();
                 servers::shown(&sitting, &me, &st)
+            }
+            Ask::SetName { name } => {
+                let name = face::name(name)?;
+                faces::set(&sitting, |f| f.name = name)?;
+                self.people_post();
+                list()
+            }
+            Ask::SetPicture { pictures } => {
+                let picture = if pictures.is_empty() { String::new() } else { face::picture(pictures)? };
+                faces::set(&sitting, |f| f.picture = picture)?;
+                self.people_post();
+                list()
             }
             Ask::Scan => scan(),
             Ask::List => {

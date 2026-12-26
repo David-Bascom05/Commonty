@@ -15,6 +15,8 @@ crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Open { li
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Remove { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Scan
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Servers
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: SetName { name: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: SetPicture { pictures: Vec<String> }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: ShowServer { server: String, game: String, on: bool }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unblock { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unlink { address: String }
@@ -37,6 +39,8 @@ crate: pub trait PeopleExt :: fn people_post(&self)
 crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
 crate: pub use commonty_app_device::device::now
+crate: pub use commonty_people::face
+crate::faces: impl Faces
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub at: u64
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub servers: Vec<Shown>
