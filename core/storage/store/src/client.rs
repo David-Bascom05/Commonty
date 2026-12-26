@@ -4671,6 +4671,17 @@ impl Client {
         self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
     }
 
+    /// The same of one version
+    pub fn version_here(&self, v: &Version) -> bool {
+        self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
+    }
+
+    // whether what it holds is still in the catalog: if not, a read of it asks
+    // no box
+    pub(crate) fn version_listed(&self, v: &Version) -> bool {
+        self.cat.manifests.contains_key(&v.content)
+    }
+
     // a chunk readable here with no box: kept, or in its bundle's cache
     fn chunk_here(&self, r: &ChunkRef) -> bool {
         if self.dir.join(KEEP).join(hex(&r.id)).exists() {
