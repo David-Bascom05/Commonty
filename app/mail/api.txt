@@ -3,6 +3,8 @@ crate: impl commonty_app_device::hooks::Service for Mail
 crate: pub fn register()
 crate: pub mod mail
 crate: pub mod prelude
+crate::arrived: impl OfSitting for Arrived
+crate::arrived: impl Seen
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
@@ -46,6 +48,10 @@ crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl Fn
 crate::mail: pub use crate::words::WORDS
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::texts: impl OfSitting for Last
+crate::texts: impl OfSitting for Opened
+crate::texts: impl Search
+crate::texts: impl Shelf
 crate::words: impl Looking
 crate::words: impl Mergeable for Words
 crate::words: impl OfSitting for Last

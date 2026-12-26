@@ -1,0 +1,15 @@
+{
+  "colour": {
+    "app/web/app.css": 2
+  },
+  "dropped": {
+    "app/web/app.js": 3
+  },
+  "made": {
+    "app/web/app.js": 2,
+    "app/web/crash.js": 3
+  },
+  "size": {
+    "app/web/app.css": 10
+  }
+}

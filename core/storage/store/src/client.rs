@@ -89,6 +89,30 @@ use std::sync::{Arc, Mutex};
 // duplicate reads of one bundle. No payload is retained in these lock slots.
 static REBUILD_LOCKS:[Mutex<()>;2]=[Mutex::new(()),Mutex::new(())];
 
+// A large file is read by workers of its own: each waits on a box for as long
+// as its part takes, and with rayon's own all waiting so, nothing else in the
+// program that uses them went on (a sync, a small file) until it was read
+fn apart<T: Send>(large: bool, read: impl FnOnce() -> T + Send) -> T {
+    static WORKERS: std::sync::LazyLock<Option<rayon::ThreadPool>> =
+        std::sync::LazyLock::new(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!("large-read-{i}")).build().ok());
+    match WORKERS.as_ref().filter(|_| large) {
+        Some(workers) => workers.install(read),
+        None => read(),
+    }
+}
+
+// `read` of each of a bundle's few parts at once, each on a thread of its own:
+// they wait on boxes, and never on one of rayon's workers
+fn at_once<A: Sync, T: Send>(parts: &[A], read: impl Fn(&A) -> Result<T, Error> + Sync) -> Result<Vec<T>, Error> {
+    if let [one] = parts {
+        return Ok(vec![read(one)?]);
+    }
+    std::thread::scope(|scope| {
+        let each: Vec<_> = parts.iter().map(|p| scope.spawn(|| read(p))).collect();
+        each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
 // files above this size that change often thin their history by default
 pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
@@ -4581,11 +4605,36 @@ impl Client {
             slots.push(slot);
             rest = tail;
         }
-        slots
-            .into_par_iter()
-            .zip(refs.par_iter())
-            .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))?;
+        apart(v.size > KEEP_FILE_MAX, || {
+            slots
+                .into_par_iter()
+                .zip(refs.par_iter())
+                .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))
+        })?;
         Ok(out)
+    }
+
+    /// A file's chunks in their order, each given to `each` as it comes while
+    /// the next few are on their way: for what looks at a file before it is
+    /// whole here
+    pub fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>) -> Result<(), Error>) -> Result<(), Error> {
+        const AHEAD: usize = 8;
+        self.still_open()?;
+        let refs = self.manifest(self.resolve(name)?)?;
+        let way = crate::boxes::carried();
+        std::thread::scope(|scope| {
+            let mut rest = refs.iter();
+            let mut coming = std::collections::VecDeque::new();
+            loop {
+                while coming.len() < AHEAD {
+                    let Some(r) = rest.next() else { break };
+                    let way = &way;
+                    coming.push_back(scope.spawn(move || crate::boxes::carry_on(way, || self.read_chunk(r))));
+                }
+                let Some(next) = coming.pop_front() else { return Ok(()) };
+                each(next.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?)?;
+            }
+        })
     }
 
     /// Whether a file's chunks stay on the device once read: small, and in
@@ -5066,17 +5115,14 @@ impl Client {
             pos += take;
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
-        let read: Vec<Vec<u8>> = parts
-            .par_iter()
-            .map(|&(p, o, l)| {
-                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
-                    if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
-                        return Ok(b);
-                    }
+        let read = at_once(&parts, |&(p, o, l)| {
+            if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
+                if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
+                    return Ok(b);
                 }
-                self.read_piece_range(stripe, p, o, l)
-            })
-            .collect::<Result<_, _>>()?;
+            }
+            self.read_piece_range(stripe, p, o, l)
+        })?;
         Ok(read.concat())
     }
 
@@ -5093,10 +5139,7 @@ impl Client {
         let plen = stripe.piece_len;
         let a = offset / 64 * 64;
         let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
-        let got: Vec<(u64, Vec<u8>)> = from
-            .par_iter()
-            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
-            .collect::<Result<_, Error>>()?;
+        let got = at_once(from, |&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))?;
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         for (i, bytes) in got {
             pieces[i as usize] = Some(bytes);
