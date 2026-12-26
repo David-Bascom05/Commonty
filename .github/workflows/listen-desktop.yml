@@ -1,0 +1,173 @@
+# libcommonty_listen for Windows and the Macs (core/listen, docs/design/listen.md): the one listener source over our own ONNX Runtime,
+# built on those systems' own runners, because their compilers and SDKs are not in Nix. Started by hand, and only when something in
+# core/listen changed: it is not part of any queue run, and runs on no pull request. What it builds is kept as artifacts for 90 days,
+# named by the hash of core/listen they were built from, so a library that is current is a library that is already there.
+# NOT YET RUN: written without a Windows or Mac to try it on.
+name: listen-desktop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: listen-desktop
+  cancel-in-progress: false
+
+env:
+  # the commit of ONNX Runtime v1.32.0 (core/listen/native/onnxruntime/package.nix names the same); its cmake/deps.txt pins every
+  # dependency by hash, which its build checks as it fetches them
+  ORT_COMMIT: fab30a46491a40f5e4c968b80e8a59acbbb91b53
+  # what its operator-reducing tool imports, as the flatbuffers of the version it builds with
+  FLATBUFFERS_PY: 23.5.26
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      stamp: ${{ steps.stamp.outputs.stamp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - name: The library's name, from what it is built from
+        id: stamp
+        shell: bash
+        run: echo "stamp=$(git ls-files -z core/listen | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - name: ONNX Runtime at its pinned commit
+        shell: bash
+        run: |
+          git init ort && cd ort
+          git remote add origin https://github.com/microsoft/onnxruntime.git
+          git fetch --depth 1 origin "$ORT_COMMIT"
+          git checkout FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ORT_COMMIT"
+          python -m pip install "flatbuffers==$FLATBUFFERS_PY"
+          cp ../core/listen/native/onnxruntime/operators.config ../operators.config
+      - name: ONNX Runtime, static, with the operators in operators.config and no reports
+        shell: bash
+        working-directory: ort
+        run: |
+          python tools/ci_build/reduce_op_kernels.py --cmake_build_dir ../build ../operators.config
+          cmake -S cmake -B ../build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DONNX_USE_MSVC_STATIC_RUNTIME=ON -Dprotobuf_MSVC_STATIC_RUNTIME=ON \
+            -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
+            -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_DISABLE_ML_OPS=ON -Donnxruntime_DISABLE_GENERATION_OPS=ON \
+            -Donnxruntime_DISABLE_DEVICE_DISCOVERY=ON -Donnxruntime_DISABLE_EXTERNAL_INITIALIZERS=ON -Donnxruntime_DEV_MODE=OFF
+          cmake --build ../build --config Release --parallel
+      - name: The library
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vc = "$vs\VC\Auxiliary\Build\vcvars64.bat"
+          $libs = (Get-ChildItem build -Recurse -Filter *.lib | Where-Object { $_.FullName -match 'Release' -and $_.Name -notmatch 'test|gmock|gtest' }).FullName
+          if (-not $libs) { Write-Error "ONNX Runtime left no libraries"; exit 1 }
+          # a response file: the list is longer than a command line may be
+          # (after /link the parts of Windows that ONNX Runtime and Abseil call, which cl does not add by itself)
+          $words = @('/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/Fe:out\commonty_listen.dll', '/I', 'ort\include\onnxruntime', '/I', 'ort\include\onnxruntime\core\session', 'core\listen\native\listen.cpp') + ($libs | ForEach-Object { '"' + $_ + '"' }) + @('/link', '/OPT:REF', 'advapi32.lib', 'shell32.lib', 'user32.lib', 'ole32.lib', 'bcrypt.lib', 'dbghelp.lib', 'shlwapi.lib', 'pathcch.lib')
+          Set-Content -Path cl.rsp -Value $words
+          cmd /c "call `"$vc`" && cl @cl.rsp"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: What it must be, and that it refuses what is not a model
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vc = "$vs\VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "call `"$vc`" && python core\listen\native\check_library.py windows out\commonty_listen.dll"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python core/listen/native/abi_test.py out/commonty_listen.dll
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # what it is and whose: beside it wherever it goes
+          Copy-Item ort/LICENSE out/onnxruntime-LICENSE.txt
+          Copy-Item ort/ThirdPartyNotices.txt out/onnxruntime-ThirdPartyNotices.txt
+          Remove-Item out/*.lib, out/*.exp, out/*.obj -ErrorAction SilentlyContinue
+          Get-FileHash -Algorithm SHA256 out/* | Format-List
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: libcommonty_listen-windows-x86_64-${{ needs.source.outputs.stamp }}
+          path: out
+          retention-days: 90
+          if-no-files-found: error
+
+  macos:
+    needs: source
+    strategy:
+      # one run tells all it can
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - name: ONNX Runtime at its pinned commit
+        run: |
+          git init ort && cd ort
+          git remote add origin https://github.com/microsoft/onnxruntime.git
+          git fetch --depth 1 origin "$ORT_COMMIT"
+          git checkout FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ORT_COMMIT"
+          python3 -m venv ../venv && ../venv/bin/pip install "flatbuffers==$FLATBUFFERS_PY"
+      - name: ONNX Runtime, static, with the operators in operators.config and no reports
+        working-directory: ort
+        run: |
+          ../venv/bin/python tools/ci_build/reduce_op_kernels.py --cmake_build_dir ../build ../core/listen/native/onnxruntime/operators.config
+          cmake -S cmake -B ../build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON -Donnxruntime_BUILD_UNIT_TESTS=OFF \
+            -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_DISABLE_ML_OPS=ON -Donnxruntime_DISABLE_GENERATION_OPS=ON \
+            -Donnxruntime_DISABLE_DEVICE_DISCOVERY=ON -Donnxruntime_DISABLE_EXTERNAL_INITIALIZERS=ON -Donnxruntime_DEV_MODE=OFF
+          cmake --build ../build --parallel
+      - name: The library
+        run: |
+          mkdir -p out
+          printf '_commonty_listen_open\n_commonty_listen_hear\n_commonty_listen_close\n' > exports.txt
+          libs=$(find build -name '*.a' | grep -v -i "test\|gmock\|gtest")
+          # shellcheck disable=SC2086 # one word per library: no path here holds a space
+          clang++ -std=c++17 -O2 -arch ${{ matrix.arch }} -mmacosx-version-min=12.0 -dynamiclib -fvisibility=hidden \
+            -I ort/include/onnxruntime -I ort/include/onnxruntime/core/session core/listen/native/listen.cpp \
+            $libs -framework CoreFoundation -framework Foundation -Wl,-dead_strip_dylibs -Wl,-dead_strip -Wl,-exported_symbols_list,exports.txt -o out/libcommonty_listen.dylib
+      - name: What it must be, and that it refuses what is not a model
+        run: |
+          python3 core/listen/native/check_library.py macos out/libcommonty_listen.dylib
+          python3 core/listen/native/abi_test.py out/libcommonty_listen.dylib
+          # what it is and whose: beside it wherever it goes
+          cp ort/LICENSE out/onnxruntime-LICENSE.txt
+          cp ort/ThirdPartyNotices.txt out/onnxruntime-ThirdPartyNotices.txt
+          shasum -a 256 out/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: libcommonty_listen-macos-${{ matrix.arch }}-${{ needs.source.outputs.stamp }}
+          path: out
+          retention-days: 90
+          if-no-files-found: error

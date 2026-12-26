@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -115,12 +116,31 @@ bool mark(char32_t c) {
            between(c, 0xff3b, 0xff40) || between(c, 0xff5b, 0xff65);
 }
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+// its headers define min and max, which are the standard library's here
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// ONNX Runtime opens a file on Windows by a wide name; ours come as UTF-8
+static std::wstring wide(const char * s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    std::wstring w(n > 0 ? n - 1 : 0, L'\0');
+    if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+    return w;
+}
+#define LISTEN_FILE(s) wide(s).c_str()
+#else
+#define LISTEN_FILE(s) (s)
+#endif
+
 // One network: its names, its shapes, and its run
 struct Net {
     Ort::Session session;
     std::vector<std::string> in, out;
     std::vector<const char *> ins, outs;
-    Net(Ort::Env & env, const char * file, const Ort::SessionOptions & o) : session(env, file, o) {
+    Net(Ort::Env & env, const char * file, const Ort::SessionOptions & o) : session(env, LISTEN_FILE(file), o) {
         Ort::AllocatorWithDefaultOptions a;
         for (size_t i = 0; i < session.GetInputCount(); i++) in.push_back(session.GetInputNameAllocated(i, a).get());
         for (size_t i = 0; i < session.GetOutputCount(); i++) out.push_back(session.GetOutputNameAllocated(i, a).get());
@@ -164,7 +184,7 @@ struct Listener {
         shift = encoder->number("decode_chunk_len");
         context = decoder->number("context_size");
         if (shift > chunk || encoder->in.size() != encoder->out.size() || joiner->in.size() != 2) throw std::runtime_error("not a streaming listener's model");
-        std::ifstream f(tokens);
+        std::ifstream f(std::filesystem::u8path(tokens));
         for (std::string line; std::getline(f, line);) {
             const size_t at = line.rfind(' ');
             if (at == std::string::npos) continue;
@@ -292,7 +312,11 @@ template <typename F> int guarded(char * out, size_t room, F f) {
 }
 } // namespace
 
+#ifdef _WIN32
+#define API extern "C" __declspec(dllexport)
+#else
 #define API extern "C" __attribute__((visibility("default")))
+#endif
 
 // The model, or null and why in `why`
 API void * commonty_listen_open(const char * encoder, const char * decoder, const char * joiner, const char * tokens, char * why, size_t room) {
