@@ -707,12 +707,25 @@ fn a_device_taken_off_counts_no_more_and_none_does_while_that_is_not_known() {
     assert_eq!((w.there(&end), names(ann, "friends")), (true, vec!["ben".to_string()]), "it waits");
 }
 
+fn signers(w: &World) -> commonty_network::kept::Signers {
+    let controller = SigningKey::from_bytes(&[88; 32]).verifying_key().to_bytes();
+    commonty_network::kept::Signers { owner: OWNER, admins: vec![w.admin.clone()], names: w.names_key, controller }
+}
+// whom the newest invite list among `records` lets in
+fn lets_in(records: &[Vec<u8>]) -> Vec<String> {
+    use commonty_network::kept::{Invites, Rec};
+    let lists = records.iter().filter_map(|r| match Rec::decode(r) {
+        Some(Rec::Invites { body, .. }) => serde_json::from_str::<Invites>(&body).ok(),
+        _ => None,
+    });
+    lists.max_by_key(|l| l.version).map(|l| l.invited).unwrap_or_default()
+}
+
 // `d` knows of ann's server as the controller placed it
 fn placed(w: &World, d: &Device, ann: &Device, name: &str) {
     use commonty_network::{book, kept};
     let controller = SigningKey::from_bytes(&[88; 32]);
-    let signers = kept::Signers { owner: OWNER, admins: vec![w.admin.clone()], names: w.names_key, controller: controller.verifying_key().to_bytes() };
-    let keeper = d.privnet.keeper(&d.dir, Some(signers)).unwrap();
+    let keeper = d.privnet.keeper(&d.dir, Some(signers(w))).unwrap();
     let owner = ann.account_key().unwrap();
     let p = book::Placement {
         owner: hex::encode(owner), name: name.into(), kind: "game-server".into(), carrier: hex::encode([31; 32]),
@@ -752,6 +765,12 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     let all = [ann, ben, cat, dan];
     placed(&w, ann, ann, "midgard");
     placed(&w, ann, ann, "secret");
+    // which devices are ann's, as her box tells it
+    ann.fresh_state().unwrap();
+    ann.offer_records();
+    let chain = ann.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+    let told = [ann.feed.offered(), vec![chain]].concat();
+    assert_eq!(ann.privnet.held().unwrap().take(&told, now()).1, []);
     befriend(&w, ben, ann, &all);
     befriend(&w, cat, ann, &all);
     rounds(ann);
@@ -766,6 +785,17 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     assert_eq!(seen(ben), ["ann midgard valheim true"]);
     w.until(&all, "ben is let in", || on_list(ann, ben));
     assert!(!on_list(ann, cat), "cat did not ask, and ben hears nothing of cat");
+    // the box is handed the list as it is signed, by no sync, and again by an
+    // app that was closed before a box took it
+    let began = Instant::now();
+    while lets_in(&ann.feed.offered()) != [id(ben)] {
+        assert!(began.elapsed() < Duration::from_secs(10), "the list is signed, and never handed over");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let again = commonty_app_device::privnet::Privnet::default();
+    again.keeper(&ann.dir, Some(signers(&w))).unwrap();
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    assert_eq!(lets_in(&again.offered(&me, &[], None, &[])), [id(ben)]);
     // once ben's device has the list, the server is among his own
     placed(&w, ben, ann, "midgard");
     let invited = ann.privnet.server_list(&ann.account_key().unwrap(), "midgard").unwrap().invited;
@@ -778,6 +808,7 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     w.until(&all, "cat is let in", || on_list(ann, cat));
     ann.people(&Ask::Remove { person: id(ben) }).unwrap();
     assert!(!on_list(ann, ben) && on_list(ann, cat));
+    assert_eq!(lets_in(&ann.feed.offered()), [id(cat)]);
     // taken off by hand: not let in by it again, and told no more
     ann.server_kept_from("midgard", &id(cat)).unwrap();
     let signer = ann.with_client(|c| Ok(c.device_key())).unwrap();

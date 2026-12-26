@@ -102,7 +102,10 @@ The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.
   server's invite list without the owner doing anything. From then on it is
   among the friend's My servers, as if invited by username. It waits for one of
   the owner's devices to be on, once: the list is signed by a device of the
-  owner, and no box is given the right to add to it.
+  owner, and no box is given the right to add to it. That device hands it to its
+  box as it signs it. A server's first list waits until none made on another
+  device can be on its way: a minute after the app followed a box and saw the
+  server, so most first joins wait for nothing.
 - Friends are not put on the list when the switch is turned on. Everyone on the
   list, and the box, can read it, so each friend would learn who the owner's
   other friends are. Who joins is known to those who play there, and that is

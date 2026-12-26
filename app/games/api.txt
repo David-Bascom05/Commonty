@@ -155,7 +155,7 @@ crate::guests: pub trait GuestsExt :: fn guest_step(&self, account: &Key, act: &
 crate::guests: pub trait GuestsExt :: fn guests(&self, action: &Value) -> Result<Value, String>
 crate::guests: pub trait GuestsExt :: fn guests_at(&self, thing: &str) -> Vec<Value>
 crate::guests: pub trait GuestsExt :: fn ledger_read(&self, account: &Key)
-crate::guests: pub trait GuestsExt :: fn ledger_taken(&self, users: &Users, ledger: &Value)
+crate::guests: pub trait GuestsExt :: fn ledger_taken(&self, ledger: &Value)
 crate::guests: pub trait GuestsExt :: fn me(&self) -> Result<Arc<dyn DeviceKey>, String>
 crate::guests: pub trait GuestsExt :: fn username_of(&self, k: &Key) -> Option<String>
 crate::prelude: pub use crate::guests::GuestsExt

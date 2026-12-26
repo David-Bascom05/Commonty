@@ -1708,10 +1708,7 @@ impl Source for Live {
     }
 
     fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-        let d = self.on()?;
-        let account = d.account_key()?;
-        let me = d.with_client(|c| Ok(c.device_key()))?;
-        d.privnet.sign_invites(&account, name, invited, managers, me.as_ref())
+        self.on()?.sign_invites(name, invited, managers)
     }
 
     fn poke(&self, address: &str, port: u16) -> Result<(), String> {
