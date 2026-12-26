@@ -1,14 +1,16 @@
 ---
 title: Read a message
-description: Open mail, check who sent it, save attached files and open links safely.
+description: Open mail, check who sent it and open links safely.
 ---
 
 ![A message](message.png)
 
-1. Open **Mail** and pick **Inbox**, **Sent** or **Spam**.
+1. Open **Mail** and pick **Inbox**, **Sent**, **Archive** or **Spam**.
 2. Click a message. Opening it marks it as read.
 
-To see it as new again, click **Mark unread** at the top. This button is on a computer, not on a phone.
+To see it as new again, click **Mark unread** at the top. On a phone, tap the button with three dots under the message first.
+
+Other messages above or below it belong to the same [conversation](conversations.md).
 
 ## Check who sent it
 
@@ -17,10 +19,6 @@ To see it as new again, click **Mark unread** at the top. This button is on a co
 - **Unverified**: the checks did not show that it comes from the address it names. Be careful with it.
 
 A yellow line that names the real address means the sender's name was made to look like another address. Do not trust that message.
-
-## Save an attached file
-
-Click **Save** beside the file and choose where. The kind of file is shown in front of its name, so a name cannot hide it.
 
 ## Open a link
 
@@ -38,5 +36,6 @@ Pictures kept on the sender's site are not loaded, so the sender does not learn 
 
 ## Related
 
-- [Find a message](find.md)
+- [Look at and save attached files](attached-files.md)
+- [Reply to a message](reply.md)
 - [Keep spam out](spam.md)

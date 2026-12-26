@@ -15,12 +15,19 @@ Your address is your username, an @ and Commonty's mail domain. An empty **Inbox
 
 ## What do you want to do?
 
-- [Read a message, save files and open links](read.md)
+- [Read a message and open links](read.md)
+- [Follow a conversation](conversations.md)
+- [Look at and save attached files](attached-files.md)
 - [Find a message](find.md)
-- [Write to a member and reply](write.md)
+- [Write to a member](write.md)
+- [Reply to a message](reply.md)
 - [Go back to a draft](drafts.md)
+- [Archive a message](archive.md)
 - [Put labels on mail](sort.md)
+- [Select several messages](select.md)
 - [Keep spam out](spam.md)
 - [Give each shop its own address](addresses.md)
+- [Use Mail on a phone](on-a-phone.md)
 - [Get told of new mail on a phone](phone.md)
+- [Use the keyboard](shortcuts.md)
 - [Use mail from the command line](command-line.md)

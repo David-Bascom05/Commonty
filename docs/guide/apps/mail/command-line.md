@@ -15,6 +15,8 @@ commonty mail list --search invoice
 
 Each line has a `*` if the message is unread, then its id, the time, the sender and the subject. You can also use `--sent`, `--spam` and `--label <label>`.
 
+A [conversation](conversations.md) is one line, with its newest message. `--search` lists each message it finds, in the inbox, the archive and the sent mail.
+
 ## Read a message
 
 ```
