@@ -76,6 +76,9 @@ our own voice can take its place. Off until the person turns Speak on.
   earbuds, yours is text only unless you allow the speaker. Listen only never
   uses the speaker.
 - Earbuds gone: their voice stops and does not move to the speaker.
+- What will be spoken is translated in few words, or the voice cannot keep up
+  with the talk; the screen shows the same words. What is only read keeps all
+  of them.
 - Falling behind: what waits is said together and faster, from the voice's own
   speed up to 1.3 times it for what has waited a second. Nothing is left out;
   more than 8 s behind, the screen says so. The next piece's sound is made

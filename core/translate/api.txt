@@ -18,6 +18,10 @@ crate::commit: impl Committer
 crate::commit: impl Committer :: pub fn begin(&mut self, made: &str, last: bool)
 crate::commit: impl Committer :: pub fn committed(&self) -> String
 crate::commit: impl Committer :: pub fn offer(&mut self, translation: &str, last: bool)
+crate::engine: #[derive(Clone, Copy)] pub struct Ask
+crate::engine: #[derive(Clone, Copy)] pub struct Ask :: pub brief: bool
+crate::engine: #[derive(Clone, Copy)] pub struct Ask :: pub last: bool
+crate::engine: #[derive(Clone, Copy)] pub struct Ask :: pub to: Lang
 crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk
 crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk :: pub listen_only: bool
 crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk :: pub mine: Lang
@@ -39,6 +43,7 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
 crate::engine: impl Engine :: pub fn abandon(&self)
+crate::engine: impl Engine :: pub fn brief(&self, to: Lang, on: bool)
 crate::engine: impl Engine :: pub fn feed(&self, pcm: &[i16])
 crate::engine: impl Engine :: pub fn load(folder: &Path) -> Result<Engine, Error>
 crate::engine: impl Engine :: pub fn mute(&self, on: bool)
@@ -52,7 +57,7 @@ crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
-crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>
+crate::engine: pub trait Translator: Send :: fn translate(&mut self, ask: Ask, source: &str, committed: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error>
 crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang
@@ -129,6 +134,7 @@ crate::talk: impl<T> Drop for Lent<T>
 crate::talk: impl<T> Lent<T>
 crate::talk: pub struct Halves
 crate::talk: pub struct Running
+crate::talk: pub struct Running :: pub brief: Arc<[AtomicBool; 2]>
 crate::talk: pub struct Running :: pub sound: Arc<Sound>
 crate::talk: pub struct Sound
 crate::text: pub fn detect(s: &str) -> Lang

@@ -256,6 +256,7 @@ impl Translate {
             self.unload();
             e.to_string()
         })?;
+        self.brief(&engine);
         if let Err(e) = self.host.mic_start(c.speak) {
             // an engine kept from the last talk would stay in this one, and
             // refuse every later start
@@ -298,6 +299,15 @@ impl Translate {
         self.host.behind(Box::new(move || f(&me)))
     }
 
+    // what will be spoken is translated in few words; what is only read keeps
+    // all of them
+    fn brief(&self, engine: &Engine) {
+        let c = self.choices();
+        for lang in [c.yours, other(c.yours)] {
+            engine.brief(lang, c.speak && self.out(&c, lang).is_some());
+        }
+    }
+
     // the engine's events, put in conversation `id` and spoken
     fn drain(&self, events: &Receiver<Event>, id: u64) {
         for event in events {
@@ -322,6 +332,10 @@ impl Translate {
                 self.hush();
             }
             self.speak();
+            // the voice may be switched, or the earbuds come and go, in a talk
+            if let Some(engine) = self.engine() {
+                self.brief(&engine);
+            }
         }
     }
 

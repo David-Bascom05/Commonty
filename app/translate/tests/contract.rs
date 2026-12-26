@@ -425,6 +425,17 @@ fn their_words_go_to_the_earbuds_and_yours_to_the_speaker_each_once() {
 }
 
 #[test]
+fn what_is_spoken_is_brief_and_what_is_only_read_is_whole() {
+    // the earbuds say it; without them, or with the voice off, it is read
+    for (earbuds, speak, end) in [(true, true, "at three."), (false, true, "at three in the afternoon."), (true, false, "at three in the afternoon.")] {
+        let (_dir, t, _p) = spoken(Phone { earbuds: AtomicBool::new(earbuds), ..phone() }, json!({ "do": "set", "speak": speak }));
+        hear_until(&t, "the third line, over", || lines(&t).len() > 3);
+        let third = lines(&t)[2]["said"].as_str().unwrap().to_string();
+        assert!(third.ends_with(end), "{earbuds} {speak}: {third}");
+    }
+}
+
+#[test]
 fn without_earbuds_theirs_is_text_unless_the_speaker_is_allowed() {
     let (_dir, t, p) = spoken(phone(), json!({ "do": "set" }));
     hear_until(&t, "your voice", || on(&p, Out::Speaker).contains("直走"));

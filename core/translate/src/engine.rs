@@ -7,6 +7,7 @@ use crate::talk::Running;
 use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -89,10 +90,19 @@ impl std::error::Error for Error {}
 
 /// Translates a line that may still grow
 pub trait Translator: Send {
-    /// A translation of `source` that starts with `committed`. `last`: the
-    /// line is over. `made` is told beginnings of it while the rest is made;
+    /// A translation of `source` that starts with `committed`. `made` is told beginnings of it while the rest is made;
     /// the last word of each may still grow.
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>;
+    fn translate(&mut self, ask: Ask, source: &str, committed: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error>;
+}
+
+/// How a line is to be translated
+#[derive(Clone, Copy)]
+pub struct Ask {
+    pub to: Lang,
+    /// in few words
+    pub brief: bool,
+    /// the line is over
+    pub last: bool,
 }
 
 pub(crate) struct Models {
@@ -232,6 +242,15 @@ impl Engine {
     pub fn mute(&self, on: bool) {
         if let State::Talking(running) = &*self.state() {
             running.sound.mute(on);
+        }
+    }
+
+    /// While `true`, lines that begin are translated into `to` in few words:
+    /// they are spoken, and a voice takes longer than the talk to say them
+    /// all. A line begun stays as it is
+    pub fn brief(&self, to: Lang, on: bool) {
+        if let State::Talking(running) = &*self.state() {
+            running.brief[to as usize].store(on, Ordering::Relaxed);
         }
     }
 

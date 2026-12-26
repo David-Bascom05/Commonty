@@ -2,11 +2,11 @@
 //! test. The stand-in's words come from the real lines, commits and threads.
 
 use crate::pack::{self, File, Part};
-use crate::engine::{Models, Translator};
+use crate::engine::{Ask, Models, Translator};
 use crate::standin::{Plan, Script, SCRIPT};
 use crate::{Engine, Error, Event, Lang, Talk};
 use std::collections::BTreeMap;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const TALK: Talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
@@ -341,7 +341,7 @@ fn solid_words_say_how_long_after_their_sound_they_came() {
 struct Halting(usize, Receiver<()>);
 
 impl Translator for Halting {
-    fn translate(&mut self, _: Lang, _: Lang, _: &str, _: &str, _: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+    fn translate(&mut self, _: Ask, _: &str, _: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
         self.0 += 1;
         made("Hello there my");
         if self.0 == 2 {
@@ -368,5 +368,48 @@ fn solid_words_are_sent_while_the_rest_is_still_made() {
     // the last word may still grow
     assert_eq!(solid, "Hello there");
     go.send(()).unwrap();
+    engine.abandon();
+}
+
+/// Keeps how each line was asked for
+struct Asked(Sender<(String, bool, bool)>);
+
+impl Translator for Asked {
+    fn translate(&mut self, ask: Ask, source: &str, committed: &str, _: &mut dyn FnMut(&str)) -> Result<String, Error> {
+        self.0.send((source.into(), ask.brief, ask.last)).unwrap();
+        Ok(committed.into())
+    }
+}
+
+#[test]
+fn a_line_is_brief_from_its_start_or_not_at_all() {
+    let (to, asked) = std::sync::mpsc::channel();
+    let engine = Engine::of(Models { recogniser: Box::new(Script::default()), translator: Box::new(Asked(to)) });
+    let _events = engine.start(TALK, &thread).unwrap();
+    let from = Instant::now();
+    let next = || loop {
+        engine.feed(&[0; SECOND / 10]);
+        if let Ok(a) = asked.recv_timeout(Duration::from_millis(50)) {
+            return a;
+        }
+        assert!(from.elapsed() < Duration::from_secs(20));
+    };
+    let mut had = Vec::new();
+    // each is told in the middle of a line, for the next into English: the
+    // third, as the second is into Mandarin
+    for on in [true, true, false, false, true] {
+        let first = next();
+        assert!(!first.2, "{first:?}");
+        had.push(first.1);
+        engine.brief(Lang::En, on);
+        loop {
+            let more = next();
+            assert_eq!(more.1, first.1, "{more:?}");
+            if more.2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(had, [false, false, true, false, false]);
     engine.abandon();
 }

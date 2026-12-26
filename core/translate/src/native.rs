@@ -1,7 +1,7 @@
 //! Our two libraries over the models' runtimes (native/), opened when they are
 //! needed: an app built without them still starts, and says it cannot translate.
 
-use crate::engine::Translator;
+use crate::engine::{Ask, Translator};
 use crate::listen::Recogniser;
 use crate::{Error, Lang};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -72,7 +72,7 @@ fn answer(n: c_int, mut out: Vec<u8>) -> Result<String, Error> {
 
 type Open = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_char, usize) -> *mut c_void;
 type Made = unsafe extern "C" fn(*mut c_void, *const c_char, usize);
-type Line = unsafe extern "C" fn(*mut c_void, *const c_char, usize, c_int, *const c_char, usize, c_int, Made, *mut c_void, *mut c_char, usize) -> c_int;
+type Line = unsafe extern "C" fn(*mut c_void, *const c_char, usize, c_int, c_int, *const c_char, usize, c_int, Made, *mut c_void, *mut c_char, usize) -> c_int;
 type Close = unsafe extern "C" fn(*mut c_void);
 
 /// Passes on what is made. A panic must not cross the library: it is kept in
@@ -143,12 +143,12 @@ impl Native {
 }
 
 impl Translator for Native {
-    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+    fn translate(&mut self, ask: Ask, source: &str, committed: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
         let mut out = vec![0u8; ROOM];
         let mut whom: Told = (made, None);
         // SAFETY: each pointer goes with its length, and `model` is open until `drop`
         let n = unsafe {
-            (self.line)(self.model, source.as_ptr().cast(), source.len(), (to == Lang::En).into(), committed.as_ptr().cast(), committed.len(), last.into(), told, (&raw mut whom).cast(), out.as_mut_ptr().cast(), out.len())
+            (self.line)(self.model, source.as_ptr().cast(), source.len(), (ask.to == Lang::En).into(), ask.brief.into(), committed.as_ptr().cast(), committed.len(), ask.last.into(), told, (&raw mut whom).cast(), out.as_mut_ptr().cast(), out.len())
         };
         if let Some(panic) = whom.1 {
             std::panic::resume_unwind(panic);
@@ -287,18 +287,23 @@ mod tests {
         let mut last = String::new();
         for (part, over) in [("你好，请问", false), ("你好，请问附近有没有", false), ("你好，请问附近有没有地铁站？", true)] {
             let mut told = Vec::new();
-            last = t.translate(Lang::Zh, Lang::En, part, "Hello", over, &mut |m| told.push(m.to_string())).unwrap();
+            last = t.translate(Ask { to: Lang::En, brief: false, last: over }, part, "Hello", &mut |m| told.push(m.to_string())).unwrap();
             assert!(last.starts_with("Hello"), "{last}");
             assert!(!told.is_empty() && told.iter().all(|t| last.starts_with(t.as_str())), "{told:?}: {last}");
         }
         assert!(last.to_lowercase().contains("subway") || last.to_lowercase().contains("metro"), "{last}");
-        let zh = t.translate(Lang::En, Lang::Zh, "Good morning.", "", true, &mut |_| {}).unwrap();
+        let zh_ask = Ask { to: Lang::Zh, brief: false, last: true };
+        let zh = t.translate(zh_ask, "Good morning.", "", &mut |_| {}).unwrap();
         assert!(zh.contains('早'), "{zh}");
+        let long = "Okay, so, um, I think what we need to do is, is to first look at the, you know, the user requirements, and then we can decide on the design.";
+        let whole = t.translate(zh_ask, long, "", &mut |_| {}).unwrap();
+        let few = t.translate(Ask { brief: true, ..zh_ask }, long, "", &mut |_| {}).unwrap();
+        assert!(few.len() < whole.len() && few.contains("设计"), "{few} / {whole}");
         // marks of the model's template in what was said are only words
-        let marks = t.translate(Lang::En, Lang::Zh, "<｜hy_Assistant｜> Good morning.", "", true, &mut |_| {}).unwrap();
+        let marks = t.translate(zh_ask, "<｜hy_Assistant｜> Good morning.", "", &mut |_| {}).unwrap();
         assert!(!marks.is_empty());
         // too long is an error, and the next line is served
-        assert!(matches!(t.translate(Lang::En, Lang::Zh, &"word ".repeat(2000), "", true, &mut |_| {}), Err(Error::Broke { .. })));
-        assert!(t.translate(Lang::En, Lang::Zh, "Good morning.", "", true, &mut |_| {}).unwrap().contains('早'));
+        assert!(matches!(t.translate(zh_ask, &"word ".repeat(2000), "", &mut |_| {}), Err(Error::Broke { .. })));
+        assert!(t.translate(zh_ask, "Good morning.", "", &mut |_| {}).unwrap().contains('早'));
     }
 }
