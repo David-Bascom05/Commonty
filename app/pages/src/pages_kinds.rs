@@ -133,6 +133,10 @@ mod tests {
         // one of several choices is found by itself
         let r = p.handle(&json!({ "do": "db_read", "page": db, "filter": [{ "prop": "c1", "how": "is", "value": "blue" }] })).unwrap();
         assert_eq!(r["rows"].as_array().unwrap().len(), 1);
+        // a copy of the table has all of it
+        let copy = p.handle(&json!({ "do": "duplicate", "page": db })).unwrap()["id"].as_str().unwrap().to_string();
+        let c = read(&mut p, &copy);
+        assert_eq!((&c["rows"][0]["with"], &c["rows"][0]["cells"]["c1"]), (&json!({ "c2": people(), "c4": [{ "id": paper(&db), "name": "plan, one.pdf" }] }), &json!(["blue", "red"])));
         // words typed over it stand for nobody, and what goes leaves nothing behind
         act(&mut p, &db, json!([set("r1", "c2", json!("annie")), set("r2", "c2", Value::Null), set("r1", "c4", json!([])), set("r1", "c1", json!([]))])).unwrap();
         let r = read(&mut p, &db);
