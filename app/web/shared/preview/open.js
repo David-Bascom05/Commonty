@@ -1,7 +1,7 @@
 // The frame round a viewer: the file read in a worker that is ended when it
 // takes too long, the ways to look at it, and the text at once where the file
 // can't be drawn. What is drawn in it is a viewer's own (solid.js, picture.js,
-// table.js), read when the first file of its kind opens.
+// table.js, fg.js), read when the first file of its kind opens.
 "use strict";
 
 import { el } from "../../kit/dom.js";
@@ -14,7 +14,8 @@ const LONGEST = 20_000; // ms a file may take to be read
 const solid = [() => import("./solid.js"), () => new Worker(new URL("./solid-worker.js", import.meta.url), { type: "module" })];
 const picture = [() => import("./picture.js"), () => new Worker(new URL("./picture-worker.js", import.meta.url), { type: "module" })];
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table };
+const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
+const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table, fg };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }

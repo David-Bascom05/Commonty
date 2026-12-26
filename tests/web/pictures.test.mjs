@@ -6,6 +6,7 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { pictureOf } from "../../app/web/shared/preview/read/image.js";
 import { svg } from "../../app/web/shared/preview/read/svg.js";
 import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/csv.js";
+import { fg, named, words } from "../../app/web/shared/preview/read/fg.js";
 import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -250,4 +251,27 @@ test("two lists side by side: pairs hold the same, in order, and a large one is 
   // nothing alike, and all alike
   same(a, a.map((i) => -i - 1));
   same(new Array(400_000).fill(1), new Array(399_000).fill(1));
+});
+
+const read = (s) => fg(new Uint8Array(Buffer.from(s)));
+
+test(".fg: its words, nothing of a line left out", () => {
+  assert.deepEqual(words("param top.r = 2.5mm  # a radius"), [["k", "param"], ["", " top.r = "], ["n", "2.5mm"], ["", "  "], ["c", "# a radius"]]);
+  assert.deepEqual(words("for i in 0..n {").filter(([k]) => k), [["k", "for"], ["k", "in"], ["n", "0"]]);
+  assert.deepEqual(words('a = part("x # 1.fg", at: b.at)').filter(([k]) => k), [["f", "part"], ["s", '"x # 1.fg"'], ["k", "at"]]);
+  const roll = dice(6), bits = ["#", '"', "1e", ".", "..", "param", " ", "é", "\u{1F600}", "0.5in", "(", "\\", "\t"];
+  for (let i = 0; i < 3000; i++) { const s = Array.from({ length: roll() * 20 }, () => bits[Math.floor(roll() * bits.length)]).join(""); assert.equal(words(s).map(([, t]) => t).join(""), s); }
+});
+
+test(".fg: what kind of file, and its parameters", () => {
+  const { kind, params } = read("# A plate\nshared L = 40  # length\nparam hole[left].d = L / 8 # of the left one\nparam top.r = 2\nbody = extrude(s, 3)\n");
+  assert.equal(kind, "Part");
+  assert.deepEqual(params, [{ of: null, name: "L", value: "40", note: "length", line: 1 }, { of: "hole[left]", name: "d", value: "L / 8", note: "of the left one", line: 2 }, { of: "top", name: "r", value: "2", note: "", line: 3 }]);
+  for (const [s, k] of [["assembly\n", "Assembly"], ['shared a = 1\nbase = part("base.fg", ground: true)\n', "Assembly"], ["pcb {\n", "Board"], ["harness(a, b)\n", "Harness"], ["robot = 3\n", "Part"], ["", "Part"]]) assert.equal(read(s).kind, k, s);
+  refused(() => read("\n".repeat(60_000)), /too long/);
+  refused(() => read("a".repeat(30_000)), /too long/);
+});
+
+test(".fg: a file it names is one of the repository's, or none", () => {
+  for (const [s, from, to] of [['"arm.fg"', "robot/all.fg", "robot/arm.fg"], ['"../lib/nut.step"', "a/b/c.fg", "a/lib/nut.step"], ['"./x.fg"', "y.fg", "x.fg"], ['"../../x.fg"', "a/b.fg", null], ['"/etc/x.fg"', "b.fg", null], ['"https://a.org/x.fg"', "b.fg", null], ['"javascript:x.fg"', "b.fg", null], ['"lid"', "b.fg", null], ['"notes.exe"', "b.fg", null]]) assert.equal(named(s, from), to, s);
 });

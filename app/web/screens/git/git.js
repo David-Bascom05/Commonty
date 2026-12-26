@@ -822,7 +822,7 @@ function file(p, host, root) {
       };
       // a file with a viewer of its own (app/web/shared/preview), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
