@@ -140,6 +140,8 @@ STEP file's units from the first shape it met, and where that was a curve on a
 surface, which has none, it lost the places of all parts. Its files are those
 in memory. And its tables of press tooling and of shops' own limits stay out,
 as nothing says they may be passed on: a document that needs one says so.
+Its materials come along, with the source of every value, but for the numbers
+for cutting them (`WITHOUT` in `fetch.sh`): some are whole tables of others'.
 They are not in the workspace, so only who builds that program needs them. Were
 the repository no longer public, the build says so.
 
