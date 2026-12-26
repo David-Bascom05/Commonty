@@ -279,9 +279,8 @@ fn fifty_thousand_messages_read_and_mark_quickly() {
 }
 
 fn index_at(c: &Client) -> Result<Index, String> {
-    let mut index = read_index(c)?.0;
-    without_deleted(c, &mut index);
-    Ok(index)
+    let (index, _) = read_index(c)?;
+    Ok(Index { entries: index.entries.into_iter().filter(|e| !gone(c, e)).collect() })
 }
 
 // the newest list not readable here (only on another device): this device's
@@ -392,4 +391,86 @@ fn the_sealed_copy_follows_the_list() {
         assert_eq!(here(&d, &file).unwrap().0.0.entries.len(), n as usize);
     }
     assert_eq!(copy().pending.len(), 6);
+}
+
+// a mailbox of `n` messages, the newest first; the message `deep` alone says
+// "needle", and only in its text
+fn mailbox(c: &mut Client, n: u32, deep: u32) -> Index {
+    let entries = (0..n)
+        .rev()
+        .map(|i| {
+            let body = if i == deep { b"Subject: x\r\n\r\nneedle\r\n".to_vec() } else { raw(i) };
+            let mut e = rebuilt(format!("{i:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(i), &body, "ann@commonty.org", &spam::Filter::default());
+            (e.read, e.unverified) = (false, false);
+            if n < 1000 {
+                c.put(&message_file(&e), &body).unwrap();
+            }
+            e
+        })
+        .collect();
+    let index = Index { entries };
+    let (_, from) = read_index(c).unwrap();
+    write_index(c, &from, &index).unwrap();
+    index
+}
+
+#[test]
+fn a_page_of_a_large_mailbox_is_a_page() {
+    let (_dir, mut d) = devices(1);
+    let index = mailbox(&mut d[0], 50_000, 0);
+    let all = Filter::default();
+    let (mut after, mut seen, mut pages) = (None, BTreeSet::new(), 0);
+    loop {
+        let page = page(&d[0], &index, &all, None, after.as_deref(), Some(10_000));
+        assert_eq!(page.bodies, 0, "a list reads no message");
+        assert!(page.entries.len() <= 10_000);
+        seen.extend(page.entries.iter().map(|e| e.id.clone()));
+        pages += 1;
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!((seen.len(), pages), (50_000, 5));
+    // a search gives up after its share of texts, however many there are
+    let found = page(&d[0], &index, &all, Some("needle"), None, Some(100));
+    assert_eq!((found.bodies, found.entries.len()), (BODIES, 0));
+    assert!(found.next.is_some());
+}
+
+#[test]
+fn a_search_goes_on_page_by_page_to_the_oldest_message() {
+    let (_dir, mut d) = devices(1);
+    let index = mailbox(&mut d[0], 700, 3);
+    let all = Filter::default();
+    let (mut after, mut found, mut bodies) = (None, Vec::new(), Vec::new());
+    loop {
+        let page = page(&d[0], &index, &all, Some("Needle"), after.as_deref(), Some(100));
+        found.extend(page.entries.iter().map(|e| e.id.clone()));
+        bodies.push(page.bodies);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, [format!("{:032x}", 3)]);
+    assert_eq!(bodies, [BODIES, BODIES, 100], "each text once");
+    // asked for all at once (no screen), all are read
+    assert_eq!(page(&d[0], &index, &all, Some("needle"), None, None).bodies, 700);
+}
+
+#[test]
+fn a_deleted_message_is_not_shown_or_counted() {
+    let (_dir, mut d) = devices(1);
+    let (kept, deleted) = (take(&mut d[0], 1), take(&mut d[0], 2));
+    edit(&mut d[0], &kept.id, |e| e.labels.push("both".into()));
+    edit(&mut d[0], &deleted.id, |e| e.labels.extend(["both".into(), "only".into()]));
+    tick(&mut d[0]);
+    d[0].delete(&message_file(&deleted)).unwrap();
+    let (index, _) = read_index(&d[0]).unwrap();
+    assert_eq!(index.entries.len(), 2, "the list still names it");
+    let ids = |f: &Filter| page(&d[0], &index, f, None, None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&Filter::default()), std::slice::from_ref(&kept.id));
+    assert_eq!(unread(&d[0], &index), 1);
+    assert_eq!(labels(&d[0], &index), ["both"]);
 }

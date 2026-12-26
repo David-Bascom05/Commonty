@@ -681,7 +681,13 @@ fn mail(action: Value) -> Result<Value, String> {
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
                 .collect();
             let unread = entries().iter().filter(|e| e["read"] == false).count();
-            Ok(json!({ "entries": list, "unread": unread, "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+            // a search whose first page finds nothing: found further back
+            let (list, next) = match text.as_str() {
+                "older" if f["after"].is_null() => (Vec::new(), Some("1.a")),
+                "older" => (entries().into_iter().take(1).collect(), None),
+                _ => (list, None),
+            };
+            Ok(json!({ "next": next, "entries": list, "unread": unread, "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
@@ -1330,14 +1336,16 @@ fn desktop() -> Vec<Step> {
         s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-list button', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Sign in on another device'"),
         s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100); setTimeout(() => __w.click('.doc-side c-button button'), 200); setTimeout(() => __w.click('.doc-side c-button button'), 300)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
-        s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
+        s("MailRead", "const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click()", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
         // typed, left for Home, and Mail brings it back where it was
         s("MailDraftKept", "__w.type('.compose textarea', 'half a sentence'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
-        s("MailAddresses", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
+        // discarded, and taken back
+        s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),
@@ -2398,6 +2406,7 @@ fn desktop() -> Vec<Step> {
           "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
+        s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page c-empty"),
     ]
@@ -2407,7 +2416,11 @@ fn phone() -> Vec<Step> {
     vec![
         s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
+        // no folder pane there: an address by the menu, and back by the tab
+        s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
+        s("PhoneMailBack", "__w.click('.phone-tabs c-tabs button', 'Inbox')", "=!document.querySelector('.list-head h1').checkVisibility() && document.querySelector('.mail .msg')"),
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
+        s("PhoneMailLabel", "setTimeout(() => { __w.click('.phone-acts c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'Label'), 400) }, 400)", "=document.querySelector('.tags .label-field')?.checkVisibility()"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
         s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".files-page .pick"),

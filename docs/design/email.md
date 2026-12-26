@@ -106,6 +106,26 @@ appears. Replies to outside addresses are not built yet; the message says so.
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
 
+## A large mailbox
+
+What is asked for by the screen costs the same however much mail there is,
+where the list's one file allows:
+
+- The list is decrypted and parsed once per change of it, kept in the
+  sitting's memory (a lock drops it) and read from there.
+- The screen asks for 100 messages at a time, and more as it is scrolled.
+- A search reads at most 300 message texts a page and goes on page by page,
+  newest first.
+- Opening a message reads that message. The screen marks it read behind it,
+  so opening never waits for a sync.
+- A look for new mail that finds none, with the list unchanged, reads nothing
+  of it. The boxes and the mail service are asked with the client lent, so
+  reads and locking go on meanwhile.
+
+Still growing with the mailbox: a change to one message (read, spam, a label,
+new mail) rewrites the whole list, and a search that goes to the end reads
+every text once.
+
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
@@ -117,7 +137,9 @@ is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
 list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
-place. Sending or discarding removes it on every device.
+place. Sending or discarding removes it on every device; a discarded one is
+removed 10 seconds later or at the lock, so that its Undo brings back all of
+it.
 
 Two devices that typed on one draft keep both texts: the newest is the draft,
 the other is shown beside it until the person deletes it or opens it as a

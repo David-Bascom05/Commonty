@@ -43,6 +43,8 @@ mod drafts;
 mod sending;
 // what is kept here and cannot be read, or does not open
 mod unread;
+// how long it all takes with a large mailbox, asked for by hand
+mod scale;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
@@ -292,11 +294,11 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
     ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
     full.crash_after(0);
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     full.disarm();
     ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert_eq!(m["noReply"], "Commonty does not currently support replying to this address");
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     assert!(ann.things().unwrap().iter().all(|t| !t.name.starts_with("mail/")), "the inbox's files stay in the inbox");
@@ -324,7 +326,20 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["from"], "ann");
     assert_eq!(e["member"], true);
     assert_eq!(e["canReply"], true);
-    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap();
+    // a look for mail that finds none does nothing again until the list changes
+    let seen = |d: &Device| {
+        let s = d.this_sitting().unwrap();
+        d.with_client(|c| Ok(s.memory(|m: &mut crate::lists::SeenThrough| m.is(c)).unwrap())).unwrap()
+    };
+    assert_eq!(bob.take_in_mail().unwrap(), 0);
+    assert!(seen(bob));
+    // opened quietly: while a sync has the client, and nothing is written
+    let quiet = Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true };
+    let m = bob.with_client_lent(|_| bob.mail(&quiet)).unwrap();
+    assert_eq!(m["entry"]["read"], false);
+    assert!(seen(bob), "nothing of the list changed");
+    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap();
+    assert!(!seen(bob), "marked read: looked through again");
     assert_eq!(m["noReply"], Value::Null);
     assert!(m["text"].as_str().unwrap().contains("thursday at noon?"));
 
@@ -333,7 +348,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let copy = &sent["entries"][0];
     assert_eq!((copy["to"].as_str(), copy["sent"].as_bool(), copy["member"].as_bool()), (Some("bob"), Some(true), Some(true)));
     assert_eq!(copy["read"], true);
-    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into() }).unwrap();
+    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
     assert!(list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().all(|e| e["sent"] == false));
 
@@ -400,7 +415,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
     assert_eq!(e["attachments"], 2);
     let bid = e["id"].as_str().unwrap().to_string();
-    let m = bob.mail(&Mail::Open { id: bid.clone() }).unwrap();
+    let m = bob.mail(&Mail::Open { id: bid.clone(), quietly: false }).unwrap();
     assert_eq!(m["attachments"][0]["name"], "report.pdf");
     assert_eq!(m["attachments"][0]["size"], 300_000);
     assert_eq!(m["attachments"][1]["name"], "notes é.txt");
@@ -438,7 +453,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["from"], "support@bank.example");
     assert_eq!(e["spoofed"], true);
     let hid = e["id"].as_str().unwrap().to_string();
-    let m = ann.mail(&Mail::Open { id: hid.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: hid.clone(), quietly: false }).unwrap();
     let frame = m["html"].as_str().unwrap();
     // the message's own: none of it; the one script is the app's click script
     let body = &frame[frame.find("<body>").unwrap()..];
@@ -490,7 +505,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         std::fs::write(place.join(format!("{id}.{}", bytes.len())), &bytes).unwrap();
         let before = list(ann, MailFilter::default())["entries"].as_array().unwrap().len();
         assert_eq!(before, 1);
-        let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+        let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
         assert!(m["text"].as_str().unwrap().contains("welcome ann"));
         assert!(!place.join(format!("{id}.{}", bytes.len())).exists(), "the duplicate is dropped");
     }
@@ -890,7 +905,7 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
             crate::lists::write_index(c, &from, &index).unwrap();
         }).unwrap());
         is_away.recv().unwrap();
-        assert!(ann.mail(&Mail::Open { id: "old".into() }).unwrap()["text"].as_str().unwrap().contains("welcome"));
+        assert!(ann.mail(&Mail::Open { id: "old".into(), quietly: false }).unwrap()["text"].as_str().unwrap().contains("welcome"));
         ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
         ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
         let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
@@ -953,7 +968,7 @@ fn mail_taken_in_on_a_full_disk_is_all_listed_once_there_is_room() {
         let entries = l["entries"].as_array().unwrap();
         assert_eq!(entries.len() as u64, n + 1, "write {n}: {l}");
         for e in entries {
-            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap_or_else(|err| panic!("write {n}: {err}"));
+            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap_or_else(|err| panic!("write {n}: {err}"));
             assert!(m["text"].as_str().unwrap().contains("casino"));
         }
     }

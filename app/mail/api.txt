@@ -7,7 +7,9 @@ crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
 crate::lists: impl OfSitting for Copied
+crate::lists: impl OfSitting for SeenThrough
 crate::lists: impl OfSitting for Writing
+crate::lists: impl SeenThrough
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: pub const FILTER: &str
