@@ -1,6 +1,6 @@
 // An app's own settings page, one part for every app (David, on 0.14: an app's
-// settings live inside the app, Commonty's Settings has no tab per app). A
-// title, a way back to the app, sections of rows from the kit. An app gives
+// settings live inside the app, Commonty's Settings has no tab per app): the
+// kit's settings page (kit/settings.js) with one section. An app gives
 // its name, where Back goes, and what the page holds; this draws it, says when
 // it could not be read, and is the same everywhere.
 "use strict";
@@ -34,16 +34,13 @@ export function appSettings({ app, label, load }) {
   return {
     frame: "app",
     service: label,
+    sub: true,
     render() {
-      const body = el("div", { className: "aset-body" }, el("div", { className: "empty", text: "Loading…" }));
+      const body = el("c-sections", { className: "tab" }, el("div", { className: "empty", text: "Loading…" }));
       Promise.resolve().then(load).then(
         (parts) => body.replaceChildren(...[].concat(parts).filter(Boolean)),
         (e) => { body.replaceChildren(says(el("div", { className: "empty" }), `${label} could not be read: ${e}`)); });
-      return el("div", { className: "aset", dataset: { app } },
-        el("div", { className: "aset-head" },
-          el("c-button", { label: `← ${label}`, variant: "secondary", size: "small", onclick: toApp }),
-          el("h1", { text: `${label} settings` })),
-        body);
+      return el("c-settings", { dataset: { app }, label: `${label} settings`, back: label, sections: [{ key: app, label }], active: app, body, onback: toApp });
     },
     // Back goes to the app, never on to Commonty's Settings
     back() { toApp(); return true; },

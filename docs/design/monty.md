@@ -180,7 +180,7 @@ From app.md, accounts.md, agent.md, ai.md and AGENTS.md:
   The decision is always validated again in Rust against the registry before
   anything happens; the grammar makes bad output rare, the validation makes
   it harmless.
-- One conversation store. Monty's chat is an AI chat (`.commonty/ai/chats/<id>`,
+- One conversation store. Monty's chat is an AI chat (`ai/chats/<id>`,
   ai.md, History) with an extra record naming the app and page it started on.
   The panel continues the newest Monty chat if the member used it in the last
   30 minutes (a setting), else starts one. "Expand" opens that chat id in the
@@ -760,7 +760,10 @@ with the app's own vector art; no animation library.
   page makes room (`app/web/monty/corner.css`). While he is out, pages and
   lists can be scrolled on until their end is clear of him, so
   nothing to read or press stays under him; tucked away, that room is given
-  back. Menus, dialogs and films open over him. What stands in his corner
+  back. The scroll bar of a page that
+  reaches his corner ends above him while he is out, and has its full
+  height with him tucked (`bar.js`; `kit.css`, `--c-bar-end`); a finger's
+  bars are left alone. Menus, dialogs and films open over him. What stands in his corner
   gives way by kind, and he always comes in from the side. A button on its
   own (Mail's New email) goes up and ends straight over him, and he never
   touches it: he peeks in beside it, raises a wand, a glow and a few

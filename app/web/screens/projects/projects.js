@@ -9,6 +9,7 @@ import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, go, toast, when } from "../../app.js";
 import { to as gitTo } from "../git/git.js";
+import { movedCards } from "./order.js";
 import { timeline } from "./timeline.js";
 import { drawCalendar, forgetCalendar } from "./calendar.js";
 import * as settings from "./settings.js";
@@ -937,9 +938,13 @@ function moveRows(ans, g, ids, spot) {
   if (here && (!spot || stays(g.rows, ids, rowOf(ids[0])?.parent, spot))) { draw(); return; }
   const set = here ? {} : valueOf(group, g.key);
   moved(group === "label" ? [g] : ans.groups, g, ids, spot);
+  // the board of the same groups holds its own answer: gone to before the next
+  // one, it has them where they were put
+  const kept = lists.get(`${placeKey()} board`), board = kept?.board?.columns.every((c) => ans.groups.some((x) => x.key === c.key)) ? kept : null;
+  if (board) movedCards(board.board, g.key, ids, g.rows, group === "label");
   for (const id of ids) {
     const { custom, ...own } = set;
-    if (ans.rows[id]) Object.assign(ans.rows[id], own, "project" in own ? { milestone: null } : {});
+    for (const r of new Set([ans.rows[id], board?.rows[id]])) if (r) Object.assign(r, own, "project" in own ? { milestone: null } : {});
   }
   whole = ++rev;
   draw();
@@ -1112,6 +1117,13 @@ function dropCard(e, col, s, cell) {
     const at = before ? target.indexOf(before.dataset.id) : -1;
     target.splice(at < 0 ? target.length : at, 0, id);
     if (field === "status" && ans.rows[id]) ans.rows[id].status = col.key;
+    // the list of the same groups holds its own answer: gone to before the next
+    // one, it has the card where it was put
+    const list = lists.get(`${placeKey()} list`), to = list?.groups?.find((g) => g.key === col.key);
+    if (to && field !== "label" && ans.board.columns.every((c) => list.groups.some((g) => g.key === c.key))) {
+      moved(list.groups, to, [id], a);
+      if (field === "status" && list.rows[id]) list.rows[id].status = col.key;
+    }
     whole = ++rev;
     draw();
   }
