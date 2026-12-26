@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::buckets;
+use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -501,6 +502,16 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     // whose buckets and keys: the account's
     device.unlocked_here()?;
     buckets::act(&Window(app.clone()), buckets::PORT, action)
+})}
+
+/// Keys for git over HTTP on this computer (docs/design/git.md, Programs)
+#[tauri::command(async)]
+pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {
+    let device = app.state::<Device>();
+    device.in_one_sitting(|| {
+    device.activity();
+    device.unlocked_here()?;
+    gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
 })}
 
 /// Remote computers (docs/design/compute.md): made, listed, started,

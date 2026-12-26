@@ -10,6 +10,8 @@ use std::process::ExitCode;
 const USAGE: &str = "commonty git list
 commonty git public <repo>
 commonty git private <repo> [--lose-missing]
+commonty git workflows <repo> [--ref <branch or tag>]
+commonty git run-workflow <repo> <workflow> [name=value ...] [--ref <branch or tag>]
 commonty git rerun <repo> <commit> [--all]
 commonty git wait [--since <at>] [--seconds <1-600>]
 commonty git describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]
@@ -115,7 +117,7 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows", "since", "seconds"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows", "since", "seconds", "ref"])?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -196,6 +198,20 @@ fn git(args: &[String]) -> Result<(), String> {
         "rerun" => {
             let [repo, commit] = plain.as_slice() else { return Err("git rerun <repo> <commit> [--all]".into()) };
             let req = Request::GitRerun { repo: repo_arg(std::slice::from_ref(repo))?, commit: commit.clone(), all: named.contains_key("all") };
+            req.check()?;
+            println!("{}", Client::connect(Service::Git)?.call(&req)?);
+            return Ok(());
+        }
+        "workflows" => {
+            let req = Request::GitWorkflows { repo: repo_arg(&plain)?, at: named.get("ref").cloned() };
+            req.check()?;
+            println!("{}", Client::connect(Service::Git)?.call(&req)?);
+            return Ok(());
+        }
+        "run-workflow" => {
+            let [repo, workflow, given @ ..] = plain.as_slice() else { return Err("git run-workflow <repo> <workflow> [name=value ...] [--ref <branch or tag>]".into()) };
+            let inputs = given.iter().map(|g| g.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or(format!("{g}: an input is name=value"))).collect::<Result<_, _>>()?;
+            let req = Request::GitRunWorkflow { repo: repo_arg(std::slice::from_ref(repo))?, workflow: workflow.clone(), at: named.get("ref").cloned(), inputs };
             req.check()?;
             println!("{}", Client::connect(Service::Git)?.call(&req)?);
             return Ok(());

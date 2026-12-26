@@ -41,6 +41,7 @@
     "allow-computers",
     "allow-crash",
     "allow-buckets",
+    "allow-git-keys",
     "allow-projects",
     "allow-passwords",
     "allow-explain",
