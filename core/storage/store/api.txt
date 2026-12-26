@@ -759,6 +759,7 @@ crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved
 crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub after: Option<VersionId>
 crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub at: u64
 crate::client::based: impl Client
+crate::client::based: impl Client :: pub fn became(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId>
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error>
@@ -1024,6 +1025,7 @@ crate::inbox: pub fn encode_key(gen: u64, public: &Key) -> Vec<u8>
 crate::inbox: pub fn is_held(name: &str) -> bool
 crate::inbox: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
 crate::inbox: pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error>
+crate::inbox: pub fn newest_gen(dir: &Path) -> Result<u64, Error>
 crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error>
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
 crate::inbox: pub fn saved_at(name: &str) -> u64

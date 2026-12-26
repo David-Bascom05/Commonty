@@ -324,6 +324,22 @@ impl Kept {
         self.how == How::Record && self.base.is_some() && c.heads_of(name).is_empty()
     }
 
+    // Let go while its file did not say that storage had it: cut off between
+    // the two, storage has it and nobody here knows
+    fn unsure(&self) -> bool {
+        self.kind == Kind::Removed && self.since != 0 && self.given.is_none_or(|g| g.0 < self.at)
+    }
+
+    // the version it became, if it did, is let go too
+    fn let_go(&mut self, c: &Client, name: &str) {
+        if self.unsure() {
+            let on: Vec<_> = self.gone.iter().map(|v| Some(*v)).chain([self.base]).collect();
+            self.gone.extend(c.became(name, &on, Saved { at: self.at / 1000, after: self.given.map(|g| g.1) }));
+            self.gone.sort();
+            self.gone.dedup();
+        }
+    }
+
     // the name and the text; what the head says of them must be so
     fn open(&self, ring: &Ring) -> Result<(String, Vec<u8>), Error> {
         let plain = ring.gen(self.gen)?.inbox_open(&self.sealed)?;
@@ -394,9 +410,8 @@ struct Turn {
 struct State {
     // by file
     turns: HashMap<String, Turn>,
-    // each file the boxes do not have, without its text. None before the
-    // folder was looked through
-    held: Option<Held>,
+    // each file the boxes do not have, without its text
+    held: Held,
     // files found whole, by when they were written and their size: not read
     // again to look for damage (`set_aside_damaged`)
     whole: HashMap<String, (std::time::SystemTime, u64)>,
@@ -418,7 +433,7 @@ impl State {
 // What the boxes do not have, by app: an app's save, and whether something of
 // it waits, look at no other's and count nothing anew
 #[derive(Default)]
-struct Held(HashMap<String, Of>);
+struct Held(HashMap<String, Of>, Option<BTreeSet<String>>); // and the files still to be read: None before the folder was listed
 
 #[derive(Default)]
 struct Of {
@@ -529,44 +544,67 @@ impl Folder {
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
-        match std::fs::read(self.dir.join(file)) {
-            Ok(b) => Kept::decode(&b).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        kept::read(&self.dir.join(file))?.map(|b| Kept::decode(&b)).transpose()
     }
 
-    // The folder looked through, once: what the boxes do not have. A file
-    // that cannot be read is said and left; one long done with goes
+    // What the boxes do not have: the folder looked through once, and what
+    // could not be read then looked for again each time. A damaged file is
+    // said and left; one long done with goes
     fn held<'a>(&self, s: &'a mut State) -> &'a mut Held {
-        s.held.get_or_insert_with(|| {
-            let mut held = Held::default();
-            let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
-                Ok(rd) => rd,
+        let held = &mut s.held;
+        if held.1.as_ref().is_some_and(BTreeSet::is_empty) {
+            return held;
+        }
+        let first = held.1.is_none();
+        let files = match held.1.take() {
+            Some(files) => files,
+            None => match self.files() {
+                Ok(files) => files,
                 Err(e) => {
-                    // none yet, or what waits cannot be listed now
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        eprintln!("the saves waiting cannot be listed: {e}");
-                    }
+                    eprintln!("the saves waiting cannot be listed: {e}");
                     return held;
                 }
+            },
+        };
+        let mut unread = BTreeSet::new();
+        for file in files {
+            let path = self.dir.join(&file);
+            // an error that passes is waited out once, not for each of many
+            let read = match first && unread.is_empty() {
+                true => kept::read(&path),
+                false => match std::fs::read(&path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    read => read.map(Some),
+                },
             };
-            for e in rd.flatten() {
-                // one set aside as damaged is kept, and no save any more
-                let Some(file) = e.file_name().to_str().filter(|f| !f.contains(".unreadable-")).map(|f| format!("{FOLDER}/{f}")) else { continue };
-                match self.kept(&file) {
-                    Ok(Some(k)) if k.kind != Kind::Done => {
-                        held.insert(&file, &k);
+            match read.map(|b| b.map(|b| Kept::decode(&b)).transpose()) {
+                Ok(Ok(Some(k))) if k.kind != Kind::Done => held.insert(&file, &k),
+                Ok(Ok(Some(k))) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
+                    let _ = std::fs::remove_file(path);
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(why)) => eprintln!("a save that cannot be read, left where it is ({file}): {why}"),
+                Err(why) => {
+                    if first {
+                        eprintln!("a save that cannot be read now ({file}): {why}");
                     }
-                    Ok(Some(k)) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                    Ok(_) => {}
-                    Err(why) => eprintln!("a save that cannot be read, left where it is ({file}): {why}"),
+                    unread.insert(file);
                 }
             }
-            held
-        })
+        }
+        held.1 = Some(unread);
+        held
+    }
+
+    // every save's file; one set aside as damaged is kept, and no save any more
+    fn files(&self) -> std::io::Result<BTreeSet<String>> {
+        let names = match std::fs::read_dir(self.dir.join(FOLDER)) {
+            Ok(rd) => rd.map(|e| e.map(|e| e.file_name())).collect::<std::io::Result<Vec<_>>>()?,
+            // none yet
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            Err(e) => return Err(e),
+        };
+        Ok(names.iter().filter_map(|f| f.to_str()).filter(|f| !f.contains(".unreadable-")).map(|f| format!("{FOLDER}/{f}")).collect())
     }
 
     /// The save of `name`, or with None every save here, that does not open
@@ -589,7 +627,7 @@ impl Folder {
         // a save's own name (`file_of`), no leftover of a write
         let own = |f: &str| f.strip_prefix(FOLDER).and_then(|f| f.strip_prefix('/')).is_some_and(|f| f.len() == 32 && f.bytes().all(|b| b.is_ascii_hexdigit()));
         for file in files {
-            match file.and_then(|f| if own(&f) { self.look_at(&f, ring, app) } else { Ok(Found::Whole) }) {
+            match file.and_then(|f| if own(&f) { self.look_at(&f, ring, app, name.is_some()) } else { Ok(Found::Whole) }) {
                 Ok(Found::Whole) => {}
                 Ok(Found::Damaged) => moved += 1,
                 Ok(Found::Newer) => newer = true,
@@ -602,8 +640,9 @@ impl Folder {
         (moved, why)
     }
 
-    // one save looked at, and set aside if it is damaged
-    fn look_at(&self, file: &str, ring: Option<&Ring>, app: &str) -> std::io::Result<Found> {
+    // one save looked at, `app`'s for certain if it was `named`, and set aside
+    // if it is damaged
+    fn look_at(&self, file: &str, ring: Option<&Ring>, app: &str, named: bool) -> std::io::Result<Found> {
         // one being written is whole
         let Some(_busy) = self.busy_now(file) else { return Ok(Found::Whole) };
         let path = self.dir.join(file);
@@ -623,9 +662,14 @@ impl Folder {
         let mut opened = true;
         let damaged = match Kept::decode(&bytes) {
             Err(_) => true,
-            Ok(k) if k.kind == Kind::Done || k.app != app => false,
-            Ok(k) => match ring {
-                Some(r) => r.gen(k.gen).is_ok() && k.open(r).is_err(),
+            Ok(k) if k.kind == Kind::Done => false,
+            // what the clear part says can not be so: the name is `app`'s, and
+            // no key had that number
+            Ok(k) if named && k.app != app => true,
+            Ok(k) if ring.is_none_or(|r| r.gen(k.gen).is_err()) && inbox::newest_gen(&self.dir).is_ok_and(|g| k.gen > g) => true,
+            Ok(k) => match ring.filter(|_| k.app == app) {
+                Some(r) if r.gen(k.gen).is_ok() => k.open(r).is_err(),
+                Some(_) => false,
                 None => {
                     opened = false;
                     false
@@ -646,7 +690,7 @@ impl Folder {
 
     /// The folder was filled from outside: looked through again
     pub fn look_again(&self) {
-        guard(&self.state).held = None;
+        guard(&self.state).held = Held::default();
     }
 
     // each file the boxes do not have, of one app or of all, oldest first
@@ -1048,7 +1092,10 @@ impl Folder {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
+        let mut k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
+        if let Some(k) = &mut k {
+            k.let_go(c, name);
+        }
         let here = k.as_ref().filter(|k| k.kind == Kind::Text);
         let mut all: Vec<Other> = c
             .heads_of(name)
@@ -1181,6 +1228,7 @@ impl Folder {
             return Ok((name, k));
         }
         let live: Vec<VersionId> = c.heads_of(&name).iter().map(|v| v.id).collect();
+        k.let_go(c, &name);
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
         let on = made_from(c, &name, &k);
@@ -1242,6 +1290,8 @@ impl Folder {
         let mut names: BTreeSet<String> = c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with(prefix)).collect();
         for (file, k) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
             let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
+            let mut k = k.head();
+            k.let_go(c, &name);
             match (k.kind == Kind::Text && !k.removed_since(c, &name)) || c.heads_of(&name).iter().any(|v| !k.gone.contains(&v.id)) {
                 true => names.insert(name),
                 false => names.remove(&name),
@@ -1261,7 +1311,10 @@ impl Folder {
         let c = &*copy()?;
         let text = |e: Error| e.to_string();
         let old = self.kept(&file).map_err(text)?;
-        let old = old.filter(|k| !k.removed_since(c, name));
+        let mut old = old.filter(|k| !k.removed_since(c, name));
+        if let Some(k) = &mut old {
+            k.let_go(c, name);
+        }
         let waits = old.as_ref().filter(|k| k.kind == Kind::Text);
         // those let go here count as deleted, though storage is not told yet
         let gone = old.as_ref().map_or(&[][..], |k| &k.gone);
@@ -1315,8 +1368,9 @@ impl Folder {
         let stored = std::cell::Cell::new(None);
         // the client is free: into storage at once, which writes only what
         // changed of a long record. Refused if the record moved on since the
-        // copy was made: kept here then, and joined later
-        if old.as_ref().is_none_or(|k| k.kind != Kind::Text && k.gone.is_empty()) && home(&|c| c.put_over(name, &bytes, base, &over).map(|id| stored.set(Some(id))).is_ok()) {
+        // copy was made: kept here then, and joined later. Kept here too while
+        // a removal looks for the version it let go: not to be taken for it
+        if old.as_ref().is_none_or(|k| k.kind != Kind::Text && k.gone.is_empty() && !k.unsure()) && home(&|c| c.put_over(name, &bytes, base, &over).map(|id| stored.set(Some(id))).is_ok()) {
             *read = stored.get().map(|id| (Stamp::stored(id), new.clone()));
             return Ok(Some(new));
         }
@@ -2366,6 +2420,164 @@ mod tests {
         assert_eq!(f.give(&mut a, true), 1);
         assert_eq!(a.get(N).unwrap(), b"good");
         assert!(bad.exists(), "the one that cannot be read is left, never deleted");
+    }
+
+    // One app's look opens no other's text, and does not vouch for it: the
+    // app whose text is damaged still finds it, and one written since whole
+    #[test]
+    fn a_look_for_one_app_does_not_vouch_for_another_s_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        save(&a, "typed", None).unwrap();
+        let file = a.dir().join(file_of(N));
+        let mut raw = std::fs::read(&file).unwrap();
+        *raw.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &raw).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "photos", None), (0, None), "not Photos' to open");
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (1, None));
+        assert!(!file.exists());
+        save(&a, "typed again", None).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (0, None));
+        assert_eq!(read(&a).unwrap().0, "typed again");
+    }
+
+    // Another app's name in the clear part, and a key number the account never
+    // had, are damage as much as a text that does not open; a number between
+    // is a key this device may still learn, and with no name asked for
+    // another app's save is only another's
+    #[test]
+    fn a_damaged_head_is_found_by_the_app_and_the_key_it_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        let file = a.dir().join(file_of(N));
+        let newest = a.ring().current().0;
+        let head = |change: &dyn Fn(&mut Kept)| {
+            let _ = std::fs::remove_file(&file);
+            f.look_again();
+            save(&a, "typed", None).unwrap();
+            let mut k = Kept::decode(&std::fs::read(&file).unwrap()).unwrap();
+            change(&mut k);
+            std::fs::write(&file, k.encode()).unwrap();
+        };
+        head(&|k| k.app = "mbil".into());
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (0, None), "another app's, for all this look knows");
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", Some(N)), (1, None));
+        assert!(!file.exists());
+        for ring in [Some(a.ring()), None] {
+            head(&|k| k.gen = newest + 1);
+            assert_eq!(f.set_aside_damaged(ring, "mail", None), (1, None), "with a ring: {}", ring.is_some());
+            assert!(!file.exists());
+        }
+        // the account moved on, and its new key is not here yet
+        let account = a.dir().join(commonty_storage::account::ACCOUNT);
+        let was = std::fs::read(&account).unwrap();
+        std::fs::write(&account, b"not readable").unwrap();
+        head_kept_when_unsure(&f, &a, &file, newest + 1);
+        std::fs::write(&account, was).unwrap();
+        save(&a, "typed again", None).unwrap();
+        assert_eq!(read(&a).unwrap().0, "typed again");
+    }
+
+    // what number the account is at is not known: nothing is set aside for it
+    fn head_kept_when_unsure(f: &Folder, a: &Client, file: &Path, gen: u64) {
+        let k = Kept { kind: Kind::Text, gen, sealed: b"sealed".to_vec(), at: 1, size: 1, ..Kept::none("mail") };
+        std::fs::write(file, k.encode()).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (0, None));
+        assert!(file.exists());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    // A save, or the folder of them, that cannot be read at the first look is
+    // looked for again at the next: nothing waits for a restart
+    #[test]
+    fn what_cannot_be_read_at_first_is_found_at_the_next_look() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        save(&a, "typed", None).unwrap();
+        at(&a).save("mail", "mail/drafts/2", b"another", None).unwrap();
+        let away = tmp.path().join("away");
+        for (what, seen) in [(a.dir().join(file_of(N)), 1), (a.dir().join(FOLDER), 0)] {
+            // a folder where the file was, a file where the folder was:
+            // there, and not readable
+            std::fs::rename(&what, &away).unwrap();
+            if what.ends_with(FOLDER) { std::fs::write(&what, b"").unwrap() } else { std::fs::create_dir(&what).unwrap() }
+            let f = Folder::new(a.dir());
+            for _ in 0..2 {
+                assert_eq!(f.waiting(None).len(), seen);
+            }
+            if what.ends_with(FOLDER) { std::fs::remove_file(&what).unwrap() } else { std::fs::remove_dir(&what).unwrap() }
+            std::fs::rename(&away, &what).unwrap();
+            assert_eq!(f.waiting(None).len(), 2, "{what:?}");
+            assert_eq!(f.waiting(None).iter().map(|w| w.bytes).sum::<u64>(), 12, "each counted once");
+        }
+    }
+
+    // The app stops when storage has a text and its file does not say so yet:
+    // the text let go then is gone, on every device, and nothing else is
+    #[test]
+    fn a_text_let_go_after_a_cut_does_not_come_back() {
+        for later in [false, true] {
+            for typed_on in [false, true] {
+                let case = format!("later {later}, typed on by the phone {typed_on}");
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, mut b) = two_devices(tmp.path());
+                let mut on = None;
+                if later {
+                    save(&a, "one", None).unwrap();
+                    sent(&mut a);
+                    on = Some(read(&a).unwrap().1.stamp);
+                }
+                let s = save(&a, "let go", on).unwrap();
+                // storage has it, and the app ends before its file says so
+                drop(at(&a).give_round(&mut a, |_| true));
+                assert_eq!(a.heads_of(N).len(), 1);
+                a.sync().unwrap();
+                b.sync().unwrap();
+                if typed_on {
+                    let on = read(&b).unwrap().1.stamp;
+                    save(&b, "typed on", Some(on)).unwrap();
+                    sent(&mut b);
+                }
+                let f = Folder::new(a.dir());
+                f.remove("mail", N, s).unwrap();
+                assert_eq!(f.read(&a, "mail", N).unwrap(), None, "{case}");
+                assert!(f.names(&a, "mail", "mail/drafts/").unwrap().is_empty(), "{case}");
+                a.sync().unwrap();
+                f.give(&mut a, true);
+                a.sync().unwrap();
+                b.sync().unwrap();
+                let left = typed_on.then(|| "typed on".to_string());
+                assert_eq!(read(&a).map(|t| t.0), left, "{case}");
+                assert_eq!(read(&b).map(|t| t.0), left, "{case}");
+            }
+        }
+    }
+
+    // The same cut, and a record saved anew right after it was let go: the new
+    // one is no version of what was let go
+    #[test]
+    fn a_record_made_again_after_a_cut_removal_stays() {
+        for cut in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, _b) = two_devices(tmp.path());
+            let made = |a: &mut Client, to: &str| {
+                let (copy, to) = (a.read_copy(), to.as_bytes().to_vec());
+                at(&copy).update(|| Ok(&copy), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(Some(to)), |put| put(a)).unwrap();
+            };
+            let f = at(&a);
+            f.save("photos", "photos/marks", b"one", None).unwrap();
+            if cut {
+                drop(f.give_round(&mut a, |_| true));
+            }
+            let s = f.read(&a, "photos", "photos/marks").unwrap().unwrap().stamp;
+            f.remove("photos", "photos/marks", s).unwrap();
+            assert_eq!(record(&a), None, "cut {cut}");
+            made(&mut a, "two");
+            sent(&mut a);
+            assert_eq!(record(&a).as_deref(), Some("two"), "cut {cut}");
+        }
     }
 
     #[cfg(unix)]

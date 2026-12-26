@@ -106,6 +106,14 @@ impl Client {
         self.put_at(usable_name(path)?, data, Base::Saved(base, saved))
     }
 
+    /// The versions of `path` that stand and can be what a save became of which
+    /// nobody knows whether storage had it: made by this device on one of
+    /// `on`, and no older than the save
+    pub fn became(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId> {
+        let own = self.heads_of(path).into_iter().filter(|v| on.contains(&v.parent) && saved.may_be(v, self.cat.device));
+        own.map(|v| v.id).collect()
+    }
+
     /// The same as `put_on`, read in segments
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_reader_at(usable_name(path)?, reader, Base::On(base))

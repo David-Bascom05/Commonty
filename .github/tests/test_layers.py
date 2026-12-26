@@ -218,6 +218,7 @@ WRITES = {
     "app/music/src/music_server.rs": (2, 0, "yes: the login of the server on this computer; made again if lost"),
     # storage or a box has it, and it is asked for again
     "app/music/src/music.rs": (1, 5, "yes: playlists, settings and marks, until storage has them; a song: no, it is at its source; the file: made from the keys"),
+    "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),

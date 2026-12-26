@@ -434,8 +434,9 @@ impl MailExt for Device {
                 let new: Vec<Entry> = index.entries.iter().filter(|e| !had.contains(&e.id)).cloned().collect();
                 let count = new.len();
                 c.save().map_err(|e| e.to_string())?;
-                lists::hold_here(self, c, &last, new);
-                return Ok(count);
+                // in no list: nothing new to show, and nothing acknowledged, so
+                // it is taken in again at the next look
+                return Ok(if lists::hold_here(self, c, &last, new) { count } else { 0 });
             };
             lists::write_index(c, &read, &index)?;
             c.save().map_err(|e| e.to_string())?;
@@ -824,22 +825,30 @@ impl MailExt for Device {
             }
             Ok(opened)
         })?;
-        let entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
+        let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
         // a send tried again: the copy is there
         if lists::here(self, &last_list(self, account)).is_ok_and(|(index, _)| index.0.entries.iter().any(|e| e.id == entry.id)) {
             return Ok(());
         }
-        crate::drafts::saves(self).save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?;
+        // or it is there and the app stopped before it was listed: under this
+        // message's own id, the same but for its date, so that one is listed
+        let saves = crate::drafts::saves(self);
+        let of = format!("mail/{}.", entry.id);
+        let there = saves.names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
+        match there {
+            Some(hash) => entry.hash = hash,
+            None => drop(saves.save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?),
+        }
         lists::change(self, |index| {
             index.add(entry.clone());
             Ok(())
         }).or_else(|e| {
             // the list cannot be read yet: held here until it can
             eprintln!("mail: the sent message is listed later: {e}");
-            self.with_client(|c| {
-                lists::hold_here(self, c, &last_list(self, account), [entry]);
-                Ok(())
-            })
+            match self.with_client(|c| Ok(lists::hold_here(self, c, &last_list(self, account), [entry])))? {
+                true => Ok(()),
+                false => Err("this device could not list it under Sent".into()),
+            }
         })
     }
 
