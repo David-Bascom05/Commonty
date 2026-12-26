@@ -130,6 +130,7 @@ MAY = {
         "in Trash and asked for by its owner, or 90 days of signed time after a close": "run",
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
+    "core/control/agent/src/doors.rs": {OWN: "keep", "the controller, asked just now, no longer names the tunnel, and its unit is stopped": "settle"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
     "core/control/agent/src/private.rs": {OWN: "start_public", "the log so far of a job that the list this box just saved runs no more": "unfollow"},
     "core/control/worker/src/enrollment.rs": {"a tunnel or name no box of the record has": "sweep"},
@@ -348,6 +349,7 @@ COMING = {
     "core/sites/box/src/given.rs": {
         ASKED: "remove",
         "a newer signed record is here and names it no more": "drop_older show",
+        "the controller, asked just now, has the domain on the site no more": "name",
     },
     "core/storage/net/src/people.rs": {SPENT: "ask by_link check_with inside"},
 }

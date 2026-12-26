@@ -58,9 +58,6 @@ pub struct Sites {
     visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
     /// Suspended sites, and files by a chunk's hash.
     down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
-    /// Pages browsers opened, by site and day since 1970: how many, never by
-    /// whom.
-    visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
 }
 
 fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {

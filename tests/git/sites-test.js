@@ -217,8 +217,8 @@ try {
   await page(to.site("david", "garden"));
   is($(".site-domains").hidden, true, "nothing of domains before they are open");
   const proof = { name: "_commonty.example.com", value: "commonty=ab", seen: false, missing: 0 };
-  const at = (name, record, more) => ({ name, record, value: "domains.sites.example", seen: false, works: false, why: "", ...more });
-  const domain = { domain: "example.com", site: "garden--david", looked: 1, proof, hosts: [at("example.com", "ALIAS"), at("www.example.com", "CNAME")], holds: false, taken: false, full: false };
+  const line = (name, record, more) => ({ name, record, value: "domains.sites.example", seen: false, works: false, why: "", ...more });
+  const domain = { domain: "example.com", site: "garden--david", looked: 1, proof, hosts: [line("example.com", "ALIAS"), line("www.example.com", "CNAME")], holds: false, taken: false, full: false };
   const shows = async (more, room = true) => {
     names = { open: true, room, domains: more ? [{ ...domain, ...more }] : [] };
     await page(to.site("david", "garden"));
@@ -237,11 +237,11 @@ try {
   is($(".site-domain .head c-badge").textContent, "Waiting for DNS", "a new domain");
   await press(".site-domain button", "Check now");
   is(asked.at(-1), "domains add example.com", "looked at now");
-  const [held, came] = [{ ...proof, seen: true }, [at("example.com", "ALIAS", { seen: true }), domain.hosts[1]]];
+  const [held, came] = [{ ...proof, seen: true }, [line("example.com", "ALIAS", { seen: true }), domain.hosts[1]]];
   is(await shows({ proof: held, hosts: came }), "Getting a certificate", "the records seen");
   is(await shows({ proof: held, full: true, hosts: came }), "Waits for a place", "no place for one more");
   is(await shows({ taken: true, proof: held }), "Another member's", "one that shows another member's");
-  const up = [at("example.com", "ALIAS", { seen: true, works: true }), at("www.example.com", "CNAME", { seen: true, works: true })];
+  const up = [line("example.com", "ALIAS", { seen: true, works: true }), line("www.example.com", "CNAME", { seen: true, works: true })];
   is(await shows({ proof: held, hosts: up }, false), "Works", "one that works");
   is([...work.querySelectorAll(".site-domain c-button")].map((b) => b.label).join(), "DNS records,Remove", "has nothing to check");
   is($(".site-records").hidden, true, "its records are put away");
