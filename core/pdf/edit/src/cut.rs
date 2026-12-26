@@ -18,7 +18,7 @@ pub fn around(q: &[Point]) -> Bounds {
 pub fn inverse(m: Mat) -> Option<Mat> {
     let [a, b, c, d, e, f] = m.0;
     let det = a * d - b * c;
-    (det.is_finite() && det.abs() > 1e-12).then(|| Mat([d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det]))
+    (det.is_finite() && det.abs() > 1e-12).then_some(Mat([d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det]))
 }
 
 /// Whether a parallelogram and a box share more than an edge
