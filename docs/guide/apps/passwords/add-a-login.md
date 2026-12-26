@@ -6,15 +6,19 @@ description: Save a website's username and password, with a strong password made
 ![A login being written: name, username, password and website](edit.png)
 
 1. Open **Passwords**.
-2. Click **New**.
+2. Click **New**. While nothing is saved yet, click **Add a login** instead.
 3. Fill in **Name**, **Username** and **Website**.
 4. Type the password, or click **Generate** beside it: set the **Length** and **Symbols**, click **Another** until you like it, then **Use this**.
 5. If the site gave you a key for one-time codes, paste it into **One-time code key**.
 6. Click **Save**.
 
+If you use the same login on several sites, click **Add a website** for each one more.
+
 To sort items, pick a **Folder** before you save.
 
 To keep a card, a note or an identity, pick it under **Kind** in the new entry, or pick **Cards**, **Notes** or **Identities** in the sidebar before you click **New**.
+
+You can stop half way: [what you typed is kept](change-and-delete.md#if-you-stop-half-way).
 
 ## If something goes wrong
 

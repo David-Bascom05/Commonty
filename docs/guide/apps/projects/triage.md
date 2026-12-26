@@ -7,17 +7,19 @@ Triage is a place for issues you have not decided on. They stay out of the team'
 
 ## Put an issue there
 
-Open the issue, press the value beside **Status** and choose Triage.
+Open the issue, press its status and choose **Triage**.
 
 ## Decide
 
 1. Open **Triage** under the team. The number beside it is how many wait.
-2. On each issue, choose one:
+2. At the right of each issue are four symbols. Point at one to read its name, and press one:
 
 - **Accept**: choose a status, and the issue joins the others.
 - **Decline**: type why, if you like, and press **Decline**. The issue becomes **Cancelled** and shows the reason.
 - **Duplicate**: choose the issue it repeats. This one becomes **Cancelled**, with a link to the other.
 - **Snooze**: it leaves Triage and comes back after seven days.
+
+In a narrow window the symbols are not in the list: open the issue to find them.
 
 ## If something goes wrong
 

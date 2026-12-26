@@ -7,17 +7,19 @@ description: Group, sort and filter a list the way you like, and keep it in the 
 
 1. Open **Issues** under the team.
 2. Choose **List**, **Board** or **Calendar**.
-3. In a list, **Group** and **Order** say how issues are gathered and sorted. **Show** hides or shows the priority, labels, due date and assignee.
+3. Press **Display**, the sliders beside them. **Group** and **Order** say how issues are gathered and sorted. In a list, press a name under them, such as **Labels** or **Due date**, to hide or show it.
 4. Add [filters](find.md#filter-a-list) if you want.
+
+The list stays like this when you come back to it. A view keeps it under a name, so you can have several.
 
 ## Save it
 
-1. Press **Save view** and type a **Name**.
+1. Press **Display**, then **Save view**, and type a **Name**.
 2. Press **For me** to keep it among your own views, or **For the team** to keep it with the team.
 
 The view is in the side column under the team.
 
-To change it later, open it, change the layout or filters, and press **Save**. **Delete view** removes it at once; the issues stay.
+To change it later, open it, change the layout or filters, then press **Display** and **Save**. **Share with the team** is there too for a view of your own. **Delete view** removes it at once; the issues stay.
 
 ## Keep something at the top
 

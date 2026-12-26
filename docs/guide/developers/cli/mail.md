@@ -38,7 +38,7 @@ Shows one message.
 
 **Prints:** Who it is from and to, its date and subject, then its text, then the name of each attached file.
 
-**Changes nothing.**
+The message counts as read afterwards. Nothing else changes.
 
 ## mail send
 

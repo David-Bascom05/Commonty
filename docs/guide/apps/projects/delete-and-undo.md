@@ -11,7 +11,7 @@ This works for changes made on this device since you last unlocked Commonty. Whi
 
 ## Delete issues
 
-1. Right-click the issue in a list and choose **Delete**. For several, [select them](change-issues.md#change-many-at-once) and press **Delete** in the bar.
+1. Right-click the issue in a list and choose **Delete**. For several, [select them](change-issues.md#change-many-at-once) and press **Delete** in the panel. For the issue you have open, press `Ctrl K` and choose **Delete**.
 2. There is no question first. If it was a mistake, press **Undo** in the message at the foot of the window.
 
 ## Restore a deleted issue
@@ -20,7 +20,7 @@ Deleted issues are kept, so you can do this at any time.
 
 1. Press **Settings** in the side column and choose the team.
 2. At the end, beside **Deleted issues**, press **Open**.
-3. Press **Restore** beside the issue.
+3. Press **Restore** beside the issue. In a narrow window, open the issue and press it there.
 
 ## If something goes wrong
 

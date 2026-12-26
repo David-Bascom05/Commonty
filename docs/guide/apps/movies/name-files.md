@@ -42,7 +42,7 @@ Charade (1963).en.srt
 ## Kinds of file
 
 - Video: `mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `ts`, `m2ts`, `mpg`, `mpeg`, `wmv`, `flv` and `ogv`.
-- Subtitles: `srt` and `vtt`.
+- Subtitles: `srt`, `vtt`, `ass` and `ssa`.
 
 MP4 files play on the most devices. See [Fix a film that does not play](formats.md).
 

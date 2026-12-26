@@ -9,7 +9,7 @@ description: Keep a file, such as recovery codes, together with the login it bel
 2. Click **Attach a file**, at the top.
 3. Choose the file.
 
-It shows under the item with its name and size. A file can be up to 50 MB. The one on your device stays where it was: delete it there if nobody should find it.
+It shows with the item, below its other fields, with its name and size. A file can be up to 50 MB. The one on your device stays where it was: delete it there if nobody should find it.
 
 A new item has the button once you have saved it.
 
@@ -25,7 +25,7 @@ Click **Remove** beside it. It goes at once, without asking, and Passwords canno
 ## If something goes wrong
 
 - **Files are at most 50 MB**: the file is too large to keep with an item.
-- There is no **Attach a file**: the item has the badge **Conflict**. Attach the file to [the other version](change-and-delete.md#when-an-item-says-conflict).
+- There is no **Attach a file**: the item may have the badge **Conflict**. Attach the file to [the other version](change-and-delete.md#when-an-item-says-conflict). If the item is in **Trash**, [bring it back](change-and-delete.md#bring-an-item-back) first.
 
 ## Related
 

@@ -12,14 +12,21 @@ You can write to Commonty members, not to other email addresses.
 1. In **Mail**, click **New email**. On a phone, tap the plus.
 2. In **To**, type the member's username. One message goes to one member.
 3. Fill in the **Subject** and write your message below.
-4. To add files, click **Attach**. All of a message together can be up to 25 MB, and files take more room in it than on your disk.
+4. To add files, click **Attach**, or on a computer drop them on the window. All of a message together can be up to 25 MB, and files take more room in it than on your disk.
 5. Click **Send**.
 
 Your copy is in **Sent**. The message goes out from your username, never from [another address of yours](addresses.md).
 
 ## Reply
 
-Open the message and click **Reply**. The username and the subject are filled in. The message you answer is not copied in.
+1. Open the message and click **Reply**. On a phone it is under the message.
+2. Write your answer below the message. It goes to the member named over it, and the subject is filled in.
+3. To copy in the message you answer, click **Quote**. You can then cut what is not needed.
+4. Click **Send**.
+
+**Full page** opens the reply on a screen of its own, where you can change the subject.
+
+If you open another message first, your reply is kept under **Drafts**.
 
 ## If something goes wrong
 

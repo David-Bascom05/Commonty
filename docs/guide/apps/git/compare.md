@@ -13,9 +13,11 @@ In a commit or pull request of your own repository, these files show their chang
 2. Go to the file.
 3. Choose how to compare, over the picture:
    - **Side by side**: before on the left, after on the right. Both move together.
-   - **Overlay**: both in one. In a 3D part or a KiCad drawing, what is new is green, under **Added**, and what went is red, under **Removed**. In a picture, a slider fades from one to the other.
+   - **Overlay**: both in one. In a 3D part or a drawing, what is new is green, under **Added**, and what went is red, under **Removed**. In a picture, a slider fades from one to the other.
    - **Swipe**, for pictures: drag the line between before and after.
-   - **Text**: the lines that changed, if the file has text.
+   - **Text**: the lines that changed, if the file has text. For a ForgeCAD file it is called **Code**.
+
+Click the file's name to bring it to the top of the window.
 
 ## In a table
 
@@ -23,13 +25,17 @@ In a commit or pull request of your own repository, these files show their chang
 
 ## When nothing seems to change
 
-Under **Overlay**, or above a table, a line can say so:
+A line over the picture or the table can say so. For a drawing it is under **Overlay**.
 
-- **The same shape**: the file is different, but the part it describes is not.
-- **Nothing drawn has changed**: the same, for a KiCad drawing.
+- **No difference in shape found**: the file is different, but no difference was found in the part it describes.
+- "No difference above", then a length: the two parts are the same to within that length.
+- **The shapes differ by too little to show**: there is a difference, too small to draw.
+- **Colours changed**, **Names changed** or **Number of parts changed**: this is what is different in the 3D file. It can stand before one of the lines above.
+- **The same file**: nothing in the 3D file changed, such as when it only got another name.
+- **Nothing drawn has changed**: the file is different, but the drawing is not. A STEP file can say this too.
 - **The same cells**: the same, for a table.
 
-A new file shows as **After** alone, and a deleted one as **Before**. A ForgeCAD file shows its changed lines, as code does.
+A new file shows as **After** alone, and a deleted one as **Before**. A ForgeCAD file that makes a 3D part is compared as one on Linux. Else it shows its changed lines, as code does.
 
 ## Related
 

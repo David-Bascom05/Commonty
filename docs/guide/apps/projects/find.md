@@ -5,18 +5,21 @@ description: Search every team, or narrow down one list.
 
 ## Search everything
 
-1. In **Projects**, type in **Search issues** at the top and press Enter.
-2. Choose an issue from the list.
+1. In **Projects**, press `Ctrl K`. Or type in **Search issues** at the top and press Enter.
+2. Type a few words, in any order, or an issue's number.
+3. Choose from the list, with the mouse or with the arrow keys and Enter.
 
-This looks in titles, descriptions, comments, labels and numbers, in all your teams, finished issues included. It shows up to 50 issues.
+For issues, this looks in titles, descriptions, comments, labels and numbers, in all your teams, finished issues included. It shows up to 50 issues.
+
+The same list has your projects, your views, the pages of the side column, and things to do by name, such as **New project** or **Undo**. Before you type, it shows what you can do with the open issue.
 
 ## Filter a list
 
-1. In a list, press **Filter**.
+1. In a list, press **Filter**, the funnel beside its name.
 2. Choose what to filter by, such as **Label**, then tick one or more values. An issue shows if it has any of them.
 3. Press **Filter** again to add another condition. An issue must then meet both.
 
-Each condition stands above the list. Press **is** to turn it into **is not**, press the values to change them, or press the cross to remove it. **Clear** removes them all.
+Each condition stands above the list. Press **is** to turn it into **is not**, press the values to change them, or press the cross to remove it. **Clear** removes them all. A list keeps its filter until you change it.
 
 ## Type a filter
 

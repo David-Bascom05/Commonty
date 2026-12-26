@@ -3,7 +3,7 @@ title: Change a team's settings
 description: Labels, estimates, fields of your own, and the days you work.
 ---
 
-Press **Settings** in the side column and choose the team. Changes are kept as you make them.
+Press **Settings** at the end of the side column. It opens on the team you are in; the others are at the top. Changes are kept as you make them.
 
 ## Add or remove labels
 
@@ -20,7 +20,7 @@ Beside **Estimates**, choose **Points (1, 2, 3, 5, 8)**, **Sizes (XS to XL)** or
 3. For **Select** or **Multi-select**, type the choices in **Options, comma between**.
 4. Press **Add field**.
 
-The field is on each of the team's issues. With a **Select** field, you can also group a list or a board by it.
+The field is on each of the team's issues. With a **Select** field, you can also group a list or a board by it, under **Display**.
 
 ## Set your working days
 

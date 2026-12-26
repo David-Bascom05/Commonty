@@ -19,8 +19,12 @@ Your address is your username, an @ and Commonty's mail domain. An empty **Inbox
 - [Find a message](find.md)
 - [Write to a member and reply](write.md)
 - [Go back to a draft](drafts.md)
-- [Put labels on mail](sort.md)
+- [Archive mail and put labels on it](sort.md)
 - [Keep spam out](spam.md)
 - [Give each shop its own address](addresses.md)
 - [Get told of new mail on a phone](phone.md)
 - [Use mail from the command line](command-line.md)
+
+## Keys
+
+On a computer, press `?` in Mail to see its keys, such as `C` for a new email, `R` to reply and `J` for the next message. They work while you are not typing.

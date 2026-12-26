@@ -19,7 +19,7 @@ With that space still chosen, click **Import** and [add them](add.md). They go i
 
 ## Who can do what
 
-- People who can write there can add films and remove them, for everyone.
+- People who can write there can add films, remove them and [bring them back](remove.md#bring-a-title-back), for everyone.
 - People who can only read can watch and download. They have no **Import** button.
 - Where you stopped and your list are yours alone. The others do not see them.
 

@@ -7,7 +7,7 @@ description: Put a project's issues on a time line where one follows another.
 
 ## Turn it on
 
-1. Press **Gantt** under the team and choose the **Project**.
+1. Press **Gantt** under the team and choose the project beside the title.
 2. Press **Turn it on**. This is done once for each project.
 
 ## Place issues

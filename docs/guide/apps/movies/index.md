@@ -26,7 +26,7 @@ Movies plays the video files you add to it. It remembers where you stopped, on e
 - [Download to watch offline](download.md)
 - [Play on a TV](tv.md)
 - [Share a library with your family or organisation](share.md)
-- [Remove a film or a show](remove.md)
+- [Remove a film or a show, or bring one back](remove.md)
 - [Fix a film that does not play](formats.md)
 - [Change the settings](settings.md)
 - [Use the player's keys](shortcuts.md)

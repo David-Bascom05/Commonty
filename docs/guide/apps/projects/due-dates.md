@@ -5,8 +5,8 @@ description: Give an issue a day, move it on the calendar, and see what is due s
 
 ## Set a due date
 
-1. Open the issue and press the value beside **Due**.
-2. Pick a day and press **Set**. **No due date** takes it off.
+1. Open the issue and press **Due date**, or the date it has.
+2. Choose a day, such as **Tomorrow**. For any other, choose **Another day…**, pick it and press **Set**. **No due date** takes it off.
 
 ## Use the calendar
 
@@ -19,9 +19,11 @@ Issues with no due date are only counted, above the days.
 
 ## See what is due soon
 
-Open **Inbox**. **Due soon** lists open issues that are overdue or due within a week. It has those you made, commented on or are assigned to, and those where you pressed **Subscribe**.
+Open **Inbox**. **Due soon** lists open issues that are overdue or due within a week. It has those you made, commented on or are assigned to, and those where you pressed **Subscribe**, the bell at the top of the issue.
 
-To keep one issue out of it, open the issue and press **Mute**. To turn the whole list off, open **Notifications** and set **Due dates** to **Off**.
+Click an issue to open it. The inbox stays beside it if the window is wide enough, and `J` and `K` go to the next and the previous one.
+
+To keep one issue out of it, open the issue and press **Mute**, beside the bell. To turn the whole list off, open **Notifications** and set **Due dates** to **Off**.
 
 ## If something goes wrong
 

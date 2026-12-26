@@ -5,26 +5,21 @@ description: Add details, a checklist and links to an issue, and keep notes as y
 
 ## Write the description
 
-1. Open the issue and click **Add a description**. If there is one already, click its text.
-2. Type. You can use Markdown: `## A heading`, `- a list`, `> a quote`.
+1. Open the issue and click **Add a description, or press / for commands**. If there is one already, click its text.
+2. Type. Press `/` for a menu of what a line can be, such as a heading, a list or a table. Markdown works too: `## ` for a heading, `- ` for a list, `> ` for a quote.
 3. Click anywhere else, or press Escape. It is saved.
 
-With words selected, `Ctrl B` makes them bold and `Ctrl I` italic.
+With words selected, a small bar offers bold, italic and more. `Ctrl B` makes them bold and `Ctrl I` italic.
+
+The same works in comments, and in the description and updates of a project.
 
 ## Add a checklist
 
-Start each line with `- [ ]` and a space:
-
-```
-- [ ] Measure the room
-- [ ] Order the paint
-```
-
-Enter starts the next line for you. Once saved, click a box to tick it.
+On an empty line, type `[ ]` and a space, or press `/` and choose **Checkbox**. Enter starts the next line for you, with a box of its own. Click a box to tick it.
 
 ## Add a link
 
-Paste the whole web address, starting with `https://`. Once saved, clicking it opens your browser.
+Paste the whole web address, starting with `https://`. Clicking it opens your browser. To make words you wrote into a link, select them and press **Link** in the bar.
 
 ## Comment
 

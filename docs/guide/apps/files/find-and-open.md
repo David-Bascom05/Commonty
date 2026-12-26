@@ -21,7 +21,7 @@ Double-click a file, or tap it on a phone. Text, code and Markdown files are sho
 
 ![A Markdown file open in Files](open.png)
 
-Any other file shows its name and what kind it is. To use it, open it from [the folder on Linux](file-manager.md) or [fetch it from a terminal](command-line.md).
+Any other file, and a PDF in a shared space, shows its name and what kind it is. To use it, open it from [the folder on Linux](file-manager.md) or [fetch it from a terminal](command-line.md).
 
 The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF these keys are its own: use the buttons in the top bar.
 
