@@ -1019,6 +1019,7 @@ crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str) -> Result<(), String>
+crate::secrets: pub fn differ(a: &[Held], b: &[Held]) -> bool
 crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool, environment: Option<&str>) -> Result<Vec<Given>, String>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
@@ -1055,6 +1056,7 @@ crate::shared: pub struct People :: pub names: BTreeMap<Key, String>
 crate::shared: pub struct SharedStorage<'a, 'b>
 crate::shared: pub use commonty_git_core::collab
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
+crate::signed: pub fn differ<R: Record>(c: &mut dyn crate::storage::Storage, repo: &str, to: &str, public: bool) -> bool
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
@@ -1124,6 +1126,7 @@ crate::talk: pub fn decompress(packed: &[u8]) -> Option<Vec<u8>>
 crate::talk: pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate::repo::Fresh) -> Result<[u8; 16], String>
 crate::talk: pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String>
+crate::talk: pub fn for_move(area: &mut dyn Area) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::talk: pub fn held(c: &mut dyn crate::storage::Storage, repo: &str, public: bool, rid: &[u8; 16], served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> (Vec<Rec>, commonty_git_core::collab::Access)
 crate::talk: pub fn load(area: &mut dyn Area, owner: &Key, rid: &[u8; 16], owner_signers: &Signers, served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn new_rid() -> Result<[u8; 16], String>

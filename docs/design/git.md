@@ -337,6 +337,12 @@ almost nothing:
   It signs each number, and every reader checks that no number is given
   twice; a counter that lies can refuse or delay, never give one twice.
 - Comments and other changes are written like any storage write.
+- They are signed for the repository's id, so its owner's go with it as they
+  are under a new name (a rename that stopped half way is known by that id,
+  and renaming again finishes it), and into its encrypted storage when it
+  goes private. Those written before it was public stay encrypted while it
+  is, and are shown again when it is private. What other members wrote on a
+  public repository is in their own space, under the name it had.
 
 ### Who may post
 
