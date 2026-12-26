@@ -50,6 +50,7 @@ SCREENS = {
     "app/web/screens/mail": ["mail"],
     "app/web/screens/movies": ["movies"],
     "app/web/screens/pages": ["pages"],
+    "app/web/screens/passwords": ["passwords"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
     "app/web/screens/projects": ["projects"],
@@ -62,6 +63,9 @@ SCREENS = {
     "app/web/screens/home.css": ["shell"],
     "app/web/screens/arrange.js": ["shell"],
 }
+# shared by some services' screens alone, and what About shows (test_units.py)
+SCREENS |= {"app/web/shared/preview": ["git"], "app/web/shared/photo": ["photos"],
+            "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
 # the walk's own files: its fixtures of one service, else every section
@@ -72,6 +76,7 @@ WALK_FILES = {
     "app/tauri/src/walk_music.rs": ["music"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
+    "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
@@ -200,8 +205,10 @@ def promise(f, d):
     return rel in ("api.txt", "Cargo.toml", "build.rs") or (rel.startswith("tests/contract") and rel.endswith(".rs"))
 
 
-def plan(files, names, deps):
-    """What a change runs. files None: everything (main, tags, an unknown range)"""
+def plan(files, names, deps, walked=None):
+    """What a change runs. files None: everything (main, tags, an unknown range).
+    walked: the sections of a file of the whole walk of which only some steps changed"""
+    walked = walked or {}
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
@@ -240,7 +247,7 @@ def plan(files, names, deps):
         if f in WALK_FILES:
             sections.update(WALK_FILES[f])
         if f in WALK_ALL:
-            sections.update(SECTIONS)
+            sections.update(walked.get(f, SECTIONS))
     walk = bool(sections)
     if walk:
         sections.add("shell")

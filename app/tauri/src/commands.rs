@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::buckets;
+use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -95,7 +96,6 @@ const STANDING_WAIT: std::time::Duration = std::time::Duration::from_millis(1500
 /// memory that is wiped when the call ends
 #[tauri::command(async)]
 pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String> { device.in_one_sitting(|| {
-    device.activity();
     device.change_pin(&pin, &new_pin)
 })}
 
@@ -132,6 +132,8 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
     let _ = (app, go);
 }
 
+/// The person did something in the window (app.js: a key, a press, the wheel).
+/// This and a film playing (`movies`) are what counts as use
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
@@ -146,7 +148,6 @@ pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String> {
 
 #[tauri::command(async)]
 pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String> { device.in_one_sitting(|| {
-    device.activity();
     // everything in the account, downloaded into a folder the person picks
     // in the system's dialog (accounts.md, Closing an account): the window
     // never names where
@@ -222,7 +223,6 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 #[tauri::command(async)]
 pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
-    device.activity();
     crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
 })}
 
@@ -235,7 +235,6 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     #[cfg(not(target_os = "android"))]
     use tauri_plugin_dialog::DialogExt;
     use tauri_plugin_opener::OpenerExt;
-    device.activity();
     match &action {
         #[cfg(not(target_os = "android"))]
         Mail::Attach { files } => {
@@ -283,7 +282,6 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
 /// account that still keep files
 #[tauri::command(async)]
 pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> { device.in_one_sitting(|| {
-    device.activity();
     let mut boxes = device.my_boxes()?;
     boxes.extend(device.leaving_boxes()?);
     Ok(boxes)
@@ -293,7 +291,6 @@ pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> { dev
 /// shows and its owner's view of it; an admin's key and the fleet's boxes
 #[tauri::command(async)]
 pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     let text = |k: &str| action[k].as_str().map(str::to_string).ok_or(format!("{k} is missing"));
     fn json<T: serde::Serialize>(v: Result<T, String>) -> Result<serde_json::Value, String> {
         v.and_then(|x| serde_json::to_value(x).map_err(|e| e.to_string()))
@@ -326,14 +323,12 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
 /// A box onto this account, by the name on its screen
 #[tauri::command(async)]
 pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String> { device.in_one_sitting(|| {
-    device.activity();
     device.add_box(&id)
 })}
 
 /// The member's own name for one of its boxes
 #[tauri::command(async)]
 pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String> { device.in_one_sitting(|| {
-    device.activity();
     device.rename_box(&id, &name)
 })}
 
@@ -341,7 +336,6 @@ pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result
 /// its pieces on it move to other boxes over the next syncs
 #[tauri::command(async)]
 pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String> { device.in_one_sitting(|| {
-    device.activity();
     device.remove_box(&id)
 })}
 
@@ -365,7 +359,6 @@ pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::
 /// What an admin does for the fleet: members, invites, new admins
 #[tauri::command(async)]
 pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     device.admin(&action)
 })}
 
@@ -375,7 +368,6 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
 pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
     let began = std::time::Instant::now();
@@ -398,8 +390,7 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
 /// The add-a-device code read with this phone's camera, given to the
 /// window as if typed (Settings, Add a device). Not on computers
 #[tauri::command(async)]
-pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
-    device.activity();
+pub fn scan_code() -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
         let text = commonty_app_device::android::scan("Point the camera at the code")?;
@@ -432,7 +423,6 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
-    device.activity();
     device.org(&action)
 })}
 
@@ -441,7 +431,6 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 /// their state and their running are games.rs
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {
@@ -475,7 +464,6 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// taken back, opened by a guest already here, a server left
 #[tauri::command(async)]
 pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     device.guests(&action)
 })}
 
@@ -495,19 +483,36 @@ impl buckets::Holds for Window {
 pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
     let device = app.state::<Device>();
     device.in_one_sitting(|| {
-    if !matches!(action, buckets::Action::Waiting {}) {
-        device.activity();
-    }
     // whose buckets and keys: the account's
     device.unlocked_here()?;
     buckets::act(&Window(app.clone()), buckets::PORT, action)
+})}
+
+/// A file of anyone's public repository, from the site, saved where the person
+/// says (save.rs). The action is Git's own `publicSave`, checked as Git's are
+#[tauri::command(async)]
+pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = commonty_app_git::git::action(action)? else {
+        return Err("nothing to save".into());
+    };
+    let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
+    crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
+})}
+
+/// Keys for git over HTTP on this computer (docs/design/git.md, Programs)
+#[tauri::command(async)]
+pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String> {
+    let device = app.state::<Device>();
+    device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
 })}
 
 /// Remote computers (docs/design/compute.md): made, listed, started,
 /// stopped, to Trash and back, purged
 #[tauri::command(async)]
 pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     device.computers(&action)
 })}
 
@@ -527,32 +532,26 @@ pub fn agent(
     match action {
         Do::State => Ok(agent.state(&app)),
         Do::TurnOn => {
-            device.activity();
             crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str())).inspect_err(|e| eprintln!("developer settings: not turned on: {e}"))
         }
         Do::TurnOff => {
-            device.activity();
             crate::agent::turn_off(&app)
         }
         Do::Answer { id, allow, write, albums, level } => {
-            device.activity();
             // for Photos, how much the person chose: read unless they said add
             let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
             agent.answer(id, allow, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
             Ok(agent.state(&app))
         }
         Do::Service { name, on } => {
-            device.activity();
             agent.set_service(&app, &name, on)?;
             Ok(agent.state_now(&app))
         }
         Do::Level { key, service, level } => {
-            device.activity();
             agent.set_level(&app, &key, &service, &level)?;
             Ok(agent.state_now(&app))
         }
         Do::Stop { key } => {
-            device.activity();
             agent.stop(&app, &key)?;
             Ok(agent.state_now(&app))
         }
@@ -621,7 +620,6 @@ pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value
 /// pictures come by the `photo:` scheme, not through here
 #[tauri::command(async)]
 pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     match action["do"].as_str() {
         // answered from this device's records; the month's tiles fetched behind
         Some("open" | "month") => {
@@ -746,7 +744,6 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
 /// come by the `photo:` scheme
 #[tauri::command(async)]
 pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
-    device.activity();
     device.in_one_sitting(|| match action["do"].as_str() {
         // the person picks files or folders in the system's dialog, here
         #[cfg(not(target_os = "android"))]
@@ -782,7 +779,13 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)
 #[tauri::command(async)]
 pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
+    // a link in a page, pressed: in the system's browser, web addresses only
+    if action["do"].as_str() == Some("open_link") {
+        use tauri_plugin_opener::OpenerExt;
+        let url = action["url"].as_str().filter(|u| commonty_app_pages::web_address(u)).ok_or("not a web address")?;
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
@@ -795,11 +798,52 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     let page = action["page"].as_str().unwrap_or_default();
     match action["do"].as_str() {
-        Some("file_add") => Some(page_files_add(app, device, page)),
+        Some("export_place" | "export" | "export_open" | "export_show") => Some(page_export(app, device, action)),
+        Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
+    }
+}
+
+// a page saved as a file (page_export.rs): `export_place` asks where, `export`
+// writes it there, and the other two open what was written
+#[cfg(not(target_os = "android"))]
+fn page_export(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use crate::page_export::{self as x, Export};
+    device.unlocked_here()?;
+    let s = device.this_sitting().ok_or("locked")?;
+    match action["do"].as_str() {
+        Some("export_place") => {
+            let name = device.pages(action)?["name"].as_str().ok_or("no name")?.to_string();
+            let place = x::ask(app, &name, s.memory(|e: &mut Export| e.folder()).flatten())?;
+            s.memory(|e: &mut Export| e.choose(place)).ok_or("locked".into())
+        }
+        Some("export") => {
+            let place = s.memory(|e: &mut Export| e.take(&action["at"])).ok_or("locked")??;
+            x::write(&place, &commonty_app_pages::exported(&device.pages(action)?)?.1)?;
+            s.memory(|e: &mut Export| e.wrote(place)).ok_or("locked".into())
+        }
+        way => x::open(app, &s.memory(|e: &mut Export| e.saved()).ok_or("locked")??, way == Some("export_show")),
+    }
+}
+// the phone's dialog gives a place to write to once: the file is made first
+#[cfg(target_os = "android")]
+fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use commonty_app_device::android as phone;
+    device.unlocked_here()?;
+    match action["do"].as_str() {
+        Some("export_place") => Ok(serde_json::json!({ "ok": true, "name": device.pages(action)?["name"] })),
+        Some("export") => {
+            let (name, bytes) = commonty_app_pages::exported(&device.pages(action)?)?;
+            match phone::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "ok": true, "name": name })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+                Err(e) => Err(format!("{name} was not saved: {e}")),
+            }
+        }
+        _ => phone::open_saved().map(|()| serde_json::json!({ "ok": true })),
     }
 }
 
@@ -822,16 +866,23 @@ fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) 
     Ok(serde_json::json!({ "files": files }))
 }
 
+// `only`: the kind asked for, shown first in the dialog
 #[cfg(not(target_os = "android"))]
-fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
     use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    let picked = app.dialog().file().set_title("Add files to the page").blocking_pick_files();
+    let mut dialog = app.dialog().file().set_title("Add files to the page");
+    if let Some((name, endings)) = commonty_app_pages::attach::endings(only) {
+        // (a camera writes its endings in capitals, and some systems tell the two apart)
+        let both: Vec<String> = endings.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+        dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
+    }
+    let picked = dialog.blocking_pick_files();
     page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
 #[cfg(target_os = "android")]
-fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str, _: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
     let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
         .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
@@ -886,15 +937,21 @@ fn sync_soon(app: &tauri::AppHandle) {
     });
 }
 
+// a film is watched with no key pressed: its place kept as it plays here, or
+// what the TV says while it plays there
+fn watching(what: &str, answer: &serde_json::Value) -> bool {
+    what == "place" || (what == "castState" && answer["playing"] == true && answer["ended"] != true)
+}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
 pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     let later = |f: fn(&Device, &serde_json::Value), action: serde_json::Value| {
         device.behind("movies", move |s| f(s.device(), &action));
     };
-    match action["do"].as_str() {
+    let what = action["do"].as_str().unwrap_or_default().to_string();
+    let answer = match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
@@ -934,14 +991,23 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(home)
         }
         _ => device.movies(&action),
+    };
+    if answer.as_ref().is_ok_and(|a| watching(&what, a)) {
+        device.activity();
     }
+    answer
+})}
+
+/// The person's own emoji, for every app (docs/design/app.md, Emoji)
+#[tauri::command(async)]
+pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.emoji(&action)
 })}
 
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]
 pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     device.apps(&action)
 })}
 
@@ -960,10 +1026,13 @@ fn open_site(app: &tauri::AppHandle, action: &serde_json::Value) -> Result<serde
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
 pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
+    }
+    // an export or an attachment goes where the person says, not to the window
+    if let Some(name) = crate::save::of_passwords(&action) {
+        return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));
     }
     device.passwords(&action)
 })}
@@ -973,7 +1042,6 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
 /// system once the person approves it
 #[tauri::command(async)]
 pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     let router = device.net.router().map(|r| r.0);
     let p = &device.privnet;
     match action["do"].as_str() {
@@ -1022,7 +1090,6 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
 /// saves (app/projects)
 #[tauri::command(async)]
 pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
@@ -1140,3 +1207,76 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
     let _ = &app;
     device.files(&action)
 })}
+
+// the device's stand-in is Unix's alone
+#[cfg(all(test, unix))]
+mod use_tests {
+    use super::*;
+    use commonty_app_device::device::now;
+    use commonty_app_device::testing::{alone, PIN};
+    use serde_json::json;
+
+    // unlocked, the person's last press `ago` seconds back, locking after `minutes`
+    fn used(d: &Device, ago: u64, minutes: u64) {
+        let mut inner = d.inner();
+        inner.lock.set_idle_minutes(minutes);
+        let ticket = inner.lock.begin_unlock();
+        assert!(inner.lock.finish_unlock(ticket, now() - ago));
+    }
+
+    fn shorter(d: &Device) {
+        d.inner().lock.set_idle_minutes(4);
+    }
+
+    #[test]
+    fn what_counts_as_use() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_app();
+        assert!(app.manage(alone(tmp.path())));
+        let device = || app.state::<Device>();
+        device().unlock(Some(PIN)).unwrap();
+        used(&device(), 290, 30);
+        for _ in 0..3 {
+            for what in ["known", "now", "list", "terminalTake"] {
+                let _ = computers(device(), json!({ "do": what, "id": "0123456789abcdef", "terminal": 1 }));
+            }
+            let _ = git(device(), json!({ "do": "none" }), None);
+            let _ = network(device(), json!({ "do": "status" }));
+            let _ = apps(device(), json!({ "do": "none" }));
+        }
+        // the same press, with the shorter time chosen since: over in ten seconds
+        shorter(&device());
+        assert!(device().tick());
+        assert!(device().sitting().is_none());
+        assert_eq!(computers(device(), json!({ "do": "known" })), Err("locked".into()));
+        // what the person does counts
+        device().unlock(Some(PIN)).unwrap();
+        used(&device(), 290, 30);
+        activity(device());
+        shorter(&device());
+        assert!(!device().tick());
+    }
+
+    #[test]
+    fn a_film_playing_counts_as_use() {
+        assert!(watching("place", &json!({ "ok": true })));
+        assert!(watching("castState", &json!({ "on": "TV", "playing": true, "ended": false })));
+        for still in [json!({ "on": "TV", "playing": false, "ended": false }), json!({ "on": "TV", "playing": true, "ended": true }), json!({ "on": null })] {
+            assert!(!watching("castState", &still), "{still}");
+        }
+        for what in ["open", "refresh", "downloads", "importState", ""] {
+            assert!(!watching(what, &json!({ "playing": true })), "{what}");
+        }
+    }
+
+    // a new command counts as use only where it is named here
+    #[test]
+    fn only_the_person_and_a_film_playing_count_as_use() {
+        let source = include_str!("commands.rs");
+        let code = &source[..source.find("\n#[cfg(test)]").unwrap()];
+        let of: Vec<&str> = code.match_indices(".activity()")
+            .map(|(at, _)| code[..at].rsplit("\npub fn ").next().unwrap().split('(').next().unwrap())
+            .collect();
+        assert_eq!(of, ["activity", "movies"]);
+    }
+}

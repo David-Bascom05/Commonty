@@ -218,7 +218,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -482,7 +482,8 @@ window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 // a short word after an action, or what went wrong (tone "error": the error
-// itself, so that it can be copied whole; `undo`: what takes it back)
+// itself, so that it can be copied whole; `undo`: what takes it back, or
+// [label, does] for each thing that can be done now). Answers what closes it
 let toasts = null; // kit/toast.js, asked for with the first
 export async function toast(text, tone = "", undo = null) {
   // the lock screen is what says so
@@ -495,7 +496,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -569,16 +570,17 @@ header.addEventListener("space", async (e) => {
 });
 header.addEventListener("lock", lock);
 
-// what the person does keeps the app unlocked, at most once a minute
+// what the person does keeps the app unlocked: said at most every ten seconds,
+// whatever a page does with the event, and never for a script's own click
 let lastActivity = 0;
-for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-  window.addEventListener(kind, () => {
-    const now = Date.now();
-    if (status?.unlocked && now - lastActivity > 60000) {
-      lastActivity = now;
-      invoke("activity");
-    }
-  }, { passive: true });
+function used(e) {
+  const now = Date.now();
+  if (!e.isTrusted || !status?.unlocked || now - lastActivity < 10000) return;
+  lastActivity = now;
+  invoke("activity");
+}
+for (const kind of ["pointerdown", "keydown", "wheel", "touchstart", "click", "input", "drop"]) {
+  window.addEventListener(kind, used, { capture: true, passive: true });
 }
 
 // F11: the whole window fills the screen; the engine takes the window with it

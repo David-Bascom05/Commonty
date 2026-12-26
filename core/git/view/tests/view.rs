@@ -169,3 +169,57 @@ fn code_search_finds_words_and_phrases() {
     assert_eq!(all.code("parse path:src", 1, &open).total, 1);
     assert_eq!(all.code("owner:bob parse", 1, &open).total, 0);
 }
+
+#[test]
+fn languages_are_of_the_code_and_contributors_of_the_history() {
+    let (t, _) = made();
+    let about = Repo::open(t.path()).unwrap().about(None, "main").unwrap();
+    // the README and the notes are prose, the .bin no language
+    let languages: Vec<_> = about.languages.iter().map(|l| (l.name.as_str(), l.bytes)).collect();
+    assert_eq!(languages, vec![("rust", 49)]);
+    let who: Vec<_> = about.contributors.iter().map(|c| (c.name.as_str(), c.commits)).collect();
+    assert_eq!(who, vec![("Ann", 3)]);
+}
+
+#[test]
+fn a_count_is_carried_on_from_the_commits_since_and_says_when_it_stops_short() {
+    let (t, ids) = made();
+    let d = t.path();
+    let repo = Repo::open(d).unwrap();
+    let at = |id: &str| repo.resolve(Some(id), "main").unwrap().1;
+    let first = repo.count(at(&ids[1]), None, 100).unwrap();
+    assert_eq!((first.about().commits, first.about().cut), (2, false));
+    // carried on: the same as counted from the start
+    let on = repo.count(at(&ids[2]), Some(first), 100).unwrap();
+    assert_eq!(on, repo.count(at(&ids[2]), None, 100).unwrap());
+    // a history rewritten under it is counted anew
+    git(d, &["checkout", "-q", "-b", "other", &ids[0]]);
+    write(d, "other.rs", b"fn other() {}\n");
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "Another way"]);
+    let other = git(d, &["rev-parse", "HEAD"]);
+    let repo = Repo::open(d).unwrap();
+    let anew = repo.count(repo.resolve(Some(&other), "main").unwrap().1, Some(on), 100).unwrap();
+    assert_eq!(anew.about().commits, 2);
+    // only the newest are counted past the most, and it says so
+    let short = repo.count(repo.resolve(Some(&ids[2]), "main").unwrap().1, None, 2).unwrap().about();
+    assert_eq!((short.commits, short.cut), (2, true));
+}
+
+#[test]
+fn a_merge_counts_for_no_one_and_a_person_is_one_address() {
+    let (t, ids) = made();
+    let d = t.path();
+    git(d, &["checkout", "-q", "-b", "side", &ids[1]]);
+    write(d, "side.rs", b"fn side() {}\n");
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "--author=Bea <BEA@example.com>", "-m", "Side"]);
+    git(d, &["checkout", "-q", "main"]);
+    git(d, &["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
+    let repo = Repo::open(d).unwrap();
+    let tip = repo.resolve(None, "main").unwrap().1;
+    let who: Vec<_> = repo.contributors(tip).unwrap().into_iter().map(|c| (c.name, c.commits)).collect();
+    assert_eq!(who, vec![("Ann".to_string(), 3), ("Bea".to_string(), 1)]);
+    let said = serde_json::to_string(&repo.about(None, "main").unwrap()).unwrap();
+    assert!(!said.contains("example.com"), "{said}");
+}

@@ -132,14 +132,16 @@
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
 .games-page .row.known { margin-top: 0; }
-/* a terminal: black, mono, the command line inside it, its text the person's
-   to select */
+/* a terminal (shared/terminal), for reading: the command line is below it */
 .games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
-.games-page pre.log { margin: 0; padding: 10px 14px; height: clamp(200px, 45vh, 420px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font: inherit; user-select: text; -webkit-user-select: text; cursor: text; }
-.games-page .term-note { margin: 0; padding: 4px 14px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
+.games-page .term .screen { height: clamp(200px, 45vh, 420px); }
+.games-page .term-note { margin: 0; padding: 4px 10px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
 .games-page .cmdline c-field { flex: 1; min-width: 0; }
+.games-page .term .c-term { border-radius: 0; outline: 0; } /* the whole screen shows the focus */
+.games-page .term .cmdline { margin: 0; padding: 4px 10px 10px; font: inherit; font-weight: 500; }
+.games-page .term .cmdline input { min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; caret-color: currentColor; box-shadow: none; outline: 0; }
+.games-page .term:focus-within { border-color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
 .games-page .check .mins { width: 84px; flex: none; }
 .games-page .secrets .copy c-field { width: 260px; }
