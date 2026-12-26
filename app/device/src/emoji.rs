@@ -115,7 +115,7 @@ impl Device {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::testing::{again, alone, typed_elsewhere, PIN};
