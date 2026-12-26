@@ -132,6 +132,10 @@ function player(video, source, url) {
       if (sb.queue.length > 1) sb.queue.splice(0, 2, joined(sb.queue[0], sb.queue[1]));
       else if (next < total) return;
     }
+    // here and not when the update before tells that it has ended: the window
+    // tells it a moment after it has, and a piece given to it in between was
+    // then cut off after its first picture, and never read again
+    if (sb.resets) { sb.resets = false; sb.abort(); }
     try { sb.appendBuffer(sb.queue.shift()); } catch (e) { fail(String(e)); }
   };
   // how far the reading has come. (What the buffers hold does not say: with
@@ -252,7 +256,6 @@ function player(video, source, url) {
         sb.addEventListener("updateend", () => {
           sb.removing = false;
           if (stopped) return;
-          if (sb.resets) { sb.resets = false; if (source.readyState === "open") sb.abort(); }
           atFirstFrame();
           feed(sb);
         });
@@ -299,7 +302,7 @@ function player(video, source, url) {
       // what comes next is no continuation of what came last: without this the
       // window (WebKitGTK 2.52) now and then dropped the first second of sound
       // after a jump back, and waited there for good. While it removes, which
-      // no abort may end, just after
+      // no abort may end, before the next piece (feed)
       if (sb.removing) sb.resets = true;
       else if (source.readyState === "open") sb.abort();
     }

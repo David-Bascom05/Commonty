@@ -1,0 +1,82 @@
+// The reader of films played as they are (app/web/screens/photos/video.js) on
+// a stand-in for the window's buffer and for the file's index, so the order of
+// the window's steps is chosen here and not by a machine's speed:
+//   node --test tests/movies/direct.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const text = readFileSync(new URL("../../app/web/screens/photos/video.js", import.meta.url), "utf8");
+const from = text.indexOf("function player(");
+const code = text.slice(from, text.indexOf("\n}\n", from) + 2);
+assert.ok(from > 0 && code.includes("const seeking = ()"), "the reader is where this test looks");
+
+const soon = () => new Promise((ok) => setTimeout(ok, 0));
+
+function world(t) {
+  const log = [];
+  // the window's buffer. It says that an update is over (`updating`) a moment
+  // before it tells of it (`updateend`): `over` and `tell` are those two steps
+  class Buffer extends EventTarget {
+    updating = false; cut = [];
+    get buffered() { return { length: 1, start: () => 0, end: () => 100 }; }
+    appendBuffer(piece) { assert.ok(!this.updating); this.updating = true; this.piece = piece; log.push(`append ${piece}`); }
+    remove() { assert.ok(!this.updating); this.updating = true; this.piece = null; log.push("remove"); }
+    abort() {
+      log.push("abort");
+      if (!this.updating) return;
+      assert.ok(this.piece, "a removal cannot be aborted");
+      this.cut.push(this.piece); this.updating = false;
+    }
+    over() { this.updating = false; }
+    tell() { this.dispatchEvent(new Event("updateend")); }
+    done() { this.over(); this.tell(); }
+  }
+  const sb = new Buffer();
+  const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb });
+  const video = Object.assign(new EventTarget(), { currentTime: 0, seeking: false });
+  const track = { id: 1, codec: "avc1.640028", type: "video", timescale: 24, nb_samples: 240, duration: 240 };
+  const file = { setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => [],
+    releaseUsedSamples() {}, start() {}, stop() {}, seek: (at) => ({ offset: 0, time: at }) };
+  const names = ["createFile", "NEAR", "edgeAt", "endsBy", "joined", "withoutLeading", "leads", "turn", "early", "taken", "fetch", "window", "MediaSource", "release", "CHUNK", "AHEAD", "BEHIND", "MP4BoxBuffer"];
+  const engine = { isTypeSupported: () => true };
+  const make = new Function(...names, `${code}; return player;`);
+  // (its bytes never come: the pieces are given by hand)
+  const p = make(() => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, null)(video, source, "film");
+  const stop = p.start((why) => log.push(`cannot ${why}`));
+  t.after(stop);
+  file.onReady({ videoTracks: [track], duration: 240, timescale: 24 });
+  sb.done();
+  return { sb, video, log, piece: (name) => file.onSegment(1, sb, name, 1) };
+}
+
+// Seen in the window, 2026-12-26: an H.264 film stood for good at 67 s with
+// 66.083 to 66.125 held, the first picture of a piece of two seconds
+test("a piece given to the window before it tells that a removal is over is not cut off", async (t) => {
+  const w = world(t);
+  // long ago played is let go, and a jump out of what is held comes meanwhile
+  w.video.currentTime = 60;
+  w.video.dispatchEvent(new Event("timeupdate"));
+  assert.equal(w.log.at(-1), "remove");
+  w.video.currentTime = 150;
+  w.video.dispatchEvent(new Event("seeking"));
+  w.sb.over();
+  w.piece("150 s");
+  w.sb.tell();
+  await soon();
+  assert.deepEqual(w.sb.cut, [], w.log.join(", "));
+  // and the buffer was reset after the removal, before the new place's first piece
+  assert.deepEqual(w.log.slice(w.log.indexOf("remove")), ["remove", "abort", "append 150 s"]);
+});
+
+test("a jump while the window takes a piece of the old place ends that one, and the new place's follow", async (t) => {
+  const w = world(t);
+  w.piece("1 s");
+  w.video.currentTime = 150;
+  w.video.dispatchEvent(new Event("seeking"));
+  assert.deepEqual(w.sb.cut, ["1 s"]);
+  w.sb.tell();
+  w.piece("150 s");
+  assert.equal(w.log.at(-1), "append 150 s");
+  assert.deepEqual(w.sb.cut, ["1 s"]);
+});
