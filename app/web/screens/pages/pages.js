@@ -1,25 +1,34 @@
 // Pages (docs/design/pages.md, Editor): the page tree as the left sidebar
 // (Private, one section per space, Shared with me) and the page beside it:
 // a title and a list of blocks, each one short run of text in an editable
-// element of its own. The window holds a mirror of the open page; every edit
+// element of its own (shared/editor). The window holds a mirror of the open page; every edit
 // is applied to it at once and sent to the app in one `pages` command per
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { confirmPopup, popup } from "../../kit/popup.js";
+import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
+import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { exportPage } from "./export.js";
+import { filterBody, given, inForce } from "./filter.js";
+import { columnId, fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
-import { iconButton } from "./icons.js";
-import { KINDS, found, shortcut } from "./kinds.js";
+import { iconButton } from "../../shared/emoji/picker.js";
+import { picture } from "../../shared/emoji/own.js";
+import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
-import { moved, parted, turns } from "./take.js";
+import { menu as openMenu } from "../../shared/editor/menus.js";
+import { moved, turns } from "../../shared/editor/take.js";
+import { asDatabase, lines } from "../../shared/editor/table.js";
+import { depths } from "../../shared/editor/nest.js";
+import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -58,11 +67,15 @@ export const sendNow = async () => {
 };
 window.addEventListener("commonty-locked", () => {
   edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget();
-  tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = redrawTable = null; came.length = 0;
+  tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = redrawTable = null; came.length = 0; insets.clear();
 });
 
-function send(edit, was) {
-  edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
+const step = steps();
+function send(edit, was, apart) {
+  sendTo(shown, { ...edit, step: step.of(shown, edit, was) }, was, apart);
+}
+function sendTo(page, edit, was, apart) {
+  edits.push(page, edit, mirrors.get(page)?.drawn, was, apart);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -108,13 +121,6 @@ const reads = turns();
 // a newer one, which would lose the drawing it gave. A lock ends the wait
 const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: edits.pages() });
 
-// the cursor or the selection, and the block it is in
-function cursor() {
-  const block = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
-  const text = block && rowOf(block);
-  return text ? { block, ...selection(text) } : undefined;
-}
-
 function takeLater() {
   late = true;
   if (!composing) setTimeout(() => { if (late) takeIn(); }, 300);
@@ -127,54 +133,108 @@ async function readNew() {
   // what the person typed goes first
   if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
   const made = edits.made();
-  const at = cursor();
+  const at = ed.cursor();
   const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch(() => null);
   if (!data || !v.title.isConnected) return;
-  if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
+  if (composing || edits.made() !== made || JSON.stringify(ed.cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
   // more of it once the window has moved on from the older drawing
   if (data.more) takeLater();
 }
 
-// `paint` puts `now` where `was` stood; the cursor keeps its place in the text
-// `to`: where the app found the cursor again
-function repaint(text, was, now, paint, to) {
-  const at = text.contains(document.activeElement) ? selection(text) : null;
-  paint();
-  if (at) select(text, to ?? moved(at, was, now));
-}
-
-const rowOf = (id) => document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`);
 function drawTaken({ mirror, title, icon: field }, data) {
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text)]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
+    b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
-  const on = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
-  const at = on && rowOf(on) ? selection(rowOf(on)) : null;
-  const had = new Map(mirror.blocks.map((b) => [b.id, b]));
+  const on = document.activeElement?.closest(".pages-screen .blocks [data-id]")?.dataset.id;
+  const at = on && ed.rowOf(on) ? selection(ed.rowOf(on)) : null;
+  const had = new Map(lines(mirror.blocks).map((b) => [b.id, b]));
   let place = null;
-  mirror.blocks = data.blocks.map((nb) => {
-    const b = had.get(nb.id);
+  mirror.blocks = data.blocks.map(function joined(nb) {
+    if (nb.table) for (const r of nb.table.rows) r.cells = r.cells.map(joined);
+    const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
-    const was = b.text ?? "", changed = words(b) !== words(nb), text = rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined }, nb);
-    if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b), data.at);
+    const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, inline: undefined }, nb);
+    if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
   });
-  if (same) return;
-  closeSlash();
-  redrawBlocks(mirror, place && on, place);
+  if (same) { ed.drawContents(mirror); return; }
+  ed?.closeMenu();
+  ed.redraw(mirror, place && on, place);
 }
+
+// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y: the last step this device made in the open
+// page is taken back, or made again. The app does it, then the page is read
+function turnBack(kind) {
+  const v = view;
+  // (not while another time of the page is looked at)
+  if (!v?.title.isConnected || composing || pastShown()) return;
+  ed?.closeMenu();
+  step.cut();
+  reads.next(async () => {
+    await flush();
+    // (what waits goes first; the line above the page says why it does)
+    if (!v.title.isConnected || edits.waits(v.mirror.id)) return;
+    const made = edits.made();
+    const r = await ask({ do: kind, page: v.mirror.id, each: true });
+    // (undone, but not on the disk yet: it goes there with the next edit)
+    if (r.wait || r.unwritten) fail(r.wait ?? r.unwritten);
+    if (!r.did) return;
+    const data = await readPage(v.mirror.id, v.mirror.drawn);
+    if (!v.title.isConnected) return;
+    // typed meanwhile: that goes first
+    if (composing || edits.made() !== made) { takeLater(); return; }
+    drawTaken(v, data);
+    const n = tree.find((x) => x.id === v.mirror.id);
+    if (n) { n.title = v.mirror.title; sideName(v.mirror.title); }
+    if (r.pages) await pages.changed(["pages"]);
+    if (r.at) ed.focusAt(r.at.block, r.at);
+    if (data.more) takeLater();
+  }).catch(fail);
+}
+// An edit of a table's shape, which the app makes: then the page is read, and
+// the cursor goes where `to` says
+function shaped(edit, to) {
+  const v = view;
+  ed?.closeMenu();
+  step.cut();
+  send(edit);
+  step.cut();
+  reads.next(async () => {
+    await flush();
+    if (!v.title.isConnected || edits.waits(v.mirror.id)) return;
+    const made = edits.made();
+    const data = await readPage(v.mirror.id, v.mirror.drawn);
+    if (!v.title.isConnected) return;
+    if (composing || edits.made() !== made) { takeLater(); return; }
+    drawTaken(v, data);
+    const cell = to(v.mirror.blocks.find((b) => b.id === edit.block)?.table ?? { rows: [], cols: [] }, v.mirror.blocks);
+    if (cell?.id) ed.focusAt(cell.id, "end");
+    if (data.more) takeLater();
+  }).catch(fail);
+}
+
+// in the page, or with nothing chosen on it; a field of its own keeps its own undo
+const onPage = (e) => !e || e === document.body || (e.closest(".pages-screen .pbody") && !e.matches("input:not([type=checkbox]), textarea"));
+document.addEventListener("keydown", (e) => {
+  if (!view?.title.isConnected || !(e.ctrlKey || e.metaKey) || e.altKey || !onPage(document.activeElement)) return;
+  const key = e.key.toLowerCase();
+  const kind = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" && !e.shiftKey ? "redo" : null;
+  if (!kind) return;
+  e.preventDefault();
+  turnBack(kind);
+});
 
 // ---- databases: the table view ----
 
-const COLUMN_TYPES = [["text", "Text"], ["number", "Number"], ["checkbox", "Checkbox"], ["select", "Select"], ["date", "Date"], ["formula", "Formula"], ["relation", "Relation"], ["rollup", "Rollup"]];
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const dayOf = (c) => (c && c.date != null ? new Date(c.date).toISOString().slice(0, 10) : "");
 
@@ -186,6 +246,25 @@ async function dbEdit(page, edits) {
 // taken out of the page does not say in every engine what was typed: it is asked
 const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
 const saveCell = () => cells.open?.();
+
+// a select's new option, named beside the cell it is for
+const NEW = "\n";
+async function newOption(anchor, page, col, done) {
+  const { popover } = await import("../../kit/popover.js");
+  const name = el("c-field", { label: "New option", maxlength: 80 });
+  const add = async () => {
+    const o = name.value.trim().replace(/,/g, " ");
+    if (!o) return;
+    const { id, ...def } = col;
+    const options = [...new Set([...(col.options ?? []), o])];
+    try { await dbEdit(page, [{ do: "set_column", column: id, def: { ...def, options } }]); } catch { return; } // `dbEdit` said why
+    col.options = options;
+    p.close();
+    done(o);
+  };
+  const p = popover(anchor, { label: "New option", className: "pages-pop", body: el("div", { className: "dbfield", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } }, name, el("c-button", { label: "Add", onclick: add })) });
+  name.input.focus();
+}
 
 function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
@@ -215,13 +294,18 @@ function cellInput(page, col, row, state) {
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {
-    const c = el("input", { type: "checkbox", checked: Boolean(cell), ariaLabel: col.name, onchange: () => save(c.checked, `${col.name} ${c.checked ? "on" : "off"}`) });
+    const c = el("c-tick", { checked: Boolean(cell), label: col.name, onchange: () => save(c.checked, `${col.name} ${c.checked ? "on" : "off"}`) });
     put = (v) => { c.checked = Boolean(v); };
     return c;
   }
   if (col.type === "select") {
-    const s = el("select", { ariaLabel: col.name, onchange: () => save(s.value || null, s.value) }, el("option", { value: "", text: "" }),
-      ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
+    const s = el("select", { ariaLabel: col.name, onchange: (e) => {
+      if (s.value !== NEW) { save(s.value || null, s.value); return; }
+      // (nothing is chosen yet: the cell stays as it is, for the panel beside it)
+      e.stopPropagation();
+      s.value = row.cells[col.id] ?? "";
+      newOption(s, page, col, (o) => { s.lastChild.before(el("option", { value: o, text: o })); s.value = o; s.dispatchEvent(new Event("change", { bubbles: true })); });
+    } }, el("option", { value: "", text: "" }), ...(col.options ?? []).map((o) => el("option", { value: o, text: o })), el("option", { value: NEW, text: "New option…" }));
     put = (v) => { s.value = v ?? ""; };
     put(cell);
     return s;
@@ -235,21 +319,27 @@ function cellInput(page, col, row, state) {
     had = v;
     return save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; }, onchange: take });
+  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; bare(); }, onchange: take });
+  // WebKit writes today into a date field that has none
+  const bare = () => i.classList.toggle("nodate", kind === "date" && !i.value);
   // (not over what has been typed since)
-  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; };
+  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
   put(cell);
   return i;
 }
 
-async function databaseView(page, wrap) {
-  const state = { sort: null, find: "", mode: "table" };
+// the table of a page that is one, with its bar. `inside`: it stands in another
+// page, which stays the one looked at, and shows its first rows
+const INSIDE_MOST = 100;
+function databaseBox(page, inside = false) {
+  // made: rows made since what is shown was last chosen: they stay in sight
+  const state = { sort: null, find: "", filters: [], made: [], columns: [], mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const modes = el("span", { className: "dbmodes", role: "group", ariaLabel: "View" });
   const area = el("div");
   const read = async () => {
     await cells.saved;
-    return ask({ do: "db_read", page, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
+    return ask({ do: "db_read", page, inside, sort: state.sort, find: state.find, filter: inForce(state.filters, state.columns), also: state.made, group: state.mode === "board" ? state.group : undefined });
   };
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
@@ -269,16 +359,37 @@ async function databaseView(page, wrap) {
     } catch (e) { fail(e); } finally { reading = false; }
   };
   area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
+  // what is worked out follows what is typed
+  area.addEventListener("change", () => { if (area.querySelector(".dbval")) setTimeout(draw); });
+  // a new row, with the cursor in its name
+  const addRow = async () => {
+    const row = newId();
+    try { await dbEdit(page, [{ do: "add_row", row }, ...given(state.filters, state.columns).map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+    state.made.push(row);
+    await draw();
+    area.querySelector(`tr[data-row="${row}"] input`)?.focus();
+  };
+  // (a table has its own, under its last row)
+  const top = el("button", { type: "button", className: "plain-btn", onclick: addRow }, icon("plus", 14), "New row");
   const show = (d) => {
+    top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
-    const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col" },
-      el("button", { type: "button", className: "dbsort", title: "Sort",
-        onclick: () => { state.sort = state.sort?.prop === c.id && !state.sort.descending ? { prop: c.id, descending: true } : { prop: c.id, descending: false }; draw(); } },
-      c.name, state.sort?.prop === c.id ? el("span", { className: "arrow", text: state.sort.descending ? "↓" : "↑", ariaHidden: "true" }) : null),
-      c.id === "name" ? null : el("button", { type: "button", className: "dbx", ariaLabel: `Remove ${c.name}`, onclick: async () => { await dbEdit(page, [{ do: "remove_column", column: c.id }]); draw(); } }, icon("x", 12)))),
-    el("th", {}, el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const body = d.rows.map((r) => el("tr", {}, ...d.columns.map((c) => el("td", {}, cellInput(page, c, r, state))),
-      el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
+    state.columns = d.columns;
+    const on = inForce(state.filters, d.columns).length;
+    filter.label = on ? `Filter: ${on}` : "Filter";
+    filter.classList.toggle("on", on > 0);
+    const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
+    if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
+    const sorted = (c) => (state.sort?.prop !== c.id ? null : state.sort.descending ? "down" : "up");
+    const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
+    const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col", dataset: { column: c.id } },
+      el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
+        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => { state.sort = way && { prop: c.id, descending: way === "down" }; draw(); } }) },
+      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
+    el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
+    const body = d.rows.map((r) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
+      el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
+      el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const selects = d.columns.filter((c) => c.type === "select");
     if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) { owed = true; return; } state.mode = "table"; }
     const board = state.mode === "board" ? boardView(page, d, state, draw)
@@ -293,43 +404,94 @@ async function databaseView(page, wrap) {
         onclick: () => { state.mode = m; draw(); } }, t)));
     area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
-      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
+      // the next row, where it will stand
+      ...(state.mode === "table" && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: addRow })] : []),
+      ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
+      ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
+  // another choice of rows, shown once the typing pauses
+  const chosen = () => { state.made = []; clearTimeout(state.t); state.t = setTimeout(draw, 200); };
+  const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: async () => {
+    const { popover } = await import("../../kit/popover.js");
+    const p = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: chosen }) });
+    p?.el.querySelector("c-field input")?.focus(); // (closed by a second press: none)
+  } });
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
     el("div", { className: "dbbar" }, modes,
       el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
-        oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
-      el("button", { type: "button", className: "plain-btn", onclick: async () => { await dbEdit(page, [{ do: "add_row", row: newId() }]); draw(); } }, icon("plus", 14), "New row")),
+        oninput: (e) => { state.find = e.target.value; chosen(); } }),
+      filter,
+      top),
     area);
-  const d = await read();
-  show(d);
+  return { holder, draw, first: async () => { const d = await read(); show(d); return d; } };
+}
+
+async function dropRow(page, r, redraw) {
+  try { await dbEdit(page, [{ do: "delete_row", row: r.id }]); } catch { return; } // `dbEdit` said why
+  redraw();
+  toast(`${r.cells.name || "Untitled"} is in Deleted`, "", () => dbEdit(page, [{ do: "put_back_row", row: r.id }]).then(redraw, () => null)); // `dbEdit` said why
+}
+
+async function databaseView(page, wrap) {
+  const { holder, draw, first } = databaseBox(page);
+  const d = await first();
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
-    oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
+    oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); sideName(n.title); } } });
   return el("article", { className: "pbody pwide" }, iconPicker(page, d.icon ?? ""), title, holder);
 }
 
-const openRow = (page, d, r, redraw) => {
-  const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, { options: d.options }))));
-  const p = popup({ title: r.cells.name || "Untitled", className: "pages-pop", body, onclose: () => { saveCell(); redraw(); } });
-  return p;
-};
+// a row is a page: its fields stand under its title, and below them what is written in it
+async function openRow(page, r) {
+  try {
+    await saveCell();
+    const { id } = await ask({ do: "open_row", page, row: r.id });
+    if (!tree.some((n) => n.id === id)) hear(await ask({ do: "open" }));
+    stepInto(id, shown, null, !r.cells.name);
+  } catch (e) { fail(e); }
+}
+// its fields; `draw` reads them again, not under someone's hands
+function rowFields({ db, id }) {
+  const box = el("div", { className: "prow", role: "group", ariaLabel: "Fields" });
+  let owed = false;
+  const busy = () => box.contains(document.activeElement) && document.activeElement.matches("input, select");
+  const draw = async () => {
+    owed = true;
+    await cells.saved;
+    const made = cells.made, d = await ask({ do: "db_read", page: db, row: id, inside: true });
+    if (!d.rows.length) return;
+    // what is worked out follows all the same
+    if (busy()) {
+      for (const c of d.columns.filter((x) => x.type === "formula" || x.type === "rollup")) box.querySelector(`[data-column="${CSS.escape(c.id)}"] .dbval`)?.replaceWith(cellInput(db, c, d.rows[0], {}));
+      return;
+    }
+    if (made !== cells.made) { setTimeout(draw); return; }
+    owed = false;
+    box.replaceChildren(...d.columns.filter((c) => c.id !== "name").map((c) => el("label", { className: "rowfield", dataset: { column: c.id } }, el("span", { text: c.name }), cellInput(db, c, d.rows[0], { options: d.options }))),
+      el("button", { type: "button", className: "plain-btn", onclick: (e) => { const b = e.currentTarget; columnsOf.add(() => b, db, d.columns, draw); } }, icon("plus", 14), "Column"));
+  };
+  box.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(() => draw().catch(fail)); });
+  // (one that is worked out follows what is typed)
+  box.addEventListener("change", () => setTimeout(() => draw().catch(fail)));
+  draw().catch(fail);
+  return { box, draw: () => draw().catch(fail) };
+}
 
 // the list: one line a row, its Name and its other cells beside it
 function listView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name");
   const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
-  return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, d, r, redraw) },
+  return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, r) },
     el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
 }
 
 // the gallery: a card a row, its first few cells on it
 function galleryView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name").slice(0, 3);
-  return el("div", { className: "gallery" }, ...d.rows.map((r) => el("button", { type: "button", className: "gcard", onclick: () => openRow(page, d, r, redraw) },
+  return el("div", { className: "gallery" }, ...d.rows.map((r) => el("button", { type: "button", className: "gcard", onclick: () => openRow(page, r) },
     el("b", { text: r.cells.name || "Untitled" }),
     ...rest.map((c) => el("span", { className: "gline" }, el("i", { text: c.name }), c.type === "date" ? dayOf(r.cells[c.id]) : String(r.cells[c.id] ?? ""))))));
 }
@@ -345,14 +507,16 @@ function calendarView(page, d, state, redraw) {
   const lead = (first.getUTCDay() + 6) % 7;
   const step = (n) => { const x = new Date(Date.UTC(yr, mo - 1 + n, 1)); state.month = x.toISOString().slice(0, 7); redraw(); };
   const on = (day) => d.rows.filter((r) => dayOf(r.cells[col.id]) === `${state.month}-${String(day).padStart(2, "0")}`);
-  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  // whole weeks: the last one is filled too
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1), ...Array((7 - (lead + days) % 7) % 7).fill(null)];
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
       el("b", { text: first.toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" }) }),
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
-      ...["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n) => el("div", { className: "calh", text: n })),
+      ...names.map((n) => el("div", { className: "calh", text: n })),
       ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
         el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
           onclick: async () => {
@@ -360,7 +524,9 @@ function calendarView(page, d, state, redraw) {
             await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
             redraw();
           } }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
+        // on a phone, where the month is a list
+        el("span", { className: "calwd", ariaHidden: "true", text: names[(lead + day - 1) % 7] }),
+        ...on(day).map((r) => el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }))))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -383,8 +549,9 @@ function timelineView(page, d, redraw) {
     el("div", { className: "tlhead", style: `width:${days * PX}px` },
       ...ticks.map((t) => el("span", { className: "tltick", style: `left:${Math.round((t.getTime() - lo) / DAY) * PX}px`, text: t.toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" }) }))),
     ...dated.map(({ r, a, b }) => el("div", { className: "tlrow", style: `width:${days * PX}px` },
-      el("button", { type: "button", className: "tlbar", title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
-        style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, d, r, redraw) },
+      // a bar of a few days has no room for a name: beside it
+      el("button", { type: "button", className: `tlbar${b - a < 5 * DAY ? " short" : ""}`, title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
+        style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, r) },
       el("span", { text: r.cells.name || "Untitled" })))),
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
@@ -406,7 +573,7 @@ function boardView(page, d, state, redraw) {
         const s = el("select", { ariaLabel: "Move card", onchange: () => move(id, s.value || null) }, el("option", { value: "", text: "No value" }),
           ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
         s.value = r.cells[col.id] ?? "";
-        return el("div", { className: "card-b" }, el("b", { text: r.cells.name || "Untitled" }), s);
+        return el("div", { className: "card-b" }, el("button", { type: "button", className: "cardname", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }), s);
       }),
       el("button", { type: "button", className: "plain-btn", onclick: async () => {
         const id = newId();
@@ -415,33 +582,8 @@ function boardView(page, d, state, redraw) {
       } }, icon("plus", 14), "New")))));
 }
 
-function addColumn(page, columns, redraw) {
-  const name = el("input", { type: "text", ariaLabel: "Column name", placeholder: "Name", maxLength: 80, autofocus: true });
-  const type = el("select", { ariaLabel: "Type" }, ...COLUMN_TYPES.map(([v, t]) => el("option", { value: v, text: t })));
-  const formula = el("input", { type: "text", ariaLabel: "Formula", placeholder: 'prop("cost") * 2', hidden: true });
-  const options = el("input", { type: "text", ariaLabel: "Options", placeholder: "Options, comma separated", hidden: true });
-  const target = el("select", { ariaLabel: "Database", hidden: true }, ...tree.filter((n) => n.kind === "database").map((n) => el("option", { value: n.id, text: n.title || "Untitled" })));
-  const through = el("select", { ariaLabel: "Relation", hidden: true }, ...columns.filter((c) => c.type === "relation").map((c) => el("option", { value: c.id, text: c.name })));
-  const prop = el("input", { type: "text", ariaLabel: "Column id to read", placeholder: "Column id to read (name for the Name column)", value: "name", hidden: true });
-  const fn = el("select", { ariaLabel: "Roll up as", hidden: true }, ...["count", "sum", "min", "max", "list"].map((f) => el("option", { value: f, text: f })));
-  type.onchange = () => {
-    formula.hidden = type.value !== "formula"; options.hidden = type.value !== "select";
-    target.hidden = type.value !== "relation";
-    for (const x of [through, prop, fn]) x.hidden = type.value !== "rollup";
-  };
-  const problem = el("c-notice", { tone: "warn", hidden: true });
-  const make = el("button", { type: "button", className: "c-btn primary", text: "Add column", onclick: async () => {
-    const def = { name: name.value.trim(), type: type.value };
-    if (type.value === "formula") def.formula = formula.value;
-    if (type.value === "relation") def.target = target.value;
-    if (type.value === "rollup") Object.assign(def, { relation: through.value, prop: prop.value.trim(), fn: fn.value });
-    if (type.value === "select") def.options = options.value.split(",").map((o) => o.trim()).filter(Boolean);
-    try { await ask({ do: "db_edit", page, edits: [{ do: "add_column", column: `c${newId()}`, def }] }); p.close(); redraw(); }
-    catch (e) { problem.failure = e; problem.hidden = false; }
-  } });
-  const p = popup({ title: "New column", className: "pages-pop small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
-}
+const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
+  popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)) });
 
 const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
@@ -452,16 +594,18 @@ let problems = [];
 // how many deleted pages each section has
 let deleted = {};
 let shortcuts = true;
+// the icons chosen last on this device
+let recent = [];
 let open = new Set();
 
 function childrenOf(parent, section) {
-  return tree.filter((n) => (n.parent ?? null) === parent && (parent !== null || n.section === section));
+  return tree.filter((n) => !n.row && (n.parent ?? null) === parent && (parent !== null || n.section === section));
 }
 
 function sideRow(n, depth, page, redraw) {
   const kids = childrenOf(n.id, n.section);
   const isOpen = open.has(n.id);
-  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", draggable: n.section !== "shared",
+  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", dataset: { page: n.id }, draggable: n.section !== "shared",
     ondragstart: (e) => { e.dataTransfer.setData("text/x-commonty-page", n.id); e.dataTransfer.effectAllowed = "move"; },
     ondragover: (e) => { if (e.dataTransfer.types.includes("text/x-commonty-page")) { e.preventDefault(); row.classList.add("over"); } },
     ondragleave: () => row.classList.remove("over"),
@@ -482,9 +626,9 @@ function sideRow(n, depth, page, redraw) {
   return [row, ...(isOpen ? kids.flatMap((k) => sideRow(k, depth + 1, page, redraw)) : [])];
 }
 
-async function newPage(parent, section, kind = "page") {
+async function newPage(parent, section) {
   try {
-    const r = await ask({ do: "add_page", parent, section, kind });
+    const r = await ask({ do: "add_page", parent, section });
     open.add(parent);
     go("pages", { page: r.id, focus: true });
   } catch (e) { fail(e); }
@@ -513,8 +657,6 @@ function sidebar(page, spaces) {
               try { await ask({ do: "move_page", page: id }); go("pages", { page }); } catch (err) { fail(err); }
             } }, el("span", { text: title }),
             key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
-              el("button", { type: "button", className: "ptadd shown", ariaLabel: `New database in ${title}`, title: "New database",
-                onclick: () => newPage(null, section, "database") }, icon("all", 14)),
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           el("div", { role: "tree", ariaLabel: title },
@@ -531,20 +673,10 @@ function sidebar(page, spaces) {
   return nav;
 }
 
-// a page saved as a file: Markdown, the person's to keep
-async function exportPage(page, format = "markdown") {
-  try {
-    const r = await ask({ do: "export", page, format });
-    const blob = r.base64 !== undefined
-      ? new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "application/pdf" })
-      : new Blob([r.text], { type: format === "html" ? "text/html" : "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: r.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  } catch (e) { fail(e); }
+// a page saved as a file (export.js)
+function exportPopup(page) {
+  const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
+  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => ed.pictureOf(file) });
 }
 
 async function copyPage(page) {
@@ -553,7 +685,8 @@ async function copyPage(page) {
 
 // the page's icon, kept with the page
 function iconPicker(page, current) {
-  return iconButton({ current, used: () => [...new Set(tree.map((n) => n.icon).filter(Boolean))], choose: (v) => {
+  return iconButton({ current, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
+    if (v) used(v);
     const n = tree.find((x) => x.id === page);
     if (n) n.icon = v;
     if (mirrors.has(page)) mirrors.get(page).icon = v;
@@ -563,40 +696,56 @@ function iconPicker(page, current) {
   } });
 }
 
-// the page's past: when it changed, how it looked then, and putting it back
-async function historyPopup(page) {
+// the page's past, in a bar beside it: { panel, shut, past } while it is open
+let past = null;
+async function historyBar(page) {
   await flush();
-  let h;
-  try { h = await ask({ do: "history", page }); } catch (e) { fail(e); return; }
-  const preview = el("div", { className: "hpreview" }, el("div", { className: "empty", text: "Pick a time to see the page then" }));
-  const list = el("div", { className: "hlist" });
-  let chosen = null;
-  const restore = el("button", { type: "button", className: "c-btn primary", text: "Put the page back to this", disabled: true, onclick: async () => {
-    try { await ask({ do: "history_restore", page, peer: chosen.peer, counter: chosen.counter }); p.close(); go("pages", { page }); } catch (e) { fail(e); }
-  } });
-  list.replaceChildren(...(h.versions.length ? h.versions.map((v, i) => el("button", { type: "button", className: "hitem", ariaPressed: "false",
-    onclick: async (ev) => {
-      // the button, taken before the wait: an event's `currentTarget` is gone after it
-      const here = ev.currentTarget;
-      try {
-        const r = await ask({ do: "history_view", page, peer: v.peer, counter: v.counter });
-        chosen = v;
-        restore.disabled = false;
-        for (const b of list.children) b.ariaPressed = "false";
-        here.ariaPressed = "true";
-        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
-          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || b.title || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
-      } catch (e) { fail(e); }
-    } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
-    : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "pages-pop pages-history", body: el("div", { className: "hwrap" }, list, preview),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
+  const live = document.querySelector(".pages-screen .pbody");
+  if (shown !== page || !live) return;
+  if (past?.panel.isConnected) { past.shut(); return; }
+  document.querySelector(".cpanel")?.remove();
+  const { history } = await import("./past.js");
+  past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
+    put: (words) => { go("pages", { page }); toast(words, "", () => turnBack("undo")); } });
+  document.querySelector(".pages-screen").append(past.panel);
+}
+const pastShown = () => Boolean(past?.panel.isConnected && past.past());
+// The page with the lines of another time, drawn as the page is: only read, and
+// copied from. `lines`: [{ b, how }]
+function pastEl(page, lines) {
+  const of = (gone) => ({ id: page, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b)) });
+  const kept = of(false), gone = of(true), at = { true: 0, false: 0 };
+  const rows = lines.map(({ b, how }) => {
+    const on = how === "gone" ? gone : kept, i = at[how === "gone"]++, row = ed.line(on.blocks[i], on, i);
+    if (how) { row.classList.add(`h${how}`); row.prepend(el("span", { className: "hsaid", text: `${{ new: "New", changed: "Changed", gone: "Taken out" }[how]}: ` })); }
+    return row;
+  });
+  const deep = depths(lines.map((x) => x.b));
+  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
+  const n = tree.find((x) => x.id === page);
+  const body = el("div", { className: "blocks", ariaLabel: "The page then" }, ...rows);
+  for (const x of [body, ...body.querySelectorAll("*")]) {
+    delete x.dataset.id;
+    if (x.isContentEditable || x.contentEditable === "plaintext-only") { x.contentEditable = "false"; x.role = null; x.dataset.placeholder = ""; }
+    if (/^(BUTTON|INPUT|SELECT|C-.*)$/.test(x.tagName)) x.inert = true;
+  }
+  // nothing in it is pressed; words can be chosen, films and sounds played
+  for (const type of ["click", "pointerdown", "mousedown", "keydown", "input", "beforeinput", "change", "paste", "drop"]) {
+    body.addEventListener(type, (e) => { if (!e.target.closest("video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
+  }
+  // (in its own size, so that the title stays where it is)
+  const head = iconButton({ current: n?.icon ?? "", used: () => [], choose: () => null });
+  head.inert = true;
+  if (!n?.icon) head.classList.add("pthenbare");
+  return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
 }
 
 // the page's comment threads, in a panel beside the page
 async function commentsPanel(page) {
+  past?.shut();
   document.querySelector(".cpanel")?.remove();
-  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments" });
+  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments",
+    onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); panel.remove(); } } });
   const draw = async () => {
     let l;
     try { l = await ask({ do: "comment_list", page }); } catch (e) { fail(e); return; }
@@ -623,9 +772,10 @@ async function commentsPanel(page) {
           icon("check", 14), t.resolved ? "Reopen" : "Resolve"))));
   };
   document.querySelector(".pages-screen").append(panel);
-  draw();
+  return draw();
 }
 
+const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
 // what can be done with a page, and who has it
 function menuOf(page, spaces) {
   const node = tree.find((n) => n.id === page);
@@ -633,25 +783,28 @@ function menuOf(page, spaces) {
   const words = node?.kind !== "database";
   return pageMenu([
     { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, "-",
+    words && { label: "Undo", icon: "undo", run: () => turnBack("undo") },
+    words && { label: "Redo", icon: "redo", run: () => turnBack("redo") },
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
-    words && { label: "History", icon: "clock", run: () => historyPopup(page) },
-    { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
-    { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
-    words && { label: "Export", icon: "file", choices: [["PDF", () => exportPage(page, "pdf")], ["HTML", () => exportPage(page, "html")], ["Markdown", () => exportPage(page)]] },
-    node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importPopup(PRIVATE_SECTION) },
+    words && { label: "History", icon: "clock", run: () => historyBar(page) },
+    !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
+    { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
+    words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
 }
 
-// a page and what is under it, after asking
-function deletePage(page) {
+// a page and what is under it: no question, for it can be put back
+async function deletePage(page) {
   const n = tree.find((x) => x.id === page);
-  confirmPopup({ title: "Delete page", text: `Delete "${n?.title || "Untitled"}" and the pages inside it?`, yes: "Delete",
-    onyes: async () => {
-      try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
-      go("pages", { page: n?.parent ?? undefined });
-    } });
+  try { await flush(); await ask({ do: "delete_page", page }); } catch (e) { fail(e); return; }
+  go("pages", { page: n?.parent ?? undefined });
+  inDeleted(n?.title, page);
 }
+const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`, "", async () => {
+  try { await ask({ do: "put_back", page }); go("pages", { page }); } catch (e) { fail(e); }
+});
 
 // what was deleted, each with its way back: { icon, title, more, back }
 function goneList(title, list) {
@@ -684,7 +837,7 @@ async function deletedInTable(page, redraw) {
 }
 
 // a Markdown file, a folder of them or an Evernote export made into new pages
-function importPopup(section) {
+function importMenu(section, anchor) {
   const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
     onchange: async () => {
       const f = pick.files[0];
@@ -719,36 +872,14 @@ function importPopup(section) {
       } catch (e) { fail(e); }
       enex.value = "";
     } });
-  const way = (input, name, label, what) => el("button", { type: "button", className: "pimportway", onclick: () => { input.click(); p.close(); } },
-    icon(name, 18), el("span", {}, el("b", { text: label }), el("span", { text: what })));
-  const p = popup({ title: "Import", className: "pages-pop small", body: el("div", { className: "pimport" }, pick, folder, enex,
-    way(pick, "file", "Markdown", "One file"),
-    way(folder, "folder", "A folder", "Obsidian, Logseq, or an unzipped Notion export"),
-    way(enex, "file", "Evernote", "An exported .enex file")) });
+  openMenu(anchor, [
+    { label: "Markdown file", icon: "file", onpick: () => pick.click() },
+    { label: "Folder", hint: "Obsidian, Logseq, Notion", icon: "folder", onpick: () => folder.click() },
+    { label: "Evernote export", hint: ".enex", icon: "file", onpick: () => enex.click() }], { label: "Import", align: "end" });
 }
 
 // ---- the page's blocks ----
 
-// Kinds without a text of their own. One has words all the same where another
-// device wrote in the line it was made of: they stand under it, and are typed
-// on there
-const CARDS = ["divider", "photo", "file", "page"];
-function blockEl(b, mirror, index, focusAt) {
-  const row = rowEl(b, mirror, index, focusAt);
-  if (!CARDS.includes(b.type) || !b.text) return row;
-  delete row.dataset.id;
-  return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror, focusAt));
-}
-function textEl(b, mirror, focusAt) {
-  const kind = CARDS.includes(b.type) ? "text" : b.type;
-  const text = el("div", { className: `txt ${kind}`, contentEditable: "plaintext-only", spellcheck: true,
-    role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
-    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
-  paintText(text, b);
-  text.addEventListener("input", () => onInput(b, text, mirror));
-  text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
-  return text;
-}
 const pageIcon = (n, size = 16) => (n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", size));
 
 // ---- pages inside a page ----
@@ -769,32 +900,86 @@ function stepBack() {
 }
 window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
 
-// "/page" and "/table": made first, so that a refusal leaves the line as it was
+// "/page" and "/database": made first, so that a refusal leaves the line as it
+// was. A page is stepped into, a table stands where it was asked for
 async function pageInside(b, mirror, kind) {
   let id;
   try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
   if (shown !== mirror.id) return;
   const at = mirror.blocks.indexOf(b), next = mirror.blocks[at + 1];
   send({ do: "move_block", block: `page:${id}`, after: b.id });
+  if (b.depth) send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
   // the line the command was typed in goes on under it when there is none
   if (next) send({ do: "delete_block", block: b.id });
-  else { sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
+  else { ed.sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
+  if (kind === "database") {
+    send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+    // three rows to write in at once
+    await dbEdit(id, [0, 1, 2].map(() => ({ do: "add_row", row: newId() }))).catch(() => null); // `dbEdit` said why, the table is there
+  }
   await flush();
   open.add(mirror.id);
+  if (kind === "database") {
+    await pages.changed(["pages"]);
+    await takeIn();
+    if (shown === mirror.id) ed.focusAt(`page:${id}`, 0);
+    return;
+  }
   stepInto(id, mirror.id, next?.id ?? b.id, true);
+}
+
+// a plain table becomes a database in its place. That is whole before the table
+// goes, which undo brings back
+const AT_ONCE = 1500; // edits in one call (the app takes 2,000)
+async function becomeDatabase(b, mirror) {
+  let id, whole = false;
+  try {
+    await flush();
+    id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind: "database" })).id;
+    // (one moment for all: their ids stand in the table's order)
+    const now = Date.now();
+    const all = asDatabase(b.table, newId, (c) => columnId(now, String(c).padStart(4, "0")));
+    for (let i = 0; i < all.length; i += AT_ONCE) await ask({ do: "db_edit", page: id, edits: all.slice(i, i + AT_ONCE) });
+    whole = true;
+  } catch (e) { fail(e); }
+  // (nor one where the person has gone on, or another device took the table out)
+  if (!whole || shown !== mirror.id || !view?.mirror.blocks.some((x) => x.id === b.id)) {
+    if (id) await ask({ do: "delete_page", page: id }).catch(fail);
+    return;
+  }
+  send({ do: "move_block", block: `page:${id}`, after: b.id });
+  if (b.depth) send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
+  send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+  // a step of its own: undone, the table is back and the database stays
+  step.cut();
+  send({ do: "delete_block", block: b.id });
+  step.cut();
+  await flush();
+  open.add(mirror.id);
+  await pages.changed(["pages"]);
+  await takeIn();
+  if (shown === mirror.id) ed?.focusAt(`page:${id}`, 0);
 }
 
 // the page goes to Deleted, with its way back there
 async function removeLine(b, mirror) {
   mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
   send({ do: "delete_block", block: b.id });
-  redrawBlocks(mirror, null, 0);
+  ed.redraw(mirror, null, 0);
   await flush();
-  toast(`${b.title || "Untitled"} is in Deleted`);
+  toast(`${b.title || "Untitled"} is in Deleted`, "", async () => {
+    try { await ask({ do: "put_back", page: b.page }); } catch (e) { fail(e); return; }
+    if (here() === "pages") { pages.changed(["pages"]); if (shown === mirror.id) takeIn(); }
+  });
   if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
 }
 
 // the pages that link to this one
+// the open page's name in the sidebar (a row's page is not in it)
+function sideName(title) {
+  const l = document.querySelector(".pt.on .label");
+  if (l) l.textContent = title || "Untitled";
+}
 async function linkedFrom(page, into) {
   const r = await ask({ do: "links_to", page }).catch(() => null); // the page is whole without it
   if (!r?.pages.length || !into.isConnected && shown !== page) return;
@@ -810,234 +995,54 @@ function pathOf(page) {
     el("c-button", { variant: "quiet", icon: n.icon ? "" : n.kind === "database" ? "all" : "file", label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
 }
 
-function rowEl(b, mirror, index, focusAt) {
-  if (b.type === "photo") {
-    // the picture is made once the photos' address is known (a page's code never assigns `.src`)
-    const holder = el("span", { className: "pphotoslot" });
-    if (b.photo) photosReady().then(() => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src: screenUrl(b.photo) })); })
-      .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
-    return el("div", { className: "blk photocard", dataset: { id: b.id } },
-      b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
-      el("button", { type: "button", className: "plain-btn", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
-      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
-        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
-        send({ do: "delete_block", block: b.id });
-        redrawBlocks(mirror, null, 0);
-      } }, icon("x", 12)));
-  }
-  if (b.type === "file" && isOwn(b.name)) return own.card(b, mirror);
-  if (b.type === "file") {
-    return el("div", { className: "blk filecard", dataset: { id: b.id } },
-      el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
-        icon("file", 18), el("span", { className: "fname", text: b.name ? b.name.slice(b.name.lastIndexOf("/") + 1) : "No file chosen", title: b.name ?? "" })),
-      el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
-      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
-        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
-        send({ do: "delete_block", block: b.id });
-        redrawBlocks(mirror, null, 0);
-      } }, icon("x", 12)));
-  }
-  if (b.type === "page") {
-    return el("div", { className: "blk pline", dataset: { id: b.id } },
-      el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
-        const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-        if (to) { e.preventDefault(); const next = mirror.blocks[index + to]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
-        // a key held down from the line below stops here
-        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (!e.repeat) removeLine(b, mirror); }
-      } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
-      el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }));
-  }
-  if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
-  const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
-    : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
-      : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
-        onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
-        : null;
-  return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror, focusAt));
+// ---- a table that stands in a page (its line has `inline`) ----
+
+// those of the open page: each is made once, and goes along when the lines are
+// drawn again
+const insets = new Map();
+function insetEl(b, mirror) {
+  const had = insets.get(b.page);
+  if (had) { had.says(b, mirror); return had.row; }
+  const { holder, draw, first } = databaseBox(b.page, true);
+  let now = b, on = mirror;
+  const go = (to) => { const next = on.blocks[ed.near(on, on.blocks.indexOf(now), to)]; if (next) ed.focusAt(next.id, to < 0 ? "end" : 0); };
+  const title = el("div", { className: "pititle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "The table's title", dataset: { placeholder: "Untitled" }, textContent: b.title,
+    oninput: () => {
+      const was = now.title, to = plain(title);
+      now.title = to;
+      const n = tree.find((x) => x.id === now.page);
+      if (n) n.title = to;
+      const side = document.querySelector(`.pages-side [data-page="${CSS.escape(now.page)}"] .label`);
+      if (side) side.textContent = to || "Untitled";
+      sendTo(now.page, { do: "set_title", page: now.page, title: to }, was);
+    },
+    onkeydown: (e) => {
+      const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (to) { e.preventDefault(); go(to); }
+      if (e.key === "Enter") { e.preventDefault(); holder.querySelector("td input, td select")?.focus(); }
+    } });
+  const more = el("c-iconbutton", { icon: "more", size: "small", label: "Table", popup: "menu", onclick: () => openMenu(more, [
+    { label: "Open as a page", icon: "full", onpick: () => stepInto(now.page, on.id, now.id) },
+    { label: "Show as a line", icon: "minus", onpick: () => { insets.delete(now.page); setInline(now, on, false); } },
+    { label: "Delete", icon: "trash", danger: true, onpick: () => { insets.delete(now.page); removeLine(now, on); } }]) });
+  const row = el("div", { className: "blk pinset", dataset: { id: b.id } }, el("div", { className: "pihead" }, title, more), holder);
+  insets.set(b.page, { row, draw, says: (x, m) => { now = x; on = m; row.className = "blk pinset"; row.dataset.id = x.id; if (plain(title) !== x.title) title.textContent = x.title; } });
+  first().catch(fail);
+  return row;
 }
-
-// a block's text, its marked runs as elements (the mark's name a class)
-const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
-function paintText(text, b) {
-  if (!b.spans) { text.textContent = b.text ?? ""; return; }
-  text.replaceChildren(...b.spans.map((sp) => {
-    let node = document.createTextNode(sp.text);
-    if (sp.link) node = linkEl(sp, node);
-    for (const m of sp.marks) { const w = document.createElement(MARK_TAGS[m] ?? "span"); w.append(node); node = w; }
-    return node;
-  }));
+function setInline(b, mirror, on) {
+  b.inline = on;
+  send({ do: "set_prop", block: b.id, key: "inline", value: on });
+  ed.redraw(mirror, b.id, 0);
 }
-
-// Its text is the one the page has, so that every position counts the same; what
-// is seen is what the page it leads to is called now (pages.css, .plink)
-function linkEl(sp, words) {
-  const now = `${sp.icon ? `${sp.icon} ` : ""}${(sp.gone ? sp.text : sp.title) || "Untitled"}`;
-  const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
-    title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
-      if (sp.gone) return;
-      stepInto(sp.link, shown, e.currentTarget.closest("[data-id]")?.dataset.id);
-    } }, el("span", {}, words));
-  return a;
-}
-
-// where the selection is in a block's text, in UTF-16 units
-function selection(text) {
-  const sel = getSelection();
-  if (!sel.rangeCount || !text.contains(sel.anchorNode) || !text.contains(sel.focusNode)) return null;
-  const r = sel.getRangeAt(0);
-  const upTo = (node, off) => { const x = document.createRange(); x.selectNodeContents(text); x.setEnd(node, off); return x.toString().length; };
-  return { start: upTo(r.startContainer, r.startOffset), end: upTo(r.endContainer, r.endOffset) };
-}
-
-function select(t, where) {
-  const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return [x, left]; left -= x.length; } return [t, t.childNodes.length]; };
-  const r = document.createRange();
-  r.setStart(...find(where.start));
-  r.setEnd(...find(where.end));
-  const s = getSelection();
-  s.removeAllRanges();
-  s.addRange(r);
-}
-
-// whether every character in start..end already carries `key`
-function covered(b, start, end, key) {
-  let at = 0;
-  for (const sp of b.spans ?? [{ text: b.text ?? "", marks: [] }]) {
-    const to = at + sp.text.length;
-    if (to > start && at < end && !sp.marks.includes(key)) return false;
-    at = to;
-  }
-  return end > start;
-}
-
-const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
-
-// Ctrl or Cmd with B, I, U, E (code) or Shift+X (strike) on the selected text
-async function toggleMark(e, b, text, mirror) {
-  const key = e.shiftKey && e.key.toLowerCase() === "x" ? "strike" : e.shiftKey ? null : MARK_KEYS[e.key.toLowerCase()];
-  if (!key) return false;
-  e.preventDefault();
-  // what the block carries now, with what came in: the selection moves along
-  const refresh = async () => { await flush(); await takeIn(); };
-  await refresh();
-  const now = rowOf(b.id);
-  const sel = now && selection(now);
-  if (!sel || sel.start === sel.end) return true;
-  send({ do: "mark", block: b.id, start: sel.start, end: sel.end, key, on: !covered(b, sel.start, sel.end, key) });
-  await refresh();
-  return true;
-}
-
-function numberAt(mirror, i) {
-  let n = 1;
-  for (let j = i - 1; j >= 0 && mirror.blocks[j].type === "number"; j--) n++;
-  return n;
-}
-
-function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
-
-function sendText(b, text) {
-  send({ do: "set_text", block: b.id, text }, b.text ?? "");
-  b.text = text;
-}
-
-function onInput(b, text, mirror) {
-  let value = plain(text);
-  const s = b.type === "text" && shortcuts ? shortcut(value) : null;
-  if (s) {
-    b.type = s.type;
-    value = s.rest;
-    send({ do: "set_type", block: b.id, type: s.type });
-    sendText(b, value);
-    redrawBlocks(mirror, b.id, value.length);
-    return;
-  }
-  b.spans = undefined;
-  const at = b.type === "code" ? null : asked(value, caret(text));
-  // an engine may leave a line break behind in a line with nothing in it
-  if (!value && text.firstChild) text.replaceChildren();
-  sendText(b, value);
-  if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
-  else if (at) offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + (value.startsWith("[[", at.from) ? 2 : 1) })));
-  else closeSlash();
-}
-
-function caret(text) {
-  const sel = getSelection();
-  if (!sel.rangeCount || !text.contains(sel.anchorNode)) return text.textContent.length;
-  const r = sel.getRangeAt(0).cloneRange();
-  r.selectNodeContents(text);
-  r.setEnd(sel.anchorNode, sel.anchorOffset);
-  return r.toString().length;
-}
-
-function onKey(e, b, text, mirror, focusAt) {
-  const i = mirror.blocks.indexOf(b);
-  if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
-  if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
-  const card = CARDS.includes(b.type);
-  const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
-  // under a card, Backspace at their start makes a line of the words
-  if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || (back && card)) {
-    e.preventDefault();
-    const at = caret(text);
-    // an empty list item or quote ends the list
-    if (!b.text && !card && b.type !== "text" && b.type !== "code") {
-      b.type = "text";
-      send({ do: "set_type", block: b.id, type: "text" });
-      redrawBlocks(mirror, b.id, 0);
-      return;
-    }
-    const rest = (b.text ?? "").slice(at);
-    const keep = (b.text ?? "").slice(0, at);
-    const type = ["bullet", "number", "todo"].includes(b.type) ? b.type : "text";
-    const [left, right] = parted(b.spans, at);
-    const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
-    b.spans = left;
-    b.text = keep;
-    mirror.blocks.splice(i + 1, 0, nb);
-    send({ do: "split", block: b.id, at, new: nb.id, type });
-    redrawBlocks(mirror, nb.id, 0);
-    // marks the window forgot as the person typed
-    takeLater();
-  } else if (back) {
-    if (b.type !== "text") {
-      e.preventDefault();
-      b.type = "text";
-      send({ do: "set_type", block: b.id, type: "text" });
-      redrawBlocks(mirror, b.id, 0);
-    } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
-      e.preventDefault();
-      const prev = mirror.blocks[i - 1];
-      const at = (prev.text ?? "").length;
-      const runs = (x) => x.spans ?? [{ text: x.text ?? "", marks: [] }];
-      if (prev.spans || b.spans) prev.spans = [...runs(prev), ...runs(b)];
-      prev.text = (prev.text ?? "") + (b.text ?? "");
-      mirror.blocks.splice(i, 1);
-      send({ do: "merge", block: b.id, into: prev.id });
-      redrawBlocks(mirror, prev.id, at);
-      takeLater();
-    } else if (i > 0 && !b.text) {
-      // an empty line under a card goes; the cursor to the page's line, or on
-      e.preventDefault();
-      mirror.blocks.splice(i, 1);
-      send({ do: "delete_block", block: b.id });
-      const prev = mirror.blocks[i - 1];
-      redrawBlocks(mirror, prev.type === "page" ? prev.id : mirror.blocks[i]?.id ?? null, 0);
-    }
-  } else if (e.key === "ArrowUp" && i > 0 && !text.previousSibling && caretOnFirstLine(text)) {
-    e.preventDefault();
-    focusAt(mirror.blocks[i - 1].id, "end");
-  } else if (e.key === "ArrowDown" && i < mirror.blocks.length - 1 && caretOnLastLine(text)) {
-    e.preventDefault();
-    focusAt(mirror.blocks[i + 1].id, 0);
-  }
-}
-
-const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t.textContent.length : t.textContent.indexOf("\n"));
-const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
 
 // the account's files, to choose one to embed
+// a choice beside the line it is for
+async function atLine(b, label, body) {
+  const { popover } = await import("../../kit/popover.js");
+  const row = ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+  return popover(row?.querySelector("button") ?? row, { label, body, className: "pages-pop" });
+}
 async function pickFile(b, mirror) {
   let things;
   try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
@@ -1052,12 +1057,12 @@ async function pickFile(b, mirror) {
       send({ do: "set_prop", block: b.id, key: "name", value: t.name });
       send({ do: "set_prop", block: b.id, key: "namespace", value: b.namespace });
       p.close();
-      redrawBlocks(mirror, null, 0);
+      ed.redraw(mirror, null, 0);
     } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
   };
   find.oninput = draw;
-  const p = popup({ title: "Choose a file", className: "pages-pop", body: el("div", { className: "dbform" }, find, list) });
   draw();
+  const p = await atLine(b, "Choose a file", el("div", { className: "dbform" }, find, list));
 }
 
 // the person's photos, newest first, to choose one to embed
@@ -1069,9 +1074,9 @@ async function pickPhoto(b, mirror) {
     b.photo = e.id;
     send({ do: "set_prop", block: b.id, key: "photo", value: e.id });
     p.close();
-    redrawBlocks(mirror, null, 0);
+    ed.redraw(mirror, null, 0);
   } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
-  const p = popup({ title: "Choose a photo", className: "pages-pop", body: grid });
+  const p = await atLine(b, "Choose a photo", grid);
 }
 
 const own = files({ ask, fail, el, icon, size, open: (b, page) => go("file", { name: b.name, page }),
@@ -1081,11 +1086,7 @@ const own = files({ ask, fail, el, icon, size, open: (b, page) => go("file", { n
     await flush();
     if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
   },
-  remove: (b, mirror) => {
-    mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
-    send({ do: "delete_block", block: b.id });
-    redrawBlocks(mirror, null, 0);
-  } });
+  remove: (b, mirror) => ed.takeOut(b, mirror) });
 // files dropped on the window: the app has them, the page asks for them
 window.addEventListener("commonty-drop", (e) => {
   if (e.detail === "dropped" && here() === "pages" && view?.title.isConnected) own.add(view.mirror, null, { do: "file_dropped" });
@@ -1097,117 +1098,154 @@ async function linkTo(b, mirror, page, start, end) {
   send({ do: "link", block: b.id, start, end, page });
   await flush();
   await takeIn();
-  if (shown === mirror.id) view?.focusAt(b.id, start + title.length + 1);
-}
-
-// ---- the slash menu ----
-
-let menu = null;
-let menuAt = 0;
-let menuState = null;
-function closeSlash() { menu?.remove(); menu = null; menuState = null; }
-function slash(text, b, mirror, query) { offer(text, b, mirror, found(query)); }
-function offer(text, b, mirror, hits) {
-  if (!hits.length) { closeSlash(); return; }
-  menuAt = Math.min(menuAt, hits.length - 1);
-  menuState = { hits, b, mirror };
-  menu?.remove();
-  menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Block types" },
-    ...hits.map((k, i) => el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
-      onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", { text: k.label }), el("kbd", { text: k.hint }))));
-  text.closest(".blk").append(menu);
-}
-function menuKey(e) {
-  e.preventDefault();
-  const { hits } = menuState;
-  if (e.key === "Escape") { closeSlash(); return; }
-  if (e.key === "Enter") { pick(hits[menuAt]); return; }
-  menuAt = (menuAt + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
-  [...menu.children].forEach((c, i) => { c.ariaSelected = String(i === menuAt); });
-}
-function pick(k) {
-  const { b, mirror } = menuState;
-  closeSlash();
-  menuAt = 0;
-  if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
-  if (k.type === "attach") { own.add(mirror, b); return; }
-  if (k.type === "page" || k.type === "table") { pageInside(b, mirror, k.type === "table" ? "database" : "page"); return; }
-  sendText(b, "");
-  if (k.type === "divider") {
-    b.type = "divider";
-    send({ do: "set_type", block: b.id, type: "divider" });
-    const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
-    mirror.blocks.splice(mirror.blocks.indexOf(b) + 1, 0, nb);
-    send({ do: "add_block", after: b.id, new: nb.id, type: "text" });
-    redrawBlocks(mirror, nb.id, 0);
-    return;
-  }
-  b.type = k.type;
-  send({ do: "set_type", block: b.id, type: k.type });
-  if (k.type === "file") pickFile(b, mirror);
-  if (k.type === "photo") pickPhoto(b, mirror);
-  redrawBlocks(mirror, b.id, 0);
+  if (shown === mirror.id) ed.focusAt(b.id, start + title.length + 1);
 }
 
 // ---- drawing ----
 
-let drawBlocks = () => {};
-function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
+const SHUT = "pages-shut";
+// the toggles shut on this device
+const shut = new Set((() => { try { return JSON.parse(localStorage.getItem(SHUT)) ?? []; } catch { return []; } })());
+
+// Its text is the one the page has, so that every position counts the same; what
+// is seen is what the page it leads to is called now (editor.css, .plink)
+function linkEl(sp, words) {
+  const now = `${sp.icon ? `${sp.icon} ` : ""}${(sp.gone ? sp.text : sp.title) || "Untitled"}`;
+  const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
+    title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
+      if (sp.gone) return;
+      stepInto(sp.page, shown, e.currentTarget.closest("[data-id]")?.dataset.id);
+    } }, el("span", {}, words));
+  return a;
+}
+function used(v) {
+  recent = [v, ...recent.filter((x) => x !== v)];
+  ask({ do: "prefs", icon: v }).catch(() => { /* only the order of the picker */ });
+}
+
+// a file, a photo, a page or a table that stands in this one
+function rowEl(b, mirror, index) {
+  if (b.type === "photo") {
+    // the picture is made once the photos' address is known (a page's code never assigns `.src`)
+    const holder = el("span", { className: "pphotoslot" });
+    if (b.photo) photosReady().then(() => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src: screenUrl(b.photo) })); })
+      .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
+    return el("div", { className: "blk photocard", dataset: { id: b.id } },
+      b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => ed.takeOut(b, mirror) }, icon("x", 12)));
+  }
+  if (b.type === "file" && isOwn(b.name)) return own.card(b, mirror);
+  if (b.type === "file") {
+    return el("div", { className: "blk filecard", dataset: { id: b.id } },
+      el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
+        icon("file", 18), el("span", { className: "fname", text: b.name ? b.name.slice(b.name.lastIndexOf("/") + 1) : "No file chosen", title: b.name ?? "" })),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => ed.takeOut(b, mirror) }, icon("x", 12)));
+  }
+  if (b.type === "page" && b.inline) return insetEl(b, mirror);
+  if (b.type === "page") {
+    return el("div", { className: "blk pline", dataset: { id: b.id } },
+      el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
+        const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (to) { e.preventDefault(); const next = mirror.blocks[ed.near(mirror, index, to)]; if (next) ed.focusAt(next.id, to < 0 ? "end" : 0); }
+        // a key held down from the line below stops here
+        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (!e.repeat) removeLine(b, mirror); }
+      } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
+      b.kind === "database" ? el("c-iconbutton", { icon: "down", size: "small", label: "Show the table here", onclick: () => setInline(b, mirror, true) }) : null,
+      el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }));
+  }
+  return null;
+}
+
+// what Pages gives the editor (shared/editor): the lines of its own, and where things go
+let ed = null;
+const HOST = {
+  label: "Page", send, shaped, cut: step.cut, fail, used, shut, row: rowEl, link: linkEl, later: takeLater,
+  open: (url) => ask({ do: "open_link", url }).catch(fail),
+  shortcuts: () => shortcuts,
+  recent: () => recent,
+  // (a line made in this window has its lasting name at the next read)
+  folded(now) {
+    const kept = [...now].filter((id) => !id.startsWith("new-")).slice(-500);
+    try { localStorage.setItem(SHUT, JSON.stringify(kept)); } catch { /* this run only */ }
+  },
+  pick(k, b, mirror) {
+    if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return true; }
+    if (k.type !== "attach") return false;
+    ed.sendText(b, "");
+    ed.redraw(mirror, b.id, 0);
+    own.add(mirror, b, { do: "file_add", only: k.only });
+    return true;
+  },
+  picked(k, b, mirror) { if (k.type === "file") pickFile(b, mirror); else if (k.type === "photo") pickPhoto(b, mirror); },
+  drop(b, mirror) {
+    if (b.type !== "page") return false;
+    insets.delete(b.page);
+    removeLine(b, mirror);
+    return true;
+  },
+  // "@" or "[[" and a page's name
+  offers(text, at) {
+    const q = asked(text, at);
+    return q && { query: q.query, hits: pagesFor(tree, q.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at })) };
+  },
+  choose: (k, b, mirror) => linkTo(b, mirror, k.link, k.from, k.to),
+  async useOwn(id, mirror) {
+    // this page has it already
+    const has = lines(mirror.blocks).flatMap((x) => x.spans ?? []).find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
+    return has ? { name: has.text.split(":")[1], file: has.emoji } : ask({ do: "emoji_use", page: mirror.id, id });
+  },
+  // the person's own is here already; the page's copy, where it is another's or gone from the list
+  picture: async (file) => await picture(file.split("/").at(-1).replace(".png", "")).catch(() => null) // the page's is asked for next
+    ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`),
+  become: becomeDatabase,
+  acts: {
+    comment: async () => { await commentsPanel(shown); document.querySelector(".cpanel .cnew textarea")?.focus(); },
+    history: () => historyBar(shown),
+    export: () => exportPopup(shown),
+    address: () => copyAddress(shown),
+  },
+  // a page's link, or files
+  pasted(e, into, at, mirror) {
+    const to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
+    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { linkTo(into, mirror, to, at.start, at.end); return true; }
+    const given = [...(e.clipboardData?.files ?? [])];
+    if (!given.length || e.clipboardData.getData("text/plain")) return false;
+    own.paste(mirror, mirror.blocks.find((b) => b.id === e.target.closest?.("[data-id]")?.dataset.id), given);
+    return true;
+  },
+  above: () => view?.title.focus(),
+  // (a field in a table that stands here)
+  keep() {
+    const field = document.activeElement?.closest(".pinset") ? document.activeElement : null;
+    if (field) saveCell();
+    return field;
+  },
+};
 
 function pageView(page, data) {
   const mirror = { id: page, title: data.title ?? "", icon: data.icon, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
   for (const id of mirrors.keys()) if (!edits.waits(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
+  insets.clear();
+  if (own.of !== page) { own.of = page; own.forget(); }
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
-    oninput: () => { mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title });
-      const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; document.querySelector(".pt.on .label").textContent = mirror.title || "Untitled"; } },
+    oninput: () => { const was = mirror.title; mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title }, was);
+      const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; sideName(mirror.title); } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
-  const body = el("div", { className: "blocks", ariaLabel: "Page" });
-  const focusAt = (id, where) => {
-    const t = body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
-    if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside`)?.focus(); return; }
-    t.focus();
-    if (where && typeof where === "object") { select(t, where); return; }
-    const r = document.createRange();
-    r.selectNodeContents(t);
-    const n = where === "end" ? t.textContent.length : where;
-    const node = t.firstChild;
-    if (node) { r.setStart(node, Math.min(n, node.length)); r.collapse(true); } else r.collapse(true);
-    const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-  };
-  drawBlocks = (m, focus, at) => {
-    body.replaceChildren(...m.blocks.map((b, i) => blockEl(b, m, i, focusAt)));
-    if (focus) focusAt(focus, at);
-  };
-  drawBlocks(mirror);
-  body.addEventListener("paste", (e) => {
-    const text = e.target.closest?.(".txt"), at = text && selection(text), to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
-    const into = at && mirror.blocks.find((b) => b.id === text.closest("[data-id]")?.dataset.id);
-    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { e.preventDefault(); linkTo(into, mirror, to, at.start, at.end); return; }
-    const given = [...(e.clipboardData?.files ?? [])];
-    if (!given.length || e.clipboardData.getData("text/plain")) return;
-    e.preventDefault();
-    own.paste(mirror, mirror.blocks.find((b) => b.id === e.target.closest?.("[data-id]")?.dataset.id), given);
-  });
+  ed = editor(HOST);
+  const { body } = ed;
+  ed.redraw(mirror);
   own.look(page, body);
-  // clicking the empty space under the last block adds one
-  const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a block",
-    onclick: () => {
-      const last = mirror.blocks.at(-1);
-      if (last && last.type === "text" && !last.text) { focusAt(last.id, 0); return; }
-      const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
-      mirror.blocks.push(nb);
-      send({ do: "add_block", after: last?.id ?? null, new: nb.id, type: "text" });
-      drawBlocks(mirror, nb.id, 0);
-    } });
   const field = iconPicker(page, data.icon ?? "");
-  view = { mirror, title, icon: field, focusAt };
+  view = { mirror, title, icon: field };
   const from = el("div", { className: "pfrom" });
   linkedFrom(page, from);
-  return el("article", { className: "pbody" }, field, title, body, tail, from);
+  const fields = data.row ? rowFields(data.row) : null;
+  view.fields = fields;
+  return el("article", { className: "pbody" }, field, title, ...(fields ? [fields.box] : []), ed.holder, ed.tail, from);
 }
 
 // what `open` says, for every drawing: the spaces it names
@@ -1220,21 +1258,46 @@ function hear(o) {
   held = o.behind ?? null;
   drawHeld();
   shortcuts = o.prefs?.shortcuts !== false;
+  recent = o.prefs?.icons ?? [];
   return o.spaces ?? [];
 }
+
+// whether these parameters are of a page, or of a search: not the list alone
+function deeper(p) { return Boolean(p?.page || p?.query); }
+// what a narrow window shows: the page, and not the list. One that stood beside
+// the list in a wide window stays when the window gets narrow
+let inPage = false;
+const narrow = matchMedia("(max-width: 720px)");
+narrow.addEventListener("change", () => {
+  if (narrow.matches || here() !== "pages") return;
+  inPage = true;
+  document.querySelector(".pages-screen")?.classList.add("open");
+});
 
 export const pages = {
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
+  // on a phone the list and a page are a screen each: the page when one is asked for
+  sub: deeper,
   render(p) {
-    const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
+    inPage = deeper(p) || !narrow.matches;
+    const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = redrawTable = null;
     composing = late = false;
+    // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
+    wrap.addEventListener("beforeinput", (e) => {
+      if (!/^history(Undo|Redo)$/.test(e.inputType) || !onPage(e.target)) return;
+      e.preventDefault();
+      turnBack(e.inputType === "historyUndo" ? "undo" : "redo");
+    });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that
-    wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));
+    wrap.addEventListener("compositionend", () => setTimeout(() => {
+      composing = false;
+      if (late) takeIn();
+    }));
     ask({ do: "open" }).then(async (o) => {
       // the person is on another page by now
       if (!wrap.isConnected) return;
@@ -1258,12 +1321,13 @@ export const pages = {
       wrap.firstChild.replaceWith(sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
+        wrap.classList.add("none");
         main.replaceChildren(inSpace
           ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
             el("c-button", { label: "New page", onclick: () => newPage(null, "private") }),
-            el("button", { type: "button", className: "plain-btn", onclick: () => importPopup(PRIVATE_SECTION) }, icon("upload", 14), "Import")));
+            el("button", { type: "button", className: "plain-btn", onclick: (e) => importMenu(PRIVATE_SECTION, e.currentTarget) }, icon("upload", 14), "Import")));
         return;
       }
       shown = page;
@@ -1289,7 +1353,7 @@ export const pages = {
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
-        if (p.at) { view.focusAt(p.at.block, 0); document.getElementById("view").scrollTop = p.at.top; }
+        if (p.at) { ed.focusAt(p.at.block, 0); document.getElementById("view").scrollTop = p.at.top; }
       });
     }).catch((e) => {
       wrap.querySelector(".pmain").replaceChildren(el("div", { className: "empty", text: "Pages could not be read" }));
@@ -1297,9 +1361,16 @@ export const pages = {
     });
     return wrap;
   },
-  back: stepBack,
+  back() {
+    if (past?.panel.isConnected) { past.shut(); return true; }
+    if (stepBack()) return true;
+    if (!inPage || !narrow.matches) return false;
+    go("pages");
+    return true;
+  },
   leave() {
-    closeSlash();
+    ed?.closeMenu();
+    ed?.shutBar();
     saveCell();
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
@@ -1314,7 +1385,7 @@ export const pages = {
     const on = view?.title.isConnected ? view.mirror.id : redrawTable ? shown : null;
     if (on && tree.some((n) => n.id === on)) {
       wrap.firstChild.replaceWith(sidebar(on, spaces));
-      if (redrawTable) redrawTable(); else takeIn();
+      if (redrawTable) redrawTable(); else { takeIn(); for (const t of insets.values()) t.draw(); view?.fields?.draw(); }
     } else if (!on || !edits.waits(on)) go("pages", on ? {} : { ...drawn, focus: false });
   },
   // the header's search: the pages that hold the words

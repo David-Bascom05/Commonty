@@ -114,6 +114,7 @@ button { font: inherit; color: inherit; }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
+.i-bold { --i: url(icons/bold.svg); } .i-italic { --i: url(icons/italic.svg); } .i-underline { --i: url(icons/underline.svg); } .i-strike { --i: url(icons/strike.svg); } .i-link { --i: url(icons/link.svg); } .i-tone { --i: url(icons/tone.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }
 .i-turn-left { --i: url(icons/turn-left.svg); } .i-turn-right { --i: url(icons/turn-right.svg); } .i-flip { --i: url(icons/flip.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); } .i-dropper { --i: url(icons/dropper.svg); }
@@ -443,7 +444,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 }
 
 /* popup (popup.js): the page below the header dimmed and blurred */
-.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
+.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); }
 .c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
 .c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;

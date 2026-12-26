@@ -61,6 +61,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["git"]
     } else if name.starts_with(".commonty/pages") {
         vec!["pages"]
+    } else if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) {
+        // every screen that draws them: the window's own list (shared/emoji)
+        vec!["emoji"]
     } else if name.starts_with(".commonty/passwords/") {
         vec!["passwords"]
     } else if commonty_app_core::apps::own_file(name) {
@@ -211,6 +214,7 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),

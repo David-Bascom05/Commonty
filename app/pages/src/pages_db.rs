@@ -5,7 +5,7 @@
 // plain JSON: text, number, true/false, null, `{"date": ms}` and lists.
 use super::*;
 use commonty_pages_core::formula::{self, Expr, Value as Cell};
-use commonty_pages_core::view::{self, Sort, View};
+use commonty_pages_core::view::{self, Filter, Sort, View};
 
 /// Where a database stops: rows, columns and the longest text in a cell
 // another database's rows and their order, as a relation reads them
@@ -49,6 +49,24 @@ pub fn from_cell(c: &Cell) -> Value {
     }
 }
 
+/// A cell in words, for a document that has no table; nothing for an empty one
+pub fn said(v: &Value, options: &Value) -> Option<String> {
+    let t = match v {
+        Value::Bool(b) => if *b { "yes".into() } else { "no".into() },
+        Value::Array(l) => l.iter().filter_map(|x| {
+            // a relation holds ids: the name of what each points at
+            let named = options.as_array().into_iter().flatten().find(|o| o["id"] == *x);
+            named.map_or_else(|| said(x, &Value::Null), |o| o["name"].as_str().map(str::to_string))
+        }).collect::<Vec<_>>().join(", "),
+        Value::Object(_) => {
+            let (y, m, d) = formula::civil_from_days(v["date"].as_i64()?.div_euclid(86_400_000));
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        v => formula::text_of(&to_cell(v).ok()?),
+    };
+    (!t.is_empty()).then_some(t)
+}
+
 fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
     if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
@@ -88,6 +106,36 @@ fn id_ok(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+// no column's id (`id_ok`): marks a row that is shown whatever the filter
+const ALSO: &str = "*also";
+const MAX_FILTERS: usize = 50;
+
+// The window's conditions (filter.js), all of which hold. One on a column that is
+// not there, as another device just deleted it, holds nothing back
+fn filters(asked: &Value, schema: &BTreeMap<String, Value>) -> Result<Vec<Filter>, String> {
+    let asked = asked.as_array().map_or(&[][..], |l| l);
+    if asked.len() > MAX_FILTERS { return Err("too many filters".into()); }
+    let mut out = vec![];
+    for f in asked {
+        let prop = f["prop"].as_str().ok_or("a filter names a column")?.to_string();
+        if !schema.contains_key(&prop) { continue; }
+        let value = to_cell(&f["value"])?;
+        out.push(match f["how"].as_str() {
+            Some("has") => Filter::Contains { prop, text: f["value"].as_str().ok_or("a filter's words")?.to_string() },
+            Some("is") => Filter::Is { prop, value },
+            Some("not") => Filter::IsNot { prop, value },
+            Some("above") => Filter::Above { prop, value },
+            Some("below") => Filter::Below { prop, value },
+            Some("empty") => Filter::Empty { prop },
+            Some("filled") => Filter::NotEmpty { prop },
+            Some("on") => Filter::Is { prop, value: Cell::Bool(true) },
+            Some("off") => Filter::IsNot { prop, value: Cell::Bool(true) },
+            _ => return Err("not a filter".into()),
+        });
+    }
+    Ok(out)
+}
+
 impl Pages {
     fn database(&mut self, page: &str) -> Result<&mut Doc, String> {
         match self.find(page) {
@@ -109,7 +157,8 @@ impl Pages {
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
-        self.last = Some(page.clone());
+        // (one that stands in a page is not the page looked at)
+        if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
@@ -161,9 +210,17 @@ impl Pages {
         if let Some(prop) = a["sort"]["prop"].as_str() {
             v.sorts.push(Sort { prop: prop.to_string(), descending: a["sort"]["descending"].as_bool().unwrap_or(false) });
         }
+        let mut all = filters(&a["filter"], &schema)?;
         if let Some(text) = a["find"].as_str().filter(|t| !t.is_empty()) {
             if text.chars().count() > 200 { return Err("that search is too long".into()); }
-            v.filter = Some(view::Filter::Any { of: schema.keys().map(|k| view::Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
+            all.push(Filter::Any { of: schema.keys().map(|k| Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
+        }
+        if !all.is_empty() {
+            // rows just made here stay in sight, whatever they hold yet
+            for id in a["also"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                if let Some(cells) = values.get_mut(id) { cells.insert(ALSO.into(), Cell::Bool(true)); }
+            }
+            v.filter = Some(Filter::Any { of: vec![Filter::All { of: all }, Filter::Is { prop: ALSO.into(), value: Cell::Bool(true) }] });
         }
         if let Some(g) = a["group"].as_str() {
             if !schema.contains_key(g) { return Err("no such column".into()); }
@@ -174,9 +231,9 @@ impl Pages {
             groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
         } else { vec![] };
         let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
-        let rows: Vec<Value> = ids.iter().map(|id| json!({
+        let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
-            "cells": values[*id].iter().map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
+            "cells": values[*id].iter().filter(|(k, _)| *k != ALSO).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
         let mut columns: Vec<Value> = schema.iter().map(|(k, def)| {
             let mut c = def.clone();
@@ -268,6 +325,7 @@ impl Pages {
             }
         }
         self.touched.push(id);
+        self.rows_changed(&page, edits)?;
         Ok(json!({ "ok": true }))
     }
 }
@@ -413,6 +471,47 @@ mod tests {
         assert_eq!(p.handle(&json!({ "do": "db_deleted", "page": page })).unwrap()["columns"], json!([{ "id": "c1", "name": "Cost", "type": "number" }]));
         edit(&mut p, &page, json!([{ "do": "put_back_column", "column": "c1" }])).unwrap();
         assert_eq!(read(&mut p), was);
+    }
+
+    #[test]
+    fn filters_all_hold_and_a_row_just_made_stays() {
+        let (mut p, page) = db();
+        edit(&mut p, &page, json!([
+            { "do": "add_column", "column": "n", "def": { "name": "Cost", "type": "number" } },
+            { "do": "add_column", "column": "d", "def": { "name": "Due", "type": "date" } },
+            { "do": "add_column", "column": "t", "def": { "name": "Paid", "type": "checkbox" } },
+            { "do": "add_column", "column": "x", "def": { "name": "Double", "type": "formula", "formula": "prop(\"n\") * 2" } },
+            { "do": "add_row", "row": "a" }, { "do": "add_row", "row": "b" }, { "do": "add_row", "row": "c" },
+            { "do": "set_cell", "row": "a", "prop": "name", "value": "Paint" }, { "do": "set_cell", "row": "a", "prop": "n", "value": 10 }, { "do": "set_cell", "row": "a", "prop": "t", "value": true },
+            { "do": "set_cell", "row": "b", "prop": "name", "value": "Tiles" }, { "do": "set_cell", "row": "b", "prop": "n", "value": 30 }, { "do": "set_cell", "row": "b", "prop": "d", "value": { "date": 86_400_000 } },
+            { "do": "set_cell", "row": "c", "prop": "name", "value": "Sink" }, { "do": "set_cell", "row": "c", "prop": "t", "value": false }])).unwrap();
+        let f = |prop: &str, how: &str, value: Value| json!({ "prop": prop, "how": how, "value": value });
+        for (filter, there) in [
+            (vec![f("name", "has", json!("I"))], vec!["Paint", "Tiles", "Sink"]),
+            (vec![f("name", "is", json!("Sink"))], vec!["Sink"]),
+            (vec![f("n", "above", json!(10))], vec!["Tiles"]),
+            (vec![f("n", "below", json!(30))], vec!["Paint"]),
+            (vec![f("n", "not", json!(10))], vec!["Tiles", "Sink"]),
+            (vec![f("n", "empty", Value::Null)], vec!["Sink"]),
+            (vec![f("d", "filled", Value::Null)], vec!["Tiles"]),
+            (vec![f("d", "is", json!({ "date": 86_400_000 }))], vec!["Tiles"]),
+            (vec![f("t", "on", Value::Null)], vec!["Paint"]),
+            (vec![f("t", "off", Value::Null)], vec!["Tiles", "Sink"]),
+            (vec![f("x", "above", json!(20))], vec!["Tiles"]),
+            (vec![f("t", "off", Value::Null), f("n", "filled", Value::Null)], vec!["Tiles"]),
+            (vec![f("gone", "is", json!("x"))], vec!["Paint", "Tiles", "Sink"]),
+        ] {
+            assert_eq!(names(&mut p, &page, json!({ "filter": filter })), there, "{filter:?}");
+        }
+        // with the search too, and a row just made
+        let paid = json!([f("t", "on", Value::Null)]);
+        assert!(names(&mut p, &page, json!({ "filter": paid, "find": "tiles" })).is_empty());
+        let r = p.handle(&json!({ "do": "db_read", "page": page, "filter": paid, "also": ["c", "nope"] })).unwrap();
+        assert_eq!(r["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "c"]);
+        assert!(!r.to_string().contains(ALSO), "{r}");
+        for bad in [json!([{ "how": "is" }]), json!([f("n", "like", json!(1))]), json!([f("name", "has", json!(1))]), json!(vec![f("n", "is", json!(1)); 51])] {
+            assert!(p.handle(&json!({ "do": "db_read", "page": page, "filter": bad })).is_err(), "{bad}");
+        }
     }
 
     #[test]

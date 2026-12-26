@@ -20,6 +20,11 @@ pub fn file_parts(path: &str) -> Option<(&str, &str)> {
     (one && unhex(page).is_some() && id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some((page, id))
 }
 
+/// Whether a path is a page's copy of one of a person's own emoji: `<its id>.png`
+pub(super) fn a_picture(path: &str) -> bool {
+    file_parts(path).is_some() && file_name(path).strip_suffix(".png").is_some_and(commonty_app_core::emoji::an_id)
+}
+
 /// A file's own name
 pub fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 

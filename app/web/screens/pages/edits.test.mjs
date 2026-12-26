@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { change } from "./take.js";
+import { change } from "../../shared/editor/take.js";
 import { sender, unsaved } from "./edits.js";
 
 // an app with one page's edits: `mode` says what it does with the next command
@@ -234,4 +234,12 @@ test("a lock lets go of an answer that never came, or comes late", async () => {
   answers[2]();
   await after;
   assert.deepEqual([sent, s.pending()], [[["a"], ["b"], ["bc"]], false]);
+});
+
+test("in a line with marks each letter goes by itself", async () => {
+  const a = app();
+  a.s.push("p", text("b", "xa"), 1, "x", true);
+  a.s.push("p", text("b", "xab"), 1, "xa", true);
+  await a.s.flush();
+  assert.deepEqual(a.took, ["p set_text b xa", "p set_text b xab"]);
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GROUPS } from "./emoji.js";
-import { search } from "./iconsearch.js";
+import { GROUPS } from "./list.js";
+import { search } from "./search.js";
 
 const found = (q) => search(GROUPS, q).map(([e]) => e);
 
