@@ -549,11 +549,6 @@ fn of_pages(d: &Arc<Device>) -> Map<String, Value> {
     for n in open["tree"].as_array().unwrap() {
         let page = n["id"].as_str().unwrap();
         let mut one = json!({ "comments": pages(d, json!({ "do": "comment_list", "page": page })) });
-        // not yet: a person's own comment from another device of theirs is
-        // shown with that device's number, not as "You"
-        for t in one["comments"]["threads"].as_array_mut().unwrap() {
-            t["replies"].as_array_mut().unwrap().iter_mut().for_each(|r| { r.as_object_mut().unwrap().remove("mine"); });
-        }
         if n["kind"] == "database" {
             one["table"] = pages(d, json!({ "do": "db_read", "page": page }));
         } else {
