@@ -1190,6 +1190,9 @@ in
         cp ${../app/web/kit/mdparts.js} kit/mdparts.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
+        cp ${../app/web/screens/photos/mapstyle.js} screens/mapstyle.js
+        cp ${../app/web/screens/photos/mapstyle.test.mjs} screens/mapstyle.test.mjs
+        HOME=$TMPDIR node --test screens/mapstyle.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
@@ -1230,7 +1233,13 @@ in
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
         cp ${../app/web/screens/photos/frame.js} screens/frame.js
         cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
+        cp ${../app/web/screens/photos/marks.js} screens/marks.js
+        cp ${../app/web/screens/photos/marks.test.mjs} screens/marks.test.mjs
+        cp ${../app/web/kit/colours.js} screens/colours.js
+        cp ${../app/web/kit/colours.test.mjs} screens/colours.test.mjs
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
+        cp ${../app/web/screens/photos/crop.js} screens/crop.js
+        cp ${../app/web/screens/photos/crop.test.mjs} screens/crop.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         cp ${../app/web/kit/strength.js} screens/strength.js
         cp ${../app/web/kit/strength.test.mjs} screens/strength.test.mjs
@@ -1238,7 +1247,7 @@ in
         cp ${../app/web/screens/passwords/views.test.mjs} screens/views.test.mjs
         cp ${../app/web/kit/kit.css} screens/kit.css
         cp ${../app/web/kit/sidenav.test.mjs} screens/sidenav.test.mjs
-        HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
+        HOME=$TMPDIR node --test screens/frame.test.mjs screens/crop.test.mjs screens/edit.test.mjs screens/marks.test.mjs screens/colours.test.mjs
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs screens/strength.test.mjs screens/sidenav.test.mjs screens/views.test.mjs screens/draft.test.mjs screens/codes.test.mjs
         touch $out
       '';
