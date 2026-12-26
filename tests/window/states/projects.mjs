@@ -31,14 +31,23 @@ const APP = `(() => {
     report: (a) => (full() ? report({ team: "House", cycle: "Cycle 2", project: "Move" }[a.kind], ["Day", "Left"], [[day(0), "2"]], [["Done", "4"], ["Left", "2"]]) : nothing("House")),
     importRead: () => ({ pending: "p", format: "csv", issues: 2, people: ["Bo"], statuses: ["To do"], labels: ["paint"], projects: [], cycles: [], fields: [], columns: ["Name", "A column with a name longer than the others"], targets: ["", "title"], skipped: ["x"], sample: [{ key: "", title: "Paint the door" }], mapping: { columns: { Name: "title" }, statuses: {}, people: {}, labels: { paint: "new" }, projects: {}, cycles: {}, fields: {} } }),
   };
+  // (kept, as what was said is when the page asks again)
+  const said = [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true, to: null, reactions: [{ emoji: "🎉", names: ["Ann"], mine: true }, { emoji: "👍", names: ["Bo"], mine: false }] },
+    { id: "c2", text: "Which colour was it in the end?", by: "bo", name: "Bo", at: now - 40, mine: false, to: "c", reactions: [] }];
+  const pictures = {};
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
+      pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
+      react: () => { const c = said.find((x) => x.id === a.id), r = c.reactions.find((x) => x.emoji === a.emoji) ?? { emoji: a.emoji, names: [] };
+        r.names = r.names.filter((n) => n !== "Ann").concat(a.on ? "Ann" : []); r.mine = a.on; c.reactions = [...c.reactions.filter((x) => x !== r), r].filter((x) => x.names.length); return {}; },
+      comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
-      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
@@ -445,6 +454,65 @@ async function choosers(p) {
     }
     return found; })()`);
 }
+// "@" in a comment offers the team's people; the one picked stands there by
+// their account, and is read by their name
+async function named(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const box = $(".pj-comment-box .etext")?.text.me; if (!box) return ["no comment to write"];
+    box.focus(); document.execCommand("insertText", false, "Ask @an"); await wait(80);
+    const list = $(".pj-comment-box .slash"); no("@ offers nobody", list?.textContent.includes("@ann"));
+    if (list) { const r = list.getBoundingClientRect(); no("the list of people is not in the window", r.left >= 0 && r.right <= innerWidth); }
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await wait(80);
+    no("the one picked is not named: " + box.value, box.value.trim() === "Ask @ann" && !$(".pj-comment-box .slash"));
+    box.value = ""; return found; })()`);
+}
+// An answer stands inside the comment it answers, and is written there; a
+// press on an emoji under a comment gives one's own or takes it back
+async function answered(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const c = () => $('.pj-comment[data-id="c"]'), chip = (e) => [...c().querySelectorAll(":scope > .pj-reacts button")].find((b) => b.textContent.startsWith(e));
+    no("the answer is not under its comment", c().querySelector('.pj-answers .pj-comment[data-id="c2"]'));
+    chip("👍").click(); await wait(20);
+    no("a reaction is not shown at once: " + chip("👍")?.textContent, chip("👍")?.textContent === "👍2" && chip("👍").ariaPressed === "true");
+    chip("🎉").click(); await wait(20);
+    no("the last one taken back is still there", !chip("🎉"));
+    c().querySelector(".pj-answer").click(); await wait(200);
+    const box = c().querySelector(".pj-comment-box .etext"); no("no answer to write, or not in it", box?.contains(document.activeElement));
+    if (box) {
+      const r = c().querySelector(".pj-comment-box").getBoundingClientRect(); no("the answer's field leaves the page", r.left >= 0 && r.right <= innerWidth);
+      document.execCommand("insertText", false, "Blue"); await wait(80);
+      [...c().querySelectorAll(".pj-comment-box c-button")].at(-1).querySelector("button").click(); await wait(20);
+      no("an answer is not shown at once", c().querySelector(".pj-answers").textContent.includes("Blue") && !c().querySelector(".pj-comment-box"));
+    }
+    c().querySelector(":scope > .who .pj-react").click(); await wait(900);
+    const pick = $(".icopick"), at = pick?.getBoundingClientRect(); no("the emoji to pick are not in the window", at && at.left >= 0 && at.right <= innerWidth && at.top >= 0 && at.bottom <= innerHeight);
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    return found; })()`);
+}
+// A picture pasted into a comment stands in it, and in the comment once sent;
+// "/" offers pictures and no other file
+async function pictured(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
+    m.go("projects", { place: { kind: "issue", id: "i1" } }); await wait(500);
+    const c = Object.assign(document.createElement("canvas"), { width: 1600, height: 900 }); c.getContext("2d").fillRect(0, 0, 1600, 900);
+    const png = await new Promise((r) => c.toBlob(r));
+    const box = ".pj-thread > .pj-comment-box", t = $(box + " .etext").text.me; t.focus();
+    const paste = (file) => { const d = new DataTransfer(); d.items.add(file); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); };
+    paste(new File([png], "floor plan.png", { type: "image/png" })); await wait(400);
+    const img = $(box + " .epic img"), r = img?.getBoundingClientRect();
+    no("the picture is not in the text: " + t.value, img?.naturalWidth === 1600 && t.value.includes("![floor plan](.commonty/projects/T/f/"));
+    no("the picture leaves the page", r && r.left >= 0 && r.right <= innerWidth);
+    all(box + " c-button").at(-1).querySelector("button").click(); await wait(400);
+    no("the picture is not in the comment", $(".pj-comment .pj-written .epic img")?.naturalWidth === 1600);
+    t.empty?.(); $(box + " .etext").text.me.focus(); document.execCommand("insertText", false, "/"); await wait(100);
+    const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -478,7 +546,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
