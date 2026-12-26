@@ -634,26 +634,42 @@ function modsSection(s, again) {
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
 
 function consoleSection(s) {
-  const pre = el("pre", { className: "log", tabIndex: 0, ariaLabel: "Console" });
+  const place = el("div", { className: "screen" });
   const note = el("p", { className: "term-note", role: "status" });
   const off = () => ["stopped", "asleep", "trash"].includes((pages.get(s.id) ?? s).state.state);
   const wait = (text) => { note.textContent = text; note.hidden = !text; };
   wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
   let alive = true;
+  let view = null;
+  // what is shown, to lay out again when the width changes
+  let kept = [];
+  const show = (lines) => view.write(new TextEncoder().encode(lines.map((l) => `${l}\x1b[0m\r\n`).join("")));
+  const CLEAR = "\x1bc\x1b[3J";
+  const again = () => show(kept.length ? [CLEAR + kept[0], ...kept.slice(1)] : []);
+  const start = async () => {
+    try {
+      const { Terminal } = await import("../../shared/terminal/view.js");
+      if (!alive) return;
+      view = new Terminal({ label: "Console", resized: again });
+      place.append(view.el);
+      view.fit();
+      tick();
+    } catch (e) { fail(e); }
+  };
   const tick = async () => {
-    if (!alive || !pre.isConnected) return;
+    if (!alive || !box.isConnected) return;
     try {
       const r = await ask({ do: "console", id: s.id, after: next });
+      if (!alive) return;
       // a server started again counts its lines from the beginning
-      if (r.next < next) { pre.textContent = ""; next = 0; } else {
-        const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-        for (const [, line] of r.lines) pre.append(line + "\n");
-        while (pre.childNodes.length > KEPT_LINES) pre.firstChild.remove();
+      if (r.next < next) { kept = []; next = 0; await view.write(new TextEncoder().encode(CLEAR)); } else {
+        const lines = r.lines.map(([, line]) => line);
+        kept = [...kept, ...lines].slice(-KEPT_LINES);
         next = r.next;
-        if (atEnd) pre.scrollTop = pre.scrollHeight;
+        if (lines.length) await show(lines);
       }
-      wait(pre.firstChild ? "" : "Nothing printed yet. Lines show here as the game prints them.");
+      wait(kept.length ? "" : "Nothing printed yet. Lines show here as the game prints them.");
     } catch (e) {
       // what was printed stays
       wait(off() ? "The server is off. Its console starts with it." : `${sentence(e?.message ?? e)}. Trying again.`);
@@ -678,17 +694,18 @@ function consoleSection(s) {
     ask({ do: "command", id: s.id, line: c }).catch(fail);
   });
   // the whole terminal in view, the command line with it
-  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); if (matchMedia("(pointer: fine)").matches) type(); tick(); });
+  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); if (matchMedia("(pointer: fine)").matches) type(); start(); });
   const all = btn("Copy all", async () => {
-    try { await navigator.clipboard.writeText(pre.textContent); toast("Console copied"); } catch { getSelection().selectAllChildren(pre); }
+    try { await navigator.clipboard.writeText(view?.text() ?? ""); toast("Console copied"); } catch { view?.all(); view?.focus(); }
   });
   // one black screen, the command typed on its last line; a click anywhere in
-  // it types there, unless it picked text to copy
-  const term = el("div", { className: "term", onclick: () => { if (getSelection().isCollapsed) type(); } }, pre, note,
+  // it types there, unless it marked text to copy, and so does a letter
+  const term = el("div", { className: "term", onclick: () => { if (!view?.pick) type(); } }, place, note,
     el("div", { className: "cmdline" }, el("span", { text: ">", ariaHidden: "true" }), line));
+  place.addEventListener("keydown", (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) type(); });
   const type = () => line.querySelector("input")?.focus({ preventScroll: true });
   const box = el("div", {}, term, el("div", { className: "row" }, all));
-  box.stop = () => { alive = false; };
+  box.stop = () => { alive = false; view?.close(); };
   return box;
 }
 

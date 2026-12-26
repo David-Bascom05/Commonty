@@ -25,7 +25,7 @@ const APP = `(() => {
   } } };
 })();`;
 
-const none = "No box has room now";
+const none = "No room right now";
 await look({
   app: APP,
   views: [
