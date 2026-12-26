@@ -157,18 +157,17 @@ pub struct TextTrack {
     pub unread: Option<String>,
 }
 
-/// How a track's blocks are stored: as they are, deflated, with their first
+/// How a track's blocks are stored: as they are, with their first
 /// bytes left out (kept once in the track), or in a way this cannot undo
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Enc {
     Plain,
-    Zlib,
     Strip(Vec<u8>),
     Unreadable(String),
 }
 
 // a track's ContentEncodings (0x6D80): the one compression that applies to
-// its blocks; anything else (encryption, several in a row, bzip2, lzo)
+// its blocks; anything else (encryption, several in a row, zlib, bzip2, lzo)
 // cannot be undone here, and is said
 fn encoding_of(track: &[u8]) -> Enc {
     let mut found = Vec::new();
@@ -220,7 +219,7 @@ fn encoding_of(track: &[u8]) -> Enc {
             // not for the blocks' data: nothing done to their text
             if scope & 1 == 0 { return Enc::Plain; }
             match (kind, algo) {
-                (0, 0) => Enc::Zlib,
+                (0, 0) => Enc::Unreadable("zlib compression".into()),
                 (0, 3) => Enc::Strip(settings),
                 (0, 1) => Enc::Unreadable("bzip2 compression".into()),
                 (0, 2) => Enc::Unreadable("lzo compression".into()),
@@ -415,7 +414,6 @@ fn block(f: &dyn At, at: u64, len: u64, dur: Option<u64>, cluster: u64, scale: u
     let Some(data) = f.read_at(at + skip, (len - skip) as usize) else { return };
     let data = match &t.enc {
         Enc::Plain => data,
-        Enc::Zlib => match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, MOST_BLOCK as usize) { Ok(d) => d, Err(_) => return },
         Enc::Strip(head) => [head.as_slice(), &data].concat(),
         // said by the track (`unread`), never shown as noise
         Enc::Unreadable(_) => return,

@@ -5,7 +5,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, size } from "../../app.js";
+import { invoke, fail, size, toast } from "../../app.js";
+import { currentSpace } from "../../space.js";
 import { appSettings, section, toggle, select } from "../appsettings.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
@@ -14,6 +15,27 @@ const ask = (action) => invoke("movies", { action: { space: null, ...action } })
 const LANGUAGES = ["eng", "fre", "ger", "spa", "ita", "por", "dut", "swe", "nor", "dan", "fin", "pol", "rus", "chi", "jpn", "kor", "ara", "hin", "tur", "gre", "heb"];
 function langName(code) {
   try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(code) || code; } catch { return code; }
+}
+
+// what was removed from the library the header shows, each with Restore
+function trash() {
+  const space = currentSpace()?.id ?? null;
+  const rows = el("div", { className: "card rows movies-trash" });
+  const none = () => rows.replaceChildren(el("c-row", { icon: "trash", title: "Trash is empty" }));
+  const day = (s) => new Date(s * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  ask({ space, do: "trashed" }).then(({ titles }) => {
+    if (!titles.length) { none(); return; }
+    rows.replaceChildren(...titles.map((t) => {
+      const back = el("button", { type: "button", className: "act", text: "Restore", ariaLabel: `Restore ${t.name}` });
+      const row = el("c-row", { icon: "film", title: t.year ? `${t.name} (${t.year})` : t.name, meta: `Removed ${day(t.trashed)}`, end: back });
+      back.addEventListener("click", () => {
+        back.disabled = true;
+        ask({ space, do: "restore", id: t.id }).then(() => { row.remove(); if (!rows.children.length) none(); toast(`${t.name} restored`); }, (e) => { back.disabled = false; fail(e); });
+      });
+      return row;
+    }));
+  }).catch((e) => { rows.replaceChildren(el("c-row", { icon: "trash", title: "Trash could not be read" })); fail(e); });
+  return rows;
 }
 
 export const moviesSettings = appSettings({ app: "movies", label: "Movies", load: async () => {
@@ -41,6 +63,7 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
       el("c-row", { icon: "down", title: "Episodes kept ahead", end: select("Episodes kept ahead",
         [1, 2, 3, 4, 5, 8, 10].map((n) => [String(n), String(n)]), String(p.ahead), (v) => save({ autoRemove: p.autoRemove, ahead: Number(v) })) }),
       here),
+    el("section", { className: "sect" }, el("h2", { text: "Trash" }), trash()),
   ];
 } });
 

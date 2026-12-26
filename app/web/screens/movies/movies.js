@@ -451,9 +451,11 @@ function under(on) {
 
 async function remove(t) {
   try {
-    await ask({ do: "trash", id: t.id });
+    // (Undo is for this library, whichever is shown by then)
+    const space = spaceId();
+    await ask({ space, do: "trash", id: t.id });
     closeRibbon();
-    toast(`${t.name} moved to Trash`);
+    toast(`${t.name} moved to Trash`, "", () => ask({ space, do: "restore", id: t.id }).then(() => go("movies")).catch(fail));
     go("movies");
   } catch (e) { fail(e); }
 }

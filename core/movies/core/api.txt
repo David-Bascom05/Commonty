@@ -89,6 +89,7 @@ crate::library: impl Library :: pub fn seasons(&self, show: &str) -> Vec<u32>
 crate::library: impl Library :: pub fn shows(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn titles(&self) -> impl Iterator<Item = &Title>
 crate::library: impl Library :: pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn trashed(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn videos_of<'a>(&'a self, title: &str) -> impl Iterator<Item = &'a Video> + 'a
 crate::library: pub fn is_subtitle(name: &str) -> bool
 crate::library: pub fn is_video(name: &str) -> bool

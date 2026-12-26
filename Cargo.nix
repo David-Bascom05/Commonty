@@ -9874,12 +9874,6 @@ rec {
         libName = "commonty_movies_core";
         dependencies = [
           {
-            name = "miniz_oxide";
-            packageId = "miniz_oxide 0.9.1";
-            usesDefaultFeatures = false;
-            features = [ "with-alloc" ];
-          }
-          {
             name = "regex";
             packageId = "regex";
           }

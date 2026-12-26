@@ -95,13 +95,12 @@ fn a_text_track_of_a_matroska_file_is_read_with_its_times() {
 }
 
 #[test]
-fn a_zlib_compressed_text_track_is_read() {
+fn a_zlib_compressed_text_track_says_so_and_shows_no_noise() {
     // mkvmerge made these by default until 2013: each block's text deflated
-    let z = |s: &str| miniz_oxide::deflate::compress_to_vec_zlib(s.as_bytes(), 6);
-    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 1000, 2000, &z("Hello\nthere")), cue(2, 4000, 1000, &z("Again"))])]);
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 1000, 2000, b"x\x9cK\xcc\x05\x00")])]);
     let t = mkv_text(&Mem(file));
-    assert_eq!(words(&t[0]), [(1000, "Hello\nthere"), (4000, "Again")]);
-    assert_eq!(t[0].unread, None);
+    assert!(t[0].cues.is_empty(), "no cue made of compressed bytes");
+    assert_eq!(t[0].unread.as_deref(), Some("zlib compression"));
 }
 
 #[test]
@@ -122,15 +121,6 @@ fn a_track_compressed_in_a_way_this_cannot_undo_says_so_and_shows_no_noise() {
     assert_eq!(t[0].unread.as_deref(), Some("bzip2 compression"));
     assert_eq!(words(&t[1]), [(1000, "Hallo")]);
     assert_eq!(t[1].unread, None);
-}
-
-#[test]
-fn a_bomb_of_a_compressed_cue_is_not_inflated() {
-    let big = vec![b'a'; 50 << 20];
-    let z = miniz_oxide::deflate::compress_to_vec_zlib(&big, 9);
-    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 0, 1000, &z)])]);
-    let t = mkv_text(&Mem(file));
-    assert!(t[0].cues.iter().all(|c| c.text.len() <= 64 << 10), "a cue is a few lines");
 }
 
 #[test]

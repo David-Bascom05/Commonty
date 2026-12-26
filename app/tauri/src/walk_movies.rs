@@ -99,6 +99,8 @@ struct Film {
     subs: Vec<(String, String)>,
 }
 const FILM: u32 = 9;
+// what the walk removed and has not brought back
+static TRASHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The film read once, behind the walk's start (a real film's subtitles
 /// take a while to read), so the library's first paint never waits on it.
 pub fn ready() { let _ = film(); }
@@ -174,6 +176,9 @@ fn library() -> Value {
         file.insert(id(FILM), film_video(f));
         films.insert(0, id(FILM));
     }
+    let gone = TRASHED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for t in &gone { titles.remove(t); file.remove(t); }
+    films.retain(|t| !gone.contains(t));
     let ep = episodes().into_iter().find(|e| e["place"]["started"] == true).unwrap_or_default();
     // part-way watched, newest first, as Continue watching is (library.rs)
     let mut going: Vec<(i64, Value)> = file.values().filter(|v| v["place"]["started"] == true).map(|v| (v["place"]["when"].as_i64().unwrap_or(0), json!({ "title": v["title"], "video": v }))).collect();
@@ -281,6 +286,16 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }
+        "trash" => {
+            TRASHED.lock().unwrap_or_else(|e| e.into_inner()).push(action["id"].as_str().ok_or("which one")?.into());
+            Ok(json!({ "ok": true }))
+        }
+        "restore" => {
+            TRASHED.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| action["id"] != t.as_str());
+            Ok(json!({ "ok": true }))
+        }
+        "trashed" => Ok(json!({ "titles": TRASHED.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter_map(|t| FILMS.iter().find(|f| id(f.0) == *t)).map(|(n, name, year)| json!({ "id": id(*n), "kind": "film", "name": name, "year": year, "trashed": 1_764_000_000 })).collect::<Vec<_>>() })),
         "walkFrame" => frame_psnr(action),
         // the conversions running now and the ones asked for in all
         "convertCounts" => Ok(json!({ "running": LIVE.lock().unwrap_or_else(|e| e.into_inner()).len(), "asked": ASKED.load(Ordering::SeqCst) })),

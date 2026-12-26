@@ -74,7 +74,8 @@ only opaque, padded objects.
 - Phone-friendly copies (`movies/c/<id>`), when made (Playing).
 - Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
   and ones found later (Subtitles).
-- Trash: removing a title or a file moves it to Movies' Trash, kept for the
+- Trash: removing a title says so with Undo, and Settings, Movies lists what
+  was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
   counted again just before).
@@ -389,10 +390,9 @@ that made them).
 M7:
 
 - Embedded text tracks of a Matroska file (SRT, ASS and WebVTT; also the
-  ones its maker compressed, zlib or header-stripped, as mkvmerge did until
-  2013) are read by the device at import and shown by the page as WebVTT
+  ones its maker header-stripped) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
-  this cannot undo (bzip2, lzo, encryption) and the text tracks of an MP4
+  this cannot undo (zlib, as mkvmerge wrote until 2013, bzip2, lzo, encryption) and the text tracks of an MP4
   (mov_text, not read) are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
   says so, it never shows nothing.
