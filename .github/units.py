@@ -68,7 +68,7 @@ SCREENS = {
     "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
-SCREENS |= {"app/web/shared/preview": ["git"], "app/web/shared/photo": ["photos"],
+SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": ["photos"],
             "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
@@ -271,10 +271,11 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-25
-SHARDS = 3
-SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
-           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215}
+# these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
+# own window)
+SHARDS = 5
+SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
+           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
