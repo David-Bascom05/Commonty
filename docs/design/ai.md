@@ -1210,6 +1210,10 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | A member passing base-share requests off as earned | Earned and base tokens are under separate keys; the box schedules by the key that checks | A base token presented as earned fails the earned key's check and is refused |
 | A box serving others past its owner's cap | The front counts slots per class against the owner's signed cap | With a half cap, the third of four slots for others is refused while the owner's request still runs |
 | A web page reaching the OpenAI-compatible endpoint | Loopback only; `Host` must be the loopback name and port; no CORS headers; a key in every request | A request with a foreign `Host` (DNS rebinding) and a browser preflight: refused, no CORS header answered |
+| Another account's address opened by this one's switch | The switch is the account's own on this device; an address belongs to the sitting that opened it | A second account unlocked in the same run: nothing opens, and its off leaves the first one's |
+| A ChatGPT sign-in taken over at its callback | Loopback only while it is waited for; `Host` and `state` checked, one answer taken; PKCE; the id token's `nonce` and `aud` checked; the client id never changes | A visit with another `state` or `Host` gets nothing and asks nothing of OpenAI; after the one answer the port is closed; a lock or Cancel closes it |
+| A ChatGPT token leaking | The refresh token sealed under a salt of its own, the access token in memory only; sent to OpenAI's own hosts only; errors carry OpenAI's short code and nothing else of an answer | Every file of the device and what the page gets are scanned for both; a revocation address on another host is not used |
+| A ChatGPT sign-in outliving its device or its sign-out | Its salt goes from storage with every version; the token is revoked; a removed device's by another device of the account | Signed out: no salt is left and OpenAI is asked to end it; a device removed: its file is gone and its token revoked |
 
 ## Build plan
 

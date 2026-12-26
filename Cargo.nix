@@ -5865,7 +5865,9 @@ rec {
             packageId = "proptest";
           }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "testing" ];
       };
       "commonty-ai-device" = rec {
         crateName = "commonty-ai-device";
@@ -6497,6 +6499,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }
@@ -6517,6 +6524,11 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-ai";
+            packageId = "commonty-ai";
+            features = [ "testing" ];
+          }
           {
             name = "commonty-ai-device";
             packageId = "commonty-ai-device";
