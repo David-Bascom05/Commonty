@@ -23,6 +23,7 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_files;
 mod walk_games;
 mod walk_projects;
 mod walk_computers;
@@ -114,6 +115,7 @@ fn handler() -> Handler {
         commands::projects,
         commands::passwords,
         commands::explain,
+        commands::files,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -237,7 +239,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, and an open page, attach.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -247,6 +249,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    device.upload_dropped(paths.clone());
                     "'dropped'"
                 }
                 _ => return,

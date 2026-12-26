@@ -1,7 +1,7 @@
 //! What Dictation keeps, on a real device: none of it shows in Files, and a folder the
 //! person calls `dictation` stays theirs (docs/design/dictation.md, What is kept, and where).
 use super::*;
-use commonty_app_core::apps::hidden_from_files;
+use commonty_app_core::names::{keeper, shown};
 use commonty_app_device::testing::{PIN, alone};
 use commonty_voice::history::Record;
 use std::collections::BTreeSet;
@@ -51,12 +51,13 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
     assert_eq!(kinds, every);
     // as the boxes and every other device get them
     for name in &kept {
-        assert!(hidden_from_files(name), "{name}");
+        assert!(keeper(name).is_some(), "{name}");
+        assert_eq!(commonty_app_core::names::find(name, |n| (n == name).then(|| name.clone())), None, "found by no name in Files or its search");
         let bytes = Own::new(&d).get(name).unwrap();
         d.with_client_mut(|c| c.put(name, &bytes).map(drop).map_err(|e| e.to_string())).unwrap();
     }
-    let shown: BTreeSet<String> = d.personal_things().unwrap().into_iter().map(|t| t.name).collect();
-    assert_eq!(shown, theirs.iter().map(|n| n.to_string()).collect());
+    let seen: BTreeSet<String> = d.personal_things().unwrap().into_iter().map(|t| shown(&t.name)).collect();
+    assert_eq!(seen, theirs.iter().map(|n| n.to_string()).collect());
 
     // cleared, and the person's own is neither read nor touched
     let own = Own::new(&d);
