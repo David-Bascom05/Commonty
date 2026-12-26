@@ -28,7 +28,8 @@
 // WORKER_SEED and WORKER_KEY (hex: the hold's own Ed25519 key; devices
 // believe sender checks only under it), NOTICE_FROM, LINK_ORIGIN (invite
 // links must start with it), CF_ACCOUNT and CF_API_TOKEN (Email Routing
-// destination addresses: read and write), CF_API (tests), PUSH_VAPID (JWK:
+// destination addresses: read and write), CF_API (tests), ABUSE_TO (the
+// usernames that get mail to abuse@, by commas; without it, it bounces), PUSH_VAPID (JWK:
 // the VAPID key wakes are signed with) and PUSH_SUBJECT (its contact).
 //
 // Wakes: a member's device may leave a push address (op "push", signed by
@@ -1344,6 +1345,11 @@ const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
 const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
 
+// the members a reserved address is handed to; null for any other address
+const handedTo = (env, local) => (local === 'abuse'
+  ? [...new Set(String(env.ABUSE_TO ?? '').split(',').map((n) => lower(n.trim())).filter((n) => kind(n) === 'username'))]
+  : null);
+
 export async function receive(message, env) {
   const address = lower(String(message.to ?? ''));
   const at = address.lastIndexOf('@');
@@ -1356,21 +1362,28 @@ export async function receive(message, env) {
     message.setReject('Message too large: 25 MB at most');
     return;
   }
-  const found = await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(local)}`)).json();
+  const members = handedTo(env, local);
+  if (!members) {
+    const refused = await hand(message, env, local, local, message.raw);
+    if (refused) message.setReject(refused);
+    return;
+  }
+  // read once, handed to each; one member who cannot take it stops no other
+  const raw = members.length ? await new Response(message.raw).arrayBuffer() : null;
+  const came = await Promise.allSettled(members.map((name) => hand(message, env, local, name, raw)));
+  if (came.some((c) => c.status === 'fulfilled' && c.value === null)) return;
+  const failed = came.find((c) => c.status === 'rejected');
+  if (failed) throw failed.reason;
+  message.setReject(came[0]?.value ?? 'No such address here');
+}
+
+// a message for `local` into the hold of who `name` is; why not, or null
+async function hand(message, env, local, name, raw) {
+  const found = await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(name)}`)).json();
   // nobody holds it, the alias is switched off, or the account has no mail key yet
-  if (!found) {
-    message.setReject('No such address here');
-    return;
-  }
-  if (!found.mail) {
-    message.setReject('No such address here');
-    return;
-  }
+  if (!found?.mail) return 'No such address here';
   // banned: no new mail goes in (accounts.md, Bans and download access)
-  if (!policyAllows(found.policy, 'write', now(), found.issued)) {
-    message.setReject('This account is not accepting new mail');
-    return;
-  }
+  if (!policyAllows(found.policy, 'write', now(), found.issued)) return 'This account is not accepting new mail';
   const summary = {
     from: field(message.headers.get('from')),
     sender: field(message.from),
@@ -1382,7 +1395,7 @@ export async function receive(message, env) {
   };
   const answer = await hold(env, found.account).fetch('https://mail/internal/receive', {
     method: 'POST',
-    body: message.raw,
+    body: raw,
     duplex: 'half',
     headers: {
       'x-mail': JSON.stringify({ gen: found.mail.gen, key: found.mail.key, summary }),
@@ -1390,12 +1403,10 @@ export async function receive(message, env) {
       'x-account': JSON.stringify({ id: found.account, devices: found.devices }),
     },
   });
-  if (answer.status === 413) {
-    message.setReject('Message too large: 25 MB at most');
-    return;
-  }
+  if (answer.status === 413) return 'Message too large: 25 MB at most';
   // anything else is Cloudflare's to retry: the sender sees a delay, not a bounce
   if (!answer.ok) throw new Error(`the hold refused: ${answer.status}`);
+  return null;
 }
 
 // a box's socket on an account's hold: signed as the hold's other requests,
