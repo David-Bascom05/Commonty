@@ -20,7 +20,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
 | Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** from the popup and its shortcut | Right-click | S | 1 |
-| One-time codes with the login, also in split boxes | Codes shown in the app (SHA-1 only) | Codes made in the shared part, all kinds | M | 1 |
+| One-time codes with the login, also in split boxes | **Built**, all kinds; the app's own screen still knows SHA-1 only | The screen to use the shared part | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
 | Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
 | Signs in by itself after a fill; can be off, for all or one item | No | A setting; the send button | S | 1 (question 2) |

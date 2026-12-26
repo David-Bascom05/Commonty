@@ -10,6 +10,7 @@ pub mod cipher;
 pub mod draft;
 pub mod crypto;
 pub mod emergency;
+pub mod codes;
 pub mod fit;
 pub mod rush;
 pub mod hub;

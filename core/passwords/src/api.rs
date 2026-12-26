@@ -393,22 +393,28 @@ impl Api {
                 }
                 return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
             }
-            Some("fill") => {
+            Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let id = id()?;
                 let r = o.vault.items.get(&id).ok_or("no such login")?;
                 let sure = action["near"] == true;
-                crate::fit::may(r, &page, sure)?;
+                match what {
+                    "code" => crate::fit::has_code(r, &page, sure)?,
+                    _ => crate::fit::may(r, &page, sure)?,
+                }
                 // a browser that asks for one login after another is not a person filling forms
                 let now = Instant::now();
                 if let Err(h) = o.rush.login(now, &id) {
                     return crate::rush::say(h);
                 }
-                let proved = o.rush.take(now, &id, &page.host);
+                let proved = o.rush.take(now, &id, &page.host, what);
                 if crate::fit::asks(r) && !proved {
                     return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
                 }
-                return crate::fit::values(r, &page, sure, proved);
+                return match what {
+                    "code" => crate::fit::code(r, &page, sure, proved, (crate::vault::now_ms() / 1000) as u64),
+                    _ => crate::fit::values(r, &page, sure, proved),
+                };
             }
             Some("answered") => {
                 use crate::rush::Many;

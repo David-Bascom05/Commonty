@@ -62,7 +62,7 @@ pub struct Rush {
     minute: Seen,
     hour: Seen,
     no: Option<Instant>,
-    given: Option<(Instant, String, String)>,
+    given: Option<(Instant, String, String, Vec<String>)>,
 }
 
 impl Rush {
@@ -107,12 +107,22 @@ impl Rush {
 
     /// The person gave the PIN for one login on one site
     pub fn given(&mut self, now: Instant, id: &str, host: &str) {
-        self.given = Some((now, id.into(), host.into()));
+        self.given = Some((now, id.into(), host.into(), Vec::new()));
     }
 
-    /// Whether they did, just now; good for one time
-    pub fn take(&mut self, now: Instant, id: &str, host: &str) -> bool {
-        matches!(self.given.take(), Some((t, i, h)) if i == id && h == host && now.duration_since(t) < GIVEN)
+    /// Whether they did, just now: good for one time for each thing one form
+    /// takes, the login itself and its code
+    pub fn take(&mut self, now: Instant, id: &str, host: &str, what: &str) -> bool {
+        match self.given.as_mut() {
+            Some((t, i, h, had)) if i == id && h == host && now.duration_since(*t) < GIVEN && !had.iter().any(|w| w == what) => {
+                had.push(what.into());
+                true
+            }
+            _ => {
+                self.given = None;
+                false
+            }
+        }
     }
 }
 
@@ -165,15 +175,18 @@ mod tests {
     #[test]
     fn a_pin_is_good_for_one_login_on_one_site_once() {
         let (mut r, t) = (Rush::default(), Instant::now());
-        assert!(!r.take(t, "a", "x.example"));
+        assert!(!r.take(t, "a", "x.example", "fill"));
         r.given(t, "a", "x.example");
-        assert!(!r.take(t, "b", "x.example"));
-        assert!(!r.take(t, "a", "x.example"), "gone with the wrong one");
+        assert!(!r.take(t, "b", "x.example", "fill"));
+        assert!(!r.take(t, "a", "x.example", "fill"), "gone with the wrong one");
         r.given(t, "a", "x.example");
-        assert!(!r.take(t, "a", "y.example"));
+        assert!(!r.take(t, "a", "y.example", "fill"));
         r.given(t, "a", "x.example");
-        assert!(r.take(t, "a", "x.example") && !r.take(t, "a", "x.example"));
+        assert!(r.take(t, "a", "x.example", "fill") && !r.take(t, "a", "x.example", "fill"));
         r.given(t, "a", "x.example");
-        assert!(!r.take(t + GIVEN, "a", "x.example"));
+        assert!(!r.take(t + GIVEN, "a", "x.example", "fill"));
+        r.given(t, "a", "x.example");
+        assert!(r.take(t, "a", "x.example", "fill") && r.take(t, "a", "x.example", "code"), "one form's two parts");
+        assert!(!r.take(t, "a", "x.example", "code") && !r.take(t, "a", "x.example", "fill"));
     }
 }

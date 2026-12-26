@@ -406,6 +406,14 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// that login's one-time code now, by the same rules; never its secret
+    #[serde(rename = "passwords.code")]
+    PasswordsCode {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
     /// whether a login just sent on that site is new, changed or kept already
     #[serde(rename = "passwords.known")]
     PasswordsKnown { origin: String, user: String, password: String },
@@ -753,7 +761,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -769,7 +777,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -842,6 +850,7 @@ impl Request {
             ComputersSign { .. } => "computers.sign",
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
+            PasswordsCode { .. } => "passwords.code",
             PasswordsKnown { .. } => "passwords.known",
             PasswordsKeep { .. } => "passwords.keep",
             PasswordsOpen => "passwords.open",
@@ -1174,7 +1183,7 @@ impl Request {
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
-            PasswordsFill { origin, id, .. } => {
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)
             }

@@ -150,7 +150,7 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Valu
                 Fit::Near(h) => Some(h),
             };
             let name = r["name"].as_str().unwrap_or_default().to_string();
-            let v = json!({ "id": r["id"], "name": name, "user": r["login"]["username"].as_str().unwrap_or_default(), "near": near, "open": page.open(), "asks": asks(r) });
+            let v = json!({ "id": r["id"], "name": name, "user": r["login"]["username"].as_str().unwrap_or_default(), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some() });
             Some((near.is_some(), r["favorite"] != true, name.to_lowercase(), v))
         })
         .collect();
@@ -158,14 +158,37 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Valu
     out.into_iter().map(|x| x.3).collect()
 }
 
+fn codes(r: &Value) -> Option<crate::codes::Codes> {
+    crate::codes::Codes::read(r["login"]["totp"].as_str()?)
+}
+
+/// Whether there is a one-time code of this login for `page`
+pub fn has_code(r: &Value, page: &Site, sure: bool) -> Result<(), String> {
+    may(r, page, sure)?;
+    codes(r).map(|_| ()).ok_or_else(|| "this login has no one-time codes".into())
+}
+
+/// One login's one-time code for `page` at a time (seconds since 1970), by
+/// the same rules as its password; never the secret it is made from
+pub fn code(r: &Value, page: &Site, sure: bool, proved: bool, secs: u64) -> Result<Value, String> {
+    may(r, page, sure)?;
+    told(r, proved)?;
+    Ok(json!({ "code": codes(r).ok_or("this login has no one-time codes")?.at(secs) }))
+}
+
 /// One login's user name and password for `page`. `proved`: the PIN was given
 /// for it just now, in the app
 pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String> {
     may(r, page, sure)?;
+    told(r, proved)?;
+    Ok(json!({ "username": r["login"]["username"], "password": r["login"]["password"] }))
+}
+
+fn told(r: &Value, proved: bool) -> Result<(), String> {
     if asks(r) && !proved {
         return Err("this login asks for the PIN each time: open it in Commonty".into());
     }
-    Ok(json!({ "username": r["login"]["username"], "password": r["login"]["password"] }))
+    Ok(())
 }
 
 /// Whether a login may be filled on `page`, looked at again before anything
@@ -299,6 +322,27 @@ mod tests {
             assert!(changed(&r, &Site::origin(o).unwrap(), "", "x", "now").is_err(), "{o}");
         }
         assert!(changed(&made("a", "ana", "one", json!({ "reprompt": 1 })), &page, "", "x", "now").is_err());
+    }
+
+    #[test]
+    fn a_code_is_given_as_a_password_is_and_never_its_secret() {
+        // the standard's own example (RFC 6238): "12345678901234567890"
+        let kept = "GEZDGNBVGY3TQOJQ".repeat(2);
+        let mut r = made("a", "ana", "one", json!({}));
+        let page = Site::origin("https://shop.example").unwrap();
+        assert!(code(&r, &page, false, false, 59).is_err(), "none kept");
+        assert_eq!(list([&r].into_iter(), &page)[0]["code"], false);
+        r["login"]["totp"] = kept.as_str().into();
+        assert_eq!(code(&r, &page, false, false, 59).unwrap(), json!({ "code": "287082" }));
+        let l = list([&r].into_iter(), &page);
+        assert!(l[0]["code"] == true && !l[0].to_string().contains(&kept));
+        assert!(!values(&r, &page, false, false).unwrap().to_string().contains(&kept));
+        let sub = Site::origin("https://login.shop.example").unwrap();
+        assert!(code(&r, &sub, false, false, 59).is_err() && code(&r, &sub, true, false, 59).is_ok());
+        assert!(code(&r, &Site::origin("https://evil.example").unwrap(), true, false, 59).is_err());
+        r["reprompt"] = 1.into();
+        assert!(code(&r, &page, true, false, 59).is_err());
+        assert!(code(&r, &page, false, true, 59).is_ok(), "after the PIN");
     }
 
     #[test]

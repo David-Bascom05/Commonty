@@ -55,6 +55,7 @@ impl Backend for StandIn {
         let action = match req {
             Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
             _ => return Err("not in this stand-in".into()),
@@ -80,18 +81,24 @@ impl StandIn {
                 Err(h) => rush::say(h),
                 Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
-            Some("fill") => {
+            Some(what @ ("fill" | "code")) => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let sure = a["near"] == true;
-                fit::may(r, &page, sure)?;
+                match what {
+                    "code" => fit::has_code(r, &page, sure)?,
+                    _ => fit::may(r, &page, sure)?,
+                }
                 if let Err(h) = asked.login(now, id) {
                     return rush::say(h);
                 }
-                let proved = asked.take(now, id, &page.host);
+                let proved = asked.take(now, id, &page.host, what);
                 if fit::asks(r) && !proved {
                     return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
                 }
-                fit::values(r, &page, sure, proved)
+                match what {
+                    "code" => fit::code(r, &page, sure, proved, 59),
+                    _ => fit::values(r, &page, sure, proved),
+                }
             }
             Some("known") => match asked.site(now, &page.host) {
                 Err(h) => rush::say(h),
@@ -134,8 +141,12 @@ fn main() -> io::Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let [socket, command] = &args[..] else { return Err(io::Error::other("passwords_stand_in <socket> <commonty-cli>")) };
     peer::init_known(Known::system().with([command.clone()]));
+    // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
+    let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
+    ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let mut safe = login("safe", "Safe", "sam", "https://safe.test");
     safe["reprompt"] = 1.into();
+    safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let b = Arc::new(StandIn {
         unlocked: AtomicBool::new(false),
         epoch: AtomicU64::new(1),
@@ -144,7 +155,7 @@ fn main() -> io::Result<()> {
         open: AtomicBool::new(true),
         rush: Mutex::default(),
         items: Mutex::new(vec![
-            login("ana", "Library, Ana", "ana.moreno", "https://library.test"),
+            ana,
             login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
             login("bank", "Bank", "4471", "https://bank.test"),
             login("plain", "Plain", "pia", "http://plain.test"),
