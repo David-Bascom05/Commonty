@@ -169,3 +169,35 @@ fn code_search_finds_words_and_phrases() {
     assert_eq!(all.code("parse path:src", 1, &open).total, 1);
     assert_eq!(all.code("owner:bob parse", 1, &open).total, 0);
 }
+
+// what a viewer reads beside a file: plain files of one commit, whatever the
+// branch says since, and never the way a link points
+#[cfg(unix)]
+#[test]
+fn files_of_one_commit_and_no_links() {
+    let (t, _) = made();
+    let d = t.path();
+    std::os::unix::fs::symlink("../README.md", d.join("docs/link.md")).unwrap();
+    std::os::unix::fs::symlink("docs", d.join("way")).unwrap();
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "Links"]);
+    let r = Repo::open(d).unwrap();
+    let files = r.beside(None, "main").unwrap();
+    write(d, "README.md", b"later");
+    git(d, &["commit", "-q", "-am", "Later"]);
+    let get = |p: &str| files.get(p, 1000).unwrap();
+    assert_eq!(files.commit, git(d, &["rev-parse", "HEAD^"]));
+    assert_eq!(get("README.md").as_deref(), Some(&b"# Demo\n\nA small repository.\n"[..]));
+    assert!(get("docs/notes.txt").is_some());
+    for none in ["docs/link.md", "way/notes.txt", "way", "docs", "", "none.md", "README.md/x"] {
+        assert!(get(none).is_none(), "{none}");
+    }
+    // a folder's plain files by name, and none of a link to it
+    assert_eq!(get("docs/").as_deref(), Some(&b"notes.txt"[..]));
+    for none in ["way/", "README.md/", "none/"] {
+        assert!(get(none).is_none(), "{none}");
+    }
+    assert!(files.get("../", 1000).is_err());
+    assert!(files.get("../README.md", 1000).is_err());
+    assert!(files.get("README.md", 5).unwrap().is_none());
+}

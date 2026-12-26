@@ -13,13 +13,33 @@ let
   fetched = fetchgit {
     url = said "FROM";
     rev = said "AT";
-    sparseCheckout = map (c: "kernel/forge-${c}") (lib.splitString " " (said "HAS"));
-    hash = "sha256-6zpwAmerDcIS9IECzCsn7QuuPXfQFEiNLM3oreS8rb8=";
+    nonConeMode = true;
+    sparseCheckout = [
+      "/Cargo.toml"
+      "/LICENSE"
+    ]
+    ++ lib.concatMap (
+      c:
+      [ "/${c}/" ]
+      ++ map (no: "!/${c}/${no}/") [
+        "tests"
+        "examples"
+        "benches"
+        "stdparts/third_party"
+        "stdparts/resolutions"
+        "data/tooling"
+        "data/presses"
+        "data/benchmarks"
+      ]
+    ) (lib.splitString " " (said "HAS"))
+    ++ [ "!/kernel/forge-vendor/data/" ];
+    hash = "sha256-7Dk1wHhVe1MbWh3vOh0Wp886Im4c6pjMNQp3XNYr1uE=";
   };
   forgecad = applyPatches {
     name = "forgecad";
     src = fetched;
     patches = [ ./forgecad.patch ];
+    postPatch = "sed -i -E '${said "WITHOUT"}' ${said "MATERIALS"}";
   };
 in
 rustPlatform.buildRustPackage {

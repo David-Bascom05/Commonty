@@ -8,7 +8,7 @@ import { Bad } from "./bytes.js";
 
 const KEYWORDS = new Set("shared param fn for in if else return expect and or not true false sketch path at component drawing harness".split(" "));
 // what a file is, by the word one of its lines opens with
-const KINDS = { assembly: "Assembly", robot: "Robot", machining: "Machining", schematic: "Schematic", symbol_library: "Symbol library", pcb: "Board", footprint_library: "Footprint library", drawing: "Drawing", harness: "Harness" };
+const KINDS = { assembly: "Assembly", robot: "Robot", machining: "Machining", schematic: "Schematic", symbol_library: "Symbol library", pcb: "Board", footprint_library: "Footprint library", drawing: "Drawing", harness: "Harness", urdf: "URDF setup", structural: "Structural study" };
 const MOST_BYTES_FG = 4 << 20, MOST_LINES = 50_000, MOST_PARAMS = 5_000;
 const LONG = "This file is too long to be shown in colour.";
 
@@ -29,6 +29,22 @@ export function words(line) {
   return out;
 }
 
+// the kind a document says it is, null for a part, which says nothing
+function said(lines) {
+  for (const s of lines) {
+    const first = /^([a-z_]+)(?=\s*(?:[({"\w]|#|$))/.exec(s)?.[1];
+    if (first && Object.hasOwn(KINDS, first)) return KINDS[first];
+  }
+  return null;
+}
+
+// Whether a document's shape is a solid's, by its start: a drawing, a
+// schematic, a board and their like have none
+export function solid(start) {
+  const kind = said(new TextDecoder().decode(start).split(/\r?\n/));
+  return !kind || kind === "Assembly";
+}
+
 // { kind, lines, params: [{ of, name, value, note, line }] }: `of` the feature
 // a parameter belongs to, null for one all may read
 export function fg(b) {
@@ -36,18 +52,17 @@ export function fg(b) {
   const text = new TextDecoder().decode(b), lines = text.split(/\r?\n/);
   if (lines.length > 1 && !lines[lines.length - 1]) lines.pop();
   if (lines.length > MOST_LINES || lines.some((l) => l.length > 20_000)) throw new Bad(LONG);
-  let kind = null, parts = false;
+  let parts = false;
   const params = [], read = lines.map(words);
   read.forEach((line, i) => {
-    const s = lines[i], first = /^([a-z_]+)(?=\s*(?:[({"\w]|#|$))/.exec(s)?.[1];
-    if (!kind && first && Object.hasOwn(KINDS, first)) kind = KINDS[first];
+    const s = lines[i];
     if (/^\w+\s*=\s*part\s*\(\s*(?:file\s*:\s*)?"/.test(s)) parts = true;
     const p = /^\s*(shared|param)\s+([\w.]+(?:\[[^\]]*\])?(?:\.\w+)*)\s*=\s*/.exec(s);
     if (!p || params.length >= MOST_PARAMS) return;
     const note = line[line.length - 1][0] === "c" ? line[line.length - 1][1] : "", cut = p[2].lastIndexOf(".");
     params.push({ of: cut < 0 ? null : p[2].slice(0, cut), name: p[2].slice(cut + 1), value: s.slice(p[0].length, s.length - note.length).trim(), note: note.replace(/^#+\s*/, ""), line: i });
   });
-  return { kind: kind ?? (parts ? "Assembly" : "Part"), lines: read, params };
+  return { kind: said(lines) ?? (parts ? "Assembly" : "Part"), lines: read, params };
 }
 
 // The file a string names, from the folder of the file it is in: null where it

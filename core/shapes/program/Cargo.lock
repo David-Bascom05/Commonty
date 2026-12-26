@@ -6,6 +6,9 @@ version = 4
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
+ "forge-dirs",
+ "forge-lang",
+ "forge-material",
  "forge-math",
  "forge-step",
  "forge-topo",
@@ -13,12 +16,102 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-agent"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-dirs",
+ "forge-font",
+ "forge-geom",
+ "forge-math",
+ "forge-mesh",
+ "forge-model",
+ "forge-ops",
+ "forge-sketch",
+ "forge-step",
+ "forge-topo",
+]
+
+[[package]]
 name = "forge-alloc"
 version = "0.1.0"
 
 [[package]]
+name = "forge-asm"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-geom",
+ "forge-math",
+ "forge-mesh",
+ "forge-step",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-bb"
+version = "0.1.0"
+
+[[package]]
+name = "forge-bool"
+version = "0.1.0"
+dependencies = [
+ "forge-geom",
+ "forge-math",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-brake"
+version = "0.1.0"
+dependencies = [
+ "forge-bb",
+ "forge-math",
+ "forge-mesh",
+ "forge-ops",
+ "forge-sheet",
+ "forge-vendor",
+]
+
+[[package]]
+name = "forge-cam-geom"
+version = "0.1.0"
+dependencies = [
+ "forge-math",
+ "forge-num",
+]
+
+[[package]]
 name = "forge-dirs"
 version = "0.1.0"
+
+[[package]]
+name = "forge-draw"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-dwg",
+ "forge-geom",
+ "forge-math",
+ "forge-mesh",
+ "forge-ops",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-dwg"
+version = "0.1.0"
+dependencies = [
+ "forge-font",
+ "forge-math",
+]
+
+[[package]]
+name = "forge-font"
+version = "0.1.0"
+dependencies = [
+ "forge-math",
+]
 
 [[package]]
 name = "forge-geom"
@@ -32,6 +125,80 @@ name = "forge-git"
 version = "0.1.0"
 dependencies = [
  "forge-dirs",
+]
+
+[[package]]
+name = "forge-gpu"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-math",
+]
+
+[[package]]
+name = "forge-harness"
+version = "0.1.0"
+dependencies = [
+ "forge-geom",
+ "forge-math",
+ "forge-ops",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-history"
+version = "0.1.0"
+dependencies = [
+ "forge-agent",
+ "forge-dirs",
+ "forge-git",
+ "forge-math",
+]
+
+[[package]]
+name = "forge-keep"
+version = "0.1.0"
+
+[[package]]
+name = "forge-lang"
+version = "0.1.0"
+dependencies = [
+ "forge-agent",
+ "forge-asm",
+ "forge-bool",
+ "forge-brake",
+ "forge-cam-geom",
+ "forge-dirs",
+ "forge-draw",
+ "forge-dwg",
+ "forge-font",
+ "forge-geom",
+ "forge-git",
+ "forge-harness",
+ "forge-history",
+ "forge-keep",
+ "forge-material",
+ "forge-math",
+ "forge-mesh",
+ "forge-model",
+ "forge-ops",
+ "forge-sheet",
+ "forge-simplify",
+ "forge-sketch",
+ "forge-step",
+ "forge-thermo",
+ "forge-topo",
+ "forge-units",
+ "forge-vendor",
+ "forge-weld",
+]
+
+[[package]]
+name = "forge-material"
+version = "0.1.0"
+dependencies = [
+ "forge-dirs",
+ "forge-math",
 ]
 
 [[package]]
@@ -54,12 +221,76 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-model"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-font",
+ "forge-geom",
+ "forge-gpu",
+ "forge-math",
+ "forge-ops",
+ "forge-sketch",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-num"
+version = "0.1.0"
+dependencies = [
+ "forge-num-core",
+]
+
+[[package]]
 name = "forge-num-core"
 version = "0.1.0"
 
 [[package]]
+name = "forge-ops"
+version = "0.1.0"
+dependencies = [
+ "forge-geom",
+ "forge-math",
+ "forge-topo",
+]
+
+[[package]]
 name = "forge-par"
 version = "0.1.0"
+
+[[package]]
+name = "forge-sheet"
+version = "0.1.0"
+dependencies = [
+ "forge-dwg",
+ "forge-geom",
+ "forge-math",
+ "forge-ops",
+ "forge-sheet-core",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-sheet-core"
+version = "0.1.0"
+
+[[package]]
+name = "forge-simplify"
+version = "0.1.0"
+dependencies = [
+ "forge-geom",
+ "forge-math",
+ "forge-topo",
+]
+
+[[package]]
+name = "forge-sketch"
+version = "0.1.0"
+dependencies = [
+ "forge-geom",
+ "forge-math",
+ "forge-ops",
+]
 
 [[package]]
 name = "forge-step"
@@ -72,11 +303,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-thermo"
+version = "0.1.0"
+dependencies = [
+ "forge-bool",
+ "forge-geom",
+ "forge-material",
+ "forge-math",
+ "forge-mesh",
+ "forge-ops",
+ "forge-topo",
+]
+
+[[package]]
 name = "forge-topo"
 version = "0.1.0"
 dependencies = [
  "forge-geom",
  "forge-math",
+]
+
+[[package]]
+name = "forge-units"
+version = "0.1.0"
+
+[[package]]
+name = "forge-vendor"
+version = "0.1.0"
+dependencies = [
+ "forge-dirs",
+ "forge-material",
+ "forge-sheet",
+]
+
+[[package]]
+name = "forge-weld"
+version = "0.1.0"
+dependencies = [
+ "forge-math",
+ "forge-ops",
 ]
 
 [[package]]
