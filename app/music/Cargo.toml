@@ -27,4 +27,7 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-app-authn = { path = "../authn" }
 tempfile = "3"
