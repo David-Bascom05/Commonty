@@ -187,17 +187,24 @@ impl PhotosPhoneExt for Device {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        let done = (|| {
+        let once = || {
             // off, nothing of the gallery is read
-            if !read::<Settings>(self, SETTINGS)?.on { return Ok(()); }
+            if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
             let listed = gallery(self, &sitting, phone, &phone.now()?)?;
             // read after it: the folders just seen are in both
             let (set, mut sent) = (read(self, SETTINGS)?, read::<Watched>(self, SENT)?);
             let app = Backup { device: self, sitting: &sitting, phone, set };
             if app.may() { sent.pass(now, &InGallery { listed: &listed, app: &app }, &app); }
-            Ok::<_, String>(())
-        })();
-        if let Err(e) = done { eprintln!("photos: no backup from this phone now: {e}"); }
+            // set otherwise while it ran: once more, as it is set now
+            Ok::<_, String>(!sitting.now() || read::<Settings>(self, SETTINGS)? == app.set)
+        };
+        loop {
+            match once() {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
+            }
+        }
     }
 }
 

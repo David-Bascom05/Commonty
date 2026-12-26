@@ -610,7 +610,9 @@ fn photos_backup_sends_new_files_once_and_one_way() {
 }
 
 // A phone with a gallery (photos_phone.rs), and what it says of itself
-struct APhone { dir: tempfile::TempDir, listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, now: std::sync::Mutex<crate::photos_phone::Now>, lists: std::sync::atomic::AtomicUsize }
+struct APhone { dir: tempfile::TempDir, listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, now: std::sync::Mutex<crate::photos_phone::Now>, lists: std::sync::atomic::AtomicUsize,
+    // told of the next file opened, which waits for an answer
+    opened: Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>> }
 impl APhone {
     fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
         std::fs::write(self.dir.path().join(name), bytes).unwrap();
@@ -630,7 +632,11 @@ impl crate::photos_phone::Phone for APhone {
     }
     fn open(&self, uri: &str) -> crate::photos_phone::Picking {
         let p = self.dir.path().join(uri);
-        Arc::new(move || std::fs::File::open(&p))
+        let opened = self.opened.clone();
+        Arc::new(move || {
+            if let Some((tell, wait)) = opened.lock().unwrap().take() { tell.send(()).unwrap(); wait.recv().unwrap(); }
+            std::fs::File::open(&p)
+        })
     }
 }
 
@@ -656,7 +662,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
         let months = d.photos(&serde_json::json!({ "do": "summary" })).unwrap();
         months.as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>()
     };
-    let phone = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default() };
+    let phone = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default() };
     phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, mark: "1".into() });
     phone.has("DCIM/Camera", "one.jpg", b"one");
     phone.has("Pictures/Screenshots", "shot.png", b"a screen");
@@ -699,6 +705,24 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     phone.has("DCIM/Camera", "three.jpg", b"three");
     d.phone_backup_pass(&phone, now);
     assert_eq!(names(), 3);
+    // folders changed while photos go up: the rest of the one let go stays,
+    // and the one chosen follows at once
+    set(serde_json::json!({ "at": 0, "chosen": true }));
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 4);
+    set(serde_json::json!({ "at": 1, "chosen": false }));
+    for n in ["four.jpg", "five.jpg"] { phone.has("DCIM/Camera", n, n.as_bytes()); }
+    phone.has("Pictures/Screenshots", "more.png", b"another screen");
+    let ((tell, told), (answer, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    *phone.opened.lock().unwrap() = Some((tell, wait));
+    std::thread::scope(|s| {
+        s.spawn(|| d.phone_backup_pass(&phone, now));
+        told.recv().unwrap();
+        set(serde_json::json!({ "at": 0, "chosen": false }));
+        set(serde_json::json!({ "at": 1, "chosen": true }));
+        answer.send(()).unwrap();
+    });
+    assert_eq!(names(), 6, "five.jpg and more.png, not four.jpg");
     // the app installed again on a phone: the same bytes make no second
     // entry, under another name and in Trash too; the new one goes up
     let p = crate::photos::library_of(&d).unwrap();
@@ -713,8 +737,8 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     phone.has("DCIM/Camera", "copy-of-one.jpg", b"one");
     set(serde_json::json!({ "on": true, "wifi": false }));
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), left + 1, "three.jpg alone");
-    assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 4);
+    assert_eq!(names(), left + 1, "four.jpg alone");
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 6);
 }
 
 // A photo added on one device is in the other's library on the next signal,
