@@ -6,7 +6,6 @@ import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, take, status } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import "../../kit/field.js";
-import "../../kit/select.js";
 import "../../kit/row.js";
 
 const ask = (action) => invoke("passwords", { action });

@@ -76,6 +76,8 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    # Passwords turned off, or this device removed: its copy of the shared folders
+    "app/passwords/src/folders.rs": {ASKED: "drop_all"},
     "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
@@ -204,7 +206,7 @@ MAY = {
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
     "core/passwords/src/api.rs": {
-        ASKED: "api screen",
+        ASKED: "api screen shared_screen",
         OWN: "upload",
         "thirty days in Trash by a time another computer confirmed": "empty_trash",
     },
@@ -213,7 +215,7 @@ MAY = {
         "a draft thirty days old, or cut short; one that cannot be read stays": "read_all",
     },
     "core/passwords/src/icons.rs": {OWN: "clear"},
-    "core/passwords/src/recent.rs": {ASKED: "drop_all"},
+    "core/passwords/src/recent.rs": {ASKED: "drop_all remove"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
         ASKED: "delete_folder delete_grant delete_send remove_attachment",

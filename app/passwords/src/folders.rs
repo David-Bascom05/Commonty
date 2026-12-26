@@ -99,7 +99,7 @@ pub fn kept(d: &Device) -> Vec<Kept> {
         return v;
     }
     let read = || -> Option<Vec<Kept>> {
-        let sealed = std::fs::read(path(d)).ok()?;
+        let sealed = commonty_storage::kept::read(&path(d)).ok()??;
         let key = d.with_client(|c| commonty_storage::keys::key_in(&d.dir.join(KEPT), c.device_key().as_ref()).map_err(|e| e.to_string())).ok()?;
         serde_json::from_slice(&Zeroizing::new(commonty_storage::crypto::open(&key, AAD, &sealed).ok()?)).ok()
     };
