@@ -11,15 +11,15 @@ if (!globalThis.commonty.page) {
   const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => o === location.origin) && location.origin !== "null"; } catch { return false; } })();
 
   /** The login form a field is in, as found now: its elements, `code` one for each box */
-  const form = (field) => {
+  const form = (field, fresh = false) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
       if (!["login", "name", "code", "signup", "change"].includes(g.kind)) continue;
       const of = (role) => (g.fields[role] ?? []).map(at);
       const f = { username: of("username")[0], password: of("password")[0], code: of("code"), fresh: [...of("newPassword"), ...of("again")] };
       // a field for a new password takes a made one, and nothing kept
-      if (field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
-      if (g.kind === "signup") continue; // no login yet to fill
+      if (fresh ? f.fresh.length : field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
+      if (fresh || g.kind === "signup") continue; // no login yet to fill
       f.fresh = [];
       if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
     }
@@ -76,11 +76,11 @@ if (!globalThis.commonty.page) {
     if (from.id !== chrome.runtime.id || from.tab) return;
     // what there is to fill, asked before the app is
     if (m.do === "wants") {
-      const f = own && (m.token ? (open?.token === m.token ? form(open.field) : null) : form(null));
+      const f = own && (m.token ? (open?.token === m.token ? form(open.field) : null) : form(null, m.fresh));
       answer(f ? { login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
-      const f = m.token ? (open?.token === m.token ? form(open.field) : null) : form(null);
+      const f = m.token ? (open?.token === m.token ? form(open.field) : null) : form(null, m.fresh);
       close();
       if (f && own) {
         put(f.username, m.values.username);

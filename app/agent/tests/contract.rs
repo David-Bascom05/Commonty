@@ -47,6 +47,7 @@ fn a_browsers_request_is_one_site_and_one_login() {
         }
     }
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true })).is_ok());
+    assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true, "digits": false })).is_ok());
     for n in [0, 7, 65, 1_000_000] {
         assert!(parse(json!({ "do": "passwords.make", "length": n, "symbols": true })).is_err(), "{n}");
     }
