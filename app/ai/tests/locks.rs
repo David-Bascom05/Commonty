@@ -616,3 +616,142 @@ fn a_providers_answer_keeps_what_was_paid_for() {
     assert!(text(&after).starts_with(&before) && after["error"].as_str().unwrap().contains("locked"), "{after}");
     d.lock(Why::Asked);
 }
+
+/// What the page is told of a reading; it listens once for all tests, and one runs at a time
+static FAR: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
+fn listen() {
+    commonty_app_ai::tell_through(Box::new(|v| {
+        if v["reading"].is_object() {
+            FAR.lock().unwrap().push(v["reading"].clone());
+        }
+    }));
+    FAR.lock().unwrap().clear();
+}
+
+/// How far each word of it said it was
+fn fars() -> Vec<f64> {
+    FAR.lock().unwrap().iter().filter_map(|f| f["far"].as_f64()).collect()
+}
+
+/// Its end, told last
+fn over() {
+    until("over", || FAR.lock().unwrap().last().is_some_and(|f| f["far"].is_null()).then_some(()));
+}
+
+fn begun() {
+    until("begun", || (!fars().is_empty()).then_some(()));
+}
+
+/// Read as it is typed, told how far, ended by Cancel and by a lock; the answer then goes on from it
+#[test]
+fn a_long_draft_is_read_before_it_is_sent() {
+    let (_one, tmp) = turn();
+    let dir = tmp.path();
+    listen();
+    let far = || std::mem::take(&mut *FAR.lock().unwrap());
+    let d = unlocked(dir);
+    with_model(dir);
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
+    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(60);
+    let read = |t: &str| ok(&d, json!({ "do": "read", "chat": id, "text": t }));
+    let over = |what: &str| until(what, || FAR.lock().unwrap().iter().any(|f| f["far"].is_null()).then_some(()));
+    read(&page);
+    over("read");
+    let told = far();
+    assert!(told.len() > 3 && told[0]["far"] == 0.0 && told.iter().all(|f| f["chat"] == id), "{told:?}");
+    // nothing of it is a message, and nothing is kept of it
+    assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
+    // Cancel ends it within a stretch
+    read(&format!("Another. {page}{page}"));
+    until("begun", || (!FAR.lock().unwrap().is_empty()).then_some(()));
+    ok(&d, json!({ "do": "readStop" }));
+    over("cancelled");
+    assert!(far().len() < 6);
+    // sent: the answer comes
+    let sent = ok(&d, json!({ "do": "send", "chat": id, "text": format!("Another. {page}{page}") }));
+    some(&d, &sent, 10);
+    stopped(&d, &sent);
+}
+
+/// While a draft is read the person goes on: nothing they do waits for it, and a change of the text ends it
+#[test]
+fn a_reading_holds_nothing_up_and_ends_as_its_text_changes() {
+    let (_one, tmp) = turn();
+    listen();
+    let d = unlocked(tmp.path());
+    with_model(tmp.path());
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
+    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(120);
+    let read = |t: &str| ok(&d, json!({ "do": "read", "chat": id, "text": t }));
+    // the model is loaded, and how long the whole takes is known
+    let whole = Instant::now();
+    read(&format!("First. {page}"));
+    over();
+    let whole = whole.elapsed();
+    FAR.lock().unwrap().clear();
+
+    read(&format!("Second. {page}"));
+    begun();
+    let asked = Instant::now();
+    ok(&d, json!({ "do": "chats" }));
+    ok(&d, json!({ "do": "state" }));
+    // the text is changed: the page ends the reading of the old one, and the new one is read after a pause
+    ok(&d, json!({ "do": "readStop" }));
+    assert!(asked.elapsed() < Duration::from_secs(1), "it waited {:?}", asked.elapsed());
+    over();
+    let far = fars();
+    FAR.lock().unwrap().clear();
+    assert!(far.last().unwrap() < &0.9, "it was read to its end: {far:?}, all of it in {whole:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(FAR.lock().unwrap().is_empty(), "it went on");
+    // another text in the place of one being read: only the new one is told of, once to its end
+    read(&format!("Third. {page}"));
+    begun();
+    read("A short one.");
+    over();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(FAR.lock().unwrap().iter().filter(|f| f["far"].is_null()).count(), 1);
+    d.lock(Why::Asked);
+}
+
+/// The words read are in the engine's process alone, and a lock ends it: after the unlock they are read from the start
+#[test]
+fn a_lock_ends_a_reading_and_what_was_read_is_gone() {
+    let (_one, tmp) = turn();
+    listen();
+    let d = unlocked(tmp.path());
+    with_model(tmp.path());
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
+    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(120);
+    let ask = |t: &str| json!({ "do": "read", "chat": id, "text": t });
+    // in how many stretches it was read: the whole takes many, what the model has already one or none
+    let stretches = |t: &str| {
+        FAR.lock().unwrap().clear();
+        ok(&d, ask(t));
+        over();
+        fars().len()
+    };
+    let whole = stretches(&page);
+    assert!(whole > 5, "{whole}");
+    assert!(stretches(&page) < 2, "it is with the model until the lock");
+    // read whole, and locked
+    d.lock(Why::Asked);
+    assert_eq!(engines(), 0);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(stretches(&page), whole);
+    // locked in the middle of it: at once, and nothing of it is told or begun after
+    FAR.lock().unwrap().clear();
+    ok(&d, ask(&format!("Another. {page}")));
+    begun();
+    let asked = Instant::now();
+    d.lock(Why::Asked);
+    assert!(asked.elapsed() < Duration::from_secs(3), "the lock waited {:?}", asked.elapsed());
+    assert_eq!(engines(), 0);
+    assert!(handle(&d, &ask(&page)).is_err());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(engines(), 0);
+    assert!(fars().iter().all(|f| *f < 0.9));
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(stretches(&page), whole);
+    d.lock(Why::Asked);
+}

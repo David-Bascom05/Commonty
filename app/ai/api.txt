@@ -42,9 +42,11 @@ crate::local::here: pub fn engine_process() -> i32
 crate::local::here: pub fn get(d: &Device, id: &str) -> Result<Value, String>
 crate::local::here: pub fn go_on(d: &Device)
 crate::local::here: pub fn pause() -> Result<Value, String>
+crate::local::here: pub fn read(d: &Device, messages: Vec<Message>, limits: Limits, told: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String>
 crate::local::here: pub fn remove(d: &Device, id: &str) -> Result<Value, String>
 crate::local::here: pub fn run(d: &Device, id: &str, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::local::here: pub fn state(d: &Device) -> Value
+crate::local::here: pub fn stop_reading()
 crate::local::here: pub fn warm(d: &Device) -> Result<Value, String>
 crate::local::nowhere: pub fn candidates(_: &Device) -> Vec<Candidate>
 crate::local::nowhere: pub fn end(_: &Device, _: u64)
@@ -52,7 +54,9 @@ crate::local::nowhere: pub fn engine_process() -> i32
 crate::local::nowhere: pub fn get(_: &Device, _: &str) -> Result<Value, String>
 crate::local::nowhere: pub fn go_on(_: &Device)
 crate::local::nowhere: pub fn pause() -> Result<Value, String>
+crate::local::nowhere: pub fn read(_: &Device, _: Vec<Message>, _: Limits, _: impl Fn(Option<(u32, u32)>) + Send + 'static) -> Result<Value, String>
 crate::local::nowhere: pub fn remove(_: &Device, _: &str) -> Result<Value, String>
 crate::local::nowhere: pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::local::nowhere: pub fn state(_: &Device) -> Value
+crate::local::nowhere: pub fn stop_reading()
 crate::local::nowhere: pub fn warm(_: &Device) -> Result<Value, String>

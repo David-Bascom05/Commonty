@@ -505,6 +505,17 @@ clear(slot)         drop a slot's cache before another session uses it
   what came is saved. A model on this device goes on from its last word at the
   next unlock. A provider's answer is not asked for again by itself, as that is
   a second paid request: it is kept as it was cut short, with Try again.
+- A long text (800 letters and more) for this device's model is read as soon
+  as it is typed or pasted, not only once it is sent: without a graphics card
+  that is most of the wait for the first word. The composer says how much is
+  read, with Cancel. Nothing waits for it: the person types on, sends, or
+  leaves the page. A change of the text ends it at once, and so does leaving;
+  after a pause in the typing it is read on from what stayed the same, and one
+  changed at its start is read again, but not the chat before it. Sent, the
+  answer goes on from what is read and says how much that is until its first
+  word. What is read is in the engine's process only, as a chat is, and any
+  answer goes first. Nothing is read ahead for a provider: no word typed goes
+  to one before Send.
 - Each answer streams in and ends with its provenance line. Tapping it
   shows the full record.
 - Attach pictures and files from the device or from Files. Pictures go to
@@ -1166,6 +1177,7 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | A provider key read from its file, by Files, a program or an older version of the app | Sealed under the account's secret and a salt of its own; the salt goes when the key is removed; its address is sealed with it | The file's bytes hold no key; the file as it was before a removal opens the other keys and not that one; another address in the file opens nothing (`app/ai/tests/locks.rs`) |
 | An engine left running behind a lock | Whatever uses it takes a turn, which a lock ends: a late one starts none | The page only opened, then a lock (`app/ai/tests/look.rs`); asked before an end, come to it after (`core/ai/device/tests/worker.rs`) |
 | A crash of the engine writing a chat to disk | No core file, by its limit and, on Linux, by a process that is never dumped | The engine crashed: no core (`core/ai/device/tests/worker.rs`) |
+| Words typed and not sent leaving the device, or staying in the model's memory | Only this device's own model reads ahead; its process ends with a lock | A lock in the middle of a reading and after one: no engine is left, none is started while locked, and after the unlock the same text is read from its first word; a change ends a reading; a draft changed at its start gives the same answer as one never read |
 | Chats read on a locked device | A lock ends the engine, the endpoint and every answer, and the page drops its chats and drafts; what is left is sealed | An answer cut by a lock: nothing is read or written while locked, and the words that came and the words typed are there after the unlock |
 | A tampered model file | The list's SHA-256 before a file is moved into place or read; the list signed and logged | A changed byte, a truncated file and a swapped file on a box and a device: each refused, never loaded |
 | A phone's handoff reaching someone else | Dictation's `commonty/ai/1` peer check: same account, newest link | A removed device and another member's device dial a helper: closed before a byte |

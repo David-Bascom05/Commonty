@@ -144,6 +144,19 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         Some("warm") => Ok(json!({ "ok": true })),
+        // a quarter is read, and the rest a moment later; one that asks to be cancelled waits for that
+        Some("read") => {
+            let (chat, waits) = (action["chat"].clone(), action["text"].as_str().unwrap_or("").starts_with("Cancel"));
+            std::thread::spawn(move || {
+                tell(json!({ "reading": { "chat": chat, "far": 0.25 } }));
+                if !waits {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    tell(json!({ "reading": { "chat": chat, "far": null } }));
+                }
+            });
+            Ok(json!({ "ok": true }))
+        }
+        Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
