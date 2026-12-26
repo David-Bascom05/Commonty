@@ -1094,6 +1094,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitPart"].as_str() {
+            walk_git()?.push_part(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
         }
@@ -1848,6 +1852,19 @@ fn desktop() -> Vec<Step> {
         s("GitColdSlowHome", GIT_COLD, ".git-home .repo-row"),
         s("GitRepoColdSlow", "__w.openRepo('hedge')", "=(window.__note = `never opened, 800 ms network: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
         s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
+        // a file drawn as what it is (docs/design/previews.md), its text, and
+        // a change of it drawn before and after and as one
+        s("GitPart", "__w.world({ gitPart: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'part.stl')"),
+        s("GitPartDrawn", "__w.click('.frow .fname', 'part.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 18 mm'"),
+        s("GitPartText", "__w.click('c-preview [role=tab]', 'Text')", "=document.querySelector('c-preview c-code .lines')?.textContent.includes('solid post')"),
+        // drawn, and not only said to be: its picture holds this colour
+        s("GitBoard", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'board.kicad_pcb')"),
+        s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
+        s("GitDrawing", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'mark.svg')"),
+        s("GitDrawingDrawn", "__w.click('.frow .fname', 'mark.svg')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '120 × 80'"),
+        s("GitPartCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=[...document.querySelectorAll('.crow .cmsg')].filter((m) => m.textContent === 'part.stl').length === 2"),
+        s("GitPartChanged", "__w.click('.crow .cmsg', 'part.stl')", "=document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...document.querySelectorAll('c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
+        s("GitPartOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
