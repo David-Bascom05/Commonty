@@ -762,6 +762,7 @@ crate::client::arrival: impl Client
 crate::client::arrival: impl Client :: pub fn on_its_way(&self, path: &str) -> bool
 crate::client::arrival: impl Client :: pub fn read(&self, name: &str) -> Result<Read, Error>
 crate::client::based: impl Client
+crate::client::based: impl Client :: pub fn put_beside(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: pub fn safe_name(path: &[u8]) -> bool

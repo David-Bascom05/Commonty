@@ -96,7 +96,7 @@ impl Device {
             if !merged::here(c, FILE) {
                 let mut here = read_here(c)?;
                 change(&mut here.list)?;
-                c.put_on(FILE, &emoji::bytes(&here.list), here.of).map_err(say)?;
+                c.put_beside(FILE, &emoji::bytes(&here.list), here.of).map_err(say)?;
                 return c.save().map_err(say);
             }
             let now = read(c)?;
@@ -275,5 +275,34 @@ mod tests {
         d.emoji(&json!({ "do": "remove", "id": dog })).unwrap();
         assert_eq!(names(&d), ["cat"]);
         assert_eq!(d.with_client(|c| Ok(c.heads_of(FILE).len())).unwrap(), 1, "one record again");
+    }
+
+    // another device gave the same new name and took it back, and only the box
+    // has that: named so here since, it has that name
+    #[test]
+    fn a_name_another_device_took_back_is_given_here() {
+        use crate::testing::{second, until_whole, with_slow_box};
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let cat = add(&d, "cat", 1).unwrap();
+        until_whole(&d);
+        let at = tempfile::tempdir().unwrap();
+        let mut other = second(&d, at.path(), &slow);
+        let was = Record::decode(&other.get(FILE).unwrap()).unwrap().0;
+        let named = |name: &str| {
+            let mut l = was.clone();
+            l.emoji.get_mut(&cat).unwrap().name = name.into();
+            emoji::bytes(&l)
+        };
+        for name in ["tom", "puss"] { other.put(FILE, &named(name)).unwrap(); }
+        other.sync().unwrap();
+        d.sync_whole().unwrap();
+        slow.hold();
+        assert!(!d.with_client(|c| Ok(merged::here(c, FILE))).unwrap());
+        d.emoji(&json!({ "do": "rename", "id": cat, "name": "tom" })).unwrap();
+        slow.release();
+        let mut stand: Vec<Vec<u8>> = d.with_client(|c| c.heads_of(FILE).iter().map(|v| c.read_version(v).map_err(say)).collect()).unwrap();
+        stand.sort();
+        assert_eq!(stand, [named("puss"), named("tom")], "beside the other's, for the next reading to join");
     }
 }
