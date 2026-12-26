@@ -1,0 +1,73 @@
+// The person's playlists and the folders they are in (docs/design/music.md,
+// The screens): what `+`, a playlist's page and a song's row offer. A change
+// is on the page at once and then kept (`change` in music.js).
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
+import { toast } from "../../app.js";
+
+const byName = (a, b) => a.name.localeCompare(b.name);
+const MOST = 100; // letters of a name
+
+// `library()` as it is now; `change(op, here)` keeps an op, `here` being the
+// library with it done; `menu(button, items)`; `show(view)`
+export function playlists({ library, change, menu, show }) {
+  // a name asked for; `keep(name)` once there is one
+  function ask(title, yes, value, keep) {
+    const f = el("c-field", { label: "Name", value });
+    const go = el("c-button", { label: yes, onclick: () => form.requestSubmit() });
+    const form = el("form", { id: "mu-naming", onsubmit: (e) => {
+      e.preventDefault();
+      const name = f.value.trim().slice(0, MOST);
+      if (!name) return f.focus();
+      p.close();
+      keep(name);
+    } }, f);
+    const p = popup({ title, className: "small", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), go] });
+    f.focus();
+    f.input?.select();
+  }
+
+  const edit = (id, with_) => (l) => ({ ...l, playlists: l.playlists.map((p) => (p.id === id ? { ...p, ...with_(p) } : p)) });
+
+  // made, then opened: its id is the app's to give
+  function create(tracks = [], folder = null) {
+    ask("New playlist", "Create", "", (name) => change({ op: "new", name, tracks, folder }, (l, id) => ({ ...l, playlists: [...l.playlists, { id, name, tracks, folder }] }))
+      .then((r) => { if (!r) return; if (tracks.length) toast(`Added to ${name}`); else show({ kind: "playlist", id: r.id }); }));
+  }
+  function createFolder(then) {
+    ask("New folder", "Create", "", (name) => change({ op: "newFolder", name }, (l, id) => ({ ...l, folders: [...l.folders, { id, name }] })).then((r) => { if (r) then?.(r.id); }));
+  }
+
+  function add(p, tracks) {
+    change({ op: "add", id: p.id, tracks }, edit(p.id, (x) => ({ tracks: [...x.tracks, ...tracks] }))).then((r) => { if (r) toast(`Added to ${p.name}`); });
+  }
+  const addTo = (button, tracks) => menu(button, [{ label: "New playlist…", onpick: () => create(tracks) },
+    ...[...library().playlists].sort(byName).map((p) => ({ label: p.name, onpick: () => add(p, tracks) }))]);
+
+  function place(p, folder) { change({ op: "place", id: p.id, folder }, edit(p.id, () => ({ folder }))); }
+  const placeIn = (button, p) => menu(button, [{ label: "New folder…", onpick: () => createFolder((id) => place(p, id)) },
+    p.folder ? { label: "No folder", onpick: () => place(p, null) } : null,
+    ...[...library().folders].sort(byName).filter((f) => f.id !== p.folder).map((f) => ({ label: f.name, onpick: () => place(p, f.id) }))]);
+
+  return {
+    byName,
+    plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
+    ofPlaylist: (button, p) => menu(button, [
+      { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },
+      { label: "Move to a folder…", onpick: () => placeIn(button, p) },
+      { label: "Delete…", onpick: () => confirmPopup({ title: `Delete ${p.name}?`, text: "Its songs stay in your music.", yes: "Delete", onyes: async () => {
+        if (await change({ op: "remove", id: p.id }, (l) => ({ ...l, playlists: l.playlists.filter((x) => x.id !== p.id) }))) show({ kind: "home" });
+      } }) }]),
+    ofFolder: (button, f) => menu(button, [
+      { label: "New playlist here", onpick: () => create([], f.id) },
+      { label: "Rename…", onpick: () => ask("Rename folder", "Rename", f.name, (name) => change({ op: "renameFolder", id: f.id, name }, (l) => ({ ...l, folders: l.folders.map((x) => (x.id === f.id ? { ...x, name } : x)) }))) },
+      { label: "Remove folder", onpick: () => change({ op: "removeFolder", id: f.id }, (l) => ({ ...l, folders: l.folders.filter((x) => x.id !== f.id), playlists: l.playlists.map((p) => (p.folder === f.id ? { ...p, folder: null } : p)) })) }]),
+    // a song's row; in a playlist, `at` is its place there
+    ofSong: (button, song, p, at) => menu(button, [
+      { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
+      p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null]),
+    addTo,
+  };
+}
