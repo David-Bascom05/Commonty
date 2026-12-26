@@ -34,7 +34,7 @@ Your files show in the app under **Code**. From then on, `git push` is enough.
 
 A build server or an editor on this computer can use a key that opens only the repositories you choose, instead of the setup above. It works while Commonty is unlocked.
 
-1. In **Git**, click **Keys**.
+1. In **Git**, click **Settings** in the row at the top, then **Keys**.
 2. Under **New key**, type a **Name**, and choose the repositories and what the key may do.
 3. Choose the day it **Ends**, at most a year away, and click **Make key**.
 4. Copy the **Secret** now. It is not shown again.

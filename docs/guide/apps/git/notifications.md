@@ -26,6 +26,8 @@ Each line says why you got it:
    - **Participating and mentions**: only what you took part in, or where you are named.
    - **Ignore**: nothing.
 
+For all your own repositories in one list, open **Settings** in the row at the top of Git, then **Notifications**.
+
 Your own repositories start with **All activity**, other members' with **Participating and mentions**.
 
 This choice, and what you have read, stay on this device. Choose again on your other devices.
