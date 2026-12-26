@@ -6,6 +6,7 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
+import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
@@ -24,7 +25,7 @@ import { picture } from "../../shared/emoji/own.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
-import { drawable, picker } from "./move.js";
+import { picker } from "./move.js";
 import { menu as openMenu } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines } from "../../shared/editor/table.js";
@@ -760,23 +761,20 @@ function childrenOf(parent, section) {
   return tree.filter((n) => !n.row && (n.parent ?? null) === parent && (parent !== null || n.section === section));
 }
 
-function sideRow(n, depth, page, redraw) {
-  const kids = childrenOf(n.id, n.section);
-  const isOpen = open.has(n.id);
-  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", dataset: { page: n.id }, ariaLevel: String(depth + 1),
-    ariaExpanded: kids.length ? String(isOpen) : undefined, ariaCurrent: n.id === page ? "page" : undefined },
-  el("button", { type: "button", className: "twist", ariaLabel: isOpen ? "Collapse" : "Expand", hidden: !kids.length,
-    onclick: () => { isOpen ? open.delete(n.id) : open.add(n.id); redraw(); } }, icon("back", 14)),
-  el("button", { type: "button", className: "ptname", style: `--depth:${depth}`, onclick: () => go("pages", { page: n.id }) },
-    n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", 16), el("span", { className: "label", text: n.title || "Untitled", title: n.title || "Untitled" })),
-  el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${n.title || "Untitled"}`,
-    onclick: () => newPage(n.id, n.section) }, icon("plus", 14)));
-  if (n.section !== "shared") drawable(row, (to) => {
-    if (to.dataset.page) movePage(n.id, to.dataset.page, page);
-    else if (to.dataset.section === n.section) movePage(n.id, null, page);
-  });
-  return [row, ...(isOpen ? kids.flatMap((k) => sideRow(k, depth + 1, page, redraw)) : [])];
+// a section's pages, each with those inside it
+function sideTree(section, title, page) {
+  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: n.icon, icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
+  return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: ".pghead",
+    pick: (e) => go("pages", { page: e.path }),
+    acts: (e) => el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14)),
+    move: (id, into, head) => {
+      if (into) movePage(id, into, page);
+      else if (head.dataset.section === section) movePage(id, null, page);
+    } });
 }
+
+// the open page's row, as its name or icon is changed
+const inSide = (page, now) => { for (const t of document.querySelectorAll(".pages-side c-tree")) t.change(page, now); };
 
 // inside another page, or to the top of its section
 const placeIcon = (n) => (n?.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(!n ? "menu" : n.kind === "database" ? "all" : "file", 16));
@@ -829,10 +827,9 @@ function sidebar(page, spaces) {
         parts.push(el("div", { className: "pgroup" },
           el("div", { className: "pghead", dataset: { section } }, el("span", { text: title }),
             key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
-              el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
+              el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
-          el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })])),
+          top.length ? sideTree(section, title, page) : el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" }),
           deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));
       }
     }
@@ -863,8 +860,7 @@ function iconPicker(page, current, send) {
     if (n) n.icon = v;
     if (mirrors.has(page)) mirrors.get(page).icon = v;
     send({ do: "set_icon", icon: v });
-    const row = document.querySelector(".pt.on .ptname");
-    if (row && page === shown) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon(n?.kind === "database" ? "all" : "file", 16));
+    inSide(page, { mark: v });
   } });
 }
 
@@ -1159,10 +1155,7 @@ async function removeLine(b, mirror) {
 
 // the pages that link to this one
 // the open page's name in the sidebar (a row's page is not in it)
-function sideName(title) {
-  const l = document.querySelector(".pt.on .label");
-  if (l) l.textContent = title || "Untitled";
-}
+const sideName = (title) => inSide(shown, { name: title || "Untitled" });
 async function linkedFrom(page, into) {
   const r = await ask({ do: "links_to", page }).catch(() => null); // the page is whole without it
   if (!r?.pages.length || !into.isConnected && shown !== page) return;
@@ -1194,8 +1187,7 @@ function insetEl(b, mirror) {
       now.title = to;
       const n = tree.find((x) => x.id === now.page);
       if (n) n.title = to;
-      const side = document.querySelector(`.pages-side [data-page="${CSS.escape(now.page)}"] .label`);
-      if (side) side.textContent = to || "Untitled";
+      inSide(now.page, { name: to || "Untitled" });
       sendTo(now.page, { do: "set_title", page: now.page, title: to }, was);
     },
     onkeydown: (e) => {
@@ -1480,6 +1472,7 @@ narrow.addEventListener("change", () => {
 });
 
 export const pages = {
+  settings: "pagesSettings",
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
