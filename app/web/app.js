@@ -50,6 +50,7 @@ import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
+import { opens } from "./monty/corner.js";
 import { cornerState } from "./kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
@@ -180,6 +181,7 @@ export function go(name, params = {}, sure = false) {
   renderBanner();
   renderOffline();
   const view = $("view");
+  opens(screen.service ?? name);
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -410,23 +412,31 @@ function renderAsk(q) {
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
+  // a login that asks for the PIN each time (extension.md): the Allow is the PIN
+  const pin = q.pin && status?.needsPin ? el("c-pin", { label: "Device PIN" }) : null;
   const answer = async (allow) => {
+    if (allow && pin && !pin.complete) return pin.focus();
+    const typed = allow && pin ? pin.value : null;
+    if (pin) pin.value = "";
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;
     const lv = allow && level ? { level: level.value } : {};
-    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv } }); }
-    catch (e) { fail(e); }
+    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv }, pin: typed }); }
+    catch (e) { fail(e); pin?.focus(); }
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
       el("p", { className: "words", text: q.words }),
       el("p", { className: "path", text: q.path }),
       scope?.node,
+      pin,
       level ? el("label", { className: "ask-level-row" }, el("span", { text: "From now on" }), level) : null,
       el("div", { className: "buttons" },
         el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
         el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
   document.body.append(box);
+  pin?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !box.querySelector("c-button.allow").disabled) answer(true); });
+  pin?.focus();
   // a click meant for something else is never an Allow
   setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
 }
@@ -473,15 +483,31 @@ async function askLeaving(what, go) {
       : ["Files is not done", `If you ${word} now, what is not done is left.`];
   confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
-    onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
+    onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+// The page takes nothing more meanwhile: what stands in it is what was handed
+// over. `covered`: the computer locks, and nothing of it shows until the lock
+// screen does
+const still = (on) => { document.body.inert = on; };
+const cover = (on) => {
+  const c = $("cover");
+  if (c.matches(":popover-open") !== on) c.togglePopover(on);
+};
+window.addEventListener("commonty-locked", () => { still(false); cover(false); });
+const sent = async (covered = false) => {
+  still(true);
+  if (covered) cover(true);
+  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
+  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+};
 // closing, quitting or locking from outside the window waits for this
-window.addEventListener("commonty-ending", async () => {
-  await sent();
+window.addEventListener("commonty-ending", async ({ detail }) => {
+  // asked twice (the screen locks, the computer sleeps), and locked by now
+  if (detail?.covered && !status?.unlocked) return;
+  await sent(detail?.covered);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
@@ -490,11 +516,13 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (holdsAny()) await askLeaving("lock", lockNow);
+  if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }
   else await lockNow();
 }
-window.addEventListener("commonty-leaving", ({ detail }) =>
-  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
+window.addEventListener("commonty-leaving", ({ detail }) => {
+  still(false);
+  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail }));
+});
 
 // a short word after an action, or what went wrong (tone "error": the error
 // itself, so that it can be copied whole; `undo`: what takes it back, or
@@ -571,6 +599,15 @@ header.addEventListener("home", () => {
   if (phone.matches && current?.screen.back?.()) return;
   go("home");
 });
+// Android's own back, by its gesture or its button (MainActivity asks): a
+// popup closes, a screen deeper in goes back as its own way out does. Whether
+// it was for the page; if not, the phone does what it does
+function phoneBack() {
+  const popups = document.querySelectorAll(".c-veil .c-popup-x");
+  if (popups.length) { popups[popups.length - 1].click(); return true; }
+  return Boolean(current?.screen.back?.());
+}
+window.__back = phoneBack;
 header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
@@ -589,6 +626,8 @@ header.addEventListener("space", async (e) => {
   go("home");
 });
 header.addEventListener("lock", lock);
+// the app asks for a screen: Passwords, from the browser's extension
+window.addEventListener("commonty-open", (e) => { if (e.detail === "passwords" && status?.unlocked && corner && screenOn("Passwords")) go("passwords"); });
 
 // what the person does keeps the app unlocked: said at most every ten seconds,
 // whatever a page does with the event, and never for a script's own click
