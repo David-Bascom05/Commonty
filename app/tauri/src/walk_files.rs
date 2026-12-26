@@ -138,7 +138,7 @@ fn waits(action: &Value) -> Value {
         Some("place") => left.retain(|w| action["id"] != w.0),
         _ => {}
     }
-    left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b1".repeat(32), "name": name, "now": now })).collect()
+    left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b2".repeat(32), "name": name, "now": now })).collect()
 }
 
 fn uploads(act: &str) -> Value {

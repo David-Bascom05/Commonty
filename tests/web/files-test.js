@@ -742,6 +742,12 @@ tests["a save whose file somebody deleted or renamed is shown, and goes where th
     check("still there", lines().length === 1);
     device.more.place = place;
     await choose(0); press("Save in ourfamily as plan.txt"); await until("none left", () => !lines().length);
+    waits = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, space: "b1", name: `Trip/${"a long name of a plan ".repeat(9)}${i}.txt`, now: null }));
+    await store.look(); await until("many", () => lines().length === 30); await frame();
+    const cut = all(".fs-line .t").find((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1);
+    check("each is read to its end", !cut, cut?.textContent);
+    const h = (q) => document.querySelector(q).getBoundingClientRect().height;
+    check("and the list keeps its room", h(".fs-sending") < innerHeight / 2 && all(".fs-row").some((r) => r.getBoundingClientRect().bottom < document.querySelector(".fs-sending").getBoundingClientRect().top), h(".fs-sending"));
   } finally { delete device.more.uploads; delete device.more.place; await store.look(); }
 };
 
