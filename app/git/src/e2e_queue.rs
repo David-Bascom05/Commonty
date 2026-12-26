@@ -286,3 +286,19 @@ fn a_pull_requests_diff_and_line_conversations() {
     assert!(crate::git::action(json!({ "do": "lineComment", "repo": "garden", "number": n, "text": "x" })).is_err());
     assert!(refused(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": "00", "text": "x" })).len() > 1);
 }
+
+// A rule made after a pull request was merged judges what comes next: the
+// merge still counts, for git in a terminal as in the app
+#[test]
+fn a_rule_made_after_a_merge_leaves_the_merge_standing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let n = pull(&w, "beans");
+    ask(&w, json!({ "do": "merge", "repo": "garden", "number": n, "method": "merge" }));
+    let merged = main_tip(&w);
+    w.push_file("garden", "beans", "docs/before.md", "Before the rule.\n").unwrap();
+    ask(&w, json!({ "do": "queueSetting", "repo": "garden", "depth": 1, "checks": ["test"] }));
+    w.push_file("garden", "beans", "docs/after.md", "After the rule.\n").unwrap();
+    assert_eq!(main_tip(&w), merged);
+}
