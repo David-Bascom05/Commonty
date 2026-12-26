@@ -168,14 +168,6 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
-crate::pdf: impl OfSitting for Open
-crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
-crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
-crate::pdf: pub fn link(device: &Device, action: &Value) -> Result<String, String>
-crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
-crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
-crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
-crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String>
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn open(app: &tauri::AppHandle, file: &Path, in_folder: bool) -> Result<Value, String>
 crate::page_export: #[derive(Default)] pub struct Export
@@ -187,6 +179,14 @@ crate::page_export: impl Export :: pub fn take(&mut self, at: &Value) -> Result<
 crate::page_export: impl Export :: pub fn wrote(&mut self, place: PathBuf) -> Value
 crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
 crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
+crate::pdf: impl OfSitting for Open
+crate::pdf: pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String>
+crate::pdf: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
+crate::pdf: pub fn link(device: &Device, action: &Value) -> Result<String, String>
+crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
+crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
+crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
+crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
