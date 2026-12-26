@@ -71,6 +71,20 @@ const step = async (name, does) => {
   await p.close();
 };
 
+// another app's look reaches in by a class name of the same word: every word is told from what is behind it
+await step("what an entry says can be read", async (p, { pick }) => {
+  await pick("Bank");
+  const poor = await p.run(`(() => {
+    const rgb = (c) => { const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number); return { r, g, b, a }; };
+    const light = ({ r, g, b }) => { const [x, y, z] = [r, g, b].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
+    const behind = (e) => { for (let at = e; at; at = at.parentElement) { const c = rgb(getComputedStyle(at).backgroundColor); if (c.a > 0.99) return c; } return { r: 255, g: 255, b: 255 }; };
+    const said = [...document.querySelectorAll(".pw-page *")].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+    if (said.length < 10) return ["only " + said.length + " words"];
+    return said.map((e) => { const a = light(rgb(getComputedStyle(e).color)), b = light(behind(e)); return [(Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), e.textContent.trim().slice(0, 30), e.className]; }).filter(([c]) => c < 3).map((x) => x.join(" "));
+  })()`);
+  assert.deepEqual(poor, []);
+});
+
 await step("one website changed, the others as they were", async (p, { pick, sent, press }) => {
   await pick("Bank");
   await press("Edit");
