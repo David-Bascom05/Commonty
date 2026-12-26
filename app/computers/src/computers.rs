@@ -566,7 +566,8 @@ impl ComputersExt for Device {
                 sitting.memory(|Said(last)| *last = why);
                 let mut v = now?;
                 v["at"] = json!(commonty_app_device::device::now());
-                self.keep_now(sitting, &username, id, &v);
+                // one not placed yet says nothing: its last numbers stay kept
+                if !v["placing"].is_string() { self.keep_now(sitting, &username, id, &v); }
                 Ok(v)
             }
             // this device's SSH key, and when each computer was last opened
