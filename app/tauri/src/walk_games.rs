@@ -321,7 +321,7 @@ impl Source for Stand {
             }
             "mod-id" => {
                 let names: Vec<Value> = req["names"].as_array().into_iter().flatten().map(|n| json!({ "name": n, "on": true })).collect();
-                let mut m = json!({ "name": req["id"], "title": req["title"], "on": true });
+                let mut m = json!({ "name": req["mod"], "title": req["title"], "on": true });
                 if names.len() > 1 { m["parts"] = json!(names); }
                 s.mods.push(m);
                 json!({ "restart": true })

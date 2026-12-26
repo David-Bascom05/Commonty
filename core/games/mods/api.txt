@@ -17,9 +17,11 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Answer(&'static str)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Clash(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: HashMismatch
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Network(String)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoItem
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoMatchingVersion
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoneFits(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotFromTheSource
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: OtherGame
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: TooLarge
 crate: impl std::fmt::Display for Error
 crate: pub const MAX_FILE: u64
@@ -32,6 +34,7 @@ crate: pub fn sha256(bytes: &[u8]) -> String
 crate: pub fn with_dependencies(first: &str, pick: &mut dyn FnMut(&str) -> Picked) -> Result<Vec<File>, Error>
 crate: pub mod ficsit
 crate: pub mod modrinth
+crate: pub mod named
 crate: pub mod thunderstore
 crate: pub type Picked = Result<(File, Vec<String>), Error>
 crate::ficsit: #[derive(Clone, Debug)] pub struct Mod
@@ -49,6 +52,13 @@ crate::modrinth: pub fn pick(project: &str, versions: &Value, loader: &str, game
 crate::modrinth: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
 crate::modrinth: pub fn search_url(q: &str, loader: Option<&str>, game_version: Option<&str>, modpacks: bool) -> String
 crate::modrinth: pub fn versions_url(project: &str, loader: &str, game_version: &str) -> String
+crate::named: #[derive(Debug, Default, PartialEq, Eq)] pub struct Item
+crate::named: #[derive(Debug, Default, PartialEq, Eq)] pub struct Item :: pub names: Vec<String>
+crate::named: #[derive(Debug, Default, PartialEq, Eq)] pub struct Item :: pub title: String
+crate::named: pub fn ask(id: &str) -> Result<Vec<u8>, Error>
+crate::named: pub fn item(answer: &Value, app: Option<u32>) -> Result<Item, Error>
+crate::named: pub fn page(site: Site, id: &str) -> Option<String>
+crate::named: pub fn read(site: Site, text: &str) -> Result<(String, String), &'static str>
 crate::thunderstore: pub fn package_url(project: &str) -> Option<String>
 crate::thunderstore: pub fn pick(answer: &Value) -> Result<(File, Vec<String>), Error>
 crate::thunderstore: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>

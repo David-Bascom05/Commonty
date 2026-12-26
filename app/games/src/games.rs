@@ -1538,7 +1538,7 @@ impl Games {
                 _ => {}
             }
         }
-        self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-id", "id": mod_id, "title": title, "names": names })), LOOK_WAIT)?;
+        self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-id", "mod": mod_id, "title": title, "names": names })), LOOK_WAIT)?;
         self.look_soon(src, id)?;
         Ok(json!({ "restart": true }))
     }
@@ -2290,9 +2290,9 @@ mod tests {
         };
         let new = json!({ "mods": [], "ids": true });
         let (r, sent) = add(new.clone(), "https://steamcommunity.com/sharedfiles/filedetails/?id=222");
-        assert_eq!((r.unwrap(), sent), (json!({ "restart": true }), vec![json!({ "do": "mod-id", "id": "222", "title": "Tools", "names": ["Alpha", "Beta"] })]));
+        assert_eq!((r.unwrap(), sent), (json!({ "restart": true }), vec![json!({ "do": "mod-id", "mod": "222", "title": "Tools", "names": ["Alpha", "Beta"] })]));
         // Steam away: in without its name
-        assert_eq!(add(new.clone(), "333").1, vec![json!({ "do": "mod-id", "id": "333", "title": "", "names": [] })]);
+        assert_eq!(add(new.clone(), "333").1, vec![json!({ "do": "mod-id", "mod": "333", "title": "", "names": [] })]);
         // another game's, or no id at all: nothing is asked of the box
         let (r, sent) = add(new.clone(), "444");
         assert!(r.unwrap_err().contains("another game") && sent.is_empty());

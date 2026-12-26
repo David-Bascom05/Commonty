@@ -697,7 +697,7 @@ function modById(s, g, kept, changed) {
     } catch (e) { fail(e); }
   });
   field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } });
-  return el("div", { className: "row" }, field, add);
+  return el("div", { className: "row addmember" }, field, add);
 }
 
 function modsSection(s, again) {
@@ -707,10 +707,13 @@ function modsSection(s, again) {
   const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
   modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });
+  const running = s.state.state === "running";
+  // one that is off has it with its next start
+  if (["stopped", "asleep"].includes(s.state.state)) kept.restart = false;
   const restart = el("div", { className: "row restart", hidden: !kept.restart },
-    el("span", { text: "Restart the server to use the change." }),
+    el("span", { text: g.mods === "ids" ? "Restart the server to use the change: it fetches new mods as it starts." : "Restart the server to use the change." }),
     main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
-  const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
+  const changed = () => { if (running) { kept.restart = true; restart.hidden = false; } again(); };
   const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : g.mods === "ficsit" ? "ficsit.app" : "mods"}`, value: kept.q });
   q.addEventListener("input", () => { kept.q = q.value; });
   const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
@@ -727,16 +730,16 @@ function modsSection(s, again) {
   const earlier = (i) => doing("Earlier", { do: "modOrder", id: s.id, names: names.with(i, names[i - 1]).with(i - 1, names[i]) }, changed);
   return el("div", {},
     g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
-    !s.can.mods || !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
-    s.can.modsNow && g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modFiles ? modDrop(s, g, kept, changed) : null, restart,
+    s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
+    !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, restart,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
-      s.can.mods && g.modOrdered && i ? earlier(i) : null,
+      s.can.modsNow && g.modOrdered && i ? earlier(i) : null,
       s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null,
       m.parts ? el("ul", { className: "plist parts" }, ...m.parts.map((p) => el("li", {}, el("span", { text: p.name }),
-        s.can.mods ? doing(p.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: `${m.name}/${p.name}`, on: !p.on }, changed) : el("span", { className: "kind", text: p.on ? "" : "off" })))) : null))));
+        s.can.modsNow ? doing(p.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: `${m.name}/${p.name}`, on: !p.on }, changed) : el("span", { className: "kind", text: p.on ? "" : "off" })))) : null))));
 }
 
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;

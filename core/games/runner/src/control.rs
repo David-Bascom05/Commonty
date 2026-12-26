@@ -41,8 +41,8 @@ pub enum Request {
     // one of any size, a piece at a time; the last says the whole's sha256
     ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
     // one the game fetches itself, by its id at the catalogue's site; `names`
-    // as its page says it goes by in the game
-    ModId { id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
+    // as its page says it goes by in the game. Not `id`: that is the request's own
+    ModId { #[serde(rename = "mod")] id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
     // all of them, in the order the game is to load them

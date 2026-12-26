@@ -501,6 +501,17 @@ Built:
   Exiles the order. The folders come from each game's documentation; none has
   been tried on a real server yet. Not covered: games that need a line in
   their own config or a loader the catalogue does not install.
+- Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):
+  14 games whose server fetches its mods itself take a mod's id, or its page's
+  address where that has the id, pasted on the Mods tab. The app asks Steam
+  for a Workshop item's name, without a key, and refuses one of another game;
+  Steam not answering keeps none out. The box keeps the ids
+  (`.commonty/mod-ids.json`) and before each start writes them where the game
+  reads them (mods.json, `ids`: lines, a key, a JSON list, a variable of the
+  startup), beside what the person wrote there; only what it wrote is taken
+  out again. A change is used after a restart, when the game fetches it: the
+  tab says so. Neither the app nor the box downloads these mods. None has been
+  tried with a real game yet. Not built: sources that need an account or key.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by

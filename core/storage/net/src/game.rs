@@ -226,7 +226,7 @@ mod tests {
             r#"{"node":"craft.alice","req":{"do":"mod-install","name":"a.jar","bytes_b64":""}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-write","name":"a.jar","offset":0,"bytes_b64":"","end":true}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-order","names":["a"]}}"#,
-            r#"{"node":"craft.alice","req":{"do":"mod-id","id":"123"}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-id","mod":"123"}}"#,
             r#"{"node":"craft.alice","req":{"do":"rollback","save":3}}"#,
             r#"{"node":"craft.alice","req":{"do":"backup-read","save":3,"offset":0}}"#,
             r#"{"node":"craft.alice","box":{"do":"settings"}}"#,
