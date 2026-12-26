@@ -18,7 +18,7 @@ pub(crate) const MOST: usize = 20 * 1024 * 1024;
 const MOST_TO: usize = 5;
 /// How long the mail service knows a mail that went
 const KNOWN_FOR: u64 = 31 * 24 * 3600;
-pub(crate) const STOPPED: &str = "Your mail to people outside is stopped, because too much of it came back or was reported. An admin can let it on again.";
+pub(crate) const STOPPED: &str = "Your mail to people outside is stopped, because too much of it came back or was reported.";
 
 // which of the account's sent messages the mail service knows under which ids:
 // read once from each
