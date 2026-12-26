@@ -447,6 +447,7 @@ pub trait PhotosExt {
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn photos_close_hidden(&self) -> Result<Value, String>;
     fn photos_weekly(&self);
+    fn photos_emptied(&self);
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
@@ -519,6 +520,19 @@ impl PhotosExt for Device {
             }
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
+        }
+    }
+
+    /// What "Empty Trash" was asked for is deleted, after a sync has taken in
+    /// what the others wrote (`Shared::emptied`).
+    fn photos_emptied(&self) {
+        if self.photos_unlocked().is_err() || !used_here(self) { return; }
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
+        let Ok(p) = photos(self) else { return };
+        match p.emptied(&Store(self), commonty_app_device::device::now() as i64) {
+            Ok(0) => {}
+            Ok(_) => if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); },
+            Err(e) => eprintln!("photos: the rest of Trash goes after a later sync: {e}"),
         }
     }
 
@@ -810,9 +824,8 @@ impl PhotosExt for Device {
             };
         }
         if what == "emptyTrash" {
-            let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
-            if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
-            return Ok(json!({ "gone": gone }));
+            // deleted behind the window, after the next sync (`photos_emptied`)
+            return Ok(json!({ "gone": p.write().empty(commonty_app_device::device::now() as i64, shown)? }));
         }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;

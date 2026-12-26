@@ -51,6 +51,11 @@ impl Service for Photos {
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
     }
+    fn after_sync(&self, device: &Device) {
+        if photos::used_here(device) {
+            device.behind("photos", |s| s.device().photos_emptied());
+        }
+    }
     fn after_unlock(&self, device: &Device) {
         // the weekly freeing pass, with storage just taken (photos.rs)
         device.photos_weekly();

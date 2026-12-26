@@ -727,7 +727,7 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
     let ids: Vec<String> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
     let ask = |v: serde_json::Value| laptop.photos(&v);
     let of = |what: &str, i: &str| ask(serde_json::json!({ "do": what, "id": i }));
-    // one is in the trash already, for the delete for good
+    // one is in the trash already
     of("trash", &ids[2]).unwrap();
     // [hidden, trashed] for each, as what is stored now says
     let state = |d: &Device| {
@@ -747,12 +747,11 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
         full.full_after(at);
         let delete = of("trash", &ids[1]);
         full.full_after(at);
-        let for_good = ask(serde_json::json!({ "do": "emptyTrash" }));
         full.disarm();
         laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
-        assert!(at > 0 || (hide.is_err() && delete.is_err() && for_good.is_err()), "no room, and nothing was said: {hide:?} {delete:?} {for_good:?}");
+        assert!(at > 0 || (hide.is_err() && delete.is_err()), "no room, and nothing was said: {hide:?} {delete:?}");
         // one told as made ends the round: the rest are about what failed
-        if hide.is_ok() || delete.is_ok() || for_good.is_ok() { break; }
+        if hide.is_ok() || delete.is_ok() { break; }
         failed += 1;
         assert_eq!(state(&laptop), before, "at once ({at})");
         of("favourite", &ids[3]).unwrap();

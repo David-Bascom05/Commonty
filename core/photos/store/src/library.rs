@@ -109,6 +109,27 @@ struct Local {
     // when the freeing pass last ran here
     #[serde(default)]
     last_weekly: i64,
+    #[serde(default)]
+    order: Shared<Order>,
+}
+
+/// "Empty Trash", kept until it is done: when it was last asked, and the
+/// photos in Trash then, each with when its entry had last changed. One that
+/// changed since, put back or not, is not meant any more.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Order { at: i64, photos: BTreeMap<String, i64> }
+impl Order {
+    fn has(&self, i: &Item) -> bool { i.trashed.is_some() && !self.photos.is_empty() && self.photos.get(&hex::encode(i.id)) == Some(&i.changed) }
+}
+
+// Which photos leave Trash
+pub(crate) enum Why<'a> {
+    // their time is up
+    Due,
+    // the same, or asked: hidden ones only while Hidden is open
+    Now { open: bool },
+    // those of them that are ordered still
+    Ordered(&'a BTreeSet<[u8; 32]>),
 }
 
 /// One of the library's parts, handed out in a moment to be read or written
@@ -134,6 +155,8 @@ struct Rest {
     seen_marks: BTreeMap<String, i64>,
     #[serde(default)]
     last_weekly: i64,
+    #[serde(default)]
+    order: Shared<Order>,
 }
 
 impl Local {
@@ -145,7 +168,7 @@ impl Local {
             let packs = s.spawn(|| serde_json::from_slice::<Tiled>(b).ok());
             let rest = serde_json::from_slice::<Rest>(b).ok();
             let (lib, packs, rest) = (lib.join().ok()??.lib, packs.join().ok()??.packs, rest?);
-            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly })
+            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly, order: rest.order })
         })
     }
 }
@@ -250,6 +273,7 @@ pub struct Photos {
     written: Arc<Written>,
     seen_marks: BTreeMap<String, i64>,
     last_weekly: i64,
+    order: Shared<Order>,
     unread: BTreeSet<String>,
 }
 
@@ -679,7 +703,7 @@ impl Photos {
             local.lib.take(i.item.clone());
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.item.id), (0, i));
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, order: local.order, unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -733,7 +757,7 @@ impl Photos {
 
     /// The record as it is now, for `Note::keep`.
     pub fn note(&mut self) -> Note {
-        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
+        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly, order: self.order.clone() };
         Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, disk: self.disk.clone(), written: self.written.clone() }
     }
 
@@ -898,8 +922,8 @@ impl Photos {
         months.iter().flat_map(|m| [last(Size::Grid, m), last(Size::Grid2x, m)]).flatten().collect()
     }
     // the entries that leave Trash and every pack of a month with a tile of theirs,
-    pub(crate) fn purge_reads(&self, now: i64, all: bool, open: bool) -> Vec<String> {
-        std::iter::once("photos/settings".to_string()).chain(self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).flat_map(|i| self.purge_needs(i))).collect()
+    pub(crate) fn purge_reads(&self, now: i64, why: &Why) -> Vec<String> {
+        std::iter::once("photos/settings".to_string()).chain(self.lib.items.values().filter(|i| self.leaves(i, now, why)).flat_map(|i| self.purge_needs(i))).collect()
     }
     fn purge_needs(&self, i: &Item) -> Vec<String> {
         let mut out = vec![entry_name(&i.id)];
@@ -929,9 +953,46 @@ impl Photos {
 
     // Emptying Trash takes hidden photos only while Hidden is open; their
     // retention running out takes them whenever
-    fn leaves(&self, i: &Item, now: i64, all: bool, open: bool) -> bool {
+    fn leaves(&self, i: &Item, now: i64, why: &Why) -> bool {
         let keep = i64::from(self.lib.trash_days) * core::DAY;
-        i.trashed.is_some_and(|t| (all && (open || !i.hidden)) || now.saturating_sub(t) >= keep)
+        let due = || i.trashed.is_some_and(|t| now.saturating_sub(t) >= keep);
+        match why {
+            Why::Due => due(),
+            Why::Now { open } => (i.trashed.is_some() && (*open || !i.hidden)) || due(),
+            Why::Ordered(ids) => ids.contains(&i.id) && self.order.has(i),
+        }
+    }
+
+    /// Trash is emptied: from now on it shows none of what is in it, and
+    /// `Shared::emptied` deletes that. How many photos it is; asks no box.
+    pub fn empty(&mut self, now: i64, open: bool) -> Result<usize, String> {
+        let meant: Vec<(String, i64)> = self.lib.items.values().filter(|i| i.trashed.is_some() && (open || !i.hidden) && !self.order.has(i)).map(|i| (hex::encode(i.id), i.changed)).collect();
+        if meant.is_empty() { return Ok(0); }
+        let (n, was) = (meant.len(), self.order.clone());
+        self.order.at = now;
+        self.order.photos.extend(meant);
+        // not kept, it is not promised
+        if let Err(e) = self.save() { self.order = was; return Err(e); }
+        Ok(n)
+    }
+    // the ordered photos by month, once this device has heard the others since
+    // the order: what one of them put back is not deleted
+    pub(crate) fn ordered(&self, b: &dyn Blobs, now: i64) -> BTreeMap<u32, Vec<[u8; 32]>> {
+        let mut out: BTreeMap<u32, Vec<[u8; 32]>> = BTreeMap::new();
+        if self.order.photos.is_empty() || b.age().is_none_or(|a| a >= now.saturating_sub(self.order.at)) { return out; }
+        for i in self.lib.items.values().filter(|i| self.order.has(i)) { out.entry(month_of(i)).or_default().push(i.id); }
+        out
+    }
+    // the clock was set back since the order: it counts from now
+    pub(crate) fn order_ahead(&self, now: i64) -> bool { !self.order.photos.is_empty() && self.order.at > now }
+    pub(crate) fn order_again(&mut self, now: i64) -> Result<(), String> { self.order.at = now; self.save() }
+    pub(crate) fn order_stale(&self) -> bool { !self.order.photos.is_empty() && self.lib.items.values().filter(|i| self.order.has(i)).count() < self.order.photos.len() }
+    // what is gone or changed since is not meant any more
+    pub(crate) fn order_kept(&mut self) -> Result<(), String> {
+        if !self.order_stale() { return Ok(()); }
+        let photos = self.lib.items.values().filter(|i| self.order.has(i)).map(|i| (hex::encode(i.id), i.changed)).collect();
+        self.order.photos = photos;
+        self.save()
     }
 
     /// A file too large to hold whole (BIG and up), read twice through
@@ -1356,7 +1417,7 @@ impl Photos {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
-            View::Trash => i.trashed.is_some(),
+            View::Trash => i.trashed.is_some() && !self.order.has(i),
         }).map(core::entry).collect()
     }
 
@@ -1518,15 +1579,15 @@ impl Photos {
     /// Empty Trash (or what its time is up for). Each entry is read again
     /// from storage and leaves only if it is still in Trash there; its tiles
     /// leave their packs; its original is only marked, for `gc`.
-    pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> { self.purge_read(b, now, all, open, &|_| true).map(|(gone, _)| gone) }
+    pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> { self.purge_read(b, now, &if all { Why::Now { open } } else { Why::Due }, &|_| true).map(|(gone, _)| gone) }
 
     // the same of those alone whose entry and packs were `got`, as storage has
     // them now; and how many stay for want of that
-    pub(crate) fn purge_read(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool, got: &dyn Fn(&str) -> bool) -> Result<(usize, usize), String> {
+    pub(crate) fn purge_read(&mut self, b: &dyn Blobs, now: i64, why: &Why, got: &dyn Fn(&str) -> bool) -> Result<(usize, usize), String> {
         Self::writable(b)?;
         self.refresh(b)?;
         // checked on each fresh entry below, not only on this view
-        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
+        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, why)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
         let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {
@@ -1537,7 +1598,7 @@ impl Photos {
             if there.is_empty() { continue; }
             if there.len() > 1 || !got(&name) { stay += 1; continue; }
             let Some(fresh) = b.get(&name).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) else { stay += 1; continue };
-            if !self.leaves(&fresh, now, all, open) { self.lib.take(fresh); continue; }
+            if !self.leaves(&fresh, now, why) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
             let _ = b.delete(&marks::name(&id));

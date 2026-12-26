@@ -712,3 +712,84 @@ fn marks_cropped_away_are_whole_in_the_record_and_not_in_the_entry() {
     assert!(e.edits.unwrap().markup.iter().all(|m| m.opacity() == Some(0.25)));
     assert_eq!(e.made, Some(away), "and the whole edit is one Undo away");
 }
+
+// a device that last heard the others `1` seconds ago; with `2`, no entry reads
+struct Heard<'a>(&'a Device, i64, bool);
+impl Blobs for Heard<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.2 && n.starts_with("photos/e/") { Err("no box answers".into()) } else { self.0.get(n) } }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(self.1) }
+}
+
+// Trash is empty on the page at once and after a restart; what was in it is
+// deleted once this device has heard the others since, and only what is still
+// as it was: one put back elsewhere stays and shows again, one trashed after
+// the order stays in Trash
+#[test]
+fn trash_is_emptied_behind_the_person_and_only_of_what_was_meant() {
+    use commonty_photos_core::library::View;
+    use commonty_photos_store::Shared;
+    let mut w = world();
+    let (put_back, goes) = (w.id, w.other);
+    let up = Upload { name: "c.jpg".into(), bytes: jpeg(29), from: None, modified: T, given: Given::default() };
+    let later = { let (b, p) = &mut w.devices[0]; match p.add(b, vec![up], T).unwrap()[..] { [Added::Entry { id, .. }] => id, _ => panic!() } };
+    for id in [put_back, goes] { let (b, p) = &mut w.devices[0]; p.change(b, &id, T + 1, |l| l.trash(&id, T + 1)).unwrap(); }
+    w.sync();
+    let dir = w._dir.path().join("p0");
+    let trash = |p: &Photos| p.listed(View::Trash, false).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+    {
+        let (b, p) = &mut w.devices[0];
+        assert_eq!(p.empty(T + 10, false).unwrap(), 2);
+        assert!(trash(p).is_empty() && p.summary(View::Trash, false).is_empty());
+        for id in [put_back, goes] { assert!(b.get(&format!("photos/e/{}", hex::encode(id))).is_ok(), "nothing is deleted yet"); }
+        assert_eq!(p.empty(T + 10, false).unwrap(), 0, "ordered once");
+    }
+    // the app stopped right then
+    let shared = Shared::new(Photos::open(&dir, [1; 32], [2; 32]).unwrap());
+    assert!(trash(&shared.read()).is_empty(), "after a restart");
+    let b = &w.devices[0].0;
+    shared.write().change(b, &later, T + 11, |l| l.trash(&later, T + 11)).unwrap();
+    // it has not heard the others since the order; then a clock set back; then no entry reads
+    for (now, age, away) in [(T + 20, 10, false), (T + 20, 15, false), (T + 5, 0, false), (T + 20, 0, true)] {
+        assert_eq!(shared.emptied(&Heard(b, age, away), now).unwrap(), 0, "{} {age} {away}", now - T);
+        assert_eq!(trash(&shared.read()), [later]);
+    }
+    // meanwhile the other device puts one back, and its sync brings that here
+    { let (o, p) = &mut w.devices[1]; p.change(o, &put_back, T + 12, |l| l.restore(&put_back)).unwrap(); }
+    for d in [1, 0, 1, 0] { w.devices[d].0.client().sync().unwrap(); }
+    let b = &w.devices[0].0;
+    assert_eq!(shared.emptied(&Heard(b, 0, false), T + 21).unwrap(), 1);
+    let p = shared.read();
+    assert!(p.get(&goes, true).is_none() && b.get(&format!("photos/e/{}", hex::encode(goes))).is_err());
+    assert!(p.get(&put_back, false).unwrap().trashed.is_none(), "put back elsewhere");
+    assert_eq!(trash(&p), [later]);
+    // trashed again, it is not what was meant then
+    shared.write().change(b, &put_back, T + 30, |l| l.trash(&put_back, T + 30)).unwrap();
+    assert_eq!(shared.emptied(&Heard(b, 0, false), T + 40).unwrap(), 0);
+    assert_eq!(trash(&shared.read()).len(), 2);
+}
+
+// Nothing of the order can be read or told by a file of its own on the disk,
+// and a hidden photo is in it only with Hidden open
+#[test]
+fn an_order_to_empty_trash_lies_sealed_with_the_library() {
+    let mut w = world();
+    let id = w.id;
+    { let (b, p) = &mut w.devices[0]; p.change(b, &id, T + 1, |l| { l.hide(&id, true)?; l.trash(&id, T + 1) }).unwrap(); }
+    let dir = w._dir.path().join("p0");
+    let names = || { let mut n: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect(); n.sort(); n };
+    let p = &mut w.devices[0].1;
+    // the record as a whole is there before
+    p.note().keep().unwrap();
+    let before = names();
+    assert_eq!(p.empty(T + 2, false).unwrap(), 0, "Hidden is closed");
+    assert_eq!(p.empty(T + 2, true).unwrap(), 1);
+    assert_eq!(names(), before);
+    let hex = hex::encode(id);
+    for f in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|f| f.is_file()) {
+        let bytes = std::fs::read(&f).unwrap();
+        assert!(!bytes.windows(hex.len()).any(|x| x == hex.as_bytes()) && !bytes.windows(32).any(|x| x == id), "{}", f.display());
+    }
+}

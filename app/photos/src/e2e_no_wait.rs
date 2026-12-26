@@ -274,3 +274,34 @@ fn a_photo_is_changed_with_its_entry_on_boxes_that_do_not_answer() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+// "Empty Trash" with a box that does not answer: done for the person at once.
+// The photos themselves go by a sync that comes after it
+#[test]
+fn trash_is_empty_at_once_and_deleted_by_a_later_sync() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = with_slow_box(tmp.path());
+    let ids = months(&d, 2);
+    d.photos(&json!({ "do": "trash", "id": ids[0] })).unwrap();
+    d.sync_now();
+    commonty_app_device::testing::until_whole(&d);
+    let there = |i: &str| d.photos(&json!({ "do": "details", "id": i })).is_ok();
+    let trash = || d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().len();
+    assert_eq!(trash(), 1);
+    slow.hold();
+    let asking = d.clone();
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = done.send(asking.photos(&json!({ "do": "emptyTrash" }))); });
+    assert_eq!(is_done.recv_timeout(Duration::from_secs(10)).expect("it waited for the box").unwrap()["gone"], 1);
+    assert_eq!(trash(), 0);
+    assert!(there(&ids[0]), "deleted before the others were heard");
+    slow.release();
+    let began = Instant::now();
+    while there(&ids[0]) {
+        assert!(began.elapsed() < Duration::from_secs(60), "never deleted");
+        d.sync_now();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(there(&ids[1]) && trash() == 0);
+}

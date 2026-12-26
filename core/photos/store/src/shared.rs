@@ -5,7 +5,7 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{Freed, Note, RawPicture, Ready};
+use crate::library::{Freed, Note, RawPicture, Ready, Why};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
@@ -19,6 +19,7 @@ pub struct Shared {
     now: RwLock<Arc<Photos>>,
     changing: Mutex<()>,
     refreshing: Mutex<()>,
+    emptying: Mutex<()>,
 }
 
 /// One change under way: the only one, put in place as it is let go.
@@ -30,7 +31,7 @@ pub struct Change<'a> {
 }
 
 impl Shared {
-    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default() } }
+    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default(), emptying: Mutex::default() } }
 
     pub fn read(&self) -> Arc<Photos> { self.now.read().unwrap_or_else(|e| e.into_inner()).clone() }
 
@@ -107,20 +108,41 @@ impl Shared {
         self.made_of(b, MADE_TRIES, |p, _| Ok(p.months_read(&months)), |p, b| p.commit(b, ready, now))
     }
 
-    /// `Photos::purge` the same way: a photo leaves only if all that takes is
-    /// read. One that is not stays, and keeps no other.
-    pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        match self.purged(b, now, all, open)? {
-            (gone, 0) => Ok(gone),
-            _ => Err("some photos could not be read now, so they stay in Trash".into()),
-        }
-    }
-    fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<(usize, usize), String> {
+    /// What `Photos::empty` was asked for, after each sync until all of it is
+    /// gone: a photo leaves only if all that takes is read, else at a later
+    /// sync. One that was put back or changed since the order stays, and shows
+    /// again. How many left.
+    pub fn emptied(&self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
+        // one at a time: what is ordered meanwhile waits for the next sync
+        let Ok(_one) = self.emptying.try_lock() else { return Ok(0) };
+        if self.read().order_ahead(now) { self.write().order_again(now)?; }
+        if self.read().ordered(b, now).is_empty() { return Ok(0); }
         self.refresh(b)?;
-        self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
+        let (mut gone, mut failed) = (0, None);
+        for ids in self.read().ordered(b, now).into_values() {
+            // few at a time: a person's change waits for one lot at most
+            for lot in ids.chunks(LOT) {
+                let lot = lot.iter().copied().collect();
+                let why = Why::Ordered(&lot);
+                match self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, &why)), |p, read| p.purge_read(read, now, &why, &|n| read.got(n))) {
+                    Ok((n, _)) => gone += n,
+                    // it keeps no other
+                    Err(e) => failed = Some(e),
+                }
+            }
+        }
+        if self.read().order_stale() { self.write().order_kept()?; }
+        failed.map_or(Ok(gone), Err)
+    }
+
+    // `Photos::purge` of those whose time is up; how many left, and how many
+    // stay for want of a read
+    fn purged(&self, b: &dyn Blobs, now: i64) -> Result<(usize, usize), String> {
+        self.refresh(b)?;
+        self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, &Why::Due)), |p, read| {
             // how long photos stay in Trash is set there
             if !read.listed(vec!["photos/settings".into()])?.iter().all(|n| read.got(n)) { return Err("how long Trash is kept could not be read".into()); }
-            p.purge_read(read, now, all, open, &|n| read.got(n))
+            p.purge_read(read, now, &Why::Due, &|n| read.got(n))
         })
     }
 
@@ -129,7 +151,7 @@ impl Shared {
     /// changes all the while, or does not leave Trash, keeps no other.
     pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String> {
         if !self.read().weekly_due(now) { return Ok(None); }
-        let (left_trash, stay) = self.purged(b, now, false, false)?;
+        let (left_trash, stay) = self.purged(b, now)?;
         if stay > 0 { eprintln!("photos: {stay} stay in Trash until they can be read"); }
         let originals = self.made_of(b, PASS_TRIES, |p, b| p.gc_reads(b), |p, read| { let n = p.gc_read(read, now, &|n| read.was(n))?; p.weekly_done(now)?; Ok(n) })?;
         Ok(Some(Freed { left_trash, originals }))
@@ -160,6 +182,8 @@ const TRIES: usize = 2;
 const MADE_TRIES: usize = 20;
 // and of a pass that can leave what changes for the next one
 const PASS_TRIES: usize = 3;
+// how many photos leave Trash with the library held once
+const LOT: usize = 50;
 
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more
