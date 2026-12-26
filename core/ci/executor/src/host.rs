@@ -167,7 +167,7 @@ impl LiveLog {
     const EVERY: Duration = Duration::from_secs(2);
 
     fn start(every: Duration, mut write: impl FnMut(&[u8]) + Send + 'static) -> Self {
-        let newest = Arc::new((Mutex::new((None, false)), Condvar::new()));
+        let newest = Arc::new((Mutex::new((None::<Vec<u8>>, false)), Condvar::new()));
         let shared = Arc::clone(&newest);
         let thread = std::thread::spawn(move || {
             let (held, told) = &*shared;
