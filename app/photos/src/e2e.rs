@@ -171,9 +171,27 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap()["width"], 320, "the editor's");
     assert_eq!(plain("d/0/0-0"), taken[4]);
     for bad in [format!("{id}."), format!("{id}.x"), format!("{id}.1.2")] { assert!(pic("g", &bad).is_err(), "{bad}"); }
+    // Download gives it so too, and the original only when asked for by name
+    let down = |v: serde_json::Value| laptop.photos_download(&v).unwrap();
+    let (name, bytes) = down(serde_json::json!({ "id": id }));
+    let i = image::load_from_memory(&bytes).unwrap().into_rgb8();
+    assert!(name.ends_with("-edited.jpg") && i.dimensions() == (120, 120), "{name} {:?}", i.dimensions());
+    assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "saved with its colours");
+    assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
+    let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
+    assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
+    // edits that cannot be read now: said, never the original in their place
+    use commonty_photos_store::Blobs as _;
+    let (store, record) = (crate::photos::Store(&laptop), format!("photos/marks/{id}"));
+    let kept = store.get(&record).unwrap();
+    store.put(&record, b"not a record").unwrap();
+    assert!(laptop.photos_download(&serde_json::json!({ "id": id })).is_err());
+    assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original);
+    store.put(&record, &kept).unwrap();
     // taken off again, all is as taken
     assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
     assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
+    assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

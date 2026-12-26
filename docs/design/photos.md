@@ -87,6 +87,13 @@ lost to a bug.
   first saw the mark, so a clock running ahead frees nothing early; a mark
   dated in the device's future means the clocks disagree, and that pass
   frees nothing.
+- Emptying Trash, the freeing pass and new thumbnails read what they need
+  first, with the library held by nobody, so no change waits for a box then.
+  A photo leaves Trash only if its entry and its months' packs were read as
+  they are now; one that was not stays, and the others go. An original is
+  freed only if every entry was read: one that changes while the pass runs
+  counts as last read in it, as an entry never refers to another original
+  than its own; one that was never read stops the freeing.
 - Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
@@ -449,8 +456,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   without zooming. Nothing drawn is stored. An address names which edits
   (`<id>.<when saved>`), so no picture kept from before is shown after. The
   editor's own picture (`s`) and pixels are as taken. A photo whose blur
-  cannot be drawn is not shown rather than shown without it. The glances and
-  Download are of the photo as taken.
+  cannot be drawn is not shown rather than shown without it. The glances are of
+  the photo as taken.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe. How solid
@@ -480,6 +487,10 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   or Redo in the editor brings them.
   Two devices that save without having seen each other show the later, with
   the other kept the same way.
+- No change waits for a box: it is made on the entry this device last read,
+  kept here and shown at once. Where storage by then has another, that one
+  is joined into it now if it is on this device, else once it has come. So
+  Save asks about the edits this device has; the refresh brings them.
 - Crop has handles at the frame's corners and sides; the photo is dragged and
   zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
   frame. Let go, the frame grows to fill the room in a fifth of a second. A
@@ -563,14 +574,17 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     to add it without the blur. A photo whose edits cannot be read counts as
     blurred.
   - Someone takes the blur for being everywhere: until shared albums
-    and Download draw edits, saving one says where it is not.
+    draw edits, saving one says where it is not.
   - Not covered: a photo blurred after it was shared stays whole in the album.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of
   saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
   HSL. The twelve used last and the ones the person saved and named are one
   sealed record of the account's, `photos/colours`, so they are on every
   device; two devices' changes are joined (photos-store, colours.rs).
-- Exporting gives the edited photo, or the original if asked.
+- Exporting gives the edited photo, or the original if asked. Download too: a
+  photo with edits opens a menu, as edited first; the device gives the
+  original only where that word came with it, and says so when the edits
+  cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
 ## Sharing

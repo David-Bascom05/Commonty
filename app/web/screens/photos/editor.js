@@ -379,7 +379,7 @@ export const photoEdit = {
       if (unsaved()) draft(); // done since: kept already, or now
       forgetMonths();
       // hidden here is not hidden there
-      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. Download and shared albums still give the whole photo, without the blur.", "long");
+      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. Shared albums still show the whole photo, without the blur.", "long");
       else toast("Saved");
       return true;
     }
