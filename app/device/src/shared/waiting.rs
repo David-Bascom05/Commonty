@@ -52,10 +52,14 @@ struct Last {
     // each one's mark, which tells a save made here what it was made from
     #[serde(default)]
     marks: Vec<Option<Key>>,
+    // and what it is shown as, where that is not its name
+    #[serde(default)]
+    labels: Vec<Option<String>>,
 }
 
 fn shown(l: Last) -> Vec<Thing> {
-    l.files.into_iter().map(|(ns, name, size, time)| Thing { namespace: Some(ns), name, size, time, unsent: false }).collect()
+    let mut labels = l.labels.into_iter();
+    l.files.into_iter().map(|(ns, name, size, time)| Thing { namespace: Some(ns), name, size, time, unsent: false, label: labels.next().flatten() }).collect()
 }
 
 // the space's list with what waits over it: a file saved again here is shown
@@ -64,7 +68,7 @@ fn shown(l: Last) -> Vec<Thing> {
 fn over(mut things: Vec<Thing>, waiting: Vec<Waiting>) -> Vec<Thing> {
     let newest: BTreeMap<_, Waiting> = waiting.into_iter().map(|w| ((w.namespace.clone(), w.name.clone()), w)).collect();
     things.retain(|t| !newest.contains_key(&(t.namespace.clone(), t.name.clone())));
-    things.extend(newest.into_values().map(|w| Thing { namespace: w.namespace, name: w.name, size: w.size, time: w.time, unsent: true }));
+    things.extend(newest.into_values().map(|w| Thing { namespace: w.namespace, name: w.name, size: w.size, time: w.time, unsent: true, label: None }));
     things
 }
 
@@ -237,25 +241,31 @@ impl Device {
     // stays as it was last read here; one that is no longer the member's goes
     fn space_read(&self, record: &str) -> Result<Vec<Thing>, String> {
         let before = self.space_last(record)?;
-        let (mut files, mut marks) = (Vec::new(), Vec::new());
+        let (mut files, mut marks, mut labels) = (Vec::new(), Vec::new(), Vec::new());
         for ns in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = ns.thing.clone();
-            match self.with_shared(ns, false, |c| c.entries().into_iter().map(|e| Ok((c.mark(&e.name)?, (id.clone(), e.name, e.size, e.time)))).collect::<Result<Vec<_>, String>>()) {
-                Ok(l) => for (mark, f) in l {
+            match self.with_shared(ns, false, |c| {
+                let mut things: Vec<Thing> = c.entries().into_iter().map(|e| Thing { namespace: Some(id.clone()), name: e.name, size: e.size, time: e.time, unsent: false, label: None }).collect();
+                self.seconds_shown(c, &mut things);
+                things.into_iter().map(|t| Ok((c.mark(&t.name)?, t))).collect::<Result<Vec<_>, String>>()
+            }) {
+                Ok(l) => for (mark, t) in l {
                     marks.push(mark);
-                    files.push(f);
+                    labels.push(t.label);
+                    files.push((id.clone(), t.name, t.size, t.time));
                 },
                 Err(e) => match &before {
                     Some(b) => for (i, f) in b.files.iter().enumerate().filter(|(_, f)| f.0 == id) {
                         marks.push(b.marks.get(i).copied().flatten());
+                        labels.push(b.labels.get(i).cloned().flatten());
                         files.push(f.clone());
                     },
                     None => return Err(e),
                 },
             }
         }
-        let last = Last { account: self.account_key()?, record: record.into(), files, marks };
-        if before.is_none_or(|b| (&b.files, &b.marks) != (&last.files, &last.marks)) {
+        let last = Last { account: self.account_key()?, record: record.into(), files, marks, labels };
+        if before.is_none_or(|b| (&b.files, &b.marks, &b.labels) != (&last.files, &last.marks, &last.labels)) {
             let plain = Zeroizing::new(serde_json::to_vec(&last).map_err(|e| e.to_string())?);
             let sealed = seal_to(&self.read_copy()?.device_key().seal_public(), &plain).map_err(|e| e.to_string())?;
             // the list is shown whether or not this disk keeps it
@@ -319,7 +329,7 @@ impl Device {
         }
         let (d, record) = (self.clone(), record.to_string());
         std::thread::spawn(move || {
-            let files = |d: &Device| d.space_last(&record).ok().flatten().map(|l| l.files);
+            let files = |d: &Device| d.space_last(&record).ok().flatten().map(|l| (l.files, l.labels));
             let before = files(&d);
             if d.space_read(&record).is_err() && d.space_left(&record) {
                 if let Err(e) = space_file(&record).and_then(|f| std::fs::remove_file(d.dir.join(LISTS).join(f)).map_err(|e| e.to_string())) {
@@ -373,7 +383,7 @@ mod tests {
             l.sort();
             l
         };
-        let there = |ns: &str| Thing { namespace: Some(ns.into()), name: "a".into(), size: 1, time: 1, unsent: false };
+        let there = |ns: &str| Thing { namespace: Some(ns.into()), name: "a".into(), size: 1, time: 1, unsent: false, label: None };
         let a = |ns: Option<&str>, size, unsent| ("a".to_string(), ns.map(str::to_string), size, unsent);
         // two items' files of one name: the one saved again, its newest
         let l = over(vec![there("x"), there("y")], vec![waits(Some("y"), "a", 2), waits(Some("y"), "a", 3)]);

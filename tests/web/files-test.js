@@ -745,6 +745,24 @@ tests["a save whose file somebody deleted or renamed is shown, and goes where th
   } finally { delete device.more.uploads; delete device.more.place; await store.look(); }
 };
 
+tests["a second version is shown by whose it is, never by its number"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js");
+  await fresh(["a.txt"]);
+  const list = doing.list, thing = "7".repeat(64), id = "0f".repeat(32), said = "plan (ann's version, 26 Dec 16.20).txt";
+  const long = `Trip/plan.txt.conflict-${id}`, bare = `Trip/list.txt.conflict-${id}`;
+  doing.list = () => ({ things: [{ namespace: thing, name: "Trip/plan.txt", size: 5, time: now }, { namespace: thing, name: long, label: `Trip/${said}`, size: 6, time: now }, { namespace: thing, name: bare, size: 6, time: now }], folders: [] });
+  try {
+    await pickSpace("b1"); go("files", { folder: "Trip" }); await until("the files", () => names().length === 3);
+    const text = () => all(".fs-row .t").map((t) => t.textContent);
+    check("each by a name a person reads", text().includes(said) && text().includes("list (another version).txt") && !document.body.textContent.includes(id), text());
+    check("and as the text it is", row(long).querySelector(".icon").className === row("Trip/plan.txt").querySelector(".icon").className);
+    go("files", { view: "search", query: "ann's" }); await until("found by it", () => names().join() === long);
+    row(long).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until("its title", () => document.querySelector("#view")?.textContent.includes(said) && !document.querySelector(".fs"));
+    check("no number there", !document.body.textContent.includes(id));
+  } finally { doing.list = list; await pickSpace(null); go("files"); }
+};
+
 tests["what is added in a shared space names that space, and its rows are that space's"] = async () => {
   const { pickSpace } = await import("/space.js");
   const store = await import("/screens/files/store.js");

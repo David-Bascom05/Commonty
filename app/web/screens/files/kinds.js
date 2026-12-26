@@ -18,7 +18,8 @@ const KINDS = [
 const OTHER = { kind: "other", said: "File", icon: "file", view: () => shows().then((m) => m.text) };
 const LANGUAGE = { nix: "Nix", sh: "Shell", py: "Python", yaml: "YAML", yml: "YAML", toml: "TOML", rb: "Ruby", lean: "Lean", sql: "SQL", lua: "Lua" };
 const byEnd = new Map(KINDS.flatMap((k) => k.ends.split(" ").map((x) => [x, k])));
-const end = (name) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+// (a second version in a shared space may have a number behind its ending)
+const end = (name) => { const n = name.replace(/\.conflict-[0-9a-f]{64}$/, ""); return n.slice(n.lastIndexOf(".") + 1).toLowerCase(); };
 
 const of = (name) => byEnd.get(end(name)) ?? OTHER;
 export const kindOf = (name, words = false) => (words ? of(name).said : of(name).kind);

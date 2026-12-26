@@ -36,6 +36,7 @@ pub mod played;
 pub mod privnet;
 pub mod reads;
 pub mod saves;
+pub(crate) mod second;
 pub mod send;
 pub mod shared;
 pub mod signin;

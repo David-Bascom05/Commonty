@@ -11,6 +11,10 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+/// Names at the top of a space, each with who can read it and whether they may
+/// change it
+pub type Readers = Vec<(String, Vec<(String, bool)>)>;
+
 mod placed;
 mod waiting;
 pub use placed::To;
@@ -305,9 +309,13 @@ impl Device {
         let mut files = Vec::new();
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = namespace.thing.clone();
-            files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
-                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, unsent: false }
-            }).collect::<Vec<_>>()))?);
+            files.extend(self.with_shared(namespace, false, |content| {
+                let mut things: Vec<_> = content.entries().into_iter().map(|entry| {
+                    commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, unsent: false, label: None }
+                }).collect();
+                self.seconds_shown(content, &mut things);
+                Ok(things)
+            })?);
         }
         Ok(files)
     }
@@ -355,7 +363,7 @@ impl Device {
     /// Who can read what is put into each of `tops` of a space, the names at
     /// its top: their usernames, the person's own first, and whether they may
     /// change it
-    pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<(String, Vec<(String, bool)>)>, String> {
+    pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Readers, String> {
         use commonty_accounts_core::access::{allows, Rung, Service, Where};
         let (users, account) = (self.users()?, self.account_key()?);
         let st = self.fresh_state()?;
@@ -756,8 +764,10 @@ impl Device {
         }
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
         // its file is there no more: held, before anything is written
+        let second=self.second_said(intent.time);
         let (mut lost,mut went)=(None,None);
         let complete=self.with_shared_client(namespace.clone(),true,|content,_,device|{
+            content.set_second(&second);
             lost=placed::gone(content,intent.edit.as_ref().unwrap())?;
             if lost.is_some(){return Ok(false);}
             content.set_recovery_work_budget(8<<20);

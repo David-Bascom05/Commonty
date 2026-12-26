@@ -134,7 +134,7 @@ export const files = {
       }
       if (view === "search") {
         const q = (p.query ?? "").toLowerCase();
-        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter((t) => t.name.toLowerCase().includes(q)));
+        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter((t) => (t.label ?? t.name).toLowerCase().includes(q)));
       }
       const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one

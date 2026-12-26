@@ -43,7 +43,7 @@ impl Content<'_> {
         let edit=&progress.edit;
         let matches=|name:&str|self.manifest.logical.files.get(name).is_some_and(|file|file.size==progress.total && file.chunks==progress.ids);
         if matches(&edit.name){return Ok(edit.name.clone());}
-        let name=if self.file_fingerprint(&edit.name)?==edit.base{edit.name.clone()}else{format!("{}.conflict-{}",edit.name,hex::encode(edit.id))};
+        let name=if self.file_fingerprint(&edit.name)?==edit.base{edit.name.clone()}else{self.second_name(&edit.name,&edit.id,matches)};
         if matches(&name){return Ok(name);}
         if name!=edit.name && self.manifest.logical.files.contains_key(&name){return Err("the conflict filename is already occupied".into());}
         if !self.manifest.logical.files.contains_key(&name) && self.manifest.logical.files.len()>=MAX_FILES{return Err("this shared item contains too many files".into());}
