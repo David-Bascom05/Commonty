@@ -594,9 +594,13 @@ pub fn recheck(signed: &Signed, full: bool, boxes: &Boxes, progress: &(dyn Fn(us
 
 /// The newest record of `name` any of the boxes holds that an admin signed.
 pub fn newest(name: &str, admins: &[String], boxes: &Boxes) -> Result<(Signed, Record), String> {
+    // every box at once: together they take as long as the slowest
+    let answers: Vec<Option<Vec<u8>>> = std::thread::scope(|t| {
+        let asks: Vec<_> = boxes.iter().map(|(_, store)| t.spawn(move || store.get(&record_name(name)).ok())).collect();
+        asks.into_iter().map(|a| a.join().ok().flatten()).collect()
+    });
     let mut best: Option<(Signed, Record)> = None;
-    for (_, store) in boxes {
-        let Ok(bytes) = store.get(&record_name(name)) else { continue };
+    for bytes in answers.into_iter().flatten() {
         let Ok(s) = serde_json::from_slice::<Signed>(&bytes) else { continue };
         let Ok(r) = s.open(admins) else { continue };
         if best.as_ref().is_none_or(|b| r.version > b.1.version) { best = Some((s, r)); }
@@ -616,6 +620,12 @@ pub struct Disk {
 impl Disk {
     fn path(&self, hash: &str) -> PathBuf { self.dir.join(blake3::keyed_hash(&self.key, hash.as_bytes()).to_hex().as_str()) }
 }
+
+// how long a box has to send anything before the third piece is asked for too
+const HEDGE: std::time::Duration = std::time::Duration::from_millis(150);
+// a piece's first bytes, asked for on their own beside the rest: once they
+// are here its box is sending
+const FIRST: u64 = 16 << 10;
 
 /// Reads a public file by ranges: each chunk fetched from the two nearest
 /// of its pieces (the third when one fails), checked against the signed
@@ -702,19 +712,52 @@ impl Reader {
         Ok(chunk)
     }
 
-    // the data pieces first, both at once; the parity piece only when one fails
+    // The data pieces first, both at once. The parity piece too as soon as
+    // one fails, or when a box has sent nothing in a moment: any two make the
+    // chunk, so a silent box holds nothing up, and one that is sending is
+    // waited for, as a piece asked for twice costs half a chunk more
     fn fetch(&self, c: &Chunk, len: usize) -> Result<Vec<u8>, String> {
-        let get = |j: usize| -> Option<Vec<u8>> {
-            let store = store_of(&self.boxes, &c.at[j])?;
-            store.get(&piece_name(&c.pieces[j])).ok().filter(|b| hash_hex(b) == c.pieces[j])
+        let whole = commonty_storage_core::ratio::piece_len(len as u64, K as u64).ok_or("no such piece")?;
+        let (tell, told) = std::sync::mpsc::channel();
+        // on its own thread: a box that never answers is not waited for
+        let ask = |j: usize| {
+            for (part, at, n) in [(0, 0, FIRST.min(whole)), (1, FIRST.min(whole), whole.saturating_sub(FIRST))] {
+                let (name, tell) = (piece_name(&c.pieces[j]), tell.clone());
+                match store_of(&self.boxes, &c.at[j]).cloned() {
+                    Some(_) if n == 0 => { let _ = tell.send((j, part, Some(vec![]))); }
+                    Some(store) => { std::thread::spawn(move || { let _ = tell.send((j, part, store.get_range(&name, at, n).ok())); }); }
+                    None => { let _ = tell.send((j, part, None)); }
+                }
+            }
         };
-        let mut got: Vec<Option<Vec<u8>>> = std::thread::scope(|s| {
-            let jobs: Vec<_> = (0..K).map(|j| s.spawn(move || get(j))).collect();
-            jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
-        });
-        got.extend((0..M).map(|_| None));
-        if got.iter().flatten().count() < K {
-            for (j, g) in got.iter_mut().enumerate().skip(K) { *g = get(j); }
+        let mut parts: Vec<[Option<Vec<u8>>; 2]> = (0..K + M).map(|_| [None, None]).collect();
+        let mut got: Vec<Option<Vec<u8>>> = (0..K + M).map(|_| None).collect();
+        (0..K).for_each(&ask);
+        let until = std::time::Instant::now() + HEDGE;
+        let (mut out, mut spare, mut looked) = (2 * K, false, false);
+        while out > 0 && got.iter().flatten().count() < K {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let answer = if spare || looked { told.recv().ok() } else { told.recv_timeout(left).ok() };
+            let lost = match answer {
+                Some((j, part, bytes)) => {
+                    out -= 1;
+                    let failed = bytes.is_none();
+                    parts[j][part] = bytes;
+                    match &parts[j] {
+                        [Some(a), Some(b)] => {
+                            got[j] = Some([a.as_slice(), b].concat()).filter(|p| hash_hex(p) == c.pieces[j]);
+                            got[j].is_none()
+                        }
+                        _ => failed,
+                    }
+                }
+                None => { looked = true; parts[..K].iter().any(|p| p.iter().flatten().all(Vec::is_empty)) }
+            };
+            if lost && !spare {
+                spare = true;
+                (K..K + M).for_each(&ask);
+                out += 2 * M;
+            }
         }
         join(c, len, &got)
     }
@@ -816,6 +859,99 @@ mod tests {
         // a record naming another chunk
         let wrong = Chunk { hash: "0".repeat(64), ..c };
         assert!(join(&wrong, data.len(), &all).is_err());
+    }
+
+    // a box that answers right, but late
+    struct Late(Arc<crate::boxes::MemStore>, std::time::Duration);
+    impl PieceStore for Late {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { std::thread::sleep(self.1); self.0.get(n) }
+        fn get_range(&self, n: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { std::thread::sleep(self.1); self.0.get_range(n, at, len) }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, p: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, after, limit) }
+        fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+        crate::no_retention!();
+    }
+
+    // any two of a chunk's three pieces make it: a box that takes seconds to
+    // answer holds up neither a part of the map nor finding its record twice
+    #[test]
+    fn a_slow_box_holds_nothing_up() {
+        use crate::boxes::MemStore;
+        const SLOW: std::time::Duration = std::time::Duration::from_secs(3);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map.pmtiles");
+        let data = bytes((CHUNK * 2 + 12_345) as usize);
+        std::fs::write(&path, &data).unwrap();
+        let mems: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+        let boxes = |late: usize| -> Vec<(String, Arc<dyn PieceStore>)> {
+            mems.iter().enumerate().map(|(i, m)| (format!("{i}").repeat(64), if i < late { Arc::new(Late(m.clone(), SLOW)) as Arc<dyn PieceStore> } else { m.clone() as Arc<dyn PieceStore> })).collect()
+        };
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+        let admins = vec![key.public_key().to_openssh().unwrap()];
+        let sign = |b: &[u8]| Ok(key.sign(NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        publish(&path, "map.pmtiles", 1, &boxes(0), &sign, &|_, _, _| {}).unwrap();
+        let (_, r) = newest("map.pmtiles", &admins, &boxes(0)).unwrap();
+        // whichever of a chunk's pieces it holds
+        let reader = Reader::new(r, &boxes(1), None);
+        let t = std::time::Instant::now();
+        for i in 0..3 { assert_eq!(reader.read(i * CHUNK, 100).unwrap(), data[(i * CHUNK) as usize..(i * CHUNK + 100) as usize]); }
+        assert!(t.elapsed() < SLOW, "a part waited for the slow box: {:?}", t.elapsed());
+        // two of them slow: asked at once, not one after the other
+        let t = std::time::Instant::now();
+        newest("map.pmtiles", &admins, &boxes(2)).unwrap();
+        assert!(t.elapsed() < SLOW * 2, "the boxes were asked in turn: {:?}", t.elapsed());
+    }
+
+    // a box that answers at once, over a line that takes its time for the bytes
+    struct Thin(Arc<crate::boxes::MemStore>);
+    impl Thin {
+        fn sent(&self, b: Vec<u8>) -> Vec<u8> { std::thread::sleep(std::time::Duration::from_micros(b.len() as u64 / 5)); b }
+    }
+    impl PieceStore for Thin {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n).map(|b| self.sent(b)) }
+        fn get_range(&self, n: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, at, len).map(|b| self.sent(b)) }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, p: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, after, limit) }
+        fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+        crate::no_retention!();
+    }
+
+    // boxes that are sending are waited for: a chunk costs its own bytes,
+    // not half as many again
+    #[test]
+    fn a_chunk_on_its_way_is_not_asked_for_twice() {
+        use crate::boxes::MemStore;
+        use std::sync::atomic::Ordering::Relaxed;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map.pmtiles");
+        let data = bytes(CHUNK as usize * 2);
+        std::fs::write(&path, &data).unwrap();
+        let mems: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+        let name = |i: usize| format!("{i}").repeat(64);
+        let quick: Vec<(String, Arc<dyn PieceStore>)> = mems.iter().enumerate().map(|(i, m)| (name(i), m.clone() as Arc<dyn PieceStore>)).collect();
+        let thin: Vec<(String, Arc<dyn PieceStore>)> = mems.iter().enumerate().map(|(i, m)| (name(i), Arc::new(Thin(m.clone())) as Arc<dyn PieceStore>)).collect();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+        let admins = vec![key.public_key().to_openssh().unwrap()];
+        let sign = |b: &[u8]| Ok(key.sign(NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        publish(&path, "map.pmtiles", 1, &quick, &sign, &|_, _, _| {}).unwrap();
+        let (_, r) = newest("map.pmtiles", &admins, &quick).unwrap();
+        let read = || mems.iter().map(|m| m.read_bytes.load(Relaxed)).sum::<u64>();
+        let before = read();
+        let reader = Reader::new(r, &thin, None);
+        for i in 0..2 { assert_eq!(reader.read(i * CHUNK, 100).unwrap(), data[(i * CHUNK) as usize..(i * CHUNK + 100) as usize]); }
+        assert!(read() - before <= 2 * CHUNK + 1024, "{} bytes for two chunks of {CHUNK}", read() - before);
     }
 
     #[test]

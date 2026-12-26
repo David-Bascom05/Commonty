@@ -338,7 +338,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
-            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop",
+            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[
@@ -359,14 +359,14 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
-            "session", "open", "month", "ahead", "deep", "deepDone", "shot", "pixels", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
+            "session", "open", "month", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
         ]),
         ("music", &[
-            "open", "refresh", "status", "play", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
+            "open", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
             "prefs", "radio", "remove", "restore", "trash", "emptyTrash", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
             "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "podcastCover", "serverCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "catalogueWarm", "cataloguePlay",
@@ -375,7 +375,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("movies", &[
             "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
-            "list", "trash", "restore", "rename", "still",
+            "list", "trash", "trashed", "restore", "rename", "still",
         ]),
     ];
     for (command, dos) in by_do {

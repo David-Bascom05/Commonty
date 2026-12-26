@@ -78,6 +78,9 @@ export function markBar({ chosen, put, kinds, has }) {
   document.addEventListener("selectionchange", later);
   document.addEventListener("pointerdown", (e) => { pressed = !e.target.closest?.(".c-layer"); }, true);
   for (const up of ["pointerup", "pointercancel"]) document.addEventListener(up, () => { pressed = false; later(); }, true);
+  // a release that was never told (the system's own menu took it): a key, or a move with no button down, says so
+  document.addEventListener("keydown", () => { pressed = false; }, true);
+  document.addEventListener("pointermove", (e) => { if (pressed && !e.buttons) { pressed = false; later(); } }, true);
   window.addEventListener("scroll", (e) => { if (!e.target.closest?.(".c-layer")) later(); }, true);
   // a resize closes what floats: the words are still chosen, so it comes to where they are now
   window.addEventListener("resize", later);
