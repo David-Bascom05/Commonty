@@ -213,7 +213,7 @@ function drawFolders() {
   f.classList.toggle("closed", view.pane === false);
   f.classList.toggle("open", view.pane === true);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
-    icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: String(n) }) : null);
+    icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: n.toLocaleString() }) : null);
   const plain = !view.to && !view.label && !screen.query;
   f.replaceChildren(
     item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
@@ -386,8 +386,8 @@ function drawList(from = 0) {
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
     rows(items, [], () => el("span"));
-    // still looking further back: nothing is said yet
-    if (screen.next) return;
+    // still looking further back
+    if (screen.next) { items.replaceChildren(el("p", { className: "looking", role: "status", text: "Searching…" })); return; }
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box" }[view.folder] ?? "inbox", title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
@@ -776,15 +776,31 @@ function drawMessage() {
 // opened, or the screen left, while something was done to it
 const still = (mine, e) => screen === mine && mine.open === e.id;
 
-async function mark(change) {
+// what is done to the open message shows at once and is saved behind it, one
+// after the other: only the last one reads the list again, and one that fails
+// is put back
+let saves = Promise.resolve(), unsavedMarks = 0;
+async function behind(mine, send, back) {
+  mine.turn = (mine.turn ?? 0) + 1;
+  unsavedMarks++;
+  const ok = await (saves = saves.then(send).then(() => true, (err) => { back(); fail(err); return false; }));
+  if (!--unsavedMarks && screen === mine) await load();
+  return ok;
+}
+
+function mark({ read }) {
   const mine = screen, e = mine.message.entry;
-  try {
-    // read: the whole conversation; unread: this message of it
-    await mailDo({ do: "markAll", ids: change.read ? idsOf(e) : [e.id], read: change.read });
-    e.read = change.read;
+  const show = (on) => {
+    e.read = on;
+    if (screen !== mine) return;
+    const row = entryFor(e.id);
+    if (row) row.read = on;
+    rowOf(e.id)?.classList.toggle("unread", !on);
     if (still(mine, e)) drawReader();
-    if (screen === mine) await load();
-  } catch (err) { fail(err); }
+  };
+  show(read);
+  // read: the whole conversation; unread: this message of it
+  return behind(mine, () => mailDo({ do: "markAll", ids: read ? idsOf(e) : [e.id], read }), () => show(!read));
 }
 
 const archived = (e) => e.labels.includes(ARCHIVED);
@@ -902,6 +918,7 @@ async function move(list, change, said) {
   // (a search and a label's list hold it still: they are read again)
   mine.turn = (mine.turn ?? 0) + 1;
   mine.beside = Math.max(0, mine.entries.findIndex((x) => ids.includes(x.id)));
+  const of = place(), gone = mine.entries.filter((x) => ids.includes(x.id));
   mine.entries = mine.entries.filter((x) => !ids.includes(x.id));
   mine.picked.clear();
   if (ids.includes(mine.open)) closeMessage();
@@ -915,7 +932,13 @@ async function move(list, change, said) {
   }
   undo = async () => {
     undo = null;
-    try { await send({ [what]: !on }); } catch (err) { fail(err); return; }
+    // where they were taken from, their rows are back before it is saved
+    if (screen && view.folder !== "drafts" && screen.shown === of && place() === of) {
+      screen.turn = (screen.turn ?? 0) + 1;
+      screen.entries = [...screen.entries.filter((x) => !gone.some((g) => g.id === x.id)), ...gone].sort((a, b) => b.received - a.received);
+      drawList();
+    }
+    try { await send({ [what]: !on }); } catch (err) { fail(err); }
     if (screen) load();
   };
   toast(said, "", undo);
@@ -983,17 +1006,11 @@ async function addLabel() {
 }
 
 async function setLabel(label, on) {
-  const mine = screen, e = mine.message.entry;
-  try {
-    await invoke("mail", { action: { do: "label", ids: idsOf(e), label, on } });
-  } catch (err) { fail(err); return false; }
-  e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
-  if (still(mine, e)) drawReader();
-  if (screen !== mine) return false;
-  if (on) view.labels.add(label);
-  drawFolders();
-  load();
-  return true;
+  const mine = screen, e = mine.message.entry, had = e.labels;
+  const show = (labels) => { e.labels = labels; if (still(mine, e)) drawReader(); };
+  show([...had.filter((l) => l !== label), ...(on ? [label] : [])]);
+  if (on) { view.labels.add(label); drawFolders(); }
+  return await behind(mine, () => mailDo({ do: "label", ids: idsOf(e), label, on }), () => show(had)) && screen === mine;
 }
 
 function reply() {
@@ -1256,7 +1273,7 @@ function writer(p, over, under = null) {
         keeper.now();
       } catch (e) { fail(e); }
     };
-    const attach = btn("Attach", () => addFiles("attach"), { icon: "clip" });
+    const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
     // what is quoted stands in the text, so that it can be seen and cut
     let quoted = false;
     const quoting = btn("Quote", () => {
@@ -1275,7 +1292,7 @@ function writer(p, over, under = null) {
       if (blank(was)) await now.go();
       else toast("Draft discarded", "", now.undo);
       await done();
-    }, { icon: "trash" });
+    }, { icon: "trash", className: "sign" });
     const closing = btn("Close", close, { icon: "x" });
 
     // the same draft on a screen of its own

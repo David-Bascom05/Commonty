@@ -43,6 +43,7 @@ mod unread;
 // the first words in the list
 mod words;
 // how long it all takes with a large mailbox, asked for by hand
+mod quick;
 mod scale;
 
 trait BoxFetch {

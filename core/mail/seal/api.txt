@@ -38,6 +38,7 @@ crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub
 crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub unverified: bool
 crate::index: impl Entry
 crate::index: impl Entry :: pub fn archived(&self) -> bool
+crate::index: impl Entry :: pub fn matches(&self, f: &Filter) -> bool
 crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
 crate::index: impl Index
 crate::index: impl Index :: pub fn add(&mut self, e: Entry) -> bool
