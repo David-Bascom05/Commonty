@@ -1,0 +1,14 @@
+{
+  "colour": {
+    "app/web/screens/games/games.css": 6
+  },
+  "dropped": {
+    "app/web/screens/games/games.js": 4
+  },
+  "made": {
+    "app/web/screens/games/games.js": 4
+  },
+  "size": {
+    "app/web/screens/games/games.css": 19
+  }
+}

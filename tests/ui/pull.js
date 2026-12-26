@@ -3,6 +3,7 @@
 // page's text
 import "./kit/late.js";
 import { render, to } from "./screens/git/git.js";
+import { changed } from "./shared/preview/preview.js";
 
 const settle = (ms = 40) => new Promise((done) => setTimeout(done, ms));
 const box = document.getElementById("box");
@@ -15,12 +16,12 @@ const FILES = [
 ];
 const said = (id, text, at, more = {}) => ({ id, author: "bob", time: 5, text, edited: false, hidden: 0, resolved: false, line: { rev: 1, path: null, line: null, old: null, reply: null, ...at }, reactions: [], ...more });
 
-async function page(href, { comments = [], host: extra = {}, refuse = false, pull: more = {}, answers = {} } = {}) {
+async function page(href, { comments = [], host: extra = {}, refuse = false, changes = FILES, pull: more = {}, answers = {} } = {}) {
   const asked = [], went = [];
   const pull = { number: 2, kind: "pull", title: "Wet beds", body: "", state: "open", author: "ann", created: 1, labels: [], comments, reviews: [], checks: [], head: "wet", base: "main", mine: true, canManage: true,
     revisions: [{ n: 1, head, base: from, time: 1, by: "ann" }], ...more };
   const ANSWERS = { repo: { owner: "ann", name: "garden", public: false, defaultBranch: "main", commits: 1, branches: 1 }, issues: { open: 0, closed: 0, items: [] }, issue: pull,
-    pullDiff: { rev: 1, head, from, files: FILES, truncated: false, more: false }, notifications: { unread: 0, items: [] }, ...answers };
+    pullDiff: { rev: 1, head, from, files: changes, truncated: false, more: false }, notifications: { unread: 0, items: [] }, ...answers };
   const data = new Proxy({}, { get: (_, name) => async (...args) => {
     asked.push([name, ...args]);
     if (name === "lineComment" && refuse) throw new Error("this conversation is locked");
@@ -149,9 +150,41 @@ const TESTS = {
     const p = await page(files, { host: { changed: (f) => { seen.push(f); return f.text ? null : document.createElement("hr"); } } });
     must(all("hr").length === 1 && all("c-diff").length === 1, "the viewer is not used");
     const stl = seen.find((f) => f.name === "part.stl");
-    must(stl.old === null && stl.id === head, "what is before an added file");
+    must(stl.old === null && stl.id.includes(head) && stl.id.includes(from), "what is before an added file");
     await seen[0].old(); await seen[0].now();
-    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === `garden,${from},beds.txt|garden,${head},beds.txt`, JSON.stringify(p.asked("bytes")));
+    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === `garden,${from},beds.txt,|garden,${head},beds.txt,`, JSON.stringify(p.asked("bytes")));
+  },
+  async "what the app draws of a file, and the files beside it, are asked of their side"() {
+    const seen = [];
+    const p = await page(files, { host: { changed: (f) => { seen.push(f); return null; } } });
+    await seen[0].shapes.old(); await seen[0].shapes.now();
+    await seen[0].beside("beds/paint.mtl", "old"); await seen[0].beside("beds/paint.mtl", "now");
+    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === [`garden,${from},beds.txt,true`, `garden,${head},beds.txt,true`, `garden,${from},beds/paint.mtl,`, `garden,${head},beds/paint.mtl,`].join("|"), JSON.stringify(p.asked("bytes")));
+  },
+  async "every type with a viewer opens in it here too"() {
+    const names = ["stl", "3mf", "obj", "step", "stp", "iges", "x_t", "fg", "dwg", "dxf", "gbr", "drl", "kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym", "svg", "csv", "urdf", "png"].map((end) => `a.${end}`);
+    await page(files, { host: { changed }, changes: [...names, "a.txt"].map((path) => ({ ...FILES[1], path, status: "modified" })) });
+    const without = all(".pull-file").map((f, i) => (f.firstElementChild.localName === "c-preview" ? "" : names[i] ?? "a.txt")).filter(Boolean);
+    must(all(".pull-file").length === names.length + 1 && without.join() === "a.txt", `without: ${without}`);
+  },
+  async "a file chosen in the list is brought to the top, and one drawn again stays"() {
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...FILES[0], path: `beds${i}.txt` }));
+    const lines = Array.from({ length: 200 }, (_, i) => line("add", null, i + 1, "a bed"));
+    const changes = [{ ...FILES[0], path: "long.txt", hunks: [{ header: "@@ -0,0 +1,200 @@", lines }] }, ...many];
+    box.style.cssText = "height: 400px; overflow: auto";
+    try {
+      const p = await page(files, { changes });
+      box.addEventListener("go", (e) => p.went.push(e.detail), { once: true });
+      box.querySelectorAll(".pull-file-row")[1].click();
+      const at = to.pullFiles("ann", "garden", 2, "long.txt");
+      must(p.went[0] === at, `to ${p.went}`);
+      const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
+      await page(at, { changes });
+      must(top() === 12, `${top()} from the top`);
+      box.scrollTop = 0;
+      await page(at, { changes });
+      must(box.scrollTop === 0, "drawn again it moved");
+    } finally { box.style.cssText = ""; }
   },
   async "another member's files are not read for a viewer"() {
     let called = 0;
