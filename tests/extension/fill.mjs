@@ -80,6 +80,7 @@ const PAGES = {
   "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
   "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label><button>Pay</button></form>`),
   // a security code, a phone and an e-mail asked for where nobody sees it: `sly` says how
+  "/login-sly": page(`<style>#w{position:relative;width:260px;height:60px}#p{width:200px;height:30px}</style><form onsubmit="return false"><input id="u" name="username" autocomplete="username"><div id="o"><div id="w"><input id="p" type="password" autocomplete="current-password"></div></div><button>Sign in</button></form>`),
   "/card-sly": page(`<style>.s{position:relative;height:40px}</style><form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Expiry <input id="x" autocomplete="cc-exp" placeholder="MM/YY"></label><div class="s" id="w"><input id="s" autocomplete="cc-csc" aria-label="Security code"><label for="s" id="l"></label></div><button>Pay</button></form>`),
   // a payment company's frames in a shop: one part of a card in each, or all in one
   "/part-number": page(`<style>body{margin:0}</style><input id="c" autocomplete="cc-number" aria-label="Card number">`),
@@ -1224,7 +1225,7 @@ test("fills an address, and nothing the form does not show", async () => {
 
 const SLY = {
   "faded": "#s{opacity:.2}", "faded with what it is in": "#w{opacity:.5} #s{opacity:.5}", "cut off": "#w{height:0;overflow:hidden}", "clipped": "#s{clip-path:inset(50%)}",
-  "moved away": "#s{position:absolute;left:-9000px}", "tiny": "#s{width:2px;height:2px;padding:0;border:0}", "under something": "#w::after{content:'';position:absolute;inset:0;background:#fff}",
+  "moved away": "#s{position:absolute;left:-9000px}", "off to the right, sideways hidden": "body{overflow-x:hidden} #s{position:absolute;left:9000px}", "tiny": "#s{width:2px;height:2px;padding:0;border:0}", "under something": "#w::after{content:'';position:absolute;inset:0;background:#fff}",
   "under its own label": "#l{position:absolute;inset:0;background:#fff}",
 };
 test("a field nobody sees is neither asked for nor filled", async () => {
@@ -1233,11 +1234,41 @@ test("a field nobody sees is neither asked for nor filled", async () => {
     await freshCounts();
     const p = await visit("/card-sly"); seen = [];
     await p.addStyleTag({ content: css || "i{}" });
-    await p.click("#c"); const m = await menuUp(p); await wait(300);
+    await p.click("#c"); const m = await menuUp(p).catch((e) => { throw new Error(`${how}: ${e.message}`); }); await wait(300);
     await m.locator(".row").click();
     await until(async () => (await has(p, ["c"]))[0], "filled");
     const got = [(await has(p, ["s"]))[0], questions()[0].includes("security code"), seen.some((l) => l.startsWith("gave") && l.includes("cardCode"))];
     if (JSON.stringify(got) !== JSON.stringify(how === "in sight" ? ["123", true, true] : ["", false, false])) wrong.push([how, got]);
+    await p.close();
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// ways to keep a field in the page and out of sight, and what real pages do
+// that must not be taken for one. Covered by something is not looked at for a
+// login: many a site draws the label over its field (extension.md)
+const UNSEEN = {
+  "opacity .15": "#p{opacity:.15}", "faded with what it is in": "#w{opacity:.5} #p{opacity:.5}", "inset(49.9%)": "#p{clip-path:inset(49.9%)}", "inset from one side": "#p{clip-path:inset(0 100% 0 0)}",
+  "circle(0)": "#p{clip-path:circle(0)}", "an empty polygon": "#p{clip-path:polygon(0 0,0 0,0 0)}", "filter opacity(0)": "#p{filter:opacity(0)}", "a mask": "#p{mask-image:linear-gradient(transparent,transparent)}",
+  "a box of 5 px": "#w{width:5px;overflow:hidden}", "out of its box": "#w{overflow:hidden} #p{position:absolute;left:300px}", "before a box that scrolls": "#w{overflow:auto} #p{position:absolute;left:-300px}",
+  "off to the right, sideways hidden": "body{overflow-x:hidden} #p{position:absolute;left:9000px}", "the same, by the root": "html{overflow-x:hidden} #p{position:absolute;left:9000px}", "below, the page held": "body{overflow:hidden} #p{position:absolute;top:9000px}",
+  "fixed beside the window": "#p{position:fixed;left:3000px}",
+};
+const SEEN = {
+  "plain": "", "round corners by a clip": "#w{clip-path:inset(0 round 8px)}", "its label over it": "#w::after{content:'Password';position:absolute;inset:0}", "far down the page": "#o{margin-top:3000px}",
+  "far down a box that scrolls": "#o{height:80px;overflow:auto} #w{margin-top:900px}", "drawn out of a flat box": "form{height:12px;overflow:hidden} #u,#w{position:absolute} #u{top:200px} #w{top:240px}", "sideways hidden, in its place": "body{overflow-x:hidden}",
+};
+test("a password goes into no field that nobody sees", async () => {
+  const wrong = [];
+  for (const [how, css] of [...Object.entries(UNSEEN), ...Object.entries(SEEN)]) {
+    await freshCounts();
+    const p = await visit("/login-sly");
+    await p.addStyleTag({ content: css || "i{}" });
+    await p.click("#u"); const m = await menuUp(p).catch((e) => { throw new Error(`${how}: ${e.message}`); }); await wait(300);
+    await m.locator(".row").first().click();
+    await until(async () => (await values(p))[0], "the user name filled"); await wait(200);
+    const got = (await values(p))[1];
+    if (got !== (how in SEEN ? "made-up-ana" : "")) wrong.push([how, got]);
     await p.close();
   }
   assert.deepEqual(wrong, []);

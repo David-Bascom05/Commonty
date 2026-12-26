@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, clear, box, ours, sends, detail, within } = globalThis.commonty;
+  const { find, read, clear, sight, box, ours, sends, detail, within } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -192,7 +192,8 @@ if (!globalThis.commonty.page) {
   }, true);
 
   const put = (e, v) => {
-    if (!e || e.disabled || typeof v !== "string") return;
+    // as it is now: what a person cannot see gets nothing
+    if (!e || e.disabled || typeof v !== "string" || !sight(e)) return;
     e.focus(); // some are locked until they have it
     if (e.readOnly) return;
     e.value = v;
