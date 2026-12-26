@@ -9,7 +9,7 @@ use crate::repo::{self, Fresh, Update};
 use crate::sites::{self, Now};
 use crate::storage::Storage;
 use commonty_git_view::Repo;
-use commonty_sites::build::workflow;
+use commonty_sites::build::{with_schedule, workflow, Every};
 use commonty_sites::detect::{detect, Not, Plan, LOCKS};
 use commonty_sites::rules::Rules;
 use commonty_storage::kept;
@@ -45,6 +45,8 @@ pub enum Change {
     /// Boxes that were taken out may hold the site again.
     LetBack,
     Forget { id: String },
+    /// How often it is built again without a push.
+    Again { every: Every },
     /// Takes the site down. The repository stays, its build too.
     Remove,
 }
@@ -214,6 +216,23 @@ pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>
     }
 }
 
+/// The cron lines of a site's workflow.
+fn crons(text: &str) -> Vec<String> {
+    let w = commonty_ci_workflow::workflow::parse(FILE, text.as_bytes());
+    w.ok().and_then(|w| w.trigger("schedule").map(|on| on.crons.clone())).unwrap_or_default()
+}
+
+// how often the file on the site's branch says: a word of ours, "own" for
+// lines the member wrote
+fn again(local: &Local, repo: &str, site: &sites::Site) -> &'static str {
+    let name = format!("refs/heads/{}:{FILE}", site.branch);
+    let o = Git::at(&local.bare(repo)).cmd().args(["cat-file", "blob", &name]).output();
+    let text = o.ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
+    let crons = crons(&text);
+    let is = |e: Every| e.cron(&site.label).into_iter().collect::<Vec<_>>() == crons;
+    [(Every::Never, "never"), (Every::Hour, "hour"), (Every::Day, "day"), (Every::Week, "week")].into_iter().find(|(e, _)| is(*e)).map_or("own", |(_, n)| n)
+}
+
 fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
     let Some(at) = at else {
         let all = Repo::open(&local.bare(repo)).map_err(view).and_then(|r| plans(&r, branch));
@@ -247,6 +266,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
         "wrong": wrong(local, repo)?,
         "out": s.out.len(),
+        "again": again(local, repo, &s),
         "refused": refused,
         "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
         "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits, "workflow": FILE })),
@@ -438,6 +458,20 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         Change::MineOnly { on } => sites::mine_only(c, repo, on, &fresh)?,
         Change::LetBack => sites::let_back(c, repo, &fresh)?,
         Change::Forget { id } => sites::forget(c, repo, &id, &fresh)?,
+        Change::Again { every } => {
+            let site = sites::now(c, repo)?.ok_or("this repository has no site")?.site;
+            let main = repo::locate(c, repo).0.map(|(_, m)| m.default_branch).ok_or("no such repository")?;
+            if site.branch != main {
+                return Err(format!("a schedule runs on {main} only, and the site is built from {}", site.branch));
+            }
+            let tip = Tip::of(c, local, repo, &site.branch)?;
+            let old = tip.file()?.ok_or_else(|| format!("{FILE} is gone from {}: add it back first", site.branch))?;
+            let cron = every.cron(&site.label);
+            let ours = with_schedule(&old, cron.as_deref()).filter(|new| crons(new) == cron.iter().cloned().collect::<Vec<_>>());
+            let text = ours.ok_or_else(|| format!("{FILE} has a schedule of its own: change it there"))?;
+            let said = if cron.is_some() { "Build the site again on a schedule" } else { "Build the site at pushes only" };
+            tip.push(c, local, repo, (&old, &text), said, &fresh)?;
+        }
         Change::Remove => {
             sites::remove(c, repo, &fresh)?;
             let _ = std::fs::remove_file(wrong_file(local, repo));
@@ -540,27 +574,59 @@ pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<()
 // are raised by it. One that is there already is the member's own: it is left,
 // and built again.
 fn add(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, text: &[u8], fresh: &Fresh) -> Result<(), String> {
-    let (loaded, _) = local.fill(c, repo)?;
-    let git = Git::at(&local.bare(repo));
-    let dst = format!("refs/heads/{branch}");
-    let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
-    let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
-    let there = git.cmd().args(["cat-file", "-e", &format!("{tip}:{FILE}")]).output().map_err(|e| e.to_string())?.status.success();
-    let before = if there { git.rev_parse(&format!("{tip}^1")).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into()) } else { tip.clone() };
-    let after = if there { tip } else { commit(&git, local, &tip, text)? };
-    if !there {
+    let at = Tip::of(c, local, repo, branch)?;
+    if at.file()?.is_none() {
+        return at.push(c, local, repo, ("", std::str::from_utf8(text).map_err(|e| e.to_string())?), "Build the site at each push", fresh);
+    }
+    let before = at.git.rev_parse(&format!("{}^1", at.tip)).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into());
+    crate::queue::raise(c, local, repo, &[(at.dst, before, at.tip)], &[])
+}
+
+/// A branch as it is now, for the site's workflow in it to be changed.
+struct Tip {
+    git: Git,
+    dst: String,
+    tip: String,
+    listed: BTreeMap<String, String>,
+}
+
+impl Tip {
+    fn of(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str) -> Result<Tip, String> {
+        let (loaded, _) = local.fill(c, repo)?;
+        let dst = format!("refs/heads/{branch}");
+        let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
+        let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
+        Ok(Tip { git: Git::at(&local.bare(repo)), dst, tip, listed })
+    }
+
+    fn file(&self) -> Result<Option<String>, String> {
+        let name = format!("{}:{FILE}", self.tip);
+        if !self.git.cmd().args(["cat-file", "-e", &name]).output().map_err(|e| e.to_string())?.status.success() {
+            return Ok(None);
+        }
+        let o = self.git.cmd().args(["cat-file", "blob", &name]).output().map_err(|e| e.to_string())?;
+        String::from_utf8(o.stdout).map(Some).map_err(|_| format!("{FILE} is not text"))
+    }
+
+    /// The file as `new` in a commit on top, pushed as any push is, so its
+    /// jobs are raised by it; nothing when it is so already.
+    fn push(self, c: &mut dyn Storage, local: &Local, repo: &str, (old, new): (&str, &str), message: &str, fresh: &Fresh) -> Result<(), String> {
+        if old == new {
+            return Ok(());
+        }
+        let after = commit(&self.git, local, &self.tip, new.as_bytes(), message)?;
         let kept = local.kept(repo);
-        let updates = [Update { src: Some(after.clone()), dst: dst.clone(), force: false }];
-        let (answers, _) = repo::push(c, &git, repo, &local.username, &updates, &listed, fresh, &kept, &|_, _: Option<u64>| false);
+        let updates = [Update { src: Some(after.clone()), dst: self.dst.clone(), force: false }];
+        let (answers, _) = repo::push(c, &self.git, repo, &local.username, &updates, &self.listed, fresh, &kept, &|_, _: Option<u64>| false);
         for (_, a) in answers {
             a?;
         }
         local.fill(c, repo)?;
+        crate::queue::raise(c, local, repo, &[(self.dst, self.tip, after)], &[])
     }
-    crate::queue::raise(c, local, repo, &[(dst, before, after)], &[])
 }
 
-fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, String> {
+fn commit(git: &Git, local: &Local, tip: &str, text: &[u8], message: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let index = local.dir.join(format!("site-index-{}", std::process::id()));
@@ -585,7 +651,7 @@ fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, St
         run(&["read-tree", tip], b"")?;
         run(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{FILE}")], b"")?;
         let tree = run(&["write-tree"], b"")?;
-        run(&["commit-tree", &tree, "-p", tip, "-m", "Build the site at each push"], b"")
+        run(&["commit-tree", &tree, "-p", tip, "-m", message], b"")
     })();
     let _ = std::fs::remove_file(&index);
     made

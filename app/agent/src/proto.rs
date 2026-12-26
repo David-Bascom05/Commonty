@@ -746,6 +746,7 @@ impl Risk {
                 "setUp" => format!("make a site from {repo}, readable by anyone"),
                 "remove" => format!("take down the site of {repo}"),
                 "build" => format!("build the site of {repo} again"),
+                "again" => format!("change how often the site of {repo} is built without a push"),
                 _ => format!("change what the site of {repo} shows, or who holds it"),
             },
             Risk::UpdateAction { repo, uses, to } => {

@@ -401,7 +401,7 @@ impl World {
         self.stock_git(&work, &["archive", "--format=tar", &format!("--prefix={}/", commonty_sites::build::ARTIFACT), &format!("--add-virtual-file={}/index.html:Beans in rows", commonty_sites::build::ARTIFACT), &format!("--output={}", left.display()), &format!("{branch}^{{tree}}")])?;
         let commit = std::fs::read_to_string(work.join(".git/refs/heads").join(branch)).map_err(|e| e.to_string())?;
         sites::set_up(&mut c, repo, &format!("{repo}--{}", self.username), "main", Default::default(), &fresh)?;
-        let built = sites::Built { commit: commit.trim(), branch, pull: Some(pull), turn: 1, now: commonty_app_device::device::now(), at_home: true };
+        let built = sites::Built { commit: commit.trim(), branch, pull: Some(pull), turn: 1, now: commonty_app_device::device::now(), at_home: true, again: false };
         let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
         sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the preview")?;
         Ok(())
@@ -483,7 +483,7 @@ impl World {
         ordered(&c.owner());
         let _ = c.sync();
         let turn = commonty_git::sites::now(&mut c, repo)?.map_or(0, |n| n.deployments.len()) as u64 + 1;
-        let built = commonty_git::sites::Built { commit: &commit, branch: "main", pull: None, turn, now: commonty_app_device::device::now(), at_home: true };
+        let built = commonty_git::sites::Built { commit: &commit, branch: "main", pull: None, turn, now: commonty_app_device::device::now(), at_home: true, again: false };
         let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
         let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
         commonty_git::sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the site")?;

@@ -204,6 +204,7 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Asks, prints: SITE,
     },
     Command { group: "site", verb: "build", usage: "<repo>", note: "(asked in the app first)", about: "Builds the newest push again, also one that was built already.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "again", usage: "<repo> never | hour | day | week", note: "(asked in the app first)", about: "Builds the site again on a schedule, without a push. Never: at pushes only.", opts: &[], does: Does::Asks, prints: SITE },
     Command {
         group: "site", verb: "live", usage: "<repo> <deployment> [--hold]", note: "(asked in the app first)", about: "Puts a deployment live. The start of its id is enough.",
         opts: &[flag("hold", "Later pushes are built and wait until you put one live.")], does: Does::Asks, prints: SITE,

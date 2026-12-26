@@ -382,6 +382,20 @@ same as a VM test; its first run on a machine with KVM is still to come.
 
 The cookie is David's to decide; no site goes live before.
 
+## Built again without a push
+
+For a site that fetches what it shows. The Site tab and `commonty site again`
+say how often: each hour, day or week. That is a `schedule` line in `site.yml`,
+written by a commit between two marks, at a minute that differs from site to
+site. A member can write lines of their own instead; the tab then leaves them.
+
+- It runs as every schedule does (git.md, Programs): while a device of the
+  member is on, once for all that was missed, and on the default branch only.
+  A site built from another branch is told so.
+- **A build that changes nothing is not kept**, or an hourly one would push out
+  within a day all that can be gone back to.
+- After a rollback these builds wait as pushes do.
+
 ## Switching it on
 
 Off now: `fleet/fleet.json` has no top-level `sitesDomain`, no box's facts name

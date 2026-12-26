@@ -183,6 +183,18 @@ try {
   await page(to.pull("david", "garden", 2));
   is($(".site-preview").hidden, true, "nothing without a site");
 
+  now = { ...base, site: { ...site, again: "day" } };
+  await page(to.site("david", "garden"));
+  const often = $(".site-again c-select");
+  is(often.value, "day", "how often it is built again");
+  often.value = "hour";
+  often.dispatchEvent(new Event("change"));
+  await settle();
+  is(asked.at(-1), "again hour", "it is built more often");
+  now = { ...base, site: { ...site, again: "own" } };
+  await page(to.site("david", "garden"));
+  is(`${$(".site-again c-select").value} ${$(".site-again c-select").disabled}`, "own true", "a schedule the member wrote is left to them");
+
   now = { ...base, site: { ...site, suspended: true } };
   await page(to.site("david", "garden"));
   is($("c-notice")?.textContent.includes("suspended this site"), true, "the owner is told of a suspension");

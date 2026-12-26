@@ -137,6 +137,20 @@ export function sitePage(p, host, main, show) {
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
 
+  function schedule(site) {
+    const own = site.again === "own";
+    const pick = el("c-select", { label: "Build again", bare: true, size: "small", disabled: own, options: [
+      ...(own ? [{ value: "own", label: "As site.yml says" }] : []),
+      { value: "never", label: "At pushes only" }, { value: "hour", label: "Every hour" }, { value: "day", label: "Every day" }, { value: "week", label: "Every week" }] });
+    pick.value = site.again ?? "never";
+    pick.addEventListener("change", async () => {
+      pick.disabled = true;
+      try { await change({ to: "again", every: pick.value }, "Saved"); } catch { pick.value = site.again ?? "never"; pick.disabled = false; }
+    });
+    return el("section", { className: "card set inline site-again" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: "Build again without a push" }),
+      note("For a site that fetches what it shows. A device of yours has to be on; one missed is made up for when it is. A build that changes nothing is not kept.")), pick);
+  }
+
   function theSite({ site, domain }) {
     const pushes = site.deployments.filter((d) => !d.pull);
     const previews = site.deployments.filter((d) => d.pull);
@@ -195,6 +209,7 @@ export function sitePage(p, host, main, show) {
         : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      schedule(site),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Take this site down" }),

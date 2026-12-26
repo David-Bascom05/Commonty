@@ -811,3 +811,20 @@ fn a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks() {
 fn a_preview_nobody_looks_at_closes() {
     closes(&previewed(std::time::Duration::from_millis(1), Arc::new(true.into())), "nobody");
 }
+
+#[test]
+fn a_site_is_built_again_as_often_as_said_and_the_rest_of_its_workflow_stays() {
+    use commonty_sites::build::{self, Every};
+    let plan = commonty_sites::detect::detect(&["index.html"], |_| None).unwrap();
+    let first = build::workflow(&plan, "main").unwrap();
+    let day = Every::Day.cron("blog--ann").unwrap();
+    let two = build::with_schedule(&first, Some(&day)).unwrap();
+    assert!(two.contains(&format!("on:\n  # Built again without a push, kept by the Site tab\n  schedule:\n    - cron: '{day}'\n")), "{two}");
+    let hour = Every::Hour.cron("blog--ann").unwrap();
+    let three = build::with_schedule(&two.replace("name: ", "# mine\nname: "), Some(&hour)).unwrap();
+    assert!(three.contains("# mine") && three.contains(&hour) && !three.contains(&day), "{three}");
+    assert_eq!(build::with_schedule(&two, None).unwrap(), first);
+    assert_eq!(build::with_schedule("jobs: {}\n", Some(&day)), None);
+    assert_eq!(Every::Never.cron("blog--ann"), None);
+    assert_ne!(Every::Day.cron("blog--ann"), Every::Day.cron("shop--ann"), "not all in one minute");
+}
