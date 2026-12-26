@@ -159,7 +159,11 @@ let queued = {};
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 // the library's songs, and those of the catalogues that are in playlists
-const songs = () => byId([...lib.songs, ...(lib.free ?? [])]);
+let every = { of: null, free: null, by: null };
+const songs = () => {
+  if (every.of !== lib.songs || every.free !== lib.free) every = { of: lib.songs, free: lib.free, by: byId([...lib.songs, ...(lib.free ?? [])]) };
+  return every.by;
+};
 // a song of a record as a playlist draws it and names it
 const freeOf = (r, x) => ({ id: `${r.source}/${r.id}/${x.id}`, title: x.title, artist: x.by || r.by, album: r.title, ms: x.seconds ? x.seconds * 1000 : null, art: r.art, song: x.id, record: r });
 // the picture of a list of songs: the first there is among them
@@ -214,7 +218,7 @@ export const music = {
     readMenu().catch(fail);
     view = params.view ?? view;
     page = el("div", { className: "mu-page c-dark" },
-      el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
+      el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main", tabIndex: -1, onscroll: (e) => nearRows(e.currentTarget) })),
       el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
       el("footer", { className: "mu-bar", onpointerdown: holdBar }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
@@ -657,6 +661,7 @@ function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
   }
   main.__body.__again?.(l);
   if (lib?.import) drawNote();
+  nearRows(main);
   markNow();
 }
 
@@ -877,10 +882,14 @@ function table(rows) {
     el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
 }
 function fillRows(t, rows) {
+  t.__rows = rows;
   const times = new Map(); // a song may stand twice in a playlist
-  const body = fill(t.tBodies[0], rows.map((s) => {
-    times.set(s.key, (times.get(s.key) ?? 0) + 1);
-    return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
+  const names = rows.map((s) => { times.set(s.key, (times.get(s.key) ?? 0) + 1); return `${s.key}\n${times.get(s.key)}`; });
+  const [from, to] = t.__near = near(t), long = rows.length > LONG;
+  const rest = (name, n) => long && { name, draw: () => el("tr", { className: "mu-rest", ariaHidden: "true" }, el("td", { colSpan: 3 })), again: (r) => { r.firstChild.style.height = `${n * (t.__high ?? ROW)}px`; } };
+  if (long) t.ariaRowCount = String(rows.length + 1); else t.removeAttribute("aria-rowcount");
+  const body = fill(t.tBodies[0], [rest("above", from), ...rows.slice(from, to).map((s, i) => {
+    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
       const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
@@ -889,14 +898,43 @@ function fillRows(t, rows) {
           s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
       return tr;
     } };
-  }));
-  rows.forEach((s, i) => {
-    const tr = body.children[i], num = tr.querySelector(".num");
+  }), rest("below", rows.length - to)]);
+  rows.slice(from, to).forEach((s, i) => {
+    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1;
     tr.__song = s;
-    if (num.textContent !== String(i + 1)) num.textContent = String(i + 1);
+    if (long) tr.ariaRowIndex = String(n + 1); else tr.removeAttribute("aria-rowindex");
+    if (num.textContent !== String(n)) num.textContent = String(n);
   });
   return t;
 }
+// Of a long list only the rows near the window are drawn, and room is kept for the rest: with
+// thousands on the page every press, every look at the pointer and every sync waits for them all
+const LONG = 200, ROW = 56, AROUND = 40;
+function near(t) {
+  const n = t.__rows.length, main = t.closest(".mu-main");
+  if (n <= LONG) return [0, n];
+  const row = main && t.querySelector("tbody tr[data-id]");
+  if (row?.offsetHeight) t.__high = row.getBoundingClientRect().height;
+  const high = t.__high ?? ROW;
+  const first = main ? Math.floor((main.getBoundingClientRect().top - t.tBodies[0].getBoundingClientRect().top) / high) : 0;
+  const many = Math.ceil((main?.clientHeight || innerHeight) / high);
+  // by steps of twenty: a scroll within them draws nothing
+  const step = (i) => Math.max(0, Math.min(n, Math.round(i / 20) * 20));
+  return [step(first - AROUND), Math.max(step(first + many + AROUND), 20)];
+}
+function nearRows(main) {
+  for (const t of main.querySelectorAll(".mu-table")) {
+    if (!(t.__rows?.length > LONG)) continue;
+    const high = t.__high, [from, to] = near(t);
+    if (from === t.__near[0] && to === t.__near[1] && high === t.__high) continue;
+    const stood = t.contains(document.activeElement);
+    fillRows(t, t.__rows);
+    // the row the keyboard stood on went out of the window: it goes on from the list, not from the page's top
+    if (stood && !t.contains(document.activeElement)) main.focus({ preventScroll: true });
+    markNow();
+  }
+}
+addEventListener("resize", () => { const main = page?.isConnected && page.querySelector(".mu-main"); if (main) nearRows(main); });
 
 // a gradient header, a play button and a track table, for an album, a playlist or an artist, as
 // `of(library)` says it is; what it says when the thing is gone is `gone`
