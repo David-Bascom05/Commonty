@@ -43,13 +43,15 @@ name (npm, Docker Hub, PyPI, crates.io, GitHub, AWS):
 
 ## One run
 
-1. **Warrant.** The run's warrant ([ci.md](ci.md)), signed by a device, names
-   each job's secrets by random numbers. A job gets the ones its text names and
-   no others. An outsider's run gets none ("Someone else's pull request", below).
-2. **Pass.** When a job that names a secret starts, the box shows the Worker
-   the warrant and what allows this attempt (Attempts, below). The Worker checks
-   both, and who signed them (Who still counts, below), and opens a pass: this
-   box, this job, this attempt, these secrets, until the job's time limit.
+1. **Job list.** The device whose push or tap starts the run signs, with it, the
+   list of its jobs that use secrets (The job list, below). It is part of the
+   run's warrant ([ci.md](ci.md)). A job gets the secrets its text names and no
+   others. An outsider's run has no list ("Someone else's pull request", below).
+2. **Pass.** When a job on the list starts, the box shows the Worker the list and
+   what allows this attempt (Attempts, below). The Worker checks both, and who
+   signed them (Who still counts, below), and opens a pass: this box, this job,
+   this attempt, these secrets, until the job's time limit. One pass for each
+   listed job and run, and nothing else: what is not on a signed list gets none.
 3. **Call.** The build calls the site with the placeholder. The door (below)
    hands the call to the Worker with the key. The Worker checks the pass and the
    rule, joins the two halves in memory, puts the value in its one place, calls
@@ -70,14 +72,46 @@ the site for an answer that is not compressed or in parts, and refuses one it
 cannot read. An answer over 1 MB is refused too, and the job says why: larger
 ones need a short-lived pass, a signed request or the secret as text.
 
+## The job list
+
+One entry for each job of the run that names a secret: **repository, commit,
+workflow, job, environment**, and the numbers of its secrets. The whole list has
+the run's number and an end, 7 days on, and is signed by the device that makes
+the push, whoever's it is: the owner's or another member's. The box makes no
+entry and changes none.
+
+- **A matrix** has an entry for each of its legs. Legs, or an environment, that
+  only an earlier job's output decides are not known at the push, so they are
+  not listed: such a job gets no secret, and fails at once and says so.
+- **A job with an `if:`** is listed whatever the condition will say. An entry
+  that is not used ends with the list.
+- **A `workflow_run`** that may follow has entries of its own, with its own
+  commit and workflow, for one run after this one.
+- **What the Worker sees** is no name: repository, commit, workflow, job and
+  environment are each a keyed hash, with a key the devices and the box have.
+  Secrets are the random numbers they have there already.
+- **The box checks the list too.** It works out the plan by itself, and a job
+  starts with secrets only when plan and list agree on all five. So a member's
+  false list is stopped by the box, and a box's invented job by the list.
+- **It costs no call.** The box shows it with each pass it asks for; the Worker
+  keeps which entries were used.
+
+**The second fence** is a cap: 50 passes for each push, whatever its list says,
+counted by the Worker with the run and the ones that follow from it. The device
+knows at the push when there are more. The push goes through, and the jobs past
+the fiftieth fail at once and say why. An order to run again counts on its own,
+50 as well.
+
 ## Attempts
 
 An attempt that uses secrets is never the box's own idea. It needs one of:
 
-- the warrant itself, for the first attempt;
+- its entry in the run's job list, for the first attempt;
 - a device's signed order to run again, or to move the run to another box. The
-  order names the run, the box and the attempt's number;
-- a turn of the schedule, which is one attempt.
+  order names the run, the box and the attempt's number, and has a job list of
+  its own: the entries that may have a pass again;
+- a turn of the schedule, which is one attempt, with the schedule's job list
+  (Schedules, below).
 
 The Worker writes down each attempt of a job when it opens its pass, and keeps
 it until the warrant ends: 7 days for an event, and for a schedule the newest
@@ -106,13 +140,16 @@ their device nor their word reaches a secret:
   Worker: who may push, to which branches, what their runs may write, which
   secrets those may use, with the keys.
 - **The member's part**, sealed to the owner's box and signed by their device:
-  the source, the workflows, and the signed record of the branch's move.
+  the source, the workflows, the signed record of the branch's move, and the job
+  list of this push.
 
 The box takes the branch from that record, checks it by the branch protection in
 the grant, and works out the plan itself by the proved rules (Who may trigger).
 The grant and the member's part together are the warrant. The Worker checks that
-the grant is the newest, that the member is in it, and that the signing device is
-the member's now. Removing the member leaves a new grant without them.
+the grant is the newest, that the member is in it, that the device that signed the
+list is the member's now, and that the grant gives the member each secret an
+entry names. The grant alone opens no pass: without a list signed for that push
+the box gets nothing. Removing the member leaves a new grant without them.
 
 ## Someone else's pull request
 
@@ -167,11 +204,22 @@ site yet, so they count as text until the owner names one.
 
 ## Schedules
 
-The Worker keeps the schedule. The device leaves it there, signed, when the
-default branch's cron lines or their secrets change; among those signed by
-devices of the account now, the highest number counts. The box looks at its own clock and asks for the turn of a minute
-that came due. The Worker gives each turn once, to one box, and only for a
-minute on the list. A run that names no secret takes its turn the same way.
+The Worker keeps the schedule. The owner's device leaves it there, signed, when
+the default branch's scheduled workflows or their secrets change; among those
+signed by devices of the account now, the highest number counts. The box looks at
+its own clock and asks for the turn of a minute that came due. The Worker gives
+each turn once, to one box, and only for a minute on the schedule. A run that
+names no secret takes its turn the same way.
+
+**Its job list** comes from the owner's signature on the workflow, at the commit
+the owner's device last approved: the schedule names that commit, and for each
+cron line the entries of its jobs. A turn opens one pass for each of them.
+
+Another member's push to the default branch approves nothing. Until a device of
+the owner has checked the new commit by the branch protection and signed the
+schedule again, which it does by itself when it opens, a scheduled run that names
+a secret runs the approved commit, its workflow and its source. One that names
+none runs the newest.
 
 ## One place to save them
 
@@ -200,7 +248,7 @@ its own, beside the environments' folder main has by now, and moves to that one.
 | **Cloudflare itself, hostile, while a run calls** | **the values that run uses at a site, from then on** | values used as text, and values no run uses |
 | **The same, by changing an answer** | **what a call with a secret brings back. A private package fetched that way runs in the build, so false code could too, and take what the build has: its private source, secrets as text** | calls without a placeholder; a package whose hash is in the repository's lock file, which the package manager then refuses |
 | **Cloudflare itself, hostile, at any time, by OIDC** | **a login at every cloud that trusts Commonty's issuer, as any repository, with no run and no box** | clouds the member never told to trust the issuer |
-| A hostile box of the owner's | use of the job's secrets at their own sites while a pass is open; secrets given as text; keys it can use again only in a pass a device's order or a turn allows | the other values, a pass of its own making, another site, anything once it is removed |
+| A hostile box of the owner's | use of the job's secrets at their own sites while a pass is open; secrets given as text; for each push, order or turn a device signed, one pass for each job on its list, 50 at most, also to run something else in it | the other values, a pass for a job it invents or for a push nobody made, another site, anything once it is removed |
 | A removed device or member | nothing | |
 | A step or package in the build | the same use while the job runs; secrets given as text | the other values, any use after the job |
 | Someone who may push to an allowed branch | what a build there gets | a secret held to other branches |
@@ -241,7 +289,7 @@ controller's alarm and the boxes' job-take. Without them the day is at 82%
 now. Rows written: about 1.7% more, 48% in all, with each attempt kept until its
 warrant ends and then deleted. These are estimates.
 
-Caps: 500 calls for an account and 4,000 for everyone a day. Past them, jobs
+Caps: 50 passes for a push (The job list), 500 calls for an account and 4,000 for everyone a day. Past them, jobs
 that name a secret wait for the next day (00:00 UTC) and say so. A build that
 needs more takes the secret as text.
 
@@ -271,8 +319,9 @@ rules are):
 
 - a call is allowed only with an open pass of that box, job and attempt, for a
   secret in the warrant and the place in its rule;
-- an attempt gets one pass at most, and only from a warrant, order or turn signed
-  by a device that counts now, for a box that counts now;
+- a pass is opened only for an entry of a job list signed by a device that counts
+  now, for a box that counts now; an entry opens one pass at most for each run or
+  order, and a push, with all that follows from it, 50 at most;
 - a removed device's number never decides which schedule or grant is the newest;
 - no pass for an outsider's run or any run that follows from one, and none after
   its end;
@@ -291,6 +340,12 @@ forgotten.
 | A rule changed on the way | `a_changed_rule_opens_nothing` |
 | A pass used by another box, job or attempt, or after the end | `a_pass_is_one_jobs` |
 | A box runs an old job again, or numbers an attempt itself | `an_attempt_needs_an_order_or_a_turn`; `a_used_attempt_gets_no_pass`, also after the Worker restarts |
+| A box invents a job, a run or a push, or changes an entry | `a_job_not_on_the_list_gets_no_pass`, also with a true grant and another member's true list |
+| One entry used twice, or by two boxes at once | `an_entry_opens_one_pass` |
+| A list with more jobs than the cap, or many follow-up runs | `a_push_opens_fifty_passes_at_most` |
+| A member's list names a job or environment the plan does not have, or a secret the grant does not give | `plan_and_list_must_agree`; `a_list_never_widens_the_grant` |
+| A scheduled run of a commit the owner's device never signed | `a_turn_runs_the_approved_commit` |
+| The Worker learns a name from a list | `a_list_shows_no_name` |
 | An old schedule shown again | `an_older_schedule_is_refused` |
 | A removed device's warrant, order or schedule, also with the highest number | `a_removed_device_opens_nothing` |
 | A removed box with the keys it kept | `a_removed_boxs_keys_open_nothing` |

@@ -84,13 +84,14 @@ to the owner's own box. For a public run on another's box it is signed, not
 sealed, and has no source and no secret.
 
 **The warrant** is the device's signed word on what the run may do: which
-boxes, which repository and commit, which jobs, each job's secrets, what each
-may write, and until when. It is the only authority. The box can start only
+boxes, which repository and commit, which jobs, the signed list of those that use
+secrets, what each may write, and until when. It is the only authority. The box can start only
 what comes from the pack: a job's inputs may come from the jobs before it,
 but never its commit, its workflow, its secrets or what it may write.
 
 **The standing pack** is left at each push to the default branch and is what
-schedules run. A newer number replaces an older one. It ends after 366 days
+schedules run (one that names a secret: the commit the owner's device last
+approved, [run-secrets.md](run-secrets.md), Schedules). A newer number replaces an older one. It ends after 366 days
 without a push; any unlocked device of the owner renews it before that.
 
 Private code runs only on the owner's own boxes, public code on any box.
@@ -107,7 +108,8 @@ Private code runs only on the owner's own boxes, public code on any box.
 
 - **Another member's push.** Their device makes the member's part of the pack;
   what it may do is in the owner's grant, which the box already has, and the box
-  works out the plan itself ([run-secrets.md](run-secrets.md), Who still counts).
+  works out the plan itself. Jobs with secrets run only when their device listed
+  them, signed, with the push ([run-secrets.md](run-secrets.md), The job list).
 - **Attempts.** The box numbers a new attempt itself only for a job that names no
   secret and can write nothing. Any other needs a device's order or a turn.
 - **Any device.** Today the key a box takes jobs from is on the one device that
