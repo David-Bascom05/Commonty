@@ -592,7 +592,7 @@ impl Workspace {
                     return Err("A label needs a name".into());
                 }
                 let id = self.new_id();
-                let color = opt(a, "color").filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_else(|| "#5B6B7F".into());
+                let color = opt(a, "color").filter(|c| is_colour(c)).unwrap_or_else(|| "#5B6B7F".into());
                 self.write(t, now, vec![(Key::new(Entity::Label, &id, "name"), json!(name)), (Key::new(Entity::Label, &id, "color"), json!(color))]);
                 Ok(json!({ "id": id }))
             }
@@ -1437,6 +1437,60 @@ impl Workspace {
             "guestIssues" | "private" => (Key::new(Entity::Team, "", &field), json!(v.as_bool().unwrap_or(false))),
             "wip" => (Key::new(Entity::Status, &s(a, "status"), "wip"), v.as_u64().map(|n| json!(n.min(10_000))).unwrap_or(Value::Null)),
             "removeLabel" => (Key::new(Entity::Label, v.as_str().unwrap_or(""), "deleted"), json!(true)),
+            "labelName" | "statusName" => {
+                let (of, id) = if field == "labelName" { (Entity::Label, s(a, "label")) } else { (Entity::Status, s(a, "status")) };
+                let team = &self.teams[t].team;
+                if !team.labels().iter().any(|l| of == Entity::Label && l.id == id) && !team.statuses().iter().any(|x| of == Entity::Status && x.id == id) {
+                    return Err("It is no longer the team's".into());
+                }
+                (Key::new(of, &id, "name"), json!(named(&v)?))
+            }
+            "labelColor" => {
+                let c = v.as_str().filter(|c| is_colour(c)).ok_or("not a colour")?;
+                let id = s(a, "label");
+                if !self.teams[t].team.labels().iter().any(|l| l.id == id) {
+                    return Err("The team has no such label".into());
+                }
+                (Key::new(Entity::Label, &id, "color"), json!(c))
+            }
+            // among those of its kind: `value` 1 is one further on, -1 one back
+            "statusMove" => {
+                let id = s(a, "status");
+                let all = self.teams[t].team.statuses();
+                let kind = all.iter().find(|x| x.id == id).ok_or("The team has no such status")?.kind;
+                let like: Vec<_> = all.iter().filter(|x| x.kind == kind).collect();
+                let at = like.iter().position(|x| x.id == id).unwrap_or(0) as i64;
+                let to = at + v.as_i64().unwrap_or(0).signum();
+                if to == at || to < 0 || to >= like.len() as i64 {
+                    return Ok(self.team_meta(t));
+                }
+                let order = |n: i64| usize::try_from(n).ok().and_then(|n| like.get(n)).map(|x| x.order.as_str());
+                let (from, till) = if to > at { (to, to + 1) } else { (to - 1, to) };
+                (Key::new(Entity::Status, &id, "order"), json!(crate::order::between(order(from), order(till))))
+            }
+            // its issues are shown under the first of its kind that is left
+            "removeStatus" => {
+                let id = v.as_str().unwrap_or("").to_string();
+                let all = self.teams[t].team.statuses();
+                let kind = all.iter().find(|x| x.id == id).ok_or("The team has no such status")?.kind;
+                if all.iter().filter(|x| x.kind == kind).count() < 2 {
+                    return Err("It is the last of its kind".into());
+                }
+                (Key::new(Entity::Status, &id, "deleted"), json!(true))
+            }
+            "addStatus" => {
+                let kind = StatusKind::parse(&s(a, "kind")).filter(|k| *k != StatusKind::Triage).ok_or("not a kind of status")?;
+                let name = named(&v)?;
+                let all = self.teams[t].team.statuses();
+                if all.len() >= 40 {
+                    return Err("A team has at most 40 statuses".into());
+                }
+                let after = crate::order::between(all.iter().rfind(|x| x.kind == kind).map(|x| x.order.as_str()), None);
+                let id = self.new_id();
+                self.write(t, now, vec![(Key::new(Entity::Status, &id, "name"), json!(name)), (Key::new(Entity::Status, &id, "kind"), json!(kind)), (Key::new(Entity::Status, &id, "order"), json!(after))]);
+                self.tick(now);
+                return Ok(self.team_meta(t));
+            }
             _ => return Err(format!("{field} is not a team setting")),
         };
         self.write(t, now, vec![w]);
@@ -1463,6 +1517,15 @@ impl Workspace {
         self.tick(now);
         Ok(json!({ "id": id }))
     }
+}
+
+fn is_colour(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn named(v: &Value) -> Result<String, String> {
+    let name = bounded(v.as_str().unwrap_or("").trim().to_string(), MAX_NAME, "A name")?;
+    if name.is_empty() { Err("It needs a name".into()) } else { Ok(name) }
 }
 
 /// `eng-42-fix-the-gate` (Linear's form): lower case, words joined by `-`,

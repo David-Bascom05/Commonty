@@ -437,3 +437,50 @@ fn a_teams_issues_in_parts() {
     assert_eq!(part("planned"), ids[1..3], "to do and under way");
     assert_eq!(part("active"), ids[..3], "all that is open");
 }
+
+#[test]
+fn a_teams_own_statuses_and_labels() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let mut set = |a: Value| -> Result<Value, String> {
+        let mut a = a;
+        a["do"] = json!("setTeam");
+        a["team"] = json!(t);
+        w.handle(&a, NOW)
+    };
+    let names = |m: &Value| -> Vec<String> { m["statuses"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect() };
+    // one more, last of its kind, then before the others
+    let m = set(json!({ "field": "addStatus", "value": "Waiting", "kind": "started" })).unwrap();
+    assert_eq!(names(&m), ["Triage", "Backlog", "Todo", "In progress", "In review", "Waiting", "Done", "Cancelled"]);
+    let id = m["statuses"][5]["id"].as_str().unwrap().to_string();
+    set(json!({ "field": "statusMove", "status": id, "value": -1 })).unwrap();
+    let m = set(json!({ "field": "statusMove", "status": id, "value": -1 })).unwrap();
+    assert_eq!(names(&m)[3..6], ["Waiting", "In progress", "In review"]);
+    assert_eq!(names(&set(json!({ "field": "statusMove", "status": id, "value": -1 })).unwrap()), names(&m), "the first goes no further");
+    assert_eq!(names(&set(json!({ "field": "statusMove", "status": id, "value": 1 })).unwrap())[3..6], ["In progress", "Waiting", "In review"]);
+    assert_eq!(names(&set(json!({ "field": "statusName", "status": id, "value": " On hold " })).unwrap())[4], "On hold");
+    assert!(set(json!({ "field": "statusName", "status": id, "value": " " })).is_err());
+    assert!(set(json!({ "field": "statusName", "status": "none", "value": "x" })).is_err());
+    assert!(set(json!({ "field": "addStatus", "value": "x", "kind": "triage" })).is_err());
+    assert!(set(json!({ "field": "removeStatus", "value": "todo" })).is_err(), "the last of its kind stays");
+    // a label's name and colour
+    let m = set(json!({ "field": "labelColor", "label": "bug", "value": "#0F766E" })).unwrap();
+    assert!(m["labels"].as_array().unwrap().iter().any(|l| l["id"] == "bug" && l["color"] == "#0F766E"));
+    let m = set(json!({ "field": "labelName", "label": "bug", "value": "Fault" })).unwrap();
+    assert!(m["labels"].as_array().unwrap().iter().any(|l| l["id"] == "bug" && l["name"] == "Fault"));
+    assert!(set(json!({ "field": "labelColor", "label": "bug", "value": "red" })).is_err());
+    // taken away, its issues are under the first of its kind; undone, back
+    let i = ask(&mut w, json!({ "do": "create", "team": t, "title": "Call", "status": id }))["id"].clone();
+    let status = |w: &mut Workspace| ask(w, json!({ "do": "issue", "id": i }))["issue"]["status"].clone();
+    ask(&mut w, json!({ "do": "setTeam", "team": t, "field": "removeStatus", "value": id }));
+    assert_eq!(status(&mut w), "doing");
+    let l = ask(&mut w, json!({ "do": "list", "team": t, "scope": "", "group": "status" }));
+    assert_eq!(l["groups"].as_array().unwrap().iter().map(|g| g["rows"].as_array().unwrap().len()).sum::<usize>(), 1);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(status(&mut w), json!(id));
+    // one just made, taken back
+    ask(&mut w, json!({ "do": "setTeam", "team": t, "field": "addStatus", "value": "Later", "kind": "backlog" }));
+    ask(&mut w, json!({ "do": "undo" }));
+    let m = ask(&mut w, json!({ "do": "team", "team": t }));
+    assert!(!names(&m).iter().any(|n| n == "Later" || n.is_empty()));
+}

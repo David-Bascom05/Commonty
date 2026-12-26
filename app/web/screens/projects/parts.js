@@ -103,8 +103,9 @@ export function choice(label, value, options, on, { disabled = false, cls = "" }
 
 // One thing of a list in Settings on one line: its mark, its name, more of it,
 // and what can be done to it as a symbol. `sure`: asked first, with that button
-export function item({ mark, title, meta = "", act = null, label = "", run = null, sure = null }) {
+export function item({ mark, title, meta = "", change = null, act = null, label = "", run = null, sure = null }) {
   const does = sure ? () => confirmPopup({ title: `${label}?`, text: sure[0], yes: sure[1], onyes: run }) : run;
   return el("div", { className: "pj-set-row pj-item" }, el("span", { className: "name" }, typeof mark === "string" ? icon(mark, 16) : mark, el("span", { className: "title", text: title, title }), meta ? el("span", { className: "meta", text: meta, title: meta }) : null),
+    change ? el("c-iconbutton", { icon: "pen", label: change[0], size: "small", onclick: change[1] }) : null, // beside what is done to it
     act ? el("c-iconbutton", { icon: act, label, size: "small", onclick: does }) : null);
 }

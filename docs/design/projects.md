@@ -174,8 +174,8 @@ Cycles              made by themselves, carried over,     -
                     what of it
 Triage              accept, decline, duplicate, snooze,   -
                     each by its digit key too
-Labels, statuses    named, limits                         a label's colour and name, a team's
-                                                          own statuses
+Labels, statuses    named, limits, a label's colour,      -
+                    a team's own statuses
 Relations           blocks, blocked by, related,          -
                     duplicates, follows, sub-issue of
 Templates           issues, recurring issues              projects from one
@@ -400,6 +400,10 @@ links         Git links, page links, attachments (Integrations)
 - A right click on an issue, and the last symbol of its page, hold what else can
   be done to it: a copy of it opens New issue filled in as it is, its text too,
   with a closed one's status left to choose.
+- Settings: whoever manages a team changes a label's name and colour, and adds,
+  renames, moves and removes its statuses. A status counts as what it was made
+  as; the last of a kind stays; the issues of one removed are shown under the
+  first of its kind, and are back under it when that is undone.
 - In triage `1` to `4` accept, decline, mark a duplicate and snooze.
 - A cycle's page has a line on how it goes: the cycles beside it, its days, what
   is done, under way and carried over, and each person's part, a press from
