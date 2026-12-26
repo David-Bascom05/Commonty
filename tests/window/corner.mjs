@@ -466,6 +466,10 @@ async function main(web, chromium, pictures) {
         hold(seen > 20 && seen < 1600, `the arrow stays, faint, on a touch screen (${seen} pixels)`);
       }
     }
+    // a short list in Projects fills its box and no more: nothing to scroll
+    await put(p, `<div class="pj-main" id="it" data-css="position:fixed;inset:56px 0 0 0;height:auto"><div class="pj-listwrap"><div>One issue</div></div></div>`);
+    const over = await p.run("(() => { const e = document.querySelector('#it'); return e.scrollHeight - e.clientHeight; })()");
+    hold(over === 0, `a short list in Projects scrolls ${over} px`);
     // a video's bar in Photos, on a phone
     await put(p, `<div class="ph-left" data-css="position:fixed;inset:56px 0 0 0;height:auto;background:#0f1f33"><div data-css="flex:1"></div><div class="ph-controls"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div></div>`);
     await clear(p, "the time in a video's bar");

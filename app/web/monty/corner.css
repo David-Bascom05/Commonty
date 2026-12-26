@@ -11,8 +11,11 @@
 :is(.home-page, .aset, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .addresses, .compose-form, .ph-info, .results, .flow, .licences),
 .settings > .page, .pages-screen .psearch,
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
-:is(.items, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel, .doc-list, .doc-main)::after,
+:is(.items, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pages-screen .cpanel, .doc-list, .doc-main)::after,
 .viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h); }
+/* a list in Projects is as high as its box already: the room is inside that,
+   or the box would always scroll */
+.pj-listwrap { box-sizing: border-box; border-bottom: var(--corner-h) solid transparent; }
 
 /* Import, and Backup and Trash fill the window: too low for their cards, they
    scroll above him */
