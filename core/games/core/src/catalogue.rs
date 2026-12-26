@@ -135,7 +135,8 @@ pub struct Mods {
     pub loader: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community: Option<String>,
-    // the folder whose `.version` file says which build of the game this is
+    // the file that says which build of the game is installed: Unreal's
+    // `.version`, JSON, the number in its `Changelist`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
     #[serde(default)]

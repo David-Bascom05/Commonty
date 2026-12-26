@@ -21,6 +21,9 @@ pub const MAX_FILE: u64 = 256 << 20;
 // Satisfactory's mods that say GameFeature go one folder deeper
 const FEATURES: &str = "GameFeatures";
 
+/// said where the installed build can't be read
+pub const NO_BUILD: &str = "this server's version of the game can't be read, so no mod was added and nothing on it changed. If it has never run, start it once";
+
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Installed {
     pub name: String,
@@ -71,6 +74,11 @@ pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file:
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
+    // a mod of one build can stop a server of another from starting: with the
+    // build not known, nothing here is touched
+    if m.source == ModSource::Ficsit && build(server, m).is_none() {
+        return Err(err(NO_BUILD));
+    }
     server.remove(NEW)?;
     let made = stage(server, m, name, file).and_then(|(staged, left_out)| {
         let mut ours = recorded(server);
@@ -117,6 +125,10 @@ fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> 
         }
         unpack_from(server, &at, file)?;
         let own = plugin_of(server, &at)?;
+        let built = build(server, m).and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
+        if let Some(asks) = own.asks.as_ref().filter(|a| !suits(built, a)) {
+            return Err(err(&format!("{} is for game version {asks}, and this server runs {built}", own.name)));
+        }
         return Ok((vec![Staged { from: at, name: own.name, deeper: own.feature }], 0));
     }
     if !is_zip || m.kind == Lies::Whole {
@@ -294,6 +306,8 @@ fn parts(server: &Folder, m: &Mods, name: &str) -> std::io::Result<Vec<String>> 
 struct Plugin {
     name: String,
     feature: bool,
+    /// the builds of the game it is for, where it says
+    asks: Option<String>,
 }
 
 /// Satisfactory's mod as its own `.uplugin` has it: its folder must be named
@@ -305,7 +319,7 @@ fn plugin_of(server: &Folder, dir: &str) -> std::io::Result<Plugin> {
     });
     let (Some((name, path)), None) = (found.next(), found.next()) else { return Err(err("not a mod of this game")) };
     let says = said(server, &path).ok_or_else(|| err("a mod that does not say what it is"))?;
-    Ok(Plugin { name, feature: says["GameFeature"] == true })
+    Ok(Plugin { name, feature: says["GameFeature"] == true, asks: says["GameVersion"].as_str().map(String::from) })
 }
 
 fn said(server: &Folder, path: &str) -> Option<serde_json::Value> {
@@ -410,12 +424,39 @@ pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The build of the game that is installed, as Unreal writes it beside the
-/// server's program, where the catalogue says to look
+/// The build of the game that is installed: the number in `Changelist` of the
+/// one file the catalogue names. ficsit.app's own manager reads the same
+/// (ficsit-cli 0.7.1, cli/platforms.go and cli/installations.go). None for a
+/// file that is not there, is no JSON or has no such number
 pub fn build(server: &Folder, m: &Mods) -> Option<String> {
-    let dir = m.build.as_ref()?;
-    let files = server.files_under(dir).ok()?;
-    files.iter().filter(|(p, _)| p.ends_with(".version")).find_map(|(p, _)| said(server, p)?["Changelist"].as_u64()).map(|n| n.to_string())
+    let n = said(server, m.build.as_ref()?)?["Changelist"].as_u64()?;
+    (n > 0).then(|| n.to_string())
+}
+
+/// Whether a build is what a mod's `GameVersion` asks: `>=416835 <463029`.
+/// One not understood is met by nothing
+fn suits(build: u64, asks: &str) -> bool {
+    let op = |c: char| "<>=^~".contains(c);
+    asks.split("||").any(|all| {
+        let mut words = all.split_whitespace();
+        while let Some(w) = words.next() {
+            let w = if w.chars().all(op) { format!("{w}{}", words.next().unwrap_or_default()) } else { w.to_string() };
+            let (op, n) = w.split_at(w.find(|c| !op(c)).unwrap_or(w.len()));
+            let Ok(n) = n.split('.').next().unwrap_or_default().parse::<u64>() else { return false };
+            let ok = match op {
+                ">=" => build >= n,
+                ">" => build > n,
+                "<=" => build <= n,
+                "<" => build < n,
+                "" | "=" | "==" | "^" | "~" => build == n,
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    })
 }
 
 #[cfg(test)]
@@ -476,7 +517,7 @@ mod tests {
     }
 
     fn satisfactory() -> Mods {
-        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None }
+        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None }
     }
 
     #[test]
@@ -484,6 +525,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let s = Folder::open(tmp.path()).unwrap();
         let m = satisfactory();
+        s.write(m.build.as_ref().unwrap(), b"{\"Changelist\":520140}").unwrap();
         let sml = |v: &str| zip_of(&[("SML.uplugin", format!("\u{feff}{{\"SemVersion\":\"{v}\"}}").as_bytes()), ("Binaries/Linux/libSML.so", v.as_bytes())]);
         // whatever it was sent as, its folder is its plugin's name
         assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Put { installed: vec![Installed { name: "SML".into(), on: true, version: Some("3.12.0".into()) }], left_out: 0 });
@@ -590,13 +632,80 @@ mod tests {
         assert!(order(&s, &m, &[]).is_err());
     }
 
+    // every file under the server, with what is in it
+    fn all(at: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut todo = vec![at.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if e.is_dir() { todo.push(e) } else { let b = std::fs::read(&e).unwrap(); out.insert(e, b); }
+            }
+        }
+        out
+    }
+
     #[test]
-    fn the_game_says_its_build() {
+    fn a_build_that_is_missing_or_wrong_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let s = Folder::open(tmp.path()).unwrap();
-        assert_eq!(build(&s, &satisfactory()), None);
-        s.write("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version", b"{\"MajorVersion\":5,\"Changelist\":520140,\"BranchName\":\"x\"}").unwrap();
-        assert_eq!(build(&s, &satisfactory()).as_deref(), Some("520140"));
+        let m = satisfactory();
+        let at = m.build.clone().unwrap();
+        let sml = |asks: &str| zip_of(&[("SML.uplugin", format!("{{\"SemVersion\":\"3.12.1\",\"GameVersion\":\"{asks}\"}}").as_bytes()), ("Binaries/Linux/libSML.so", b"so")]);
+        // a server's folder with a mod of its own and other programs' files
+        s.write("FactoryGame/Mods/Own/Own.uplugin", b"{}").unwrap();
+        s.write("Engine/Binaries/Linux/CrashReportClient.version", b"{\"Changelist\":7}").unwrap();
+        let add = |file: Option<&[u8]>, asks: &str| {
+            let _ = s.remove(&at);
+            if let Some(b) = file { s.write(&at, b).unwrap(); }
+            let before = all(tmp.path());
+            let r = install(&s, &m, "SML.zip", &sml(asks)).map_err(|e| e.to_string());
+            if r.is_err() { assert_eq!(all(tmp.path()), before); }
+            r
+        };
+        let bad: [Option<&[u8]>; 8] = [None, Some(b""), Some(b"520140"), Some(b"not json"), Some(b"{}"), Some(b"{\"Changelist\":0}"), Some(b"{\"Changelist\":\"520140\"}"), Some(b"{\"Changelist\":-1}")];
+        for file in bad {
+            assert_eq!(add(file, ">=520140").unwrap_err(), NO_BUILD);
+            assert_eq!(build(&s, &m), None);
+        }
+        // a build the mod is not for, and one it does not say in a way we know
+        let is: Option<&[u8]> = Some(b"{\"MajorVersion\":5,\"Changelist\":463028,\"CompatibleChangelist\":1,\"BranchName\":\"x\"}");
+        assert_eq!(add(is, ">=520140").unwrap_err(), "SML is for game version >=520140, and this server runs 463028");
+        assert!(add(is, "soon").is_err() && add(is, ">=416835 <463028").is_err());
+        assert_eq!(build(&s, &m).as_deref(), Some("463028"));
+        assert!(add(is, ">= 416835 <463029").unwrap().installed[0].on);
         assert_eq!(build(&s, &mods()), None);
+    }
+
+    // By hand, on the real files the mods crate's own by-hand test left in
+    // $MODS_OUT; with $SERVER, into a copy of a real server's folder
+    #[test]
+    #[ignore = "needs real mod files"]
+    fn real_satisfactory_mods_go_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = std::env::var("SERVER").map(std::path::PathBuf::from).unwrap_or(tmp.path().to_path_buf());
+        let s = Folder::open(&at).unwrap();
+        let m = satisfactory();
+        if std::env::var("SERVER").is_err() {
+            s.write(m.build.as_ref().unwrap(), b"{\"Changelist\":520140}").unwrap();
+        }
+        println!("build {:?}", build(&s, &m));
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("MODS_OUT").unwrap()).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        for f in &files {
+            let name = f.file_name().unwrap().to_str().unwrap().split_once('-').unwrap().1.to_string();
+            let put = install_from(&s, &m, &name, std::fs::File::open(f).unwrap(), true).unwrap();
+            println!("{put:?}");
+        }
+        for (p, n) in s.files_under("FactoryGame/Mods").unwrap() { println!("{n:>9} {p}"); }
+        let on = list(&s, &m).unwrap();
+        assert!(on.len() >= files.len() && on.iter().all(|i| i.version.is_some()));
+        // off, on and away again leaves none of it
+        for i in on {
+            switch(&s, &m, &i.name, false).unwrap();
+            assert!(!s.exists(&format!("FactoryGame/Mods/{}", i.name)));
+            switch(&s, &m, &i.name, true).unwrap();
+            remove(&s, &m, &i.name).unwrap();
+        }
+        assert!(s.files_under("FactoryGame/Mods").unwrap().is_empty());
     }
 }
