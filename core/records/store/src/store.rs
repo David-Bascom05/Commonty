@@ -241,6 +241,8 @@ impl Store {
         let after = store.after();
         store.replica.raise(after);
         store.finish_switch()?;
+        // set aside before it was closed: it goes on until the next sync
+        store.keep_writing();
         store.finish_recovery()?;
         Ok(store)
     }
