@@ -175,6 +175,8 @@
 /* the cover and the title open the player and close it; the names over them lead to their pages */
 .mu-now { position: relative; }
 .mu-up { position: absolute; inset: -4px; z-index: 1; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.mu-now .mu-keep { order: 1; z-index: 2; flex: none; }
+.mu-bar.open .mu-keep { align-self: center; }
 .mu-lead { position: relative; z-index: 2; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .mu-lead:hover { color: var(--mu-ink); text-decoration: underline; }
 .mu-lead.of { display: none; }
