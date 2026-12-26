@@ -548,7 +548,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// this, whoever among those it saw stated a high one. What a batch claims
     /// to have seen of a removed log counts only so far past its cut.
     fn most_num(&self, b: &Batch) -> u64 {
-        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.access.upto(log) }).collect();
+        // a log cut before its first batch was a writer's all the same: one who
+        // had seen it may have gone on from its number
+        let known = |log: &LogId| self.access.upto(log).max(u64::from(self.access.since(log).is_some()));
+        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: known(log) }).collect();
         rules::most_num(b.n, &seen)
     }
 

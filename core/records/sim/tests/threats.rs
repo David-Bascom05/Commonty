@@ -88,6 +88,23 @@ fn inflated_order() {
     assert_eq!(value(&b, "f"), None);
 }
 
+/// A writer numbers its first batch as high as it may, one device sees that and
+/// writes on, and another removes the writer having seen nothing of it
+#[test]
+fn a_high_number_since_cut_off_takes_no_one_with_it() {
+    let mut acc = access(&[A, B]);
+    let (mut a, remover) = (device(A, &acc), device(A, &acc));
+    let op: Op = set("t", R, "f", Kind::Latest, b"", Some(b"high"));
+    let high = Batch { log: B, n: 0, num: MOST_STEP, prev: [0; 32], seen: Vec::new(), ack: None, ops: vec![op] };
+    assert!(a.receive(B, 0, &SimSeal.seal(&B, 0, &high.encode())));
+    put(&mut a, "mine", "confirmed");
+    remove(&mut acc, &remover, B);
+    a.set_access(acc.clone());
+    assert_eq!(value(&a, "mine").as_deref(), Some("confirmed"));
+    put(&mut a, "mine", "and on");
+    assert_eq!(value(&a, "mine").as_deref(), Some("and on"));
+}
+
 #[test]
 fn forked_log() {
     let acc = access(&[A, B]);
