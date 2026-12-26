@@ -37,6 +37,10 @@ const MOST_ALL: usize = 512 << 20;
 const A_LOOK: u64 = 64 << 20;
 /// What one question counts for, however short its answer.
 const A_READ: u64 = 64 << 10;
+/// Names asked of the store at once, the most it gives, and how often a look
+/// asks for one member's: a hundred sites with all they keep have fewer.
+const A_PAGE: usize = 1_024;
+const MOST_PAGES: usize = 16;
 /// Looks until a record that was no good is read again.
 const AGAIN: u64 = 12;
 /// More than any placement is.
@@ -90,6 +94,37 @@ fn newest<'a>(all: &'a [String], label: &str, dir: &str) -> Vec<&'a String> {
     found
 }
 
+/// Whether `label` is one `name` may have a site at: nobody else's, however it
+/// is spelled.
+fn theirs(label: &str, name: &str) -> bool {
+    site_ok(label) && parse(label).is_some_and(|a| a.member == name)
+}
+
+/// The names of `member`'s sites, sorted, without their bundles' parts, and
+/// whether that is all of them. What is no name of a site's costs a question,
+/// not one for each: past where a page ended in such, the rest is not read.
+fn names(space: &Scoped, member: &str) -> std::io::Result<(Vec<String>, bool)> {
+    let (mut all, mut after) = (Vec::new(), String::new());
+    for _ in 0..MOST_PAGES {
+        let page = space.list_page(SITES, &after, A_PAGE)?;
+        let whole = page.len() < A_PAGE;
+        let part = |n: &str| n.strip_prefix(SITES).and_then(|n| n.split_once('/')).map(|(l, rest)| (l.to_string(), rest.starts_with("b/")));
+        if let Some(last) = page.last() {
+            after = match part(last) {
+                // `0` comes right after `/`
+                Some((label, _)) if !theirs(&label, member) => format!("{SITES}{label}0"),
+                Some((label, true)) => format!("{SITES}{label}/b0"),
+                _ => last.clone(),
+            };
+        }
+        all.extend(page.into_iter().filter(|n| part(n).is_some_and(|(l, bundle)| !bundle && theirs(&l, member))));
+        if whole {
+            return Ok((all, true));
+        }
+    }
+    Ok((all, false))
+}
+
 impl Shown {
     pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown {
         Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0) }
@@ -104,16 +139,20 @@ impl Shown {
         let mut keep = HashSet::new();
         for (name, owner) in members {
             let space = space(&self.data, owner);
-            let Ok(mut all) = space.list(SITES) else {
-                keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
+            let held = |keep: &mut HashSet<String>| keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
+            let Ok((mut all, whole)) = names(&space, name) else {
+                held(&mut keep);
                 continue;
             };
+            if !whole {
+                // what is served goes on being served; new ones past it wait
+                held(&mut keep);
+                eprintln!("commonty-site-box: {name}: more names under sites/ than a box looks at");
+            }
             all.sort_unstable();
             let mut labels: Vec<&str> = all.iter().filter_map(|n| n.strip_prefix(SITES)?.split('/').next()).collect();
             labels.sort_unstable();
             labels.dedup();
-            // nobody else's name, however it is spelled
-            labels.retain(|l| site_ok(l) && parse(l).is_some_and(|a| a.member == name.as_str()));
             labels.truncate(MOST_SITES);
             if labels.is_empty() {
                 continue;

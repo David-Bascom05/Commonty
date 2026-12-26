@@ -300,6 +300,7 @@ async fn every_name_under_the_domain_is_the_sites_programs() {
 struct Counted {
     of: DirStore,
     read: AtomicU64,
+    names: AtomicU64,
 }
 
 impl Counted {
@@ -328,10 +329,14 @@ impl PieceStore for Counted {
         self.of.delete(name)
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
-        self.of.list(prefix)
+        self.of.list(prefix).inspect(|n| {
+            self.names.fetch_add(n.len() as u64, Ordering::Relaxed);
+        })
     }
     fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
-        self.of.list_page(prefix, after, limit)
+        self.of.list_page(prefix, after, limit).inspect(|n| {
+            self.names.fetch_add(n.len() as u64, Ordering::Relaxed);
+        })
     }
     fn free(&self) -> std::io::Result<u64> {
         self.of.free()
@@ -352,7 +357,7 @@ impl PieceStore for Counted {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0) });
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0), names: AtomicU64::new(0) });
     let bobs = Scoped::new(store.clone(), &public(BOB));
     for n in 0..40 {
         bobs.put(&format!("sites/blog--bob/live/{n:020}-{}", "a".repeat(64)), &vec![b'x'; 4 << 20]).unwrap();
@@ -367,4 +372,42 @@ async fn a_member_s_rubbish_is_read_only_so_far_and_not_again() {
     assert!(first[0] > 0, "they are looked at");
     assert!(first.iter().all(|n| *n <= 72 << 20), "a look reads a member's share: {first:?}");
     assert!(first.iter().sum::<u64>() <= 164 << 20 && look() < 1 << 20, "what was no record is not read again: {first:?}");
+}
+
+// names cost the store as bytes do: a member's junk is listed only so far, and
+// takes neither another member's site away nor one of their own already served
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_s_junk_names_are_listed_only_so_far() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Counted { of: DirStore::create(&dir.path().join("data")).unwrap(), read: AtomicU64::new(0), names: AtomicU64::new(0) });
+    let of: Arc<dyn PieceStore> = store.clone();
+    for (by, label) in [(ANN, SITE), (BOB, "shop--bob")] {
+        let made = make(dir.path(), by, label, label);
+        let live = Live::of(label, 1, &Choice::default(), &[Build { id: made.signed.id(), turn: 1, pull: None }]);
+        bring(&OnBox(Arc::new(Scoped::new(of.clone(), &public(by)))), &live, &live.sign(&key(by)), &mut |_| Ok((made.signed.clone(), made.bundle.clone()))).unwrap();
+    }
+    let shown = Shown::new(of, "sites.example", vec![]);
+    let status = |host: &str| shown.sites.serve(&commonty_buckets::public::Request { method: "GET", host, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() }).status;
+    let look = || {
+        store.names.store(0, Ordering::Relaxed);
+        shown.look(&members());
+        (store.names.load(Ordering::Relaxed), status("blog--ann.sites.example"), status("shop--bob.sites.example"))
+    };
+    let before = look();
+    assert!(before.0 < 20 && (before.1, before.2) == (200, 200), "{before:?}");
+    // straight into the store's folder: twenty thousand flushed writes take minutes
+    let junk = |at: &str, n: usize| {
+        let at = dir.path().join("data").join(commonty_storage::boxes::owner_prefix(&public(BOB))).join(at);
+        std::fs::create_dir_all(&at).unwrap();
+        (0..n).for_each(|i| std::fs::write(at.join(format!("{i:06}")), b"").unwrap());
+    };
+    // under no name of a site of his, and as parts of a bundle: passed over
+    junk("sites/zzz", 6_000);
+    junk("sites/shop--bob/b/x", 6_000);
+    let passed = look();
+    assert!(passed.0 <= 4 * 1_024 && (passed.1, passed.2) == (200, 200), "{passed:?}");
+    // where records are: only so many of them
+    junk("sites/a--bob/live", 20_000);
+    let most = look();
+    assert!(most.0 <= 16 * 1_024 + 20 && (most.1, most.2) == (200, 200), "{most:?}");
 }
