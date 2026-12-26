@@ -236,6 +236,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec!["pending".into()], 0, true));
             Ok(status())
         }
+        "control" if action["op"] == "volume" => Ok(json!({ "ok": true })),
         "control" => {
             PLACE.store(if action["op"] == "seek" { action["ms"].as_u64().unwrap_or(0) } else if action["op"] == "next" || action["op"] == "previous" { 41_000 } else { PLACE.load(Ordering::SeqCst) }, Ordering::SeqCst);
             if let Some(p) = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
