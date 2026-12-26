@@ -24,6 +24,10 @@ zeroize = { version = "1", features = ["serde"] }
 # asking a computer's box now, over the transport
 tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time"] }
 
+# a computer's terminal in the app: the system's own pseudo-terminals
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"

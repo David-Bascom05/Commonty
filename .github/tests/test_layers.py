@@ -128,7 +128,7 @@ KEEPS = {
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
-    "app/computers/src/computers.rs": (["LIST"], "a Held"),
+    "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),

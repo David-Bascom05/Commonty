@@ -1,0 +1,24 @@
+n and on and on and on and on and on and│21
+ on                                     │22
+114     the quick brown fox, 中文 and é,│23
+ jumps over line 114 and on and on and o│24
+n and on and on and on and on and on and│25
+ on and on                              │26
+115     the quick brown fox, 中文 and é,│27
+ jumps over line 115 and on and on and o│28
+n and on and on and on and on and on and│29
+ on and on and on                       │30
+116     the quick brown fox, 中文 and é,│#
+ jumps over line 116 and on and on and o├───────────────────────────────────────
+n and on and on and on and on and on and│# echo 中文
+ on and on and on and on                │中文
+117     the quick brown fox, 中文 and é,│#
+ jumps over line 117                    │
+118     the quick brown fox, 中文 and é,│
+ jumps over line 118 and on             │
+119     the quick brown fox, 中文 and é,│
+ jumps over line 119 and on and on      │
+ann@garden:~$ ls                        │
+text  tmux-0                            │
+ann@garden:~$                           │
+[0] 0:bash*                                             "garden" 20:59 25-Dec-26
