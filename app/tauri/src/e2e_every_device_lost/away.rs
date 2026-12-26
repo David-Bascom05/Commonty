@@ -14,6 +14,8 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
+mod member;
+
 const DAYS: &str = "COMMONTY_LOST_DAYS";
 const CLOCK: &str = "COMMONTY_LOST_CLOCK";
 
@@ -79,8 +81,11 @@ pub(super) fn plays(part: &str, at: &Path) {
     let days: i64 = std::env::var(DAYS).unwrap().parse().unwrap();
     AHEAD.store(days * 86_400, Ordering::SeqCst);
     assert_eq!(commonty_app_device::device::now() / 86_400, days as u64 + began(at), "the clock is not set on");
-    OFFLINE.store(part == "laptop-off", Ordering::SeqCst);
+    OFFLINE.store(part.ends_with("-off"), Ordering::SeqCst);
     let fleet: Fleet = serde_json::from_slice(&std::fs::read(at.join("fleet.json")).unwrap()).unwrap();
+    if let Some(part) = part.strip_prefix("member-") {
+        return member::plays(part, &fleet, at);
+    }
     let d = fleet.device(&at.join(part.split('-').next().unwrap()));
     commonty_app_passwords::passwords::start(&d, Arc::new(Window(d.clone())));
     match part {
@@ -121,7 +126,7 @@ fn began(at: &Path) -> u64 {
 
 // the fleet, its clock set on as the parts' is, until they are over
 fn world(at: &Path) {
-    let _stands = stands(at, 2);
+    let _stands = stands(at, 3);
     std::fs::write(at.join("ready"), "").unwrap();
     while !at.join("over").exists() {
         let days: i64 = std::fs::read_to_string(at.join("clock")).unwrap().parse().unwrap();
@@ -255,35 +260,41 @@ fn later(d: &Arc<Device>) {
     ]);
 }
 
-/// What the laptop shows once it is back, and what the other device then does
-fn back() -> &'static (Value, Value) {
-    static BACK: OnceLock<Result<(Value, Value), String>> = OnceLock::new();
-    once(&BACK, || {
-        let tmp = tempfile::tempdir().unwrap();
-        let at = tmp.path().to_path_buf();
-        std::fs::write(at.join("clock.mjs"), r#"import { readFileSync } from "node:fs";
+/// `parts` played one after the other, each on its day; `then` reads what they left
+fn scene<T>(parts: &[(&str, u32)], then: impl FnOnce(&Path) -> T) -> T {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().to_path_buf();
+    std::fs::write(at.join("clock.mjs"), r#"import { readFileSync } from "node:fs";
 const Real = Date, now = Real.now;
 const ahead = () => { try { return Number(readFileSync(process.env.COMMONTY_LOST_CLOCK, "utf8")) * 864e5; } catch { return 0; } };
 globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(now() + ahead()); } static now() { return now() + ahead(); } };
 "#).unwrap();
-        let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86_400;
-        std::fs::write(at.join("began"), today.to_string()).unwrap();
-        std::fs::write(at.join("clock"), "0").unwrap();
-        let world = {
-            let at = at.clone();
-            std::thread::spawn(move || play_with("away-world", &at, &[("NODE_OPTIONS", format!("--import={}", at.join("clock.mjs").display())), (CLOCK, at.join("clock").display().to_string())]))
-        };
-        let parts = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            until("no fleet", || at.join("ready").exists() || world.is_finished());
-            for (name, days) in [("home-1", 0), ("laptop-1", 0), ("laptop-2", 0), ("laptop-off", 0), ("home-100", 100), ("home-200", 200), ("laptop-back", 200), ("home-end", 200)] {
-                part(name, &at, days);
-            }
-        }));
-        std::fs::write(at.join("over"), "").unwrap();
-        let world = world.join();
-        parts.unwrap_or_else(|e| std::panic::resume_unwind(e));
-        world.unwrap_or_else(|e| std::panic::resume_unwind(e));
-        (read(&at, "laptop-back.json"), read(&at, "home-end.json"))
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86_400;
+    std::fs::write(at.join("began"), today.to_string()).unwrap();
+    std::fs::write(at.join("clock"), "0").unwrap();
+    let world = {
+        let at = at.clone();
+        std::thread::spawn(move || play_with("away-world", &at, &[("NODE_OPTIONS", format!("--import={}", at.join("clock.mjs").display())), (CLOCK, at.join("clock").display().to_string())]))
+    };
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until("no fleet", || at.join("ready").exists() || world.is_finished());
+        for (name, days) in parts {
+            part(name, &at, *days);
+        }
+    }));
+    std::fs::write(at.join("over"), "").unwrap();
+    let world = world.join();
+    played.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    world.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    then(&at)
+}
+
+/// What the laptop shows once it is back, and what the other device then does
+fn back() -> &'static (Value, Value) {
+    static BACK: OnceLock<Result<(Value, Value), String>> = OnceLock::new();
+    once(&BACK, || {
+        let parts = [("home-1", 0), ("laptop-1", 0), ("laptop-2", 0), ("laptop-off", 0), ("home-100", 100), ("home-200", 200), ("laptop-back", 200), ("home-end", 200)];
+        scene(&parts, |at| (read(at, "laptop-back.json"), read(at, "home-end.json")))
     })
 }
 

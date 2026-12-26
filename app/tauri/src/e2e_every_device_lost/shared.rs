@@ -14,13 +14,13 @@ use std::collections::BTreeMap;
 const PEOPLE: [&str; 3] = ["ann", "ben", "cara"];
 const SPACES: [&str; 2] = ["ann-home", "ben-choir"];
 
-fn org(d: &Device, a: Value) -> Value { ask("Organisations", d.org(&serde_json::from_value::<Org>(a.clone()).unwrap()), &a) }
+pub(super) fn org(d: &Device, a: Value) -> Value { ask("Organisations", d.org(&serde_json::from_value::<Org>(a.clone()).unwrap()), &a) }
 
-fn spaces(d: &Device) -> BTreeMap<String, String> {
+pub(super) fn spaces(d: &Device) -> BTreeMap<String, String> {
     org(d, json!({ "do": "list" })).as_array().unwrap().iter().map(|o| (o["title"].as_str().unwrap().into(), id(o))).collect()
 }
 
-fn found(d: &Device, name: &str) {
+pub(super) fn found(d: &Device, name: &str) {
     let space = id(&org(d, json!({ "do": "found", "name": name, "kind": "family" })));
     let me = name.split('-').next().unwrap();
     for person in PEOPLE.iter().filter(|p| **p != me) {
@@ -35,7 +35,7 @@ fn found(d: &Device, name: &str) {
 }
 
 // one person's own of everything, in every space
-fn adds(d: &Device, who: &str, shade: u8, at: &Path) {
+pub(super) fn adds(d: &Device, who: &str, shade: u8, at: &Path) {
     let picture = id(&d.photos_add(vec![(format!("{who}.jpg"), jpeg(shade), 1_700_000_000 + shade as i64)]).unwrap()[0]);
     for (name, space) in spaces(d) {
         d.shared_save_file(&space, &format!("Recipes/{who}.txt"), format!("{who}'s soup in {name}").as_bytes()).unwrap();
@@ -88,8 +88,10 @@ impl commonty_git::order::Order for Ordered {
     fn migrated(&self) -> Result<(), String> { Ok(()) }
 }
 
-/// Every space as its screens show it: its people, files, album and repository
-fn sees(d: &Device) -> Value {
+/// Every space as its screens show it: its people, files, album and repository.
+/// `closed` of the photos cannot be opened: those of people no longer there
+pub(super) fn sees(d: &Device, closed: usize) -> Value {
+    let mut shut = Vec::new();
     let mut all = Map::new();
     let albums = photos(d, json!({ "do": "sharedRefresh" }));
     let token = photos(d, json!({ "do": "session" }))["token"].as_str().unwrap().to_string();
@@ -108,8 +110,10 @@ fn sees(d: &Device) -> Value {
             let album = a["album"].as_str().unwrap();
             let shown = photos(d, json!({ "do": "sharedSync", "album": album }));
             for e in shown["entries"].as_array().unwrap() {
-                let original = d.photo_bytes(&format!("/{token}/a/{album}/o/{}", e["id"].as_str().unwrap())).unwrap().0;
-                out.insert(format!("photo {}", e["id"]), hash(&original).into());
+                match d.photo_bytes(&format!("/{token}/a/{album}/o/{}", e["id"].as_str().unwrap())) {
+                    Ok((original, ..)) => { out.insert(format!("photo {}", e["id"]), hash(&original).into()); }
+                    Err(error) => shut.push(format!("{}: {error}", e["id"])),
+                }
             }
             out.insert("album".into(), shown);
         }
@@ -123,6 +127,7 @@ fn sees(d: &Device) -> Value {
         out.insert("repositories".into(), git(json!({ "do": "repos" })));
         all.insert(name, out.into());
     }
+    assert_eq!(shut.len(), closed, "photos that do not open: {shut:?}");
     all.into()
 }
 
@@ -163,7 +168,7 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
         _ => {}
     }
     if matches!(part, "looks" | "new-looks" | "new-adds") {
-        std::fs::write(at.join(format!("{part}.json")), serde_json::to_vec(&sees(&d)).unwrap()).unwrap();
+        std::fs::write(at.join(format!("{part}.json")), serde_json::to_vec(&sees(&d, 0)).unwrap()).unwrap();
     }
     sent(&d);
     d.lock(Why::Asked);
@@ -211,7 +216,7 @@ fn seen() -> &'static [Value; 4] {
         }
         ann("new-looks");
         ann("new-adds");
-        let ben = sees(&others[0]);
+        let ben = sees(&others[0], 0);
         let all = [read(at, "looks.json"), read(at, "new-looks.json"), read(at, "new-adds.json"), ben];
         others.iter().for_each(|d| d.lock(Why::Asked));
         stands.rt.shutdown_background();

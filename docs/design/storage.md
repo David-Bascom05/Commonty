@@ -200,7 +200,9 @@ of several people. What they leave out is said there.
 `away` beside it is the opposite case: a device is changed offline in every
 app, is off for 200 days while the person goes on elsewhere, and comes back.
 Nothing it had not sent is lost, and nothing old takes the place of something
-newer.
+newer. The
+same for a member of a shared space (`away/member.rs`), from which another
+member is taken out meanwhile.
 
 ## How it is built
 
