@@ -287,7 +287,7 @@ jobs:
       CARGO_TERM_COLOR: always
       LINUX_DEPS: >-
         libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-        libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
+        libtss2-dev libssl-dev libudev-dev libasound2-dev libxtst6 patchelf
       LINUX_MEDIA: >-
         gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
         gstreamer1.0-libav gstreamer1.0-vaapi
@@ -309,11 +309,18 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2
-      # the library for words while speaking (core/listen), from the commit's
-      # own source; no binary cache but cache.nixos.org, whose paths are signed
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the library for words while speaking (core/listen): the file the commit
+      # names by its hash (tauri/listen.json), or, when core/listen changed
+      # since, built from the commit's own source, with no binary cache but
+      # cache.nixos.org, whose paths are signed
       - name: The listener
-        run: bash tauri/listen.sh
+        id: listener
+        run: bash tauri/listen.sh take >> "$GITHUB_OUTPUT"
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.listener.outputs.made == 'no'
+      - name: The listener, built
+        if: steps.listener.outputs.made == 'no'
+        run: bash tauri/listen.sh build
       - name: The commands
         run: |
           cargo build --profile app -p commonty-agent -p commonty-git --bins

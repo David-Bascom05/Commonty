@@ -147,7 +147,41 @@ class Workflows(unittest.TestCase):
         for name in ("release.yml", "package.yml"):
             text = (WORKFLOWS / name).read_text()
             self.assertIn("tauri/tauri.listen.json", text, name)
-            self.assertLess(text.index("bash tauri/listen.sh"), text.index("cargo tauri build"), name)
+            self.assertLess(text.index("bash tauri/listen.sh take"), text.index("cargo tauri build"), name)
+            # an hour's build only where the published file is not this source's
+            self.assertRegex(text, r"if: steps\.listener\.outputs\.made == 'no'\n +run: bash tauri/listen\.sh build", name)
+
+    def test_the_listener_is_taken_by_its_hash_or_built_and_never_another_file(self):
+        import hashlib, io, json, shutil, subprocess, tarfile, tempfile
+        root = GITHUB.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            there = pathlib.Path(tmp)
+            (there / "app/tauri").mkdir(parents=True)
+            shutil.copy(root / "app/tauri/listen.sh", there / "app/tauri")
+            shutil.copytree(root / "core/listen", there / "core/listen")
+            made = there / "it.tar.gz"
+            with tarfile.open(made, "w:gz") as t:
+                one = tarfile.TarInfo("lib/libcommonty_listen.so")
+                one.size = 3
+                t.addfile(one, io.BytesIO(b"lib"))
+            pin = json.loads((root / "app/tauri/listen.json").read_text())
+            pin["url"], right = made.as_uri(), hashlib.sha256(made.read_bytes()).hexdigest()
+
+            def take(sha):
+                (there / "app/tauri/listen.json").write_text(json.dumps({**pin, "sha256": sha}))
+                return subprocess.run(["bash", "app/tauri/listen.sh", "take"], cwd=there, capture_output=True, text=True)
+
+            # the key in the commit is this source's: a change to core/listen says to publish again
+            r = take(right)
+            self.assertEqual((r.returncode, r.stdout), (0, "made=yes\n"), r.stderr)
+            self.assertEqual((there / "app/tauri/listen/lib/libcommonty_listen.so").read_bytes(), b"lib")
+            shutil.rmtree(there / "app/tauri/listen")
+            r = take("0" * 64)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse((there / "app/tauri/listen").exists())
+            with open(there / "core/listen/native/listen.cpp", "a") as f:
+                f.write("\n")
+            self.assertEqual(take(right).stdout, "made=no\n")
 
     def test_a_package_is_started_by_hand_alone_for_each_system_the_gate_starts(self):
         text = (WORKFLOWS / "package.yml").read_text()

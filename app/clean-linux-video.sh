@@ -28,6 +28,8 @@ case $kind in
     for f in lib/commonty/libcommonty_listen.so share/doc/commonty/onnxruntime-LICENSE.txt share/doc/commonty/onnxruntime-ThirdPartyNotices.txt; do
       [ -s "/usr/$f" ] || { echo "the .deb lacks $f" >&2; exit 1; }
     done
+    # opened when Dictation types on X11, linked by nothing: ldd does not see it
+    ldconfig -p | grep -q 'libXtst\.so\.6 ' || { echo "the .deb does not bring libXtst.so.6" >&2; exit 1; }
     dpkg -l gstreamer1.0-libav gstreamer1.0-plugins-good | grep '^ii' ;;
   appimage)
     # what AppImages leave to the system (linuxdeploy's excludelist), which
@@ -37,6 +39,9 @@ case $kind in
     cp "$pkg" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
     (cd /tmp && ./app.AppImage --appimage-extract 'usr/lib/commonty/*' > /dev/null && ldd squashfs-root/usr/lib/commonty/libcommonty_listen.so > listen.ldd && ! grep 'not found' listen.ldd) \
       || { echo "the AppImage's library for words while speaking is not there or does not load" >&2; exit 1; }
+    # opened when Dictation types on X11: beside the libraries the app itself finds
+    (cd /tmp && ./app.AppImage --appimage-extract usr/lib/libXtst.so.6 > /dev/null && [ -s squashfs-root/usr/lib/libXtst.so.6 ]) \
+      || { echo "the AppImage lacks libXtst.so.6" >&2; exit 1; }
     export APPIMAGE_EXTRACT_AND_RUN=1
     app=/tmp/app.AppImage ;;
 esac

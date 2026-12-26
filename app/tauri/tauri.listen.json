@@ -17,6 +17,8 @@
       },
       "appimage": {
         "files": {
+          "/usr/lib/libXtst.so.6": "/usr/lib/x86_64-linux-gnu/libXtst.so.6",
+          "/usr/share/doc/libxtst6/copyright": "/usr/share/doc/libxtst6/copyright",
           "/usr/lib/commonty/libcommonty_listen.so": "listen/lib/libcommonty_listen.so",
           "/usr/share/doc/commonty/onnxruntime-LICENSE.txt": "listen/share/licenses/commonty-listen/onnxruntime-LICENSE",
           "/usr/share/doc/commonty/onnxruntime-ThirdPartyNotices.txt": "listen/share/licenses/commonty-listen/onnxruntime-ThirdPartyNotices.txt"
