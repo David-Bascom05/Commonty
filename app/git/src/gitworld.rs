@@ -146,7 +146,7 @@ impl World {
             .run(&mut c, action)
     }
 
-    fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
+    pub(crate) fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
         let o = Command::new("git")
             .current_dir(dir)
             .args(args)
