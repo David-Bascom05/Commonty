@@ -192,7 +192,7 @@ fn bare(file: &[u8]) -> Option<(Vec<u8>, u8)> {
         let (0xff, kind) = (*file.get(at)?, *file.get(at + 1)?) else { return None };
         if kind == 0xd9 {
             out.extend([0xff, 0xd9]);
-            return Some((out, turn)).filter(|_| size);
+            return size.then_some((out, turn));
         }
         let long = usize::from(u16::from_be_bytes([*file.get(at + 2)?, *file.get(at + 3)?]));
         let part = file.get(at..at + 2 + long).filter(|_| long >= 2)?;
