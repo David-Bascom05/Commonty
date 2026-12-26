@@ -1208,26 +1208,55 @@ fn ci_turn(now: u64) -> bool {
     true
 }
 
-/// Sends what is queued on this device at once, not with the next look: `send`
-/// is called with the turn taken, once for all that was queued by then, until
-/// `ends`
-pub fn send_as_queued(mut send: impl FnMut(), ends: impl Fn() -> bool) {
-    use commonty_git::changes::wait_queued;
-    let mut seen = wait_queued(None, std::time::Duration::ZERO);
-    while !ends() {
-        let count = wait_queued(Some(seen), std::time::Duration::from_secs(3600));
-        if count == seen {
-            continue;
-        }
-        // one under way may have looked before the job was there
-        while !ci_turn(now()) {
-            if ends() {
-                return;
+/// The jobs queued on this device, for the loop that sends them
+pub struct Queued {
+    seen: u64,
+    /// some are queued, and the turn was not free yet
+    waits: bool,
+}
+
+impl Queued {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Queued {
+        Queued { seen: commonty_git::changes::wait_queued(None, std::time::Duration::ZERO), waits: false }
+    }
+
+    /// Waits for `most`, or till a job is queued and can be sent: then true,
+    /// with the sender's turn taken, once for all that was queued by then
+    pub fn wait(&mut self, most: std::time::Duration) -> bool {
+        use commonty_git::changes::wait_queued;
+        let ends = std::time::Instant::now() + most;
+        loop {
+            let left = ends.saturating_duration_since(std::time::Instant::now());
+            if !self.waits {
+                let count = wait_queued(Some(self.seen), left);
+                self.waits = count != self.seen;
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            // a round under way may have looked before the job was there
+            if self.waits && ci_turn(now()) {
+                self.waits = false;
+                self.seen = wait_queued(None, std::time::Duration::ZERO);
+                return true;
+            }
+            if left.is_zero() {
+                return false;
+            }
+            if self.waits {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(200)));
+            }
         }
-        seen = wait_queued(None, std::time::Duration::ZERO);
-        send();
+    }
+}
+
+/// A round of the sender for this sitting, its turn taken by `Queued::wait`
+pub fn send_now(device: &Device) {
+    let began = device.behind("git", |s| {
+        if let Err(e) = s.device().ci_tick(false) {
+            eprintln!("CI: {e}");
+        }
+        ci_done();
+    });
+    if !began {
         ci_done();
     }
 }
@@ -1303,26 +1332,25 @@ mod sender_tests {
 
     #[test]
     fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::Duration;
-        let ends = std::sync::Arc::new(AtomicBool::new(false));
-        let (sent, sends) = std::sync::mpsc::channel();
+        use std::time::{Duration, Instant};
+        let long = Duration::from_secs(60);
+        let mut queued = Queued::new();
         assert!(ci_turn(now()), "a round is under way");
-        let over = ends.clone();
-        let sender = std::thread::spawn(move || send_as_queued(|| sent.send(()).unwrap(), || over.load(Ordering::SeqCst)));
-        // the thread may not wait yet: told until it is seen to have heard
-        for _ in 0..5 {
-            commonty_git::changes::tell_queued();
-            assert!(sends.recv_timeout(Duration::from_millis(100)).is_err(), "not beside another round");
-        }
+        commonty_git::changes::tell_queued();
+        assert!(!queued.wait(Duration::from_millis(300)), "not beside another round");
         ci_done();
-        sends.recv_timeout(Duration::from_secs(5)).expect("sent once the round is over");
+        let began = Instant::now();
+        assert!(queued.wait(long), "sent once the round is over, though told before");
+        ci_done();
         assert!(!ci_due(now()), "and the next look is a while away");
+        // while it waits, however short ago the last was
+        let waits = std::thread::spawn(move || (queued.wait(long), queued));
+        std::thread::sleep(Duration::from_millis(100));
         commonty_git::changes::tell_queued();
-        sends.recv_timeout(Duration::from_secs(5)).expect("the next one at once, however short ago that was");
-        ends.store(true, Ordering::SeqCst);
-        commonty_git::changes::tell_queued();
-        sender.join().unwrap();
+        let (sent, mut queued) = waits.join().unwrap();
+        assert!(sent && began.elapsed() < long);
+        ci_done();
+        assert!(!queued.wait(Duration::from_millis(50)), "once for each");
     }
 
     #[test]
