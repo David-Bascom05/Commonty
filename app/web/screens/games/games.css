@@ -126,6 +126,9 @@
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
+.games-page .unheard { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.games-page .unheard[hidden] { display: none; }
+.games-page .unheard p { margin: 0; max-width: none; flex: 1; }
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
 .games-page .row.known { margin-top: 0; }

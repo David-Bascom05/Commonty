@@ -66,9 +66,10 @@ opened on any router.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).
-- A new server starts with its owner alone: it takes no name that still has people
-  in the records (test:
-  `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
+- A new server starts with its owner alone: its name is the game's with a
+  random ending (`terraria-3fa9c1`), so no invite list or guest's grant made
+  before can be its own, whether or not this device holds it yet (tests:
+  `with_no_lists_a_new_server_has_its_owner_alone` and the three by it).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,
@@ -319,6 +320,10 @@ stays instant.
   without Valve's written consent. For the games Steam has no cover for
   the app ships our own drawings (`screens/games/art/`), of no game's logo,
   character or texture.
+- A box that does not answer is said once, above the server page's tabs,
+  with why and Try again; the worlds kept in storage, the invites and what
+  the box last said of settings, mods and backups stay (test:
+  `what_a_silent_box_said_stays_and_try_again_asks_at_once`).
 - A server that cannot start is refused in numbers, by the controller: what
   it needs, the most free on one of the member's boxes and on one of other
   people's (or what is left of the half rule or of their allowance), and
