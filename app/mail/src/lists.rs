@@ -4,6 +4,7 @@
 //! goes through core's one way to save (`change`): kept at once, a sync under
 //! way or not. Mail taken in is written with the client that took it.
 use crate::arrived::{self, Seen};
+use crate::asked::Asked;
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use crate::texts::Search;
 use commonty_app_core::message;
@@ -441,8 +442,7 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 /// With `threads`, a conversation is its newest message here and no other.
 /// `search` knows the texts this device keeps; other messages are read
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>, filter: &Filter, text: Option<&str>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
-    let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
+pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>, filter: &Filter, asked: Option<&Asked>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let limit = limit.map(|l| l.max(1));
     let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), texts: Default::default() };
     let mut last: Option<&Entry> = None;
@@ -472,10 +472,11 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
             out.deleted.push(e.id.clone());
             continue;
         }
-        let found = match &text {
-            None => true,
-            Some(t) => {
-                headed(e, t) || match search.says(&e.id) {
+        let found = match asked.map(|a| (a, a.left(e))) {
+            None | Some((_, Some(0))) => true,
+            Some((_, None)) => false,
+            Some((a, Some(left))) => {
+                match search.says(&e.id, left) {
                     Some(says) => says,
                     None => {
                         if !read.contains(&e.id) {
@@ -488,14 +489,14 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
                             // may come from a box
                             let mut now = vec![e];
                             for e in ahead.iter().copied() {
-                                if now.len() < left.min(TOGETHER) && !read.contains(&e.id) && !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                if now.len() < left.min(TOGETHER) && !read.contains(&e.id) && untold(a, e, search) && !gone(c, e) {
                                     now.push(e);
                                 }
                             }
                             while now.len() < left.min(TOGETHER) && ahead.len() < BODIES {
                                 let Some(e) = rest.next() else { break };
                                 ahead.push_back(e);
-                                if !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                if untold(a, e, search) && !gone(c, e) {
                                     now.push(e);
                                 }
                             }
@@ -503,7 +504,7 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
                             read.extend(now.iter().map(|e| e.id.clone()));
                             out.texts.extend(texts_of(c, &now));
                         }
-                        out.texts.get(&e.id).is_some_and(|text| text.to_lowercase().contains(t))
+                        out.texts.get(&e.id).is_some_and(|text| { let text = text.to_lowercase(); left & a.bits(|w| text.contains(w)) == left })
                     }
                 }
             }
@@ -517,9 +518,9 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>
     out
 }
 
-// what a search finds a message by without its text
-fn headed(e: &Entry, text: &str) -> bool {
-    message::decode_header(&e.subject).to_lowercase().contains(text) || e.from.to_lowercase().contains(text) || e.from_address.to_lowercase().contains(text)
+// only the message itself can tell whether it is asked for
+fn untold(a: &Asked, e: &Entry, search: &mut Search) -> bool {
+    a.left(e).is_some_and(|left| left != 0 && search.says(&e.id, left).is_none())
 }
 
 fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {

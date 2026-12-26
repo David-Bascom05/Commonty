@@ -81,7 +81,7 @@ fn a_search_asks_no_box_for_a_message_whose_text_was_kept() {
     // the box is away: only what is here can answer
     let away = ann_box.with_extension("away");
     std::fs::rename(&ann_box, &away).unwrap();
-    assert_eq!(found(&ann, "BODY 7"), [all[6].id.clone()]);
+    assert_eq!(found(&ann, "\"BODY 7\""), [all[6].id.clone()]);
     assert_eq!(found(&ann, "nothing says this"), [""; 0]);
     std::fs::rename(&away, &ann_box).unwrap();
     // sealed: no word of a message is on the disk
@@ -89,7 +89,7 @@ fn a_search_asks_no_box_for_a_message_whose_text_was_kept() {
     assert!(on_disk.len() > 100 && !on_disk.windows(4).any(|w| w == b"body"));
     // damaged, the messages themselves are read, and it is made again
     std::fs::write(texts(&ann), &on_disk[..on_disk.len() / 2]).unwrap();
-    assert_eq!(found(&ann, "body 7"), [all[6].id.clone()]);
+    assert_eq!(found(&ann, "\"body 7\""), [all[6].id.clone()]);
 }
 
 #[test]
@@ -106,8 +106,8 @@ fn a_deleted_messages_text_goes_from_the_search() {
         ann.list_mail(&MailFilter::default()).unwrap();
         missing() == 1
     });
-    assert_eq!(found(&ann, "body 7"), [""; 0]);
-    assert_eq!(found(&ann, "body 8"), [all[7].id.clone()]);
+    assert_eq!(found(&ann, "\"body 7\""), [""; 0]);
+    assert_eq!(found(&ann, "\"body 8\""), [all[7].id.clone()]);
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_removed_device_keeps_no_texts_and_another_key_begins_anew() {
     commonty_storage::keys::key_in(&folder, &commonty_storage::keys::FileDeviceKey::from_secret([8; 32])).unwrap();
     ann.unlock(Some("654321")).unwrap();
     // (read by the search itself, or behind the look)
-    assert_eq!(found(&ann, "body 7"), [all[6].id.clone()]);
+    assert_eq!(found(&ann, "\"body 7\""), [all[6].id.clone()]);
     until("the texts were not kept again", kept);
     // the account is removed: its device hears so when it asks
     let key = ann.with_client(|c| Ok(c.device_key())).unwrap();
