@@ -114,6 +114,37 @@ fn a_rebuilt_piece_let_go_is_not_rebuilt_before_its_first_holder_is_asked() {
     assert_eq!(rebuilt, 0);
 }
 
+// Back just after the others asked it in vain, so that none is to ask it again
+// for an hour: the first piece it shows says so for all of them. Which round
+// asks it is a second's difference, a busy machine's too
+#[test]
+fn a_box_back_right_after_it_was_asked_is_back_with_its_first_piece() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(95);
+    assert_eq!(w.missing(), 0, "rebuilt elsewhere");
+    w.midnight();
+    for b in &w.boxes[..3] {
+        b.repair.peers.again(&w.keys[3]);
+    }
+    w.rounds(1);
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    assert!(w.let_go(3) > 1);
+    let before: Vec<u64> = w.boxes.iter().map(|b| b.budget.counts().0).collect();
+    let rebuilt: usize = w.rounds(1).iter().map(|r| r.rebuilt).sum();
+    let frames: Vec<u64> = w.boxes.iter().zip(&before).map(|(b, n)| b.budget.counts().0 - n).collect();
+    println!("{rebuilt} rebuilt, {frames:?} frames in the round");
+    assert_eq!(rebuilt, 0);
+    // one piece asked after, and a check of the round's own: never each piece
+    assert!(frames[..3].iter().all(|f| *f <= 16), "{frames:?}");
+    // who asked knows it at once, the others by their next question
+    assert!(w.boxes[..3].iter().any(|b| b.repair.silence(w.place(3), now()) == 0));
+    w.rounds(4);
+    assert!(w.boxes[..3].iter().all(|b| b.repair.silence(w.place(3), now()) == 0));
+}
+
 // Back, and its rebuilt copies let go one after another, as a box of 0.46
 // does: nothing is sent again, and the relay frames a real loss needs stay
 #[test]
