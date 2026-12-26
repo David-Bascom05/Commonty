@@ -26,11 +26,13 @@
     else if (k === 7) await ask({ keys: at < 12 ? ["Right", "Left"] : ["Left", "Right"] });
     else await ask({ click: place(near) });
   };
-  let seeks = 0;
-  const count = () => { seeks++; };
+  // every place it was sent to is said, also one it stood at for less than a look
+  let seeks = 0, seen = [];
+  const count = () => { seeks++; seen.push([Date.now(), Math.round(v.currentTime * 1000)]); };
   v.addEventListener("seeking", count);
   for (let i = 0; i < JUMPS; i++) {
-    const seen = [], look = () => { seen.push([Date.now(), Math.round((__mv.v()?.currentTime ?? 0) * 1000)]); };
+    seen = [];
+    const look = () => { seen.push([Date.now(), Math.round((__mv.v()?.currentTime ?? 0) * 1000)]); };
     const len = v.duration, at = v.currentTime, s0 = seeks, t0 = Date.now();
     look();
     const every = setInterval(look, 40);

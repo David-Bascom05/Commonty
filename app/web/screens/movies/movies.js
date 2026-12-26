@@ -587,13 +587,20 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     probe.drawImage(of, 0, 0, 1, 1);
     return probe.getImageData(0, 0, 1, 1).data[3] > 0;
   };
-  const copyPicture = () => {
+  // `sure`: over the one there only if the window gives one now
+  const spare = el("canvas");
+  const copyPicture = (sure = false) => {
     const scale = Math.min(1, (overlay.clientWidth * devicePixelRatio) / video.videoWidth, (overlay.clientHeight * devicePixelRatio) / video.videoHeight);
     const [w, h] = [video.videoWidth, video.videoHeight].map((n) => Math.max(1, Math.round(n * scale)));
+    if (sure) {
+      spare.width = w; spare.height = h;
+      spare.getContext("2d").drawImage(video, 0, 0, w, h);
+      if (!gives(spare)) return;
+    }
     const g = heldPicture.getContext("2d");
     // (made anew only for another size: it takes as long as the copy)
     if (heldPicture.width !== w || heldPicture.height !== h) { heldPicture.width = w; heldPicture.height = h; } else g.clearRect(0, 0, w, h);
-    g.drawImage(video, 0, 0, w, h);
+    g.drawImage(sure ? spare : video, 0, 0, w, h);
     heldPicture.full = true;
   };
   const holdPicture = async () => {
@@ -637,12 +644,14 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // stands until then. None told of in ten seconds of playing: what the
     // window shows is shown
     let one = false;
-    const standIn = () => { if (video.paused && !heldPicture.hidden && gives()) copyPicture(); };
+    const standIn = () => { if (video.paused && !heldPicture.hidden) copyPicture(true); };
     const told = (_, frame) => {
       if (mine !== holding) return;
-      if (one) { go(); return; }
-      one = Math.abs(frame.mediaTime - video.currentTime) <= 1;
-      if (one) standIn();
+      const near = Math.abs(frame.mediaTime - video.currentTime);
+      if (one && !video.paused) { go(); return; }
+      // (paused, a second one told of is no sign that the window shows it: it
+      // was black for a third of a second and more, AV1)
+      if (video.paused ? near <= 0.1 : near <= 1) { one = true; standIn(); }
       video.requestVideoFrameCallback(told);
     };
     if (atPlace?.came) { one = true; standIn(); }
