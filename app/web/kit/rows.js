@@ -80,12 +80,12 @@ export function rows(host, items, make) {
   const blocks = [];
   for (let i = 0; i < items.length; i += BLOCK) blocks.push({ from: i, to: Math.min(i + BLOCK, items.length), box: el("rows-block") });
   const fill = (b) => { b.box.append(...items.slice(b.from, b.to).map(make)); b.box.style.minHeight = ""; };
-  // the last row of the first, always laid out, tells how high a row is (a
-  // heading may come before it): the rest take their room before they are made
+  // the last row of the first, always laid out, tells how high a row is (never
+  // a heading): the rest take their room before they are made
   blocks[0].box.style.contentVisibility = "visible";
   fill(blocks[0]);
   host.replaceChildren(blocks[0].box);
-  const sample = blocks[0].box.lastElementChild;
+  const sample = [...blocks[0].box.children].findLast((r) => r.dataset.id !== undefined) ?? blocks[0].box.lastElementChild;
   const guess = (high) => {
     for (const b of blocks) {
       const px = `${Math.round((b.to - b.from) * high)}px`;

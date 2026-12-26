@@ -116,7 +116,9 @@ FILES = {
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/git_runs.test.mjs": (".github/tests/test_web.py", "tests/web/git_runs.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
+    "tests/web/projects_finder.test.mjs": (".github/tests/test_web.py", "tests/web/projects_finder.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
+    "tests/web/projects_order.test.mjs": (".github/tests/test_web.py", "tests/web/projects_order.test.mjs"),
     "tests/web/terminal.test.mjs": (".github/tests/test_web.py", "tests/web/terminal.test.mjs"),
     "tests/web/terminal_view.test.mjs": (".github/tests/test_web.py", "tests/web/terminal_view.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
@@ -132,6 +134,7 @@ FILES = {
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
+    "tests/kit/picker.sh": ("tests/default.nix", "${./kit/picker.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
     # helpers and scripts a person runs, not tests of their own
