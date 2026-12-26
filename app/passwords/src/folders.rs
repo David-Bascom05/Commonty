@@ -107,7 +107,7 @@ fn keep(d: &Device, folders: Vec<Kept>) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let key = d.with_client(|c| commonty_storage::keys::key_in(&dir, c.device_key().as_ref()).map_err(|e| e.to_string()))?;
     let tmp = path(d).with_extension("tmp");
-    std::fs::write(&tmp, commonty_storage::crypto::seal(&key, AAD, &plain)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, commonty_storage::crypto::seal(&key, AAD, &plain).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path(d)).map_err(|e| e.to_string())
 }
 

@@ -16,9 +16,10 @@ const KINDS = [
 // "folder:<id>"), Weak or reused and Trash only when something is in it, and Shared links only where the link page exists
 // (they come from the link service; until then no such name is on the screen). Emergency access is not a
 // view: it is reached from Passwords' settings
-export function sections({ counts = {}, folders = [], weak = 0, leaks = false, trash = 0, links = null }) {
+export function sections({ counts = {}, folders = [], shared = [], weak = 0, leaks = false, trash = 0, links = null }) {
   const out = KINDS.map((k) => ({ ...k, count: counts[k.key] ?? 0 }));
   for (const f of folders) out.push({ key: `folder:${f.id}`, label: f.name, icon: "folder", count: f.count ?? 0, group: "Folders" });
+  for (const f of shared) out.push({ key: `shared:${f.id}`, label: f.name, icon: "person", count: f.count ?? 0, group: "Shared folders" });
   if (weak > 0) out.push({ key: "weak", label: leaks ? "Weak, reused, leaked" : "Weak or reused", icon: "warn", count: weak });
   if (trash > 0) out.push({ key: "trash", label: "Trash", icon: "trash", count: trash });
   if (links !== null) out.push({ key: "links", label: "Shared links", icon: "upload", count: links, group: "Share" });
@@ -65,7 +66,7 @@ export function emptyList({ category, query = "", rows }) {
   if (category === "weak") return { line: "No passwords to change", action: null, does: null };
   if (category === "links") return { line: "No shared links yet", action: "Share a secret", does: "share" };
   if (category === "all") return { line: "Nothing here yet", action: "Add a login", does: "add" };
-  if (category?.startsWith("folder:")) return { line: "Nothing in this folder yet", action: "Add a login", does: "add" };
+  if (/^(folder|shared):/.test(category ?? "")) return { line: "Nothing in this folder yet", action: "Add a login", does: "add" };
   const noun = WORD[category] ?? "item";
   return { line: `No ${noun}s yet`.replace("identitys", "identities"), action: ADD[category] ?? "Add a login", does: "add" };
 }

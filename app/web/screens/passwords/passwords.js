@@ -24,6 +24,7 @@ import { sections, firstScreen, emptyList, passwordCheck } from "./views.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
+import { newFolder, people, moveInto } from "./shared.js";
 import { within } from "../../kit/within.js";
 import { lockCancel, escCancels } from "./settings.js";
 
@@ -31,6 +32,7 @@ const ask = (action) => invoke("passwords", { action });
 
 // what the screen holds while open: drawn from it at once, refreshed behind
 let data = null;
+let places = []; // where a new shared folder can be made: the app says so by itself
 let failed = null; // why the entries could not be read, until they are
 let kind = "all";
 let picked = null;
@@ -145,7 +147,7 @@ function frame(side, list, view, showing, first, none) {
 }
 
 // every item the member can see: their own, and those of folders shared with them
-const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.account, write: f.write } })))];
+const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.accountName ?? f.account, write: f.write } })))];
 
 // what an item is of, for the sidebar's sections
 const inKind = (r) => ({
@@ -156,7 +158,7 @@ const inKind = (r) => ({
   note: () => r.type === 2,
   identity: () => r.type === 4,
   weak: () => Boolean(checked(r)),
-})[kind]?.() ?? (kind.startsWith("folder:") ? r.folderId === kind.slice(7) : false);
+})[kind]?.() ?? (kind.startsWith("folder:") ? !r._shared && r.folderId === kind.slice(7) : kind.startsWith("shared:") ? r._shared?.folder === kind.slice(7) : false);
 const live = () => everyItem().filter((r) => !r.deletedDate);
 const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
 let query = "";
@@ -204,31 +206,41 @@ function showList(page) {
 async function addNew(page) {
   if (kind === "trash" || !(await settleEdits())) return;
   if (kind === "links") startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false });
-  else { startEditing(fresh(typeOf(kind))); picked = null; }
+  else {
+    const f = openShared();
+    startEditing({ ...fresh(typeOf(kind)), ...(f?.write ? { _shared: { folder: f.id, name: f.name, account: f.accountName, write: true } } : {}) });
+    picked = null;
+  }
   redraw(page);
 }
 
 // the shared links the search finds
 const foundLinks = () => { const q = query.trim().toLowerCase(); return (sends?.sends ?? []).filter((x) => !q || [x.name, x.text, x.fileName].filter(Boolean).join(" ").toLowerCase().includes(q)); };
 
+// the shared folder that is open, if one is
+const openShared = () => (kind.startsWith("shared:") ? data?.shared.find((f) => `shared:${f.id}` === kind) : null);
+
 function sidebar(page) {
   const items = live();
   const counts = { all: items.length, login: items.filter((r) => r.type === 1).length, passkey: items.filter((r) => (r.login?.fido2Credentials ?? []).length).length,
     card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
-  const sects = sections({ counts, folders, weak: items.filter(checked).length, leaks: looksForLeaks, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
+  const shared = (data?.shared ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r._shared?.folder === f.id).length }));
+  const sects = sections({ counts, folders, shared, weak: items.filter(checked).length, leaks: looksForLeaks, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
   // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
   nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
-  return [nav];
+  // a folder one is no longer in: its section is gone, and what was open there with it
+  if (data && kind.startsWith("shared:") && !openShared()) { kind = "all"; return sidebar(page); }
+  return [nav, places.length && data ? el("c-button", { className: "pw-newshared", label: "New shared folder", variant: "quiet", size: "small", onclick: () => newFolder(places, async (id) => { kind = `shared:${id}`; picked = null; await load(page); toast("Shared folder made"); }) }) : null].filter(Boolean);
 }
 
 // the list: a search that is always on top, New, and the rows; or one line and its one action
 function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: kind !== "all" && sectionName ? `Search ${sectionName}` : wide() ? "Search (press /)" : "Search", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
-  const top = el("div", { className: "pw-top" }, search, kind === "trash" ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
+  const top = el("div", { className: "pw-top" }, search, openShared() ? el("c-button", { label: "People", variant: "secondary", onclick: () => people(openShared()) }) : null, kind === "trash" || (openShared() && !openShared().write) ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
   return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))];
 }
 
@@ -481,6 +493,7 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
+      r.editable && !r._shared && !trashed && data.shared.some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = r.id; await load(page); toast("Moved to the shared folder"); }) }) : null,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     weak ? el("c-notice", { tone: "warn", text: weak.text }) : null,
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
@@ -682,6 +695,9 @@ async function load(page) {
   redraw(page);
   await readDrafts(page);
   await readChecks(page);
+  // behind everything else: a service or a box that does not answer keeps nothing waiting
+  const now = await ask({ do: "sharedPlaces" }).catch(() => places);
+  if (JSON.stringify(now) !== JSON.stringify(places)) { places = now; if (page.isConnected && !editing && !sendEditing) redraw(page); }
 }
 
 // ---- Sends: text shared by a link anyone can open ----
@@ -796,4 +812,6 @@ export const passwords = {
 };
 
 export const screens = { passwords, passwordsSettings };
+// something in the shared folders is different
+window.addEventListener("commonty-passwords-shared", () => passwords.changed(["passwords"]));
 window.addEventListener("commonty-passwords-closed", () => { data = checks = null; drop(); if (document.querySelector(".pw")) go("home"); });

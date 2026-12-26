@@ -1,0 +1,163 @@
+//! A password folder shared in a family, through the app's own path: a users
+//! service, two boxes, and two members' devices
+use crate::folders::{ask, kept, refresh};
+use commonty_accounts::codes::{invite_code, invite_key, new_secret};
+use commonty_accounts::transport::Http;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_core::commands::SignIn;
+use commonty_app_core::org::Org;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Config;
+use commonty_app_device::testing::*;
+use commonty_app_keystore::FileStore;
+use commonty_app_org::prelude::*;
+use commonty_passwords::sharing::Shared;
+use commonty_storage::catalog::BoxRec;
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+struct Window(Device);
+impl crate::passwords::Shell for Window {
+    fn device(&self, f: &mut dyn FnMut(&Device)) {
+        f(&self.0)
+    }
+    fn tell(&self, _: &str) {}
+    fn show(&self) {}
+}
+
+fn login(id: u8, name: &str, password: &str) -> Value {
+    json!({ "id": format!("8a9b0c1d-0000-4000-8000-{id:012}"), "type": 1, "name": name, "login": { "username": "ann", "password": password } })
+}
+
+fn entries(d: &Device) -> Vec<String> {
+    let mut n: Vec<String> = kept(d).iter().flat_map(|f| f["items"].as_array().cloned().unwrap_or_default()).map(|i| i["item"]["name"].as_str().unwrap().to_string()).collect();
+    n.sort();
+    n
+}
+
+#[test]
+fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let device = |name: &str, boxes: &[BoxRec]| {
+        let dir = tmp.path().join(name);
+        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
+            transport: Arc::new(Http::new(&url)),
+            owner: Some(owner_key),
+            admins: vec![admin_public.clone()],
+            boxes: boxes.to_vec(),
+            mail_url: None,
+            mail_keys: vec![],
+            names_key: Some(names_key),
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        }, None, None)
+    };
+    let signed_up = |name: &str| {
+        let d = device(name, &[]);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
+        d
+    };
+    let ann = signed_up("ann");
+    let ravi = signed_up("ravi");
+
+    // two boxes of ann's; ravi's device knows them as the album names them
+    // and one of ravi's own, where what they need to read their folders again is kept
+    let boxes: Vec<BoxRec> = (1..=3u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, if n == 3 { ravi.test_storage_root() } else { ann.test_storage_root() }, gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for (d, knows) in [(&ann, &boxes[..2]), (&ravi, &boxes[..])] {
+        d.with_client_mut(|c| {
+            for b in knows { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            d.net.connect(c);
+            Ok(())
+        }).unwrap();
+    }
+    let sync = |d: &Device| d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string()));
+    sync(&ann).unwrap();
+    sync(&ann).unwrap();
+    let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    let ravi_key = people["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap()["key"].as_str().unwrap().to_string();
+    let say = |d: &Device, v: Value| ask(d, &v).unwrap();
+
+    // not offered while an app there has not said that it knows such folders; then by itself
+    assert_eq!(say(&ann, json!({ "do": "sharedPlaces" })).unwrap(), json!([]));
+    assert!(say(&ann, json!({ "do": "sharedNew", "org": family, "name": "House" })).is_err());
+    refresh(&ravi).unwrap();
+    assert_eq!(say(&ann, json!({ "do": "sharedPlaces" })).unwrap()[0]["id"], family.as_str());
+
+    let folder = say(&ann, json!({ "do": "sharedNew", "org": family, "name": " House " })).unwrap()["id"].as_str().unwrap().to_string();
+    let (of_ann, of_ravi) = (crate::folders::Folders(Arc::new(Window(ann.clone()))), crate::folders::Folders(Arc::new(Window(ravi.clone()))));
+    of_ann.put(&folder, &login(1, "Broadband", "made-up")).unwrap();
+    let _ = ravi.shared_maintenance();
+    let _ = ann.shared_maintenance();
+    assert!(refresh(&ravi).unwrap(), "something new");
+    assert!(!refresh(&ravi).unwrap(), "nothing new");
+    let seen = of_ravi.folders();
+    assert_eq!((seen.len(), seen[0].name.as_str(), seen[0].account_name.as_str(), seen[0].items[0]["login"]["password"].as_str()), (1, "House", "family", Some("made-up")));
+
+    // both change the same entry, neither having seen the other's: both are kept
+    of_ravi.put(&folder, &login(1, "Broadband", "from-ravi")).unwrap();
+    of_ann.put(&folder, &login(1, "Broadband", "from-ann")).unwrap();
+    refresh(&ann).unwrap();
+    assert_eq!(entries(&ann), ["Broadband", "Broadband (changed at the same time)"]);
+
+    // nothing of it is on the disk as it reads, and it is there again after a start with no box in reach
+    let on_disk = std::fs::read(ravi.dir.join("passwords-shared/folders.sealed")).unwrap();
+    assert!(!on_disk.windows(9).any(|w| w == b"Broadband" || w == b"from-ravi"));
+    let dir = ravi.dir.clone();
+    drop((of_ravi, ravi));
+    let ravi = device("ravi", &boxes);
+    ravi.unlock(Some(PIN)).unwrap();
+    assert_eq!(entries(&ravi).len(), 1);
+
+    // an entry taken out is gone for both
+    of_ann.delete(&folder, "8a9b0c1d-0000-4000-8000-000000000001").unwrap();
+    refresh(&ravi).unwrap();
+    assert_eq!(entries(&ravi), ["Broadband (changed at the same time)"]);
+
+    // who sees it, and one no longer in the family has nothing of it left
+    let people = say(&ann, json!({ "do": "sharedPeople", "folder": folder })).unwrap();
+    assert_eq!(people["members"].as_array().unwrap().len(), 2, "{people}");
+    org(json!({ "do": "remove", "id": family, "person": ravi_key, "pin": PIN }));
+    refresh(&ravi).unwrap();
+    assert!(kept(&ravi).is_empty());
+    assert!(crate::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up")).is_err());
+
+    // Passwords turned off: the copy goes
+    crate::folders::forget(&ann);
+    assert!(!ann.dir.join("passwords-shared").exists() && dir.exists());
+    rt.shutdown_background();
+}
