@@ -1211,7 +1211,7 @@ mod tests {
         r.asleep = false;
         h.state.computers.insert(id.into(), r);
         let job = h.begin(Order::Rebuild { id: id.into(), os: None, wipe: true }).unwrap();
-        let e = job.run().err().unwrap();
+        let e = job.run(&|_| Ok(())).err().unwrap();
         assert!(e.contains(ASLEEP_COPY), "{e}");
         assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
