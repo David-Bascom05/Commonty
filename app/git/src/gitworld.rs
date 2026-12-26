@@ -111,7 +111,8 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_sites(Some("sites.example".into()))
+        // no git site: a name nothing answers at, never the live one
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_site("https://git.invalid").with_sites(Some("sites.example".into()))
     }
 
     pub fn storage(&self) -> PathBuf {
