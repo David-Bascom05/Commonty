@@ -1983,6 +1983,8 @@ export const pages = {
   // on a phone the list and a page are a screen each: the page when one is asked for
   sub: deeper,
   render(p) {
+    // from now on: what comes in while this one is read must not bring back the one before
+    drawn = p;
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
@@ -2020,7 +2022,6 @@ export const pages = {
       // the person is on another page by now
       if (!wrap.isConnected) return;
       const inSpace = Boolean(currentSpace()?.id);
-      drawn = p;
       const spaces = hear(o);
       if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
