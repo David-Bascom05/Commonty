@@ -179,8 +179,10 @@ for. A restore onto such a system keeps this too.
   comparison is not Windows' own table (it uses lower case, NTFS upper case,
   which differ for a few letters such as ς and σ), and Unicode's two forms are
   not compared for macOS.
-- **Restores do not keep this**: on Windows, two files of a backup whose names
-  differ only in case would be written over each other. On its branch.
+- Restores: tested, on an NTFS image that ignores case and in the rule itself
+  (`two_names_a_real_disk_takes_for_one_come_back_as_two_files`,
+  `two_names_the_disk_takes_for_one_stay_two_files`). The disk is asked, so no
+  table of ours has to match its own.
 - Conflict names: what one looks like is proved, code
   (`index.conflict_name_spec`); that no two are alike is by construction
   (`Client::named`), not proved.
@@ -244,8 +246,8 @@ called complete.
 - All on its branch, and tested: `backup_not_listed_until_stored`,
   `readback_detects_missing_piece`, `restore_refuses_altered_chunk`, each
   filesystem restored and checked with its own tools (`filesystems.rs`).
-- Names that climb out are refused (`restore_never_escapes_target`). Links are
-  not: an empty file is written through a link that stands in its place (below).
+- Names that climb out are refused (`restore_never_escapes_target`), and nothing
+  is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
   on that branch.
 - Putting a file back "where it was" replaces what is there now, which may be
@@ -361,10 +363,14 @@ only. The tests come with the fixes.
 2. *(i)* "Recently deleted" counts its 30 days from the clock of the device that
    deleted. A backup deleted on a device whose clock is 40 days behind is freed
    at the next cleanup. The model has one clock.
-3. *(j)* Restoring an empty file onto a name where a link stands empties the file
-   that the link points to, outside the target. A file with content is refused
-   there, as it should be.
-4. *(g)* Read only: a restore on Windows writes `A.txt` and `a.txt` to one file.
+3. *(j)* Mended. Restoring an empty file onto a name where a link stands emptied
+   the file that the link points to, outside the target.
+4. *(g)* Mended. A restore on Windows wrote `A.txt` and `a.txt` to one file, and
+   counted two.
+5. *(j)* Mended. A file was written under a name made from its own before it got
+   its place, so a backed up file of that very name was lost; links never came
+   back; nor did a Linux file with a backslash in its name, or a Windows name of
+   more than 85 Japanese letters.
 
 ## The order of proving
 
