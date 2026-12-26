@@ -3,7 +3,7 @@ title: Pages settings
 description: Choose which page opens first, and whether typing a sign makes a list or heading.
 ---
 
-1. Open the menu at the top right and choose **Settings**.
+1. Click the round button with your initial, at the top right, and choose **Settings**.
 2. Choose **Pages**.
 
 - **Open where I left off**: on, Pages opens on the page you had open last. Off, it opens on your first page. After Commonty was locked it opens on the first page either way.

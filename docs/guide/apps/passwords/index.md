@@ -17,7 +17,7 @@ Do this once on each device where you want your passwords.
 
 ## Open it later
 
-Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. You can [choose another time](settings.md#how-long-it-stays-open).
+Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. What you saved is under **Items**. You can [choose another time](settings.md#how-long-it-stays-open).
 
 ## What to do next
 

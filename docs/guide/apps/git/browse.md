@@ -13,6 +13,8 @@ You read files in the app and change them with `git` on a computer.
 
 If the folder has a README, it shows under the files.
 
+3D parts, pictures, tables and KiCad files of your own [open as what they are](previews.md).
+
 ## Find a file by name
 
 1. Type part of its name or folder in **Go to file**.

@@ -13,8 +13,8 @@ description: Put a project's issues on a time line where one follows another.
 ## Place issues
 
 1. Press **Set a start** beside an issue. It starts today, or on the next working day.
-2. Drag the bar to another start. Drag its right end to make it longer.
-3. Click a bar to open the issue.
+2. Drag the bar to another start.
+3. A new bar is one day long. To make it longer, click it to open the issue, press the value beside **Duration** and type the working days. From then on, you can also drag the bar's right end.
 
 An issue with sub-issues runs from the first of them to the last.
 

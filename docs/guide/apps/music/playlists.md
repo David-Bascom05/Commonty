@@ -14,7 +14,7 @@ Your playlists are on all your devices.
 ## Put songs in
 
 1. Open an album, an artist or a list of songs.
-2. At the end of a song's row, click the button with the dots.
+2. At the end of a song's row, click the button with the dots. On a computer it shows when you point at the row.
 3. Click **Add to a playlist…**, then the playlist. **New playlist…** makes one with that song in it.
 
 To add a whole album or artist, click the plus beside **Play** at the top.
@@ -25,7 +25,7 @@ You can add your own songs only, not free records, podcasts or songs from a serv
 
 ## Take a song out
 
-1. Open the playlist.
+1. Under **Your library**, click **Playlists**, then the playlist.
 2. At the end of the song's row, click the button with the dots.
 3. Click **Remove from this playlist**. The song stays in your music.
 

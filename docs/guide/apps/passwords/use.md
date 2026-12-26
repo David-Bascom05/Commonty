@@ -24,6 +24,7 @@ Click **Open** beside the address. The site opens in your browser. Passwords doe
 ## If something goes wrong
 
 - An item is not in the list: click **All items**. If you added it on another device, open Commonty there so it can send it.
+- An identity shows only its name and notes: see the rest in a [Bitwarden app](bitwarden-apps.md).
 - An item has the badge **Conflict**: [it was changed on two devices](change-and-delete.md#when-an-item-says-conflict).
 
 ## Related

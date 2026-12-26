@@ -3,13 +3,13 @@ title: Add people and choose what they can do
 description: Roles, access to one thing, teams and removing someone.
 ---
 
-Open **Settings**, then **Organisations**, then your group.
+Open **Settings**, then **Organisations**, then click **Open** beside your group.
 
 ## Add someone
 
 1. Click **Add a person**.
 2. Type their username.
-3. Under **What**, pick **Everything**, **One service** or **One thing**.
+3. Under **What**, pick **Everything**, **One service** or **One thing**, then which one.
 4. Under **How much**, choose what they can do: **Read**, **Comment**, **Write** or **Manage**, or a role for everything.
 5. Click **Add**.
 
@@ -23,4 +23,4 @@ Click **Change** beside a person. **Guest** sees, **Member** changes content, **
 
 ## Remove someone
 
-Click **Remove** beside their name. It may ask for your device PIN.
+Click **Remove** beside their name, then **Remove** again. It may ask for your device PIN.

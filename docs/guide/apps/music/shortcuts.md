@@ -16,7 +16,7 @@ description: Keys that work in Music.
 
 ## In the player
 
-- Escape: close **Queue** or **Lyrics**. On a phone with a keyboard it then closes the player too.
+- Escape: close **Queue** or **Lyrics**. If the player is open over the whole page, press it again to close that too.
 
 ## In a window over the page
 

@@ -11,7 +11,7 @@ A server has an address on Commonty's private network, not on the internet. The 
 
 You do this once on each computer or phone, on Linux and Android.
 
-1. Open **Settings**, then **Network**.
+1. Open the menu at the top right and choose **Settings**, then **Network**.
 2. Beside **Join through the system**, click **Turn on**.
 3. Read what it says and click **Allow**. Your system then asks too.
 
@@ -28,7 +28,7 @@ Every program on the device can then reach your networks, not only games.
 
 There, only the app itself is on the network. It can pass one port on to a game that uses TCP, such as Minecraft Java Edition. Games that use UDP cannot connect this way.
 
-1. Open **Settings**, then **Network**.
+1. Open the menu at the top right and choose **Settings**, then **Network**.
 2. Under **Forwards**, put the server's address without the port in **Name**, and the port in **Port**.
 3. Click **Forward**. The list shows an address that starts with `localhost`.
 4. Join that address in the game.

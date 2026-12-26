@@ -9,11 +9,13 @@ Files shows what you keep in Commonty: folders first, then files. You add, open,
 
 ## The places on the left
 
+On a phone they are a row at the top; swipe it to see them all.
+
 - **My files**: your folders and files.
 - **Recent**: the 200 files changed last, newest first.
 - Your organisations' shared spaces, under **Shared**, if you have any. You can look at their files here, not change them.
 - **Buckets**: storage for other programs.
-- **Trash**: what you deleted.
+- **Trash**: what you deleted. It shows while you look at files of your own.
 
 ## What to do
 

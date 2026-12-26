@@ -3,7 +3,7 @@ title: Organise and find pages
 description: Put pages inside pages, move and copy them, and search them all.
 ---
 
-The list on the left holds all your pages. The arrow beside a page shows the pages inside it.
+The list on the left holds all your pages. On a phone it is above the open page. The arrow beside a page shows the pages inside it.
 
 ## Put a new page inside another
 

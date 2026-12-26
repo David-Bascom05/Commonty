@@ -11,7 +11,7 @@ The pull request shows its discussion, not the code. To read the code:
 
 1. Open the repository, then **Pull requests**, and click one.
 2. In the discussion, click the short code beside a revision. That commit opens with its changes.
-3. For all commits on the branch, open **Commits** and choose the branch there.
+3. For all commits on the branch, click the branch's name under the title, then **Commits**.
 
 ## Send a review
 

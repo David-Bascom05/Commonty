@@ -7,13 +7,13 @@ description: Browse folders, search by name, read a file and see its details.
 
 1. Open **Files** from Home.
 2. Double-click a folder to go into it. On a phone, tap it.
-3. To go back up, click a part of the path at the top, or press Backspace.
+3. To go back up, click a part of the path at the top, or click a file in the folder and press Backspace.
 
-Click **Name**, **Changed** or **Size** over the list to sort by it, and again to turn the order round. The first two buttons at the top right show the files as a **List** or a **Grid**.
+On a computer, click **Name**, **Changed** or **Size** over the list to sort by it, and again to turn the order round. The first two buttons at the top right show the files as a **List** or a **Grid**.
 
 ## Search
 
-Type part of a name in **Search files**, at the top, and press Enter. It looks through every folder and reads names only, not what is inside a file.
+Type part of a name in **Search files**, at the top, and press Enter. On a phone, tap the magnifying glass first. It looks through every folder and reads names only, not what is inside a file.
 
 ## Open
 
@@ -27,8 +27,12 @@ The left and right arrow keys go to the files beside it. **Back**, or Escape, re
 
 ## See its details
 
-1. Click **Details**, the round i at the top right.
-2. Click a file or folder. You see its kind, its size, when it changed and the folder it is in. A folder also shows how many files it has.
+On a computer:
+
+1. Click a file or folder once.
+2. Click **Details**, the round i at the top right. You see its kind, its size, when it changed and the folder it is in. A folder also shows how many files it has.
+
+In a narrow window this takes the place of the list. The cross closes it.
 
 ## See what the apps keep
 

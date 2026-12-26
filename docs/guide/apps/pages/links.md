@@ -7,6 +7,7 @@ description: Lead from the words in one page to another, and see which pages lea
 
 1. Type `@`, or `[[`, and the start of a page's title. Up to eight pages show.
 2. Pick one with the arrow keys and Enter, or click it.
+3. Press End, or click at the end of the line, to write on behind the link.
 
 The link always shows the page's title and icon as they are now, also after you rename the page.
 

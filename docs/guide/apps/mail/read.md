@@ -8,6 +8,8 @@ description: Open mail, check who sent it, save attached files and open links sa
 1. Open **Mail** and pick **Inbox**, **Sent** or **Spam**.
 2. Click a message. Opening it marks it as read.
 
+On a phone, the arrow at the top left goes back to the list.
+
 To see it as new again, click **Mark unread** at the top. This button is on a computer, not on a phone.
 
 ## Check who sent it

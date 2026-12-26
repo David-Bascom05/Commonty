@@ -39,7 +39,7 @@ The disk can grow, never shrink. Choices smaller than the game needs are not off
 
 - **The server's settings show here once its box answers.**: they come by themselves. You can change the size meanwhile.
 - "its settings were changed on another device: look at them again first": leave the page, open it again and make your change.
-- "its box has no room for it now": choose a smaller size, or stop something else on that box.
+- The app says what the server needs and how little its box has free: choose a smaller size, or stop something else on that box.
 
 ## Related
 

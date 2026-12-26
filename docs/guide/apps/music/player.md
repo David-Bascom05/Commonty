@@ -3,7 +3,7 @@ title: Use the player
 description: Play, skip, shuffle and repeat, and see the queue and the lyrics.
 ---
 
-The player is the bar at the foot of Music. On a phone, tap the bar to open it over the whole screen.
+The player is the bar at the foot of Music. To open it over the whole page, click the song's title in the bar, or tap the bar on a phone. The arrow at the top left closes it again.
 
 ![An album playing, with the queue open](queue.png)
 
@@ -23,7 +23,7 @@ The rest of that list follows.
 - **Shuffle** mixes the order. Press it again for the usual order.
 - **Repeat** has three steps: press once for **Repeat all**, again for **Repeat one**, and again to stop repeating.
 
-In a narrow window on a computer, **Shuffle** and **Repeat** are not shown. Make the window wider.
+In a narrow window on a computer, **Shuffle** and **Repeat** are not shown in the bar. Make the window wider, or open the player.
 
 ## Queue and lyrics
 
