@@ -8,7 +8,7 @@ You use Bitwarden's own extension, pointed at Commonty on this computer. Commont
 ## Set up Commonty
 
 1. Open **Passwords** and set it up if you have not.
-2. Click **Passwords settings**. Beside **Bitwarden apps**, click **Set up**.
+2. Click **Settings** under the sections. Beside **Bitwarden apps**, click **Set up**.
 3. Click **Open** beside **Bitwarden apps**.
 4. Under **Trusted by**, if your browser is not **Trusted**, click **Trust**.
 5. Copy the address under **Server address for this device**.

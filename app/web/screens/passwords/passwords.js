@@ -114,8 +114,9 @@ function field(label, value, ...actions) {
 
 // ---- the frame: the sidebar, the list, the view (one place to reshape; a phone shows one of the list and the view) ----
 // with nothing in it there is no list: the first screen has its place, and on a phone comes before the sections
-function frame(side, list, view, showing, first) {
-  return el("div", { className: `pw-page${showing ? " showing" : ""}${first ? " first" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
+// a section with nothing in it has the whole width too, for what it says and its one action
+function frame(side, list, view, showing, first, none) {
+  return el("div", { className: `pw-page${showing ? " showing" : ""}${first ? " first" : ""}${none ? " none" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
 }
 
 // every item the member can see: their own, and those of folders shared with them
@@ -142,9 +143,7 @@ function sidebar(page) {
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
   nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
-  const settings = el("c-button", { label: "Passwords settings", variant: "quiet", onclick: () => go("passwordsSettings") });
-  settings.classList.add("pw-settings");
-  return [nav, settings];
+  return [nav, el("button", { type: "button", className: "pw-settings", onclick: () => go("passwordsSettings") }, icon("gear"), el("span", { text: "Settings" }))];
 }
 
 // the list: a search that is always on top, New, and the rows; or one line and its one action
@@ -539,6 +538,8 @@ function firstView(page) {
     el("ul", { className: "pw-can" }, ...f.abilities.map((t) => el("li", { text: t }))));
 }
 
+// nothing to list in this section, and nothing being typed
+const bare = () => Boolean(data) && !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length));
 const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
 
 function viewPane(page) {
@@ -556,9 +557,14 @@ function redraw(page) {
   if (!page || (!page.isConnected && page.__drawn)) return;
   page.__drawn = true;
   // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
-  if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  // in an empty section nothing is: an entry of another section does not stand beside "No cards yet"
+  const none = bare();
+  if (none) picked = null;
+  else if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  // and the first shared link, where it has a place beside the list
+  if (kind === "links" && !sendPicked && !sendEditing && matchMedia("(min-width: 901px)").matches) sendPicked = sends?.sends?.[0]?.id ?? null;
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
-  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts() && !drafts.length));
+  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts() && !drafts.length, none));
 }
 
 async function load(page) {

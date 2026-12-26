@@ -5,6 +5,7 @@
 // any network.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { browser, page, serve } from "../corner.mjs";
 
 // a vault of made-up entries; what the page sends is kept in window.__sent
@@ -32,7 +33,7 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
-    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
+    status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
     madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
     save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
@@ -173,6 +174,34 @@ for (const [name, , hash, digits, period] of CODES) {
     assert.ok([made(now), made(now - 1)].includes(shown), `${shown} is shown, ${made(now)} is right`);
   });
 }
+
+// the owner's words on the screen: what is picked is plain, nothing is blank, and no green link for the settings
+await step("an empty section, and the settings", async (p) => {
+  const section = async (label) => { await p.run(`[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}"`, label); };
+  const picked = () => p.run(`(() => { const on = document.querySelector(".pw-side [aria-selected=true]"), off = document.querySelector(".pw-side [aria-selected=false]"); return [getComputedStyle(on).backgroundColor, getComputedStyle(off).backgroundColor]; })()`);
+  for (const [label, line, action] of [["Cards", "No cards yet", "Add a card"], ["Identities", "No identities yet", "Add an identity"], ["Shared links", "No shared links yet", "Share a secret"]]) {
+    await section(label);
+    const [on, off] = await picked();
+    assert.notEqual(on, off, "the picked section stands out");
+    const at = await p.run(`(() => { const e = document.querySelector(".pw-list c-empty"), r = e.getBoundingClientRect(), side = document.querySelector(".pw-side").getBoundingClientRect(); return { text: e.innerText, off: Math.abs(r.x + r.width / 2 - (side.right + innerWidth) / 2), view: document.querySelector(".pw-view").checkVisibility() }; })()`);
+    assert.ok(at.text.includes(line) && at.text.includes(action), at.text);
+    assert.ok(at.off < 12 && !at.view, `in the middle of the page, with nothing blank beside it: ${JSON.stringify(at)}`);
+    if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/${label}.png`, await p.shot());
+  }
+  // its action opens the form, in its place beside the list
+  await section("Cards");
+  await p.run(`window.__press("Add a card")`);
+  await p.until(`document.querySelector(".pw-view").checkVisibility() && document.querySelector(".pw-form")`, "the form");
+  await p.run(`window.__press("Cancel")`);
+  await section("All");
+  await p.until(`document.querySelector(".pw-it h1")`, "an entry again");
+  // the settings are found where the sections are, and look like one
+  const [row, last, first] = await p.run(`(() => { const c = (e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return { color: s.color, font: s.font, x: r.x, top: r.top, bottom: r.bottom }; }; const tabs = [...document.querySelectorAll(".pw-side [role=tab]")]; return [c(document.querySelector(".pw-settings")), c(tabs.at(-1)), c(tabs.find((t) => t.ariaSelected === "false"))]; })()`);
+  assert.deepEqual([row.color, row.font, row.x], [first.color, first.font, first.x]);
+  assert.ok(row.top - last.bottom < 20, "just under the sections");
+  await p.run(`document.querySelector(".pw-settings").click()`);
+  await p.until(`document.querySelector(".pw-set-head h1")?.textContent === "Passwords settings"`, "the settings");
+});
 
 await b.close();
 site.close();

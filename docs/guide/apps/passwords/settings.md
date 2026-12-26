@@ -5,7 +5,7 @@ description: How long Passwords stays open, website icons, fingerprint, and turn
 
 ![Passwords settings](settings.png)
 
-Open **Passwords**, then click **Passwords settings** at the bottom of the list.
+Open **Passwords**, then click **Settings** under the sections.
 
 - **Stay open after unlock**: how long before it asks for your PIN again.
 - **Website icons**: each site's icon, fetched by this device.
