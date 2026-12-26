@@ -92,7 +92,7 @@ fn where_the_time_goes() {
     for round in 1..=2 {
         let t = Instant::now();
         let mut text = String::new();
-        engines.ears.run(&Job::Transcribe { pcm: pcm.clone(), languages: vec!["en".into()], context: vec![] }, &mut |e| {
+        engines.ears.run(&Job::Transcribe { pcm: pcm.clone(), languages: vec!["en".into()], context: vec![], so_far: false, tell: false }, &mut |e| {
             if let Event::Segment { text: s, .. } = e {
                 text.push_str(&s);
             }
@@ -187,7 +187,7 @@ fn recognition_time_by_length() {
         let pcm = &all[..((seconds * 16_000.0) as usize).min(all.len())];
         let t = Instant::now();
         let mut text = String::new();
-        engines.ears.run(&Job::Transcribe { pcm: pcm.to_vec(), languages: vec!["en".into()], context: vec![] }, &mut |e| {
+        engines.ears.run(&Job::Transcribe { pcm: pcm.to_vec(), languages: vec!["en".into()], context: vec![], so_far: false, tell: false }, &mut |e| {
             if let Event::Segment { text: s, .. } = e {
                 text.push_str(&s);
             }

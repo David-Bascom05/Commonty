@@ -20,9 +20,14 @@ fn loaded(threads: u32) -> Ggml {
 
 /// (start, end, text, language) of each piece
 fn hear(g: &Ggml, pcm: &[f32], languages: &[&str], context: &[&str]) -> Vec<(f32, f32, String, Option<String>)> {
+    ask(g, pcm, languages, context, false)
+}
+
+/// `so_far`: the person is still speaking
+fn ask(g: &Ggml, pcm: &[f32], languages: &[&str], context: &[&str], so_far: bool) -> Vec<(f32, f32, String, Option<String>)> {
     let mut got = Vec::new();
     g.run(
-        &Job::Transcribe { pcm: pcm.to_vec(), languages: languages.iter().map(|s| s.to_string()).collect(), context: context.iter().map(|s| s.to_string()).collect() },
+        &Job::Transcribe { pcm: pcm.to_vec(), languages: languages.iter().map(|s| s.to_string()).collect(), context: context.iter().map(|s| s.to_string()).collect(), so_far, tell: false },
         &mut |e| {
             if let Event::Segment { start, end, text, lang } = e {
                 got.push((start, end, text, lang));
@@ -63,6 +68,38 @@ fn a_recording_longer_than_a_window_is_cut_where_it_is_quiet_and_every_part_is_h
     assert_eq!(all.matches("ask not what your country can do for you").count(), 3, "{all}");
     // in order, and none overlapping
     assert!(got.windows(2).all(|p| p[0].1 <= p[1].0 + 0.001));
+}
+
+/// What was worked out while the person spoke changes no word of the end, whatever was asked meanwhile, and saves most of
+/// its work.
+#[test]
+fn a_sentence_heard_while_it_was_spoken_is_the_same_at_its_end_and_sooner() {
+    let g = loaded(0);
+    let pcm = jfk();
+    let none = vec![0.0f32; 16_000 * 4];
+    let (quiet, expecting) = (hear(&g, &none, &["en"], &[]), hear(&g, &pcm, &["en"], &["Commonty"]));
+    let began = Instant::now();
+    let alone = hear(&g, &pcm, &["en"], &[]);
+    let whole = began.elapsed();
+    let mut ends = Vec::new();
+    for upto in [&[3.5f32, 6.0, 8.5, 10.3][..], &[1.5, 10.9], &[9.0]] {
+        for told in [&["en"][..], &[]] {
+            for s in upto {
+                ask(&g, &pcm[..(s * 16_000.0) as usize], told, &[], true);
+            }
+            let began = Instant::now();
+            assert_eq!(hear(&g, &pcm, &["en"], &[]), alone, "after {upto:?} {told:?}");
+            ends.push(began.elapsed());
+        }
+    }
+    // another sound or other words to expect: nothing of the one before is in it
+    ask(&g, &pcm, &["en"], &[], true);
+    assert_eq!(hear(&g, &none, &["en"], &[]), quiet);
+    ask(&g, &pcm, &["en"], &[], true);
+    assert_eq!(hear(&g, &pcm, &["en"], &["Commonty"]), expecting);
+    ends.sort();
+    eprintln!("alone {whole:?}, at the end of what was heard {ends:?}");
+    assert!(ends[ends.len() / 2] < whole * 3 / 4, "alone {whole:?}, after {ends:?}");
 }
 
 #[test]
@@ -138,6 +175,15 @@ fn transcribe_a_folder_of_recordings() {
         let bytes = std::fs::read(&p).unwrap();
         let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
         let pcm: Vec<f32> = bytes[at..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
+        // as Dictation asks: about what was said so far, while it is spoken, the last time this long before the end
+        if let Some(before) = std::env::var("COMMONTY_ASR_SPOKEN").ok().and_then(|s| s.parse::<f32>().ok()) {
+            let gap = (before * 16_000.0) as usize;
+            for back in (0..3).rev() {
+                if let Some(upto) = pcm.len().checked_sub(gap + back * 32_000).filter(|n| *n >= 24_000) {
+                    ask(&g, &pcm[..upto], &[], &[], true);
+                }
+            }
+        }
         let t = Instant::now();
         let got = hear(&g, &pcm, &[], &[]);
         let took = t.elapsed().as_secs_f32();

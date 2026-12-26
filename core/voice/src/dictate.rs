@@ -40,7 +40,7 @@ pub fn recognise(ears: &dyn Backend, pcm: &[f32], device: &Device, vocab: &Vocab
     if pcm.is_empty() {
         return Ok(Vec::new());
     }
-    let job = Job::Transcribe { pcm: pcm.to_vec(), languages: device.languages.clone(), context: vocab.context(400) };
+    let job = Job::Transcribe { pcm: pcm.to_vec(), languages: device.languages.clone(), context: vocab.context(400), so_far: false, tell: false };
     let mut out = Vec::new();
     ears.run(&job, &mut |e| {
         if let Event::Segment { start, end, text, lang } = e {

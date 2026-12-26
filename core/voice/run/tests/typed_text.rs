@@ -21,7 +21,7 @@ fn a_recording_becomes_typed_text_through_both_models() {
     brain.load(&spec(2048), &chat_model(), None).unwrap();
 
     let mut raw = String::new();
-    ears.run(&Job::Transcribe { pcm: jfk(), languages: vec!["en".into()], context: vec![] }, &mut |e| {
+    ears.run(&Job::Transcribe { pcm: jfk(), languages: vec!["en".into()], context: vec![], so_far: false, tell: false }, &mut |e| {
         if let Event::Segment { text, .. } = e {
             raw.push_str(&text);
             raw.push(' ');

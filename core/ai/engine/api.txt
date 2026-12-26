@@ -24,8 +24,10 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Engine
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Language
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Model
 crate: impl Asr
+crate: impl Asr :: pub fn forget(&mut self)
 crate: impl Asr :: pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String>
-crate: impl Asr :: pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error>
+crate: impl Asr :: pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, so_far: bool) -> Result<Said, Error>
+crate: impl Asr :: pub fn tell(&mut self, pcm: &[f32]) -> Result<Option<String>, Error>
 crate: impl Default for VadParams
 crate: impl Drop for Asr
 crate: impl Drop for Llama

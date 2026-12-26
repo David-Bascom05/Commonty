@@ -257,9 +257,11 @@ fn the_words_so_far_come_while_a_dictation_is_spoken_and_are_gone_when_it_ends()
     let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
     assert!(done.outcome.text.ends_with(" samples"));
     assert_eq!(r.heard(), "");
-    let at_stop = ears.0.lock().unwrap().len();
+    let sounds = || ears.0.lock().unwrap().iter().filter(|n| **n > 0).count();
+    let at_stop = sounds();
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert_eq!(ears.0.lock().unwrap().len(), at_stop, "no pass after the recording ended");
+    assert_eq!(sounds(), at_stop, "no pass after the recording ended");
+    assert_eq!(ears.0.lock().unwrap().last(), Some(&0), "and the engine was told to keep nothing of it");
 }
 
 #[test]
@@ -280,11 +282,11 @@ fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
 #[test]
 fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_its_engine_for_the_end() {
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
-    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1500)));
+    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(2600)));
     let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
     r.start(Kind::Dictation, None).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5500));
-    assert_eq!(r.heard(), "", "a pass of 1.5 s is over the limit: nothing shown");
+    assert_eq!(r.heard(), "", "a pass of 2.6 s is over the limit: nothing shown");
     assert_eq!(ears.0.lock().unwrap().len(), 1, "and no second pass: the engine is the sentence's");
     let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
     assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx).is_ok());
@@ -418,9 +420,24 @@ mod stream {
             use commonty_ai_runtime::backend::*;
             let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
             self.1.lock().unwrap().push(pcm.len());
-            // "later": the first time it is asked, nothing was said yet
+            if pcm.is_empty() {
+                return Ok(Done { usage: Default::default(), finish: Finish::Stop });
+            }
+            // "later": nothing was said yet in the first three and a half seconds; "slow": English, after a second and a half
             let mut says = self.0.lock().unwrap();
-            let lang = if *says == "later" { *says = "de"; None } else { Some(says.to_string()) };
+            let lang = match *says {
+                "later" => {
+                    if pcm.len() == 56_000 {
+                        *says = "de";
+                    }
+                    None
+                }
+                "slow" => {
+                    std::thread::sleep(std::time::Duration::from_millis(1400));
+                    Some("en".to_string())
+                }
+                l => Some(l.to_string()),
+            };
             out(Event::Segment { start: 0.0, end: 1.0, text: "whole sentence".into(), lang });
             Ok(Done { usage: Default::default(), finish: Finish::Stop })
         }
@@ -445,17 +462,48 @@ mod stream {
         // the first one, too short to tell its language, and none was heard before: the heavier one writes it
         let (shown, text) = say(900);
         assert!(shown.starts_with("word") && text.contains("sentence"), "{shown:?} {text:?}");
-        // English was heard: the next short one is final at once
-        let before = ears.1.lock().unwrap().len();
+        let asked = |from: usize| ears.1.lock().unwrap()[from..].to_vec();
+        // English was heard: the next short one is the streamed text, once its language was asked for
+        let before = asked(0).len();
         let (_, text) = say(900);
         assert!(text.trim_end().ends_with("last"), "{text:?}");
-        assert_eq!(ears.1.lock().unwrap().len(), before, "nothing was waited for");
+        assert_eq!(asked(before).len(), 1);
+        // one of two seconds was asked about while it was spoken: nothing is asked at its end
+        let before = asked(0).len();
+        let (_, text) = say(1900);
+        assert!(text.trim_end().ends_with("last"), "{text:?}");
+        assert_eq!(asked(before), [24_000]);
+        // a short one in another language straight after an English one is the heavier one's, and so is the English one after it, which it
+        // writes as well
+        *ears.0.lock().unwrap() = "de";
+        for (ms, now) in [(900, "en"), (900, "de"), (1900, "en"), (900, "en")] {
+            let (_, text) = say(ms);
+            assert!(text.contains("sentence"), "{ms} {text:?}");
+            *ears.0.lock().unwrap() = now;
+        }
+        // a computer that is slow to tell is asked once, and does not make the person wait again
+        *ears.0.lock().unwrap() = "slow";
+        say(900);
+        let before = asked(0).len();
+        let (_, text) = say(900);
+        assert!(text.trim_end().ends_with("last"), "{text:?}");
+        assert!(asked(before).is_empty());
         // then another language: it is told once something was said, the wrong words go away, and the sentence is the heavier one's
         *ears.0.lock().unwrap() = "later";
+        let before = asked(0).len();
         let (shown, text) = say(6500);
         assert!(!shown.contains("word"), "no words of the wrong language stay: {shown:?}");
         assert!(text.contains("sentence"), "{text:?}");
-        assert_eq!(ears.1.lock().unwrap()[before..before + 2], [56_000, 56_000], "three and a half seconds each time");
+        assert_eq!(asked(before)[..4], [24_000, 40_000, 56_000, 56_000], "sooner, in case it ends; then three and a half seconds each time");
+        // thrown away: what the recogniser kept of it between its passes is let go
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        r.cancel();
+        let over = std::time::Instant::now();
+        while asked(0).last() != Some(&0) {
+            assert!(over.elapsed().as_secs() < 5, "{:?}", asked(before));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         // the next is known to be in it from its start, and once English is heard again its words stream again
         *ears.0.lock().unwrap() = "en";
         let (shown, text) = say(900);

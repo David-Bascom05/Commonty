@@ -45,7 +45,8 @@ native! {
     fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
     fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, why: *mut c_char, room: usize) -> *mut Raw;
     fn ce_asr_close(a: *mut Raw);
-    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
+    fn ce_asr_forget(a: *mut Raw);
+    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, so_far: c_int, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
     fn ce_gpu_report_c(out: *mut c_char, cap: usize);
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
@@ -201,9 +202,28 @@ impl Asr {
         Ok(Asr { raw })
     }
 
+    /// Nothing of a sound asked about `so_far` stays
+    pub fn forget(&mut self) {
+        // SAFETY: raw is this recogniser's, and nobody else has it (&mut)
+        unsafe { ce_asr_forget(self.raw) }
+    }
+
     /// Recognises 16 kHz mono samples (at most about thirty seconds at once). `context`: words to expect; `language`:
-    /// the language's English name, or None to let the model say.
-    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error> {
+    /// the language's English name, or None to let the model say. `so_far`: the same sound comes again, longer, and what was
+    /// worked out of it stays here for that; without it nothing of it stays.
+    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>, so_far: bool) -> Result<Said, Error> {
+        // longest answer: a person says about 5 words, 12 tokens, a second; a model that runs on is stopped well before a minute of that
+        let most = ((pcm.len() as f32 / 16_000.0) * 14.0) as c_int + 48;
+        self.answer(pcm, context, language, so_far, most)
+    }
+
+    /// The language's English name, or None when nothing is said: the answer begins with it, and is stopped at its first words.
+    pub fn tell(&mut self, pcm: &[f32]) -> Result<Option<String>, Error> {
+        let said = self.answer(pcm, "", None, false, 8)?;
+        Ok((!said.text.is_empty()).then_some(said.language))
+    }
+
+    fn answer(&mut self, pcm: &[f32], context: &str, language: Option<&str>, so_far: bool, max_new: c_int) -> Result<Said, Error> {
         if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
             return Err(Error::Audio);
         }
@@ -212,11 +232,9 @@ impl Asr {
         let mut out = vec![0u8; 16 * 1024];
         let mut said = vec![0u8; 64];
         let mut why = vec![0u8; 256];
-        // longest answer: a person says about 5 words, 12 tokens, a second; a model that runs on is stopped well before a minute of that
-        let max_new = ((pcm.len() as f32 / 16_000.0) * 14.0) as c_int + 48;
         // SAFETY: pcm and the strings are valid for the call; each out buffer has the room it is told.
         let n = unsafe {
-            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
+            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), so_far as c_int, max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
         };
         if n < 0 {
             return Err(Error::Engine);

@@ -135,6 +135,13 @@ pub enum Job {
         /// words to expect (the member's vocabulary), most recent first
         #[serde(default)]
         context: Vec<String>,
+        /// the person is still speaking and this sound comes again, longer: what the engine worked out of it may stay
+        /// with it until then. Without it nothing of the sound or the words stays in the engine
+        #[serde(default)]
+        so_far: bool,
+        /// only which language it is: one segment with no text, or none when nothing is said in it
+        #[serde(default)]
+        tell: bool,
     },
 }
 

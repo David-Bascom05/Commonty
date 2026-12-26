@@ -100,7 +100,7 @@ async fn an_own_device_is_helped_and_the_helper_runs_only_that() {
     let asked = r.backend.asked.lock().unwrap();
     assert_eq!(asked.len(), 1);
     match &asked[0] {
-        commonty_ai_runtime::backend::Job::Transcribe { pcm: got, languages, context } => {
+        commonty_ai_runtime::backend::Job::Transcribe { pcm: got, languages, context, .. } => {
             assert_eq!(got.len(), pcm.len());
             assert!(got.iter().zip(&pcm).all(|(a, b)| (a - b).abs() < 1e-3));
             assert_eq!((languages.as_slice(), context.as_slice()), (&["en".to_string()][..], &["Commonty".to_string()][..]));
@@ -191,7 +191,7 @@ async fn the_switch_in_settings_turns_helping_off_and_on_at_the_next_request() {
 
 #[test]
 fn what_was_heard_is_zeroed_whether_or_not_the_job_ran() {
-    let mut job = commonty_ai_runtime::backend::Job::Transcribe { pcm: vec![0.5; 1000], languages: vec![], context: vec![] };
+    let mut job = commonty_ai_runtime::backend::Job::Transcribe { pcm: vec![0.5; 1000], languages: vec![], context: vec![], so_far: false, tell: false };
     wipe(&mut job);
     match job {
         commonty_ai_runtime::backend::Job::Transcribe { pcm, .. } => assert!(pcm.iter().all(|s| *s == 0.0)),
