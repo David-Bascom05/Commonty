@@ -23,6 +23,7 @@ pub mod gitcli;
 pub mod gixops;
 pub mod images;
 pub mod helper;
+pub mod import;
 pub mod lfs;
 pub mod manual;
 pub mod mirrors;

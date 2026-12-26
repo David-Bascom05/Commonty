@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// Where the address is, unless the machine already uses that port.
 pub const PORT: u16 = 41731;
@@ -262,6 +263,16 @@ fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::Socke
 impl Device {
     fn own_record(&self) -> Result<[u8; 32], String> {
         Ok(record_id(&self.users()?.owner(), &self.account_key()?))
+    }
+
+    /// What another part of the app keeps on this device as `what`, sealed to
+    /// the device's key, one an account; None if nothing was kept
+    pub fn sealed(&self, what: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        Ok(load_sealed(self, &state_name(self, what)?)?.map(Zeroizing::new))
+    }
+
+    pub fn seal(&self, what: &str, bytes: &[u8]) -> Result<(), String> {
+        save_sealed(self, &state_name(self, what)?, bytes)
     }
 
     fn publications_name(&self) -> Result<String, String> {

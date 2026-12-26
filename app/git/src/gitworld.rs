@@ -50,7 +50,140 @@ fn ordered(owner: &[u8; 32]) {
     }
 }
 
+// one client, lent to one change or sync at a time, as the device's is. A
+// read has a copy of it and goes beside them (beside.rs)
+static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// A made-up GitHub on this computer: a folder of bare repositories, and its
+/// API's answers by path
+struct StandIn {
+    git: String,
+    api: String,
+}
+
+fn answers(answers: std::collections::BTreeMap<String, Value>) -> Result<String, String> {
+    use std::io::{BufRead, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let at = l.local_addr().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut r = std::io::BufReader::new(s);
+            let (mut first, mut line) = (String::new(), String::new());
+            let _ = r.read_line(&mut first);
+            while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let path = first.split(' ').nth(1).and_then(|p| p.split('?').next()).unwrap_or("");
+            // long enough on the way that a page shows how far it is
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let (status, body) = answers.get(path).map_or((404, "{}".to_string()), |v| (200, v.to_string()));
+            let _ = write!(r.into_inner(), "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    Ok(format!("http://{at}"))
+}
+
+/// The world as a home of imports from GitHub (github.rs), its answers from
+/// the stand-in
+#[derive(Clone)]
+pub struct Imports(std::sync::Arc<World>);
+
+static JOBS: std::sync::Mutex<Option<crate::github::Jobs>> = std::sync::Mutex::new(None);
+
+impl crate::github::Home for Imports {
+    fn kept(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        commonty_storage::kept::read(&self.0.root.join("imports")).map(|b| b.map(zeroize::Zeroizing::new)).map_err(|e| e.to_string())
+    }
+    fn keep(&self, bytes: &[u8]) -> Result<(), String> {
+        commonty_storage::kept::write(&self.0.root.join("imports"), bytes).map_err(|e| e.to_string())
+    }
+    fn local(&self) -> Result<commonty_git::app::Local, String> {
+        static ONE: std::sync::OnceLock<Result<StandIn, String>> = std::sync::OnceLock::new();
+        let on = ONE.get_or_init(|| self.0.stand_in()).as_ref().map_err(Clone::clone)?;
+        let counter = Counter::world();
+        let names_key = counter.key.verifying_key().to_bytes();
+        Ok(self.0.local().with_counter(counter, Some(names_key)).with_github(&on.git, &on.api))
+    }
+    fn jobs<R>(&self, f: impl FnOnce(&mut crate::github::Jobs) -> R) -> Option<R> {
+        Some(f(JOBS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()))
+    }
+    fn read(&self, f: commonty_git::import::Step) -> Result<(), String> {
+        let _beside = CLIENT.read().unwrap_or_else(|e| e.into_inner());
+        f(&mut self.0.client()?)
+    }
+    fn turn(&self, f: commonty_git::import::Step) -> Option<Result<(), String>> {
+        let _lent = CLIENT.try_write().ok()?;
+        Some(self.0.client().and_then(|mut c| f(&mut c)))
+    }
+    fn behind(&self, f: impl FnOnce() + Send + 'static) {
+        std::thread::spawn(f);
+    }
+    fn tell(&self) {}
+}
+
 impl World {
+    pub fn imports(&self) -> Imports {
+        Imports(std::sync::Arc::new(World { root: self.root.clone(), username: self.username.clone() }))
+    }
+
+    /// The window's `git_github` command, on the stand-in
+    pub fn github(&self, action: crate::github::Action) -> Result<Value, String> {
+        crate::github::act(&self.imports(), action)
+    }
+
+    fn client(&self) -> Result<Client, String> {
+        let c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
+        Ok(c)
+    }
+
+    // octo/planner: two commits, a branch with a pull request, issues, a
+    // comment, a label and a release
+    fn stand_in(&self) -> Result<StandIn, String> {
+        use serde_json::json;
+        let work = self.root.join("work-octo");
+        let bare = self.root.join("gh/octo/planner.git");
+        for d in [&work, &bare] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let commit = |file: &str, text: &str, message: &str| -> Result<String, String> {
+            std::fs::write(work.join(file), text).map_err(|e| e.to_string())?;
+            self.stock_git(&work, &["add", "-A"])?;
+            self.stock_git(&work, &["commit", "--quiet", "-m", message])?;
+            commonty_git::gitcli::Git::at(&work.join(".git")).rev_parse("HEAD")
+        };
+        self.stock_git(&bare, &["init", "--quiet", "--bare", "--initial-branch=main"])?;
+        self.stock_git(&work, &["init", "--quiet", "--initial-branch=main"])?;
+        commit("README.md", "# Planner\n\nWhat to sow, and when.\n", "The first beds")?;
+        let main = commit("beds.md", "Peas along the fence.\n", "Peas")?;
+        self.stock_git(&work, &["tag", "v1"])?;
+        self.stock_git(&work, &["checkout", "--quiet", "-b", "herbs"])?;
+        let herbs = commit("herbs.md", "Basil by the door.\n", "Herbs")?;
+        let to = bare.to_string_lossy().into_owned();
+        self.stock_git(&work, &["push", "--quiet", &to, "main", "herbs", "v1", "herbs:refs/pull/3/head"])?;
+        let thread = |n: u64, title: &str, body: &str, state: &str| json!({ "number": n, "title": title, "body": body, "state": state, "labels": [{ "name": "season" }],
+            "user": { "login": "octocat" }, "created_at": "2026-03-01T08:00:00Z", "updated_at": "2026-03-02T08:00:00Z" });
+        let mut pull = thread(3, "Herbs by the door", "They want sun.", "open");
+        pull["pull_request"] = json!({});
+        let on = json!({ "full_name": "octo/planner" });
+        let all = [
+            ("", json!({ "full_name": "octo/planner", "private": true, "size": 2100, "description": "What to sow, and when", "default_branch": "main" })),
+            ("/branches", json!([{}])),
+            ("/tags", json!([{}])),
+            ("/issues", json!([thread(1, "Slugs in the lettuce", "Every night.", "open"), thread(2, "Water less", "It rained.", "closed"), pull])),
+            ("/pulls", json!([{ "number": 3, "state": "open", "draft": false, "merged_at": null, "updated_at": "2026-03-02T08:00:00Z",
+                "head": { "ref": "herbs", "sha": herbs, "repo": on }, "base": { "ref": "main", "sha": main, "repo": on } }])),
+            ("/labels", json!([{ "name": "season", "color": "2f855a", "description": "" }])),
+            ("/issues/comments", json!([{ "id": 11, "body": "Copper tape helps.", "issue_url": "https://api.github.com/repos/octo/planner/issues/1", "user": { "login": "hubber" }, "created_at": "2026-03-01T09:00:00Z" }])),
+            ("/pulls/comments", json!([])),
+            ("/pulls/3/reviews", json!([])),
+            ("/releases", json!([{ "tag_name": "v1", "name": "First season", "body": "", "draft": false, "prerelease": false, "author": { "login": "octocat" }, "published_at": "2026-03-01T10:00:00Z", "assets": [] }])),
+        ];
+        let api = answers(all.into_iter().map(|(p, v)| (format!("/repos/octo/planner{p}"), v)).collect())?;
+        Ok(StandIn { git: format!("file://{}", self.root.join("gh").display()), api })
+    }
+
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
         let w = World { root: root.to_path_buf(), username: username.into() };
@@ -160,9 +293,6 @@ impl World {
 
     /// The same, with repositories read another way
     pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
-        // one client, lent to one change or sync at a time, as the device's
-        // is. A read has a copy of it and goes beside them (beside.rs)
-        static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
         let began = std::time::Instant::now();
         let changes = crate::git::writes(&action) || crate::git::wants_sync(&action);
         let lent = changes.then(|| CLIENT.write().unwrap_or_else(|e| e.into_inner()));

@@ -46,6 +46,7 @@
     "allow-crash",
     "allow-buckets",
     "allow-git-keys",
+    "allow-git-github",
     "allow-git-save",
     "allow-projects",
     "allow-passwords",

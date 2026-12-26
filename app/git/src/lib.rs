@@ -17,6 +17,7 @@ pub mod ci;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;
+pub mod github;
 pub mod keys;
 pub mod gitworld;
 pub mod local;
@@ -51,6 +52,13 @@ impl Service for Git {
         // (branch protection's "a machine the author doesn't own")
         device.ask_runner_owners();
         device.order_git();
+    }
+    fn after_unlock(&self, device: &Device) {
+        if !cfg!(target_os = "android") {
+            if let Ok(here) = github::Here::of(device) {
+                github::go_on(&here);
+            }
+        }
     }
 }
 

@@ -538,6 +538,13 @@ pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_
     gitkeys::act(&Window(app.clone()), gitkeys::PORT, action)
 })}
 
+/// Repositories brought from GitHub (docs/design/git.md, Importing from
+/// GitHub): the work goes on behind the window
+#[tauri::command(async)]
+pub fn git_github(device: State<'_, Device>, action: commonty_app_git::github::Action) -> Result<serde_json::Value, String> {
+    device.in_one_sitting(|| commonty_app_git::github::asked(&device, action))
+}
+
 /// Remote computers (docs/design/compute.md): made, listed, started,
 /// stopped, to Trash and back, purged
 #[tauri::command(async)]

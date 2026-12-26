@@ -551,6 +551,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
+        "git_github" => walk_git()?.github(serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?),
         "git_keys" => {
             let key = |id: &str, name: &Value, repos: &Value| json!({ "id": id, "name": name, "repos": repos, "ends": 1_800_000_000u64, "lastUsed": null,
                 "actions": ["create-branch", "fetch", "push"] });
