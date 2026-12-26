@@ -817,7 +817,8 @@ Built:
   and a menu with Reset system, keep my files (a rebuild keeping /home)
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
-  system's default, then the usual ones; Terminal on a Mac), Open in
+  system's default, then the usual ones; Terminal on a Mac; the app's own
+  where there is none, or where Computers settings says so), Open in
   VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
   seconds; and Activity. The last numbers are drawn at once with their age
   (kept on the device, sealed to its key, written at most once a minute),
