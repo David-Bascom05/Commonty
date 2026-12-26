@@ -365,7 +365,7 @@ fn sites_in_storage() {
 
     let deploy = |c: &mut Client, turn: u64, branch: &str, pull: Option<u32>, files: &[(&str, &[u8])]| {
         let f = fresh(c);
-        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn };
+        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, at_home: true };
         sites::deploy(c, "blog", &built, &mut &archive(files)[..], TUNNEL, &f)
     };
     let page = |text: &'static str| [("commonty-site/index.html", text.as_bytes()), ("logs/x.txt", b"not the site's")];
@@ -384,11 +384,16 @@ fn sites_in_storage() {
     let film = deploy(&mut c, 3, "main", None, &[("commonty-site/index.html", b"x"), ("commonty-site/film.mp4", b"x")]).unwrap_err();
     assert!(film.contains("film.mp4") && film.contains("link to it"), "{film}");
     assert!(deploy(&mut c, 3, "main", None, &[("commonty-site/a.txt", b"x")]).unwrap_err().contains("index.html"));
+    // nor what a box of someone else's gave back; a run there that left no site is no fault
+    let f = fresh(&mut c);
+    let mut away = |files: &[(&str, &[u8])]| sites::deploy(&mut c, "blog", &Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: false }, &mut &archive(files)[..], TUNNEL, &f);
+    assert!(away(&page("changed on the way")).unwrap_err().contains("someone else's box"));
+    assert_eq!(away(&[("logs/x.txt", b"x")]), Ok(None));
 
     // the other device tells the box, which lacks everything
     let key = |c: &Client| c.device_key().public();
     let keys = vec![key(&c), key(&Client::open(&w.p("desktop")).unwrap())];
-    let host = Serves { sites: commonty_sites::serve::Sites::new("sites.example", vec![]), chunks: Default::default(), given: Default::default() };
+    let host = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
     host.sites.add("blog--ann", owner, keys);
     let mut d = Client::open(&w.p("desktop")).unwrap();
     d.sync().unwrap();
@@ -486,7 +491,7 @@ fn sites_in_storage() {
     assert_eq!(host.get(HOST, "/").1, "a later page");
     assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").0, 404);
     // a box that was never told anything gets all it needs
-    let new = Serves { sites: commonty_sites::serve::Sites::new("sites.example", vec![]), chunks: Default::default(), given: Default::default() };
+    let new = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
     new.sites.add("blog--ann", owner, vec![key(&c)]);
     sites::tell(&mut c, "journal", &new).unwrap();
     assert_eq!(new.get(HOST, "/").1, "a later page");

@@ -615,6 +615,53 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // what the guest's own service has in its environment stays there: the
+    // engine, and so every step, is given the job's variables and no other
+    #[cfg(unix)]
+    #[test]
+    fn a_job_is_given_its_own_variables_and_none_of_the_guests() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("engine");
+        fs::write(&engine, "#!/bin/sh\nexport -p\n").unwrap();
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = Tools {
+            engine,
+            git: "/git".into(),
+            path: "/bin".into(),
+            exporter: "/exporter".into(),
+            artifacts: "/artifacts".into(),
+            env: BTreeMap::from([("NIX_REMOTE".into(), "daemon".into())]),
+            homes: BTreeMap::new(),
+        };
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": true, "deployment": false, "fork": false,
+            "network": "None", "effect": "Unknown", "event": "push", "branch": "main", "secrets": []
+        }))
+        .unwrap();
+        // this test's own process has variables that must not come through
+        assert!(std::env::vars().any(|(k, _)| k.starts_with("CARGO")));
+        let given = BTreeMap::from([("DEPLOY_KEY".to_string(), "value".to_string())]);
+        let said = base(&tools, dir.path(), &given, &input).output().unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        let mut names: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.strip_prefix("export ").or(l.strip_prefix("declare -x "))?.split('=').next())
+            // the shell's own
+            .filter(|n| !["PWD", "OLDPWD", "SHLVL", "_"].contains(n))
+            .collect();
+        names.sort();
+        let want = ["CI", "DEPLOY_KEY", "HOME", "NIX_REMOTE", "PATH", "WRKFLW_EVERY_MATRIX_LEG", "WRKFLW_FRESH_WORKSPACE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+        assert_eq!(names, want);
+    }
+
     #[test]
     fn a_running_step_is_followed_by_its_name_and_lines() {
         let event = |v: serde_json::Value| printed(&v);

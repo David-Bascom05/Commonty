@@ -13,6 +13,8 @@ let
   storage = config.commonty.storage;
   fleet = config.commonty.fleet or { };
   run = "/run/commonty-sites";
+  # a users service on this machine (the VM tests'): its port, else null
+  here = builtins.match "http://127\\.0\\.0\\.1:([0-9]+)/?" (toString (fleet.usersUrl or ""));
   file = pkgs.writeText "commonty-site-box.json" (
     builtins.toJSON {
       inherit (cfg) domain every;
@@ -23,7 +25,6 @@ let
       users_owner = fleet.usersOwner or null;
       names_key = fleet.usersNamesKey or null;
       admins = fleet.adminKeys or [ ];
-      takedown_keys = cfg.takedownKeys;
     }
   );
 in
@@ -38,13 +39,14 @@ in
       type = lib.types.strMatching "[a-z0-9-]+(\\.[a-z0-9-]+)+";
       description = "The domain sites are under, never the one Commonty's own pages are on.";
     };
-    takedownKeys = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
-      default = [ ];
-    };
     port = lib.mkOption {
       type = lib.types.port;
       default = 7497;
+    };
+    uid = lib.mkOption {
+      type = lib.types.ints.between 1 65535;
+      default = 62402;
+      description = "Its account's fixed number, which the firewall's rules name.";
     };
     every = lib.mkOption {
       type = lib.types.ints.positive;
@@ -66,11 +68,39 @@ in
     ];
     environment.etc."commonty-sites/box.json".source = file;
     users.users.commonty-sites = {
+      inherit (cfg) uid;
       isSystemUser = true;
       group = "commonty-sites";
     };
     users.groups.commonty-sites = { };
     commonty.shed.commonty-sites.cover = "the other boxes that hold each site serve it; the files stay in storage and nothing is lost";
+    # strangers talk to this program: the store lets it read and nothing else,
+    # though its group's socket is where others write
+    systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS = "commonty-sites";
+    commonty.storage.publicAccounts = [ "commonty-sites" ];
+    # Of the network it needs two things: to answer the front door, and to ask
+    # the users service, over https on the internet, whose a username is (that
+    # name is looked up by nscd, not by this program). Everything else its
+    # account sends is refused: the box's other services, the home's devices,
+    # other boxes, IPv6 whole (a home's own devices have public addresses there)
+    networking.nftables.enable = true;
+    networking.nftables.tables.commonty-sites = {
+      family = "inet";
+      content = ''
+        chain output {
+          type filter hook output priority filter; policy accept;
+          meta skuid != ${toString cfg.uid} accept
+          ct direction reply ct state established accept
+          ${lib.optionalString (here != null) "ip daddr 127.0.0.1 tcp dport ${builtins.head here} accept"}
+          fib daddr type != unicast reject
+          meta nfproto ipv6 reject
+          ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+            172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject
+          tcp dport 443 accept
+          reject
+        }
+      '';
+    };
     systemd.services.commonty-sites = {
       description = "Members' sites, served read-only";
       wantedBy = [ "multi-user.target" ];
@@ -108,6 +138,9 @@ in
         ProtectKernelTunables = true;
         ProtectKernelModules = true;
         ProtectControlGroups = true;
+        # it listens where the front door asks, and nowhere else
+        SocketBindDeny = "any";
+        SocketBindAllow = "ipv4:tcp:${toString cfg.port}";
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"

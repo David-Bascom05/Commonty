@@ -232,6 +232,9 @@ pub struct Built<'a> {
     pub pull: Option<u32>,
     pub turn: u64,
     pub now: u64,
+    /// On a box of the owner's own, or on this device. Any other box could
+    /// have changed the files, and nothing would show it once they are signed.
+    pub at_home: bool,
 }
 
 struct Scratch(PathBuf);
@@ -301,6 +304,9 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
     let public = writable(c, repo, fresh)?;
     let bundle = Scratch::new(c, "bundle")?;
     let Some(pack) = pack(archive, way, built.now, &bundle.0)? else { return Ok(None) };
+    if !built.at_home {
+        return Err("it was built on someone else's box, and sites are built only on your own".into());
+    }
     if !pack.files.contains_key("index.html") {
         return Err("the build left no index.html: check the site's output folder".into());
     }

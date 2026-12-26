@@ -13,7 +13,7 @@ use commonty_sites::pack::Pack;
 use commonty_sites::preview;
 use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed, RECENT};
 use commonty_sites::rules::{Header, Redirect, Rules};
-use commonty_sites::serve::{router, Sites, Taken, Takedown};
+use commonty_sites::serve::{router, Sites, Taken};
 use commonty_sites::way::TUNNEL;
 use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
@@ -77,7 +77,7 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let sites = Sites::new("sites.example", vec![key(9).verifying_key().to_bytes()]);
+        let sites = Sites::new("sites.example");
         sites.add(SITE, ANN, vec![public(1)]);
         World { sites, stored: Stored::default(), live: Live::default(), builds: Vec::new(), choice: Choice::default(), given: HashMap::new() }
     }
@@ -519,7 +519,7 @@ fn a_box_with_nothing_yet_takes_a_site_of_many_previews_at_once() {
 #[test]
 fn a_repository_sets_no_cookie_and_ends_no_header() {
     let h = |name: &str, value: &str| Rules { headers: vec![Header { on: "/*".into(), name: name.into(), value: value.into() }], ..Rules::default() };
-    for (n, v) in [("Set-Cookie", "a=1; Domain=sites.example"), ("alt-svc", "h3=\"evil:443\""), ("Refresh", "0;url=//evil"), ("x", "a\r\nset-cookie: b=1"), ("a b", "x"), ("", "x"), ("transfer-encoding", "chunked")] {
+    for (n, v) in [("Set-Cookie", "a=1; Domain=sites.example"), ("Clear-Site-Data", "\"cookies\""), ("alt-svc", "h3=\"evil:443\""), ("Refresh", "0;url=//evil"), ("x", "a\r\nset-cookie: b=1"), ("a b", "x"), ("", "x"), ("transfer-encoding", "chunked")] {
         assert!(!h(n, v).ok(), "{n}: {v}");
         let mut w = World::new();
         let d = w.stored.deployment(&[("index.html", "x")], h(n, v));
@@ -528,10 +528,79 @@ fn a_repository_sets_no_cookie_and_ends_no_header() {
         assert_eq!(w.switch(next), Taken::Missing(d.id()), "a box takes no such deployment, signed or not");
     }
     let mut w = World::new();
-    w.deploy(1, &[("index.html", "x")], h("Cache-Control", "public, max-age=60"));
+    w.deploy(1, &[("index.html", "x")], h("Cache-Control", "public, max-age=10"));
     let a = w.ask(HOST, "/", &[]);
     assert_eq!(a.headers.iter().filter(|(n, _)| n == "cache-control").count(), 1);
-    assert_eq!(header(&a, "cache-control"), Some("public, max-age=60"));
+    assert_eq!(header(&a, "cache-control"), Some("public, max-age=10"));
+    assert_eq!(header(&a, "cloudflare-cdn-cache-control"), None);
+}
+
+#[test]
+fn the_edge_asks_again_within_seconds_whatever_a_site_says() {
+    let twenty = Some("public, max-age=20");
+    let none = Some("public, max-age=0");
+    for (said, edge) in [
+        ("public, max-age=31536000", twenty),
+        ("max-age=1, S-MaxAge=\"9000\"", twenty),
+        ("max-age=3600", twenty),
+        // an old copy while it asks, or when no box answers
+        ("max-age=5, stale-while-revalidate=86400", Some("public, max-age=5")),
+        ("max-age=0, Stale-If-Error=86400", none),
+        // no age: the edge would choose one
+        ("public", none),
+        ("max-age=soon", none),
+        ("max-age=20", None),
+        ("no-store", None),
+        ("private, max-age=9000", None),
+    ] {
+        let mut w = World::new();
+        w.deploy(1, &[("a.png", "x")], Rules { headers: vec![Header { on: "/*".into(), name: "Cache-Control".into(), value: said.into() }], ..Rules::default() });
+        let a = w.ask(HOST, "/a.png", &[]);
+        assert_eq!(header(&a, "cloudflare-cdn-cache-control"), edge, "{said}");
+    }
+    let hashed = Rules { hashed: vec!["_astro/".into()], ..Rules::default() };
+    let mut w = World::new();
+    w.deploy(1, &[("_astro/a.1f.js", "x"), ("index.html", "x")], hashed);
+    let a = w.ask(HOST, "/_astro/a.1f.js", &[]);
+    assert_eq!(header(&a, "cloudflare-cdn-cache-control"), twenty);
+    assert_eq!(header(&w.ask(HOST, "/", &[]), "cloudflare-cdn-cache-control"), None, "a page is asked for each time");
+    // the edge asks by the file's hash: a suspended site is never "unchanged"
+    let tag = header(&a, "etag").unwrap().to_string();
+    assert_eq!(w.ask(HOST, "/_astro/a.1f.js", &[("if-none-match", &tag)]).status, 304);
+    w.sites.suspend([SITE.to_string()].into(), [].into());
+    let gone = w.ask(HOST, "/_astro/a.1f.js", &[("if-none-match", &tag)]);
+    assert_eq!((gone.status, header(&gone, "cache-control")), (451, Some("no-store")));
+}
+
+/// A member signs their own records: nothing in one may cost the box far more
+/// than what it sends.
+#[test]
+fn a_file_in_needless_many_chunks_is_no_deployment() {
+    let w = World::new();
+    let d = w.stored.deployment(&[("index.html", &"x".repeat(1_000))], Rules::default());
+    let mut d: Deployment = d.open(SITE, &public(1)).unwrap();
+    let f = d.files.get_mut("index.html").unwrap();
+    let one = Chunk { len: 1, ..f.chunks[0].clone() };
+    f.chunks = vec![one; 1_000];
+    assert!(!d.ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn over_http_a_byte_of_a_large_chunk_counts_as_the_chunk() {
+    let mut w = World::new();
+    w.deploy(1, &[("large.txt", &"0123456789abcdef".repeat(1 << 18))], Rules::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let app = router(Arc::new(w.sites), Arc::new(w.stored)).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    // 4 MiB each: 32 are a visitor's share; twice that and one, as a window may end meanwhile
+    let one = format!("GET /large.txt HTTP/1.1\r\nhost: {HOST}\r\nrange: bytes=0-0\r\n");
+    let all = format!("{one}\r\n").repeat(64) + &one + "connection: close\r\n\r\n";
+    let mut s = tokio::net::TcpStream::connect(at).await.unwrap();
+    s.write_all(all.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    assert!(out.contains("HTTP/1.1 206") && out.contains("HTTP/1.1 429"), "a byte is not cheap for the box");
 }
 
 #[test]
@@ -550,16 +619,16 @@ fn a_redirect_leads_only_where_the_member_wrote() {
 }
 
 #[test]
-fn an_admin_suspends_a_site_or_a_file_and_nobody_else_does() {
+fn a_suspended_site_or_file_is_not_served_and_is_again_once_it_no_longer_is() {
     let mut w = World::new();
     w.deploy(1, &[("index.html", "x"), ("kit.js", "phish")], Rules::default());
     let Body::Chunks(c) = w.ask(HOST, "/kit.js", &[]).body else { panic!() };
-    let file = Takedown::Chunk(c[0].0.hash.clone());
-    assert!(!w.sites.take_down(&file.sign(&key(1))));
-    assert!(w.sites.take_down(&file.sign(&key(9))));
+    w.sites.suspend([].into(), [c[0].0.hash.clone()].into());
     assert_eq!((w.get("/kit.js").0, w.get("/").0), (451, 200));
-    assert!(w.sites.take_down(&Takedown::Site(SITE.into()).sign(&key(9))));
+    w.sites.suspend([SITE.to_string()].into(), [].into());
     assert_eq!(w.get("/").0, 451);
+    w.sites.suspend([].into(), [].into());
+    assert_eq!((w.get("/kit.js").0, w.get("/").0), (200, 200));
 }
 
 #[test]

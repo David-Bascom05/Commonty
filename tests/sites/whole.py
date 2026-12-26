@@ -114,6 +114,27 @@ with subtest("a push, a site made from it, its build, and both boxes answer"):
         assert kept(m)
     assert "404" in a1.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Host: none--ann.sites.example' http://127.0.0.1:7495/")
 
+with subtest("the program strangers talk to may read the store and change nothing in it"):
+    for m in boxes.values():
+        asked = "systemd-run --quiet --pipe --wait -p User=commonty-sites -p SupplementaryGroups=commonty-storage -p PrivateUsers=yes ask-store"
+        some = kept(m)[0].removeprefix("./")
+        name = f"o/{owner}/{some}"
+        assert "permission" in m.succeed(f"{asked} Delete {name}")
+        assert "permission" in m.succeed(f"{asked} Put {name}")
+        assert "true" in m.succeed(f"{asked} Exists {name}")
+
+with subtest("the program strangers talk to reaches the users service, and nothing else of the box or its home"):
+    asked = "setpriv --reuid=commonty-sites --regid=commonty-sites --clear-groups curl -s -o /dev/null -m 3"
+    for m, other in ((a1, "a2"), (a2, "a1")):
+        m.succeed(f"{asked} http://127.0.0.1:8788/")
+        # and finds it by its name, asking no resolver itself (nscd does)
+        m.succeed(f"{asked} http://users.test:8788/")
+        # the front door, the storage service here and on the box beside, the
+        # users service by its address in the house
+        for at in ("127.0.0.1:7495", "127.0.0.1:7480", f"{about[other]['ip']}:7480", "10.1.0.100:8788"):
+            m.succeed(f"curl -s -o /dev/null -m 3 http://{at}/")
+            m.fail(f"{asked} http://{at}/")
+
 with subtest("one box is off: a visitor sees the site as before, and the box has it when it is back"):
     a1.succeed("systemctl stop commonty-sites commonty-storage")
     a1.fail("curl -s -m 5 http://127.0.0.1:7495/")
@@ -125,6 +146,21 @@ with subtest("one box is off: a visitor sees the site as before, and the box has
 with subtest("the next push replaces the page"):
     push("the second page")
     build(2)
+    for m in boxes.values():
+        served(m, "the second page")
+
+with subtest("an admin suspends it: gone within the minute from both boxes, also from one that was off when the order came"):
+    order = "commonty-storage public {} blog--ann --key /etc/admin-key --fleet /etc/fleet.json"
+    gone = f"curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {HOST}' http://127.0.0.1:7495/ | grep -q 451"
+    a2.succeed("systemctl stop commonty-sites commonty-storage")
+    laptop.succeed(order.format("suspend") + " --full")
+    a1.wait_until_succeeds(gone, timeout=30)
+    a2.succeed("systemctl start commonty-storage commonty-sites")
+    a2.wait_for_open_port(7495)
+    a2.wait_until_succeeds(gone, timeout=40)
+    a1.succeed(gone)
+    assert "blog--ann" in laptop.succeed("commonty-storage public suspended --fleet /etc/fleet.json")
+    laptop.succeed(order.format("lift"))
     for m in boxes.values():
         served(m, "the second page")
 

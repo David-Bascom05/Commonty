@@ -78,7 +78,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: A
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Archive { repo: String, reference: Option<String>, format: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Blob { repo: String, reference: Option<String>, path: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Bytes { repo: String, reference: Option<String>, path: String, from: u64}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Bytes { repo: String, reference: Option<String>, path: String, from: u64, shapes: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: CacheDelete { repo: String, key: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Caches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Comment { owner: Option<String>, repo: String, number: u64, text: String}
@@ -184,6 +184,7 @@ crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
 crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
+crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
 crate::app: impl Local :: pub fn with_sites(mut self, domain: Option<String>) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
@@ -207,6 +208,7 @@ crate::app: pub struct Local :: pub username: String
 crate::app: pub trait Pieces: Send + Sync
 crate::app: pub trait Pieces: Send + Sync :: fn held(&self) -> Option<Handed>
 crate::app: pub trait Pieces: Send + Sync :: fn hold(&self, file: Option<Handed>)
+crate::app: pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>
 crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
 crate::area: impl Area for Public
@@ -1062,6 +1064,7 @@ crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
+crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now
@@ -1113,6 +1116,7 @@ crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> R
 crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>
+crate::sites: pub struct Built<'a> :: pub at_home: bool
 crate::sites: pub struct Built<'a> :: pub branch: &'a str
 crate::sites: pub struct Built<'a> :: pub commit: &'a str
 crate::sites: pub struct Built<'a> :: pub now: u64

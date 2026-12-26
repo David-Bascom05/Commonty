@@ -78,6 +78,7 @@ try {
   await press("c-toggle button", "My hardware only");
   await press(".danger-zone button", "Take down");
   await press(".c-popup-foot button", "Take down");
+  is(work.textContent.includes("Builds run only on your own boxes"), true, "and where it is built is said");
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
 
@@ -162,6 +163,11 @@ try {
   now = { ...base, site: null };
   await page(to.pull("david", "garden", 2));
   is($(".site-preview").hidden, true, "nothing without a site");
+
+  now = { ...base, site: { ...site, suspended: true } };
+  await page(to.site("david", "garden"));
+  is($("c-notice")?.textContent.includes("suspended this site"), true, "the owner is told of a suspension");
+  is(work.querySelectorAll(".site-row").length, 3, "and still has the deployments");
 
   now = failure("no box answered");
   await page(to.site("david", "garden"));

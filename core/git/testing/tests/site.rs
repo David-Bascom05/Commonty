@@ -140,7 +140,7 @@ fn builds_and_their_logs(w: &World) {
         let mut c = fresh_client();
         let fresh = Fresh::sync(&mut c, 0);
         let commit = commit.repeat(40);
-        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn };
+        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, at_home: true };
         sites::deploy(&mut c, "My_Blog", &built, &mut &archive[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap();
     };
     kept("early", "a", siteapp::FILE, "success", 900, &[], "before it");

@@ -163,6 +163,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
         "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits, "workflow": FILE })),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
+        "suspended": suspended_file(local, repo).exists(),
     } }))
 }
 
@@ -204,6 +205,24 @@ pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Resul
         note_wrong(local, repo, path)?;
     }
     Ok(found)
+}
+
+fn suspended_file(local: &Local, repo: &str) -> std::path::PathBuf {
+    local.dir.join("site-suspended").join(repo)
+}
+
+/// Keeps for the Site tab whether the admins suspended the repository's
+/// site, by their list of `sites`.
+pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String> {
+    let to = suspended_file(local, repo);
+    if sites::now(c, repo)?.is_some_and(|n| sites.contains(&n.site.label)) {
+        std::fs::create_dir_all(local.dir.join("site-suspended")).map_err(|e| e.to_string())?;
+        return std::fs::write(&to, b"").map_err(|e| e.to_string());
+    }
+    match std::fs::remove_file(&to) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 fn note_wrong(local: &Local, repo: &str, path: &str) -> Result<(), String> {

@@ -264,6 +264,20 @@ plan each one as written.
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
 
+### What a job can reach
+
+A step runs as root in the job's VM. What it finds there, and what it does
+not; each "nothing" has a test, looked for from inside by `ci-reach` and
+`ci-reach-qemu` (VM tests), and written down whole for each engine in
+`core/ci/executor/tests/reach.rs`.
+
+| | It has | It has nothing of |
+| --- | --- | --- |
+| Network | the internet over IPv4, resolvers of the public kind | the box's addresses and services, its home, other boxes, metadata addresses, IPv6; and nobody comes in (`tests/lib/egress.sh` tries the rules without a VM) |
+| Storage | its own overlay, the source to read, and for the owner's own private code this repository's cache | the box's folders and disks, another job's disk, another repository's cache |
+| Secrets | the job's own token and the secrets it was given, which every step can read | the box's keys, its owner's, or a secret for a fork or a public job |
+| The box | its engine's devices for one disk set, one network card and the way results go out | its name for the machine, its processes, shared folders |
+
 ## VM engines
 
 Decided by David, 2026-12-22: Cloud Hypervisor beside QEMU, the default for
@@ -1057,7 +1071,8 @@ differs between that commit and this one. Queue, branch or main makes no
 difference. GitHub's own record of the runs is the only evidence: nothing is
 stored, so nothing can be forged but by who may already push here. A run of a
 fork or a pull request never counts. Any doubt runs the test: a commit GitHub
-no longer gives, an answer it does not give, a changed `changes.py`.
+no longer gives, an answer it does not give, a changed `changes.py` or
+`units.py` (but for a VM test, whose machines' hash decides).
 
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
@@ -1087,8 +1102,8 @@ evaluates every check runs for a change to what an evaluation reads or to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>` and counts for nothing: not for the release gate, not as an earlier
-pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+<name>`. It is no complete run, so the release gate does not take it for one;
+its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box
 offer it (os.yml, `boxes`).
@@ -1120,7 +1135,7 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 ```
 job                    tests
 app  linux             every crate's tests and clippy but storage's
-     walk              the window driven, by section, on up to three machines
+     walk              the window driven, by section, on up to five machines
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
@@ -1337,7 +1352,7 @@ Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to three machines of about equal time (`shards`); each
+splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
 ## Required proofs
@@ -1447,7 +1462,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
   may go anywhere (`runs: any-box`) is a public one. A job with a secret or
-  an environment goes only to the owner's own boxes; one with an OIDC token,
+  an environment, or the build of the repository's site (sites.md), goes only to
+  the owner's own boxes; one with an OIDC token,
   or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the

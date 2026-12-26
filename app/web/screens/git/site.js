@@ -105,6 +105,7 @@ export function sitePage(p, host, main, show) {
     return card("Make a site from this repository",
       note(plan.framework ? `${plan.framework} found. These settings fit most ${plan.framework} sites.` : "No known framework was found. Say what to run, if anything."),
       form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
+      note("Builds run only on your own boxes, so that nobody else can change the files before they are published."),
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
 
@@ -141,6 +142,7 @@ export function sitePage(p, host, main, show) {
         : site.unbuilt ? "Nothing is live yet. The first deployment goes live once it is built."
           : `Nothing is live yet. The next push to ${site.branch} goes live once it is built.`;
     return [
+      site.suspended ? el("c-notice", { tone: "warn", text: "Commonty's admins suspended this site after a report. Visitors get a page that says so. Your repository and deployments are not touched. Write to abuse@commonty.org if you think this is a mistake." }) : null,
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
@@ -153,7 +155,7 @@ export function sitePage(p, host, main, show) {
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
-        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box is free" }) : null),
+        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box of yours is free" }) : null),
         ...(now.waits ? [] : under(followLog(p, host, now)))),
       el("span", { className: "end" }, link(show.actions, { className: "gbtn", text: "See the run" }))) : null, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
         : now ? [] : [nothing("No deployments yet")])),
