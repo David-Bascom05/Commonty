@@ -201,7 +201,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
@@ -1146,7 +1146,14 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
     Ok(found.clone())
 }
 
+// each app's notifications on this device, by the settings' own rule
+static NOTES: Mutex<Option<commonty_app_core::settings::Settings>> = Mutex::new(None);
+
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
+    if name == "notes" {
+        NOTES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).set(&name, &value)?;
+        return Ok(json!({}));
+    }
     if let Some(done) = crate::walk_crash::set(&name, &value) {
         return done;
     }
