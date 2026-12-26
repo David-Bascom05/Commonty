@@ -592,10 +592,11 @@ const NOT_IN_HELP: &[&str] = &["commonty git checks <repo> <commit>", "commonty 
 // the reference pages give a command as its own help does, with every option
 #[test]
 fn every_command_of_the_reference_is_in_the_help() {
-    let source = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../app/agent/src/bin/commonty-cli.rs")).unwrap();
+    let o = Command::new(commands().join("commonty-cli")).arg("help").output().unwrap();
+    let said = [o.stdout, o.stderr].concat();
     // a line of the help, without the note after it
-    let bare = |l: &str| l.trim().split("   (").next().unwrap().trim_end_matches(['"', ';', '\\']).trim_end().to_string();
-    let help: Vec<String> = source.lines().map(|l| bare(l.split_once("USAGE: &str = \"").map_or(l, |(_, first)| first))).filter(|l| l.starts_with("commonty ")).collect();
+    let bare = |l: &str| l.trim().split("   (").next().unwrap().trim_end().to_string();
+    let help: Vec<String> = String::from_utf8(said).unwrap().lines().map(|l| bare(l.strip_prefix("commonty: ").unwrap_or(l))).filter(|l| l.starts_with("commonty ")).collect();
     let mut shown = 0;
     for page in ["git", "files", "mail", "photos", "computer"] {
         let text = std::fs::read_to_string(docs().join(format!("cli/{page}.md"))).unwrap();
