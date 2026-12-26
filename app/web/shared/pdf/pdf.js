@@ -36,6 +36,7 @@ import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
 const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
+const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -172,9 +173,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   pages.addEventListener("blur", () => pages.classList.remove("pdfv-quiet"));
 
   // which page is being read
+  let here = 0;      // the page being read, as of the last scroll: looking it up lays out every page
   function shown() {
     if (!sizes.length || pages.hidden) return;
-    if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    here = spot().i;
+    if (!where.contains(document.activeElement)) where.value = String(here + 1);
     read = spot(0);
     headed();
     const is = large();
@@ -291,8 +294,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
   }, { passive: false });
 
-  function scaleFor(box, i) {
-    const w = box.getBoundingClientRect().width || 1;
+  function scaleFor(i, across) {
+    const w = across || 1;
     const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
     const most = Math.min(8, Math.sqrt(MOST / (sizes[i].w * sizes[i].h)));
     return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
@@ -310,9 +313,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
   }
   function draw() {
-    if (closed || !waits.size || drawing.size >= AT_ONCE || !sizes.length) return;
-    const here = pages.hidden ? 0 : spot().i;
+    if (closed || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+    if (drawing.size >= (i === here ? READ_AT_ONCE : AT_ONCE)) return;
     const make = waits.get(i);
     waits.delete(i);
     const key = {};
@@ -326,13 +329,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     draw();
   }
 
-  function load(box, i) {
+  // `across`: the page's width, for who has it already: asking for it lays out every page
+  function load(box, i, across = box.getBoundingClientRect().width) {
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     if (!tileUrl) return;
-    const sc = scaleFor(box, i);
+    const sc = scaleFor(i, across);
     let st = state.get(i);
     if (!st) {
       st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
@@ -412,7 +416,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const i = Number(e.target.dataset.page) - 1;
-        if (e.isIntersecting) load(e.target, i); else unload(e.target, i);
+        if (e.isIntersecting) load(e.target, i, e.boundingClientRect.width); else unload(e.target, i);
       }
     }, { root: pages, rootMargin: `${NEAR * 100}% 0px ${NEAR * 100}% 0px` });
     pages.querySelectorAll(".pdfv-page").forEach((b) => observer.observe(b));
@@ -487,9 +491,6 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
     count.textContent = `of ${sizes.length}`;
-    // the page to be read is asked for at once, the others when the window has found which are near
-    const first = sizes.length ? spot().i : -1;
-    if (pages.children[first]?.clientWidth) load(pages.children[first], first);
     watch();
     shown();
   }

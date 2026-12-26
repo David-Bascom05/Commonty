@@ -113,8 +113,12 @@ worker and answers with the bytes; it is not in the JSON door, which carries no 
 ### The window half
 
 `mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
-for a page's PNG (the shell's `pdf:` scheme). The PNG is packed quickly rather than small, as it only goes to the window beside it. The viewer asks for three
-pages at a time, the one being read first, so a page scrolled past is not drawn. It asks only for pages within one and a half screens of the view
+for a page's PNG (the shell's `pdf:` scheme). The PNG is packed quickly rather than small, as it only goes to the window
+beside it, and in gray where the page has no colours. The viewer asks for three pages at a time, the nearest to what is
+read first, and for the page being read even when three are on their way, so a page scrolled past is not drawn and holds
+nothing up. Its words and links are asked for with its picture. Where a page lies is looked up once a scroll and not for
+each picture: with hundreds of pages, each such look lays them all out. It asks only for pages within one and a half
+screens of the view
 and lets go of the rest, at scales in steps of a quarter so a resize does not ask again, at most 16 million pixels a
 page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
