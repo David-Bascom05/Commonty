@@ -226,7 +226,9 @@ export function editor(host) {
       row.append(iconButton({ what: "Callout icon", current: b.icon ?? "", used: host.recent, choose: (v) => set("icon", v || null) }), textEl(b, mirror), tone);
       return row;
     }
-    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror), /^h[123]$/.test(b.type) ? foldEl(b, mirror) : null);
+    // (a heading's arrow stands right behind its words: a press behind both is one in the words)
+    const head = /^h[123]$/.test(b.type);
+    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id }, onmousedown: head ? (e) => { if (e.target === e.currentTarget) { e.preventDefault(); focusAt(b.id, "end"); } } : null }, mark, textEl(b, mirror), head ? foldEl(b, mirror) : null);
   }
 
   // the headings, each a way to it
