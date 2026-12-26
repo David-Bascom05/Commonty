@@ -8,6 +8,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::picked::Picked;
 use crate::photos::{library_of, Store};
 use commonty_agent::proto::{Grant, Request, Risk};
 use commonty_agent::server::Reply;
@@ -280,7 +281,7 @@ impl PhotosAgentExt for Device {
                 // and sent from its file straight to the boxes either way
                 let _ = size;
                 let len = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
-                let one = if len >= BIG { Bring::Big(file.to_path_buf(), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
+                let one = if len >= BIG { Bring::Big(Picked::at(file.to_path_buf()), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
                 let (mut added, _) = self.photos_bring(vec![one])?;
                 let (id, shared) = match added.pop().ok_or("nothing was added")?.0 {
                     Added::Entry { id, shared } => (id, shared),
