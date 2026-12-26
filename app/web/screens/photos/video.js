@@ -114,7 +114,8 @@ function player(video, source, url) {
   const file = createFile();
   const buffers = [];
   let next = 0, total = Infinity, fetching = false, stopped = false, ready = false, failed = false;
-  // `decoder`: the window's decoder stopped at it, though its kind is one it plays
+  // `decoder`: the window's decoder stopped at it, though its kind is one it
+  // plays (what the window says of it, or true)
   const fail = (w, decoder = false) => { if (failed || stopped) return; failed = true; stop(); if (waiting) why = w; else cannot(w, decoder); };
   const tellTurned = (d) => { if (waiting) turnedBy = d; else turned(d); };
 
@@ -342,7 +343,7 @@ function player(video, source, url) {
   };
   video.addEventListener("seeking", seeking);
   video.addEventListener("timeupdate", trim);
-  video.addEventListener("error", () => fail("the window could not play this video", true));
+  video.addEventListener("error", () => fail("the window could not play this video", video.error?.message || true));
 
   function stop() {
     stopped = true;

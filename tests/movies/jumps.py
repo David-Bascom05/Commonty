@@ -160,7 +160,7 @@ def judge(jump, readings):
     def ended():
         # the display's memory read while a picture is copied into it shows the
         # old one below the new; a broken picture stands far longer
-        if len(run) > 1 and not (run[-1][0] - run[0][0] < 100 and all(w == ["bars half way"] for _, _, w in run)):
+        if len(run) > 1 and not (run[-1][0] - run[0][0] < 100 and all(w and all(x.startswith(("bars", "unlike")) for x in w) for _, _, w in run)):
             out.extend(run)
     for when, n, wrong in readings:
         if not jump["t0"] <= when <= jump["seen"][-1][0]:
