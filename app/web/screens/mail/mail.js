@@ -14,6 +14,7 @@ import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { pieces } from "../../shared/preview/pieces.js";
 import { kindOf, preview } from "../../shared/preview/preview.js";
+import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
 import { namesIn, suggest } from "./people.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
@@ -230,6 +231,7 @@ const own = folders({
   place: placeOf,
   load: () => { if (screen) load(); },
   undoes: (f, only) => { if (!only || undo === only) undo = f; },
+  always: (e) => filterPopup({ from: senderOf(e), done: () => { if (screen) load(); } }),
 });
 // what was dragged onto a place in the column
 function dropped(list, to) {

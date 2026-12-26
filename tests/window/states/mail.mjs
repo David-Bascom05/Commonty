@@ -1,7 +1,7 @@
 // Mail in a real window (tests/window/look.mjs): the list, a message, writing
 // and the addresses.
 //   node states/mail.mjs <app/web> <chromium> [folder for pictures]
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { look } from "../look.mjs";
 
 // the one script of a message's frame, as the app has it
@@ -28,6 +28,11 @@ const APP = `(() => {
       // mail to people outside is on once the check says so
       outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
       openedSize: { size: full() ? 48.3e6 : 0 },
+      rules: some(window.__rules ??= [{ id: "r1", from: "@a-shop-with-a-long-name.example.org", to: "shopping.ab2c", subject: null, words: "order", file: true, folder: "Work/Clients with a rather long name", label: "garden", archive: false, read: true, notSpam: true, trash: false }]),
+      ruleSave: a.do === "ruleSave" && (window.__rules = [...window.__rules.filter((r) => r.id !== a.id), { id: a.id ?? "r2", ...a.rule }], { id: a.id ?? "r2" }),
+      ruleRemove: a.do === "ruleRemove" && (window.__rules = window.__rules.filter((r) => r.id !== a.id), { ok: true }),
+      ruleLook: a.do === "ruleLook" && { count: a.rule.from === "bob" ? 1234 : 0, unsure: a.rule.words ? 3 : 0, entries: a.rule.from === "bob" ? all.slice(0, 5) : [] },
+      ruleRun: { count: 1234 },
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered",
@@ -89,7 +94,7 @@ await look({
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
-    ["settings", "mailSettings", {}, "", { full: [["48.3 MB, to read without a connection", true]], empty: [["None on this device", true]], refused: [[why, true]] }],
+    ["settings", "mailSettings", {}, "", { full: [["48.3 MB, to read without a connection", true], ["Mark read, Never in Spam", true]], empty: [["None on this device", true], ["No filters yet", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
   script: FRAME_SCRIPT_HASH,
@@ -239,7 +244,7 @@ await look({
       await see(shows("About the boiler", "1"), "the first message does not open");
       if (width > 720) await cmd("Move");
       else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
-      await see(`[...document.querySelectorAll(".c-menu .words")].map((w) => w.textContent).join() === "Archive,Trips,Work,Work / Clients with a rather long name,New folder"`, "Move does not offer the folders");
+      await see(`[...document.querySelectorAll(".c-menu .words")].map((w) => w.textContent).join() === "Archive,Trips,Work,Work / Clients with a rather long name,New folder,Always, for mail like this"`, "Move does not offer the folders");
       await picksIn("Work");
       await see(`!${there("1")} && ${tells("Moved to Work")}`, "a message moved to a folder stays in the inbox");
       await inFolder("Work");
@@ -251,6 +256,47 @@ await look({
       await see(`${here} === ""`, "Undo leaves a message in the folder");
       await mail();
       await see(there("1"), "Undo does not bring a message back from a folder");
+      // always for mail like it: a filter from the open message, with the mail it takes
+      await row("1");
+      await see(shows("About the boiler", "1"), "the first message does not open again");
+      if (width > 720) await cmd("Move");
+      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
+      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Always, for mail like this")`, "Move offers no filter");
+      await picksIn("Always, for mail like this");
+      await see(`document.querySelector(".filter-form")`, "the filter does not open");
+      await see(`document.querySelector(".filter-count")?.textContent === "1,234 emails here match" && document.querySelectorAll(".filter-hit").length > 2`, "a filter does not show the mail it takes");
+      const put = (label, value) => p.run(`(() => { const f = [...document.querySelectorAll(".filter-form c-select, .filter-form c-field, .filter-form c-check")].find((x) => x.textContent.startsWith(${JSON.stringify(label)})), i = f.querySelector("select, input"); if (i.type === "checkbox") return i.click(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event(i.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
+      const wide = await p.run(`(() => { const b = document.querySelector(".c-popup-body"), r = document.querySelector(".c-popup").getBoundingClientRect(); return b.scrollWidth > b.clientWidth || r.right > innerWidth || r.bottom > innerHeight; })()`);
+      if (wide) found.push("the filter is wider than its window");
+      const pic = process.argv[4];
+      if (pic) writeFileSync(`${pic}/filter-${width}.png`, await p.shot());
+      const saves = () => p.run(`[...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent.trim() === "Save").click()`);
+      await saves();
+      await pause();
+      if (!await p.run(`document.querySelector(".filter-form") && window.__rules.length === 1`)) found.push("a filter that does nothing is saved");
+      // the folder can be made on the way
+      await put("Put it in", "+");
+      await see(`[...document.querySelectorAll(".c-popup")].some((x) => x.ariaLabel === "New folder")`, "no new folder from the filter");
+      await p.run(`(() => { const x = [...document.querySelectorAll(".c-popup")].at(-1); x.querySelector("input").value = "Bob"; x.querySelector("form").requestSubmit(); })()`);
+      await see(`document.querySelectorAll(".c-popup").length === 1 && [...document.querySelectorAll(".filter-form select")].at(-1).value === "f:Bob"`, "a folder made for a filter is not chosen in it");
+      await put("Also for", "");
+      await saves();
+      await see(`!document.querySelector(".c-popup") && ${tells("Filter saved, done with 1,234 emails")}`, "a filter is not saved");
+      if (await p.run(`(() => { const r = window.__rules.at(-1); return r.from !== "bob" || r.folder !== "Bob" || r.trash || r.archive || r.read; })()`)) found.push("a filter is not saved as it was made");
+      // in the settings: changed, deleted and back
+      await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
+      const listed = (n) => `[...document.querySelectorAll(".aset c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
+      await see(listed(2), "the filters are not listed");
+      await p.run(`[...document.querySelectorAll(".aset c-row button")].findLast((b) => b.textContent === "Delete").click()`);
+      await see(listed(1), "a filter is not deleted");
+      await undoes();
+      await see(listed(2), "Undo does not bring a filter back");
+      await p.run(`[...document.querySelectorAll(".aset c-row button")].find((b) => b.textContent === "Change").click()`);
+      await see(`document.querySelector(".filter-form input")?.value === "@a-shop-with-a-long-name.example.org" && document.querySelector(".filter-count")?.textContent === "No email here matches. 3 emails not on this device may match too"`, "a filter is not opened as it is");
+      await p.run(`document.querySelector(".c-popup-x").click()`);
+      await p.run(`import("./app.js").then((m) => m.go("mail"))`);
+      await mail();
+      await see(there("1"), "the list does not come back after the settings");
       if (width > 720) {
         // dragged by the mouse: onto a folder, and let go beside one it stays
         const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);

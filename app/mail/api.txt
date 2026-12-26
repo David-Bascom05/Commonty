@@ -60,6 +60,11 @@ crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::rules: impl Mergeable for Rules
+crate::rules: impl Now
+crate::rules: impl OfSitting for Last
+crate::rules: impl Ready
+crate::rules: pub const RULES: &str
 crate::send: impl Person
 crate::send: impl Post<'_>
 crate::send: impl commonty_app_device::sitting::OfSitting for Trying

@@ -80,6 +80,12 @@ impl Folders {
         all
     }
 
+    /// The name a folder has now; None once it is deleted
+    pub(crate) fn now(&self, name: &str) -> Option<String> {
+        let there = self.names();
+        there.get(name).cloned().or_else(|| self.became(name, &there))
+    }
+
     // what a folder that is no longer there became: another's name, or none
     fn became(&self, name: &str, there: &BTreeSet<String>) -> Option<String> {
         let mut at = self.folders.get(name)?;
@@ -140,6 +146,11 @@ fn read(d: &Device) -> Result<Arc<Folders>, String> {
         s.memory(|l: &mut Last| l.0 = Some(f.clone()));
     }
     Ok(f)
+}
+
+/// The folders fetched if they are not here, or as they were last known
+pub(crate) fn settled(d: &Device) -> Arc<Folders> {
+    read(d).unwrap_or_else(|_| here(d))
 }
 
 /// The folders fetched, and mail put right that another device filed in one
