@@ -46,40 +46,58 @@ fn free_of(cap: Res, used: Res) -> Res {
 struct Full {
     /// the most one box there has free
     free: Option<Res>,
-    /// a box there large enough, were nothing else on it
+    /// a box there that offers enough, were nothing else on it
     fits: Option<String>,
+    /// a box there on an older release that will offer enough once updated
+    updated: Option<String>,
+    /// every box there is known to be smaller than this needs, whatever its
+    /// release offers of it
+    small: bool,
 }
 
 impl Full {
     fn saw(&mut self, b: &Candidate, cap: Res, used: Res, need: Res) {
         let free = free_of(cap, used);
+        let first = self.free.is_none();
         if self.free.is_none_or(|f| (free.memory, free.cpu_millis) > (f.memory, f.cpu_millis)) {
             self.free = Some(free);
         }
         if self.fits.is_none() && need.within(free_of(cap, Res::default())) {
             self.fits = Some(b.name.clone());
         }
+        if self.updated.is_none() && b.once_updated().is_some_and(|will| need.within(free_of(will, Res::default()))) {
+            self.updated = Some(b.name.clone());
+        }
+        let smaller = b.size.memory > 0 && !(need.memory <= b.size.memory && need.cpu_millis <= b.size.cpu_millis);
+        self.small = smaller && (first || self.small);
     }
 }
 
 /// Why no box has room: what the server needs, the most free on which kind
 /// of place, and what the member can do now. The app puts the game's name
-/// for "this server"
-fn no_room(need: Res, own: &Full, others: &Full, mine_only: bool) -> Option<String> {
+/// for "this server". `any`: whether Any box would take it, for one who
+/// chose My hardware only. Nothing is advised that would not help: a box may
+/// be large enough and its release offer less, with nothing on it
+fn no_room(need: Res, own: &Full, others: &Full, mine_only: bool, any: bool) -> Option<String> {
     let free = match (own.free, others.free) {
         (Some(o), Some(t)) => format!("{} on your boxes, and {} on other people's", said(o), said(t)),
         (Some(o), None) => format!("{} on your boxes", said(o)),
         (None, Some(t)) => format!("{} on other people's boxes", said(t)),
         (None, None) => return None,
     };
+    let larger = |f: &Full| f.free.is_none() || f.small;
     let help = match (&own.fits, &others.fits) {
-        (Some(b), _) if mine_only => format!("Stop something on {b}, or choose Any box."),
-        (Some(b), _) => format!("Stop something on {b} to make room."),
-        (None, _) if mine_only => "None of your boxes is large enough: choose Any box.".into(),
-        (None, Some(_)) => "It can start when something on another box stops, or on a larger box of yours.".into(),
-        (None, None) => "No box is large enough: it needs a larger one added.".into(),
+        (Some(b), _) if any => format!(" Stop something on {b}, or choose Any box."),
+        (Some(b), _) => format!(" Stop something on {b} to make room."),
+        (None, _) if any => " Any box has room for it.".into(),
+        (None, Some(_)) if own.updated.is_none() => " It can start when something on another box stops, or on a larger box of yours.".into(),
+        (None, _) => match own.updated.as_ref().or(others.updated.as_ref()) {
+            Some(b) => format!(" {b} is large enough, but its older release offers servers only part of it: it can run this after its update."),
+            None if !mine_only && larger(own) && larger(others) => " No box is large enough: it needs a larger one added.".into(),
+            None => String::new(),
+        },
     };
-    Some(format!("this server needs {}. The most free on one box is {free}. {help}", said(need)))
+    Some(format!("this server needs {}. The most free on one box is {free}.{help}", said(need)))
 }
 
 /// What a member asks for (the app's Start on a game)
@@ -353,7 +371,11 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or_else(|| rule.or_else(|| no_room(ask.res(), &own, &others, mine_only)).unwrap_or(why))
+        if let Some((b, _, _)) = best {
+            return Ok(b);
+        }
+        let any = mine_only && self.choose_game(owner, &GameAsk { place: "any".into(), ..ask.clone() }, boxes, policy).is_ok();
+        Err(rule.or_else(|| no_room(ask.res(), &own, &others, mine_only, any)).unwrap_or(why))
     }
 
     /// The settings a game server's box is ordered with
@@ -722,6 +744,7 @@ mod tests {
             kvm: true,
             images: vec!["games".into(), "nixos".into()],
             jobs: Default::default(),
+            size: Default::default(),
         }
     }
 
@@ -1017,7 +1040,7 @@ mod tests {
         let p = Policy::default();
         let owner = hex::encode(A);
         let big = GameAsk { cpu_millis: 4000, memory: 12 * GIB, ..ask("0123456789abcdef", "big") };
-        let small = |id, ours, mib: u64| Candidate { capabilities: vec!["compute".into(), "compute-cpu:2000".into(), format!("compute-memory:{mib}")], ..cand(id, ours, true) };
+        let small = |id, ours, mib: u64| Candidate { capabilities: vec!["compute".into(), "compute-cpu:2000".into(), format!("compute-memory:{mib}")], size: Res { cpu_millis: 2000, memory: 8 * GIB }, ..cand(id, ours, true) };
         let whys = |boxes: &[Candidate], place: &str| c.choose_game(&owner, &GameAsk { place: place.into(), ..big.clone() }, boxes, &p).unwrap_err();
         // the most free on one box of each kind, whichever comes last
         assert_eq!(
@@ -1030,6 +1053,29 @@ mod tests {
         assert!(whys(&[small(6, true, 3328), busy(5, false)], "any").ends_with("It can start when something on another box stops, or on a larger box of yours."));
         let theirs = whys(&[busy(5, false)], "any");
         assert!(theirs.contains("is 3.7 GB of memory and 16 cores on other people's boxes. "), "{theirs}");
+        // three of one's own that offer a quarter with nothing on them (32 GB
+        // and 16 cores, 16 and 8, 12 and 4): no box to add, nothing to stop
+        let quarter = |id, cores: u64, gib: u64| Candidate {
+            capabilities: vec!["compute".into(), format!("compute-cpu:{}", cores * 250), format!("compute-memory:{}", gib * 256)],
+            size: Res { cpu_millis: cores * 1000, memory: gib * GIB },
+            ..cand(id, true, false)
+        };
+        let old = [quarter(6, 16, 32), quarter(7, 8, 16), quarter(8, 4, 12)];
+        for place in ["any", "myHardwareOnly"] {
+            assert_eq!(
+                whys(&old, place),
+                "this server needs 12 GB of memory and 4 cores. The most free on one box is 7.7 GB of memory and 4 cores on your boxes. home6 is large enough, but its older release offers servers only part of it: it can run this after its update."
+            );
+        }
+        // updated already and still offering less than it has, or of a size
+        // not known: no reason to add one, and nothing to promise
+        let mut new = quarter(6, 8, 16);
+        new.capabilities.extend(["box-cpu:8000".into(), "box-memory:16384".into()]);
+        for one in [new, Candidate { size: Res::default(), ..quarter(6, 16, 32) }] {
+            assert!(whys(&[one], "any").ends_with("on your boxes."));
+        }
+        // too small whatever its release
+        assert!(whys(&[quarter(6, 4, 8)], "any").ends_with("No box is large enough: it needs a larger one added."));
         // no box to speak of: the reason as before
         assert_eq!(c.choose_game(&owner, &big, &[], &p).unwrap_err(), "no box hosts game servers yet");
     }
@@ -1289,7 +1335,11 @@ mod tests {
         added(&mut c, Res { cpu_millis: 8000, memory: 16 * GIB });
         assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().contains("and 8 GB of memory and 4 cores of that is left: choose Any box"));
         added(&mut c, Res { cpu_millis: 16_000, memory: 64 * GIB });
-        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().ends_with("Stop something on home6, or choose Any box."));
+        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().ends_with("Stop something on home6 to make room."));
+        // Any box is offered only where it would take it
+        let both = [full[0].clone(), cand(5, false, true)];
+        c.allowances.insert(owner.clone(), crate::compute::Counted { all: Res { cpu_millis: 16_000, memory: 64 * GIB }, boxes: [6].into(), own: Res { cpu_millis: 16_000, memory: 64 * GIB } });
+        assert!(c.choose_game(&owner, &only, &both, &p).unwrap_err().ends_with("Stop something on home6, or choose Any box."));
     }
 
     // a game server reserved past the half may shrink, and may not grow

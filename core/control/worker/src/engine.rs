@@ -449,6 +449,7 @@ impl Engine {
                             kvm: n.observed.kvm,
                             images: n.observed.compute_images.clone(),
                             jobs: engine.state.jobs_beside_computers(n.id),
+                            size: crate::compute::Res { cpu_millis: n.capacity.cpu_millis, memory: n.capacity.memory_bytes },
                         }).collect();
                         // the member's name on the networks
                         let member = || accounts.names.accounts.iter().find(|a| a.key == account)
