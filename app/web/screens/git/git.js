@@ -839,7 +839,7 @@ const today = () => Math.floor(Date.now() / 86400000);
 // how much was committed lately, over its calendar
 function yearCard(days) {
   return [el("div", { className: "year-top" }, el("b", { text: `${plural(sum(days, today() - 371), "commit")} in the last year` }), el("span", { className: "note", text: `${sum(days, today() - 30).toLocaleString("en-US")} in the last 30 days` })),
-    el("c-year", { days, word: "commit" })];
+    el("c-year", { days, one: "commit" })];
 }
 
 // the account's own year: every repository's days together, and each one's sum
