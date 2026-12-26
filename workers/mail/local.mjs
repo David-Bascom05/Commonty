@@ -60,6 +60,7 @@ export function local(settings, { meter = null } = {}) {
         restart: () => {
           instance = new Kind(ctx, env);
         },
+        alarm: async () => alarm,
         ring: async () => {
           m.requests += 1;
           alarm = null;

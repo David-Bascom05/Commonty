@@ -807,6 +807,7 @@ in
         cp ${../workers/mail/outside.js} mail/outside.js
         cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
         cp ${../workers/storage/worker.js} storage/worker.js
