@@ -53,6 +53,7 @@
 .pdfv .pdfv-page { isolation: isolate; contain: layout; }
 .pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
 .pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
+.pdfv .pdfv-lined b { position: absolute; left: 0; right: 0; }
 .pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
 .pdfv .pdfv-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .pdfv .pdfv-marks text { font-family: var(--sans); white-space: pre; }

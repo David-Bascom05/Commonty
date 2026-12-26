@@ -409,6 +409,7 @@ impl Viewer {
                     }
                 }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
             }
@@ -670,14 +671,16 @@ fn rowed(rows: &[String], size: f64) -> Value {
 }
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
-/// a highlight with its `boxes`, a note with its `spot`, a
+/// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
 /// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
+        let boxes = || m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>();
         let shape = match m["kind"].as_str()? {
-            "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "highlight" => Shape::Highlight(boxes()?),
+            "underline" | "strike" => Shape::Line { boxes: boxes()?, through: m["kind"] == "strike" },
             "draw" => Shape::Draw {
                 lines: serde_json::from_value(m["lines"].clone()).ok()?,
                 width: m["width"].as_f64()?,
