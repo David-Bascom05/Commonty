@@ -10,6 +10,9 @@
     { "title": "Git", "pages": [
       "apps/git/index", "apps/git/first-push", "apps/git/clone", "apps/git/browse", "apps/git/issues", "apps/git/pull-requests", "apps/git/releases", "apps/git/settings"
     ] },
+    { "title": "Projects", "pages": [
+      "apps/projects/index", "apps/projects/first-issue", "apps/projects/change-issues", "apps/projects/describe", "apps/projects/break-down", "apps/projects/due-dates", "apps/projects/find", "apps/projects/views", "apps/projects/board", "apps/projects/triage", "apps/projects/projects", "apps/projects/roadmap", "apps/projects/cycles", "apps/projects/gantt", "apps/projects/time", "apps/projects/money", "apps/projects/workload", "apps/projects/reports", "apps/projects/templates", "apps/projects/team-settings", "apps/projects/delete-and-undo", "apps/projects/import-and-export", "apps/projects/shortcuts"
+    ] },
     { "title": "Pages", "pages": [
       "apps/pages/index", "apps/pages/write", "apps/pages/organise", "apps/pages/databases", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/shortcuts"
     ] },

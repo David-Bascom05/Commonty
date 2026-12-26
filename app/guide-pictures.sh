@@ -35,6 +35,10 @@ picture() {
     AddBox) echo your-boxes/add ;;
     PasswordsStarted) echo apps/passwords/item ;;
     PasswordsSettings) echo apps/passwords/settings ;;
+    ProjectsTeam) echo apps/projects/list ;;
+    ProjectsRoadmap) echo apps/projects/roadmap ;;
+    ProjectsGantt) echo apps/projects/gantt ;;
+    ProjectsReports) echo apps/projects/reports ;;
     PagesOpen) echo apps/pages/page ;;
     PagesDatabase) echo apps/pages/database ;;
     PagesCommentAdd) echo apps/pages/comments ;;
