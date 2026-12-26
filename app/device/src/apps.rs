@@ -203,6 +203,12 @@ mod tests {
     use crate::testing::{let_go, second, until_whole, with_slow_box};
     use std::time::{Duration, Instant};
 
+    // a choice made on another device, which has read the list there is
+    fn chosen(other: &mut Client, theirs: &Choices) {
+        other.get(FILE).unwrap();
+        assert!(store_apps(other, theirs, &Read::new()).unwrap().is_some(), "it was not saved");
+    }
+
     // a box that takes the call and says nothing: an app is turned off and Home
     // arranged at once, and another device's choice of another app still counts
     #[test]
@@ -215,7 +221,7 @@ mod tests {
         until_whole(&d);
         let mut other = second(&d, &tmp.path().join("other"), &slow);
         let theirs: Choices = [("music".to_string(), Choice { on: false, at: now() })].into();
-        store_apps(&mut other, &theirs, &Read::new()).unwrap();
+        chosen(&mut other, &theirs);
         other.sync().unwrap();
         d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
         assert!(let_go(&d.dir) > 0);
@@ -253,12 +259,13 @@ mod tests {
         until_whole(&d);
         let mut other = second(&d, &tmp.path().join("other"), &slow);
         let theirs: Choices = [("music".to_string(), Choice { on: false, at: now() })].into();
-        store_apps(&mut other, &theirs, &Read::new()).unwrap();
+        chosen(&mut other, &theirs);
         other.sync().unwrap();
         d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
         until_whole(&d);
         let_go(&d.dir);
         let keep = d.with_client(|c| Ok(c.dir().join("keep"))).unwrap();
+        std::fs::create_dir_all(&keep).unwrap();
         let may = |mode| std::fs::set_permissions(&keep, std::fs::Permissions::from_mode(mode)).unwrap();
         may(0o500);
         d.with_client_away(|c| {
