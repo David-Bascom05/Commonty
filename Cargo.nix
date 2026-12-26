@@ -7715,6 +7715,10 @@ rec {
         libName = "commonty_app_projects";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
