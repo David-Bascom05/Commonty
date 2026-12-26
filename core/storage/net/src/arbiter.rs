@@ -124,9 +124,10 @@ impl Worker {
             .map_err(|e| e.to_string())?;
         match status {
             // 409: it holds a newer one; not so when the users log does not
-            // yet say this root
+            // yet say this root, nor when another list was written while it
+            // checked this one
             200 => Ok(()),
-            409 if !text.contains("the users log") => Ok(()),
+            409 if !text.contains("the users log") && !text.contains("try again") => Ok(()),
             _ => Err(format!("account: HTTP {status}: {text}")),
         }
     }
