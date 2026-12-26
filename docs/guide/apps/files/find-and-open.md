@@ -14,7 +14,7 @@ You get to any file by folder or by name, and read it if it is text.
 
 ![A text file open in Files](open.png)
 
-A text file shows its words. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
+A text file shows its words. A PDF shows its pages, and you can [mark and change it](pdf.md). Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
 
 ## If something goes wrong
 

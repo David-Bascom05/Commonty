@@ -14,6 +14,7 @@ crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub mod lines
 crate: pub use arrange::
+crate: pub use forms::
 crate: pub use marks::
 crate: pub use rewrite::may_delete
 crate::append: impl<'a> Clean<'a>
@@ -41,6 +42,26 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Text { lines: bool, most: Option<usize>, comb: bool }
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Tick { state: String, one: bool }
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub align: u8
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub bounds: Bounds
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub drawn: bool
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub kind: Kind
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub locked: bool
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub name: String
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub of: u32
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub required: bool
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub size: f64
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub value: String
+crate::forms: impl Chain
+crate::forms: pub fn fields(doc: &Document, page: &Page) -> Vec<Field>
+crate::forms: pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Document, Refused>
+crate::forms: pub fn has_form(doc: &Document) -> bool
+crate::forms: pub fn has_sums(doc: &Document) -> bool
 crate::lines: pub const PAD: f64
 crate::lines: pub const PITCH: f64
 crate::lines: pub const RISE: f64

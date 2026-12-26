@@ -14,7 +14,8 @@
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
 //   in the bar (download, save a copy, put in a page...): the app's, not the viewer's
 // - arrange: true where the app can save the PDF changed (the shell's `save`
-//   action knows the file); the bar then has Mark (marks.js) and Pages (arrange.js)
+//   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
+//   and, for a PDF with a form, Fill in (fill.js)
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
@@ -24,6 +25,7 @@
 
 import { el } from "../../kit/dom.js";
 import { arrangePages } from "./arrange.js";
+import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
@@ -35,9 +37,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const name = el("b", { className: "pdfv-name", text: title, title });
   const find = el("c-field", { label: "Search this PDF", placeholder: "Search" });
   const found = el("span", { className: "pdfv-found", role: "status" });
+  const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
   const bar = el("div", { className: "pdfv-bar" }, name,
     el("span", { className: "pdfv-acts" },
       // the kit's button, never one made here
+      fills,
       ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
       ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
@@ -63,6 +67,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   function load(box, i) {
     marks.load(box, i, sizes[i]);
+    form.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(box, i);
     let st = state.get(i);
@@ -77,8 +82,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       // a new picture for a new scale, in its place under the text
       const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(session, i, sc) });
       img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
-      if (st.img) st.img.replaceWith(img); else box.prepend(img);
+      const last = st.img;
       st.img = img;
+      // the one before stays until this one is there
+      if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+      else box.prepend(img);
     }
     if (!st.texted) {
       st.texted = true;
@@ -100,9 +108,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   function unload(box, i) {
     marks.unload(i);
+    form.unload(i);
     const st = state.get(i);
     if (!st) return;
-    st.img?.remove();
+    box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
     st.text.remove();
     state.delete(i);
   }
@@ -185,7 +194,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       await ask({ do: "arrange" });
       if (closed) return;
       why.replaceChildren();
-      how();
+      await how();
     } catch (e) {
       if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
     } finally { asking = false; }
@@ -203,6 +212,21 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     },
     onDone: () => reading(true),
   });
+  const form = pdfForm(root, pages, {
+    ask,
+    onSaved: (id, drawn) => {
+      session = id;
+      state.forEach((st, i) => { st.scale = 0; st.drawn = () => drawn(i); load(pages.children[i], i); });
+    },
+    onDone: () => reading(true),
+  });
+  function openForm() {
+    begin(async () => {
+      if (!await form.open()) { why.replaceChildren(el("c-notice", { text: "This PDF has no form that can be filled in here." })); return; }
+      reading(false);
+      state.forEach((_, i) => form.load(pages.children[i], i, sizes[i]));
+    });
+  }
   function openMarks() { begin(() => { reading(false); marks.open(); }); }
 
   // the Pages view over this one, which stays as it was under it
@@ -234,6 +258,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (closed || !root.isConnected) return;
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
+    fills.hidden = !(arrange && info.form);
     lay();
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(el("div", { className: "pdfv-note", role: "alert", text: String(e) })); });
 
@@ -243,9 +268,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     observer?.disconnect();
     arranging?.close();
     marks.close();
+    form.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, holds: () => Boolean(arranging?.holds() || marks.holds()) };
+  return { close, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds()) };
 }
