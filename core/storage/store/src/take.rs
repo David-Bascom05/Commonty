@@ -10,6 +10,10 @@ use super::*;
 /// chunk more where a chunk ends past it).
 pub const STEP: usize = 4 << 20;
 
+/// What a file is refused with when a part of it went while it was taken in,
+/// and its bytes are nowhere any more: read again from its start, it goes in
+pub const CLEANED_UP: &str = "part of the file was cleaned up meanwhile";
+
 /// One step: what is done with the client while it is held.
 pub type TakeStep<'a> = dyn FnMut(&mut Client) -> Result<(), Error> + 'a;
 
@@ -38,9 +42,21 @@ pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, he
     take_at(clean_path(path)?, reader, Base::On(base), held)
 }
 
+/// The same, with what it enters noted under `parts` (parts.rs): when it does
+/// not end, whoever began it says whether they are let go of or kept for
+/// another try. `new`: as `take_reader_on` with None, otherwise `take_reader`
+pub fn take_reader_noted(path: &str, reader: impl Read, new: bool, parts: &Parts, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    noted(clean_path(path)?, reader, if new { Base::On(None) } else { Base::Head }, parts, held)
+}
+
 pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    noted(path, reader, base, &Parts::new()?, held)
+}
+
+fn noted(path: String, reader: impl Read, base: Base, parts: &Parts, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    let _under_way = parts.under_way();
     let mut pinned = Vec::new();
-    let done = steps(path, reader, base, held, &mut pinned);
+    let done = steps(path, reader, base, held, &mut pinned, parts);
     if done.is_err() && !pinned.is_empty() {
         // no save uses them now. Locked meanwhile: they run out by themselves
         let _ = ask(held, |c| {
@@ -51,7 +67,7 @@ pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut He
     done
 }
 
-fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, pinned: &mut Vec<Hash>) -> Result<VersionId, Error> {
+fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, pinned: &mut Vec<Hash>, parts: &Parts) -> Result<VersionId, Error> {
     // what stood there as it began: a save made meanwhile stays beside the
     // file rather than under it
     let was = match base {
@@ -116,6 +132,9 @@ fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, p
                         }
                     }
                 }
+                // what this one enters itself, noted before it is there
+                let own: Vec<Hash> = step.iter().filter(|p| p.sealed.is_some() && !c.has_chunk(&p.id)).map(|p| p.id).collect();
+                c.note_parts(parts, &own)?;
                 let refs = c.append_chunks(step)?;
                 c.settle()?;
                 Ok(refs)
@@ -126,13 +145,24 @@ fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, p
             break;
         }
     }
-    ask(held, |c| {
-        if let Some(r) = refs.iter().find(|r| !c.has_chunk(&r.id)) {
-            return Err(Error::Refused(format!("part of the file ({}) was cleaned up meanwhile: save it again", &hex(&r.id)[..12])));
+    // Another device's cleanup may have marked, or taken, what was entered:
+    // nothing used it yet. A marked one's bytes are still there, and go into
+    // another bundle, a step at a time; then it is looked at again
+    loop {
+        let done = ask(held, |c| {
+            let gone: Vec<Hash> = refs.iter().map(|r| r.id).filter(|id| !c.has_chunk(id)).collect();
+            if gone.is_empty() {
+                let base = onto(c);
+                let v = c.commit_on(&path, refs.clone(), size, false, base)?;
+                c.unpin(pinned);
+                c.forget_parts(parts);
+                return Ok(Some(v));
+            }
+            c.enter_again(&gone, parts)?;
+            Ok(None)
+        })?;
+        if let Some(v) = done {
+            return Ok(v);
         }
-        let base = onto(c);
-        let v = c.commit_on(&path, refs, size, false, base)?;
-        c.unpin(pinned);
-        Ok(v)
-    })
+    }
 }

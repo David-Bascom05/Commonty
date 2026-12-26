@@ -485,6 +485,7 @@ crate::client: #[derive(Clone, Debug, Default)] pub struct FlushReport :: pub wa
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub condemned: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub deleted: usize
+crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub left: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub repacked: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub strays: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct GcReport :: pub waiting_for_devices: usize
@@ -749,6 +750,7 @@ crate::client: pub use based::safe_name
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
 crate::client: pub use missing::
+crate::client: pub use parts::Parts
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
 crate::client: pub use take::
@@ -820,6 +822,14 @@ crate::client::missing: pub const LOOKS_APART: u64
 crate::client::missing: pub struct Look
 crate::client::missing: pub struct Look :: pub requests: usize
 crate::client::missing: pub struct Resend
+crate::client::parts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Parts(String)
+crate::client::parts: impl Client
+crate::client::parts: impl Client :: pub fn give_up(&mut self, parts: &Parts) -> Result<(), Error>
+crate::client::parts: impl Client :: pub fn let_go(&mut self, most: usize) -> Result<bool, Error>
+crate::client::parts: impl Client :: pub fn parts_due(&self) -> bool
+crate::client::parts: impl Drop for UnderWay
+crate::client::parts: impl Parts
+crate::client::parts: impl Parts :: pub fn new() -> Result<Parts, Error>
 crate::client::plan: #[derive(Default)] pub struct Plans
 crate::client::plan: impl Client
 crate::client::plan: impl Client :: pub fn plan(&self, name: &str) -> Result<Arc<FilePlan>, Error>
@@ -876,8 +886,10 @@ crate::client::recovery_client: impl Client :: pub fn verify_recovery_ciphertext
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_sample(&self, limit:usize) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_synthetic(&self) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Record
+crate::client::take: pub const CLEANED_UP: &str
 crate::client::take: pub const STEP: usize
 crate::client::take: pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result<VersionId, Error>
+crate::client::take: pub fn take_reader_noted(path: &str, reader: impl Read, new: bool, parts: &Parts, held: &mut Held<'_>) -> Result<VersionId, Error>
 crate::client::take: pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, held: &mut Held<'_>) -> Result<VersionId, Error>
 crate::client::take: pub type Held<'a> = dyn FnMut(&mut TakeStep<'_>) -> Result<(), Error> + 'a
 crate::client::take: pub type TakeStep<'a> = dyn FnMut(&mut Client) -> Result<(), Error> + 'a

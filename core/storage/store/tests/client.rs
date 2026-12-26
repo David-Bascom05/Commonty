@@ -2167,10 +2167,10 @@ fn a_file_that_fails_lets_go_of_its_pins() {
 }
 
 // Another device marks for cleanup what a file being taken in relies on:
-// before the step that enters it, it is sealed again; after, the file is
-// refused, and goes in when it is given again
+// before the step that enters it, it is sealed again; after, its bytes go into
+// another bundle. Either way the file goes in, and nobody gives it again
 #[test]
-fn a_part_marked_for_cleanup_meanwhile_is_sealed_again_or_refused() {
+fn a_part_marked_for_cleanup_meanwhile_is_entered_again() {
     use commonty_storage::boxes::MemStore;
     use commonty_storage::client::{take_reader, TakeStep};
     use std::sync::{atomic::Ordering, Arc};
@@ -2207,13 +2207,7 @@ fn a_part_marked_for_cleanup_meanwhile_is_sealed_again_or_refused() {
             }
             step(&mut c)
         });
-        if before_its_step {
-            out.unwrap();
-        } else {
-            assert!(out.unwrap_err().to_string().contains("cleaned up meanwhile"));
-            assert!(c.get("film").is_err(), "a file with parts that go");
-            take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| step(&mut c)).unwrap();
-        }
+        out.unwrap();
         assert_eq!(c.get("film").unwrap(), data);
         let v = c.resolve("film").unwrap().content;
         for r in c.cat.manifests.get(&v).unwrap().iter() {
@@ -2240,4 +2234,188 @@ fn a_save_made_while_a_file_is_taken_in_is_not_written_over() {
     .unwrap();
     let all: Vec<_> = c.list().into_iter().filter(|l| l.name.starts_with("notes")).map(|l| c.get(&l.name).unwrap()).collect();
     assert!(all.contains(&data) && all.contains(&b"typed meanwhile".to_vec()), "{} of the two", all.len());
+}
+
+// its bytes, and then an error. An upload reads 64 MB ahead of what it enters
+struct Breaks<'a>(&'a [u8]);
+impl Read for Breaks<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.0.is_empty() {
+            return Err(std::io::Error::other("stopped"));
+        }
+        self.0.read(out)
+    }
+}
+
+fn upload(c: &mut Client, name: &str, from: impl Read, parts: &commonty_storage::client::Parts) -> Result<(), commonty_storage::Error> {
+    use commonty_storage::client::{take_reader_noted, TakeStep};
+    take_reader_noted(name, from, true, parts, &mut |step: &mut TakeStep<'_>| step(c)).map(|_| ())
+}
+
+// An upload that failed goes on from what it entered, and once it is whole
+// nothing of it is let go of, given up or a day later
+#[test]
+fn a_file_given_again_goes_on_from_there() {
+    use commonty_storage::client::Parts;
+    let mut w = world(3);
+    let (film, parts) = (data(80 << 20, 90), Parts::new().unwrap());
+    assert!(upload(&mut w.c, "film", Breaks(&film[..70 << 20]), &parts).is_err());
+    w.c.flush().unwrap();
+    let kept = w.c.kept_bytes();
+    assert!(kept >= 60 << 20 && !w.c.parts_due(), "kept for another try");
+    upload(&mut w.c, "film", &film[..], &parts).unwrap();
+    w.c.flush().unwrap();
+    let whole = w.c.kept_bytes();
+    assert!(whole < 82 << 20, "stored a second time: {kept}, then {whole}");
+    w.c.give_up(&parts).unwrap();
+    w.c.clock = Some(1_000_000 + 3 * 86_400);
+    assert!(!w.c.let_go(9).unwrap());
+    let (_d, r) = fresh_reader(&mut w);
+    assert!(r.get("film").unwrap() == film);
+}
+
+// Given up: its own parts go once every device has seen the mark, at most so
+// many bundles a turn, and nothing else goes: not what a file shares with it,
+// nor what nothing uses but is not of an upload
+#[test]
+fn an_upload_given_up_lets_go_of_its_own_parts_alone() {
+    use commonty_storage::client::Parts;
+    let mut w = world(3);
+    let shared = data(20 << 20, 91);
+    w.c.put("keep", &shared).unwrap();
+    w.c.flush().unwrap();
+    w.c.put("purged", &data(20 << 20, 92)).unwrap();
+    w.c.flush().unwrap();
+    w.c.purge("purged", "purged").unwrap();
+    let (_p, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    let before: std::collections::BTreeSet<_> = w.c.cat.bundles.keys().copied().collect();
+    let film = [shared.clone(), data(80 << 20, 93)].concat();
+    let parts = Parts::new().unwrap();
+    assert!(upload(&mut w.c, "film", Breaks(&film[..70 << 20]), &parts).is_err());
+    w.c.flush().unwrap();
+    let now = |c: &Client| c.cat.bundles.keys().copied().collect::<std::collections::BTreeSet<_>>();
+    let own = now(&w.c).len() - before.len();
+    assert!(own >= 2, "{own} bundles");
+    w.c.give_up(&parts).unwrap();
+    assert!(!w.c.let_go(2).unwrap());
+    assert_eq!(now(&w.c).len(), before.len() + own, "gone before the phone saw the mark");
+    phone.sync().unwrap();
+    assert!(w.c.let_go(2).unwrap(), "more to do");
+    assert_eq!(now(&w.c).len(), before.len() + own - 2);
+    while w.c.let_go(2).unwrap() {}
+    assert_eq!(now(&w.c), before, "exactly its own");
+    assert!(!w.c.parts_due());
+    let (_d, r) = fresh_reader(&mut w);
+    assert!(r.get("keep").unwrap() == shared);
+    // the same file again goes in whole
+    upload(&mut w.c, "film", &film[..], &parts).unwrap();
+    w.c.sync().unwrap();
+    phone.sync().unwrap();
+    assert!(phone.get("film").unwrap() == film);
+}
+
+// What another device has used meanwhile, not having seen the mark, stays
+#[test]
+fn parts_another_device_uses_stay() {
+    use commonty_storage::client::Parts;
+    let mut w = world(3);
+    let (film, parts) = (data(80 << 20, 94), Parts::new().unwrap());
+    assert!(upload(&mut w.c, "film", Breaks(&film[..70 << 20]), &parts).is_err());
+    w.c.sync().unwrap();
+    let entered = w.c.cat.bundles.len();
+    assert!(entered >= 4);
+    let (_p, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    let had = phone.kept_bytes();
+    phone.put("phone's", &film).unwrap();
+    assert!(phone.kept_bytes() < had + (20 << 20), "the phone uses what was entered");
+    w.c.give_up(&parts).unwrap();
+    assert!(!w.c.let_go(9).unwrap());
+    phone.sync().unwrap();
+    for _ in 0..3 {
+        w.c.let_go(9).unwrap();
+        phone.sync().unwrap();
+    }
+    let (_d, r) = fresh_reader(&mut w);
+    assert!(r.get("phone's").unwrap() == film);
+    assert!(phone.get("phone's").unwrap() == film);
+}
+
+// Neither given up nor tried again: after a day, not before; and never one
+// that is under way, however long it takes
+#[test]
+fn parts_of_a_file_never_tried_again_go_after_a_day() {
+    use commonty_storage::client::{take_reader_noted, Parts, TakeStep};
+    let mut w = world(3);
+    let film = data(80 << 20, 95);
+    assert!(upload(&mut w.c, "film", Breaks(&film[..70 << 20]), &Parts::new().unwrap()).is_err());
+    w.c.flush().unwrap();
+    w.c.clock = Some(1_000_000 + 86_399);
+    assert!(!w.c.parts_due());
+    w.c.clock = Some(1_000_000 + 86_400);
+    assert!(w.c.parts_due());
+    w.c.let_go(9).unwrap();
+    assert!(!w.c.parts_due() && w.c.cat.bundles.is_empty());
+    let mut n = 0;
+    let slow = Parts::new().unwrap();
+    take_reader_noted("slow", &film[..], true, &slow, &mut |step: &mut TakeStep<'_>| {
+        n += 1;
+        step(&mut w.c)?;
+        if n == 8 {
+            w.c.flush()?;
+            w.c.clock = Some(1_000_000 + 9 * 86_400);
+            assert!(!w.c.parts_due() && !w.c.let_go(9)?);
+        }
+        Ok(())
+    }).unwrap();
+    assert!(w.c.get("slow").unwrap() == film);
+}
+
+// A mark whose bundle is gone from everywhere: it says so in words the app
+// knows, and read again from its start the file goes in
+#[test]
+fn a_part_that_is_gone_is_read_again() {
+    use commonty_storage::client::{take_reader_noted, Parts, TakeStep, CLEANED_UP};
+    let mut w = world(3);
+    let (film, parts, mut n) = (data(12 << 20, 96), Parts::new().unwrap(), 0);
+    let out = take_reader_noted("film", &film[..], true, &parts, &mut |step: &mut TakeStep<'_>| {
+        n += 1;
+        if n == 6 {
+            let ids: Vec<_> = w.c.cat.bundles.keys().copied().collect();
+            for id in ids {
+                w.c.cat.bundles.remove(&id);
+                w.c.cat.chunks.retain(|_, l| l.bundle != id);
+            }
+        }
+        step(&mut w.c)
+    });
+    assert!(n >= 6 && out.unwrap_err().to_string().ends_with(CLEANED_UP));
+    upload(&mut w.c, "film", &film[..], &parts).unwrap();
+    assert!(w.c.get("film").unwrap() == film);
+}
+
+// A bundle is gone, and what was in it is stored again in another: a device
+// that knew the old one reads the file from the new one, whichever of the two
+// has the lower name
+#[test]
+fn what_is_stored_again_after_a_cleanup_is_read_by_the_other_devices() {
+    for i in 0..8 {
+        let mut w = world(3);
+        let (_p, mut phone) = other_device(&w, "phone");
+        let bytes = data(300_000, 200 + i);
+        w.c.put("notes", &bytes).unwrap();
+        w.c.sync().unwrap();
+        phone.sync().unwrap();
+        w.c.purge("notes", "notes").unwrap();
+        w.c.gc().unwrap();
+        phone.sync().unwrap();
+        assert_eq!(w.c.gc().unwrap().deleted, 1);
+        phone.sync().unwrap();
+        w.c.put("notes", &bytes).unwrap();
+        w.c.sync().unwrap();
+        phone.sync().unwrap();
+        assert!(phone.get("notes").unwrap() == bytes, "time {i}");
+    }
 }
