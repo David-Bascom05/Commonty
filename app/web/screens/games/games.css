@@ -144,6 +144,7 @@
 .games-page .unheard p { margin: 0; max-width: none; flex: 1; }
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
+.games-page .mod-id { max-width: 480px; }
 .games-page .row.known { margin-top: 0; }
 /* a terminal (shared/terminal), for reading: the command line is below it */
 .games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */

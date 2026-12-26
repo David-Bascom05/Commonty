@@ -697,7 +697,7 @@ function modById(s, g, kept, changed) {
     } catch (e) { fail(e); }
   });
   field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } });
-  return el("div", { className: "row addmember" }, field, add);
+  return el("div", { className: "addmember mod-id" }, field, add);
 }
 
 function modsSection(s, again) {
