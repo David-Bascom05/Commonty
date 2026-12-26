@@ -18,8 +18,8 @@
 .doc-page { flex: none; width: 100%; display: flex; flex-direction: column; gap: 14px; }
 .doc-page h1 { margin: 0; font-size: var(--t-xl); }
 /* the numbers stay inside the text's edge as it grows */
-.doc-page .md :is(ul, ol) { padding-left: 1.6em; }
-.doc-page .md :is(code, pre code) { font-size: .9em; line-height: 1.5; } /* of the text around it, which grows with the window */
+.doc-page .md ul, .doc-page .md ol { padding-left: 1.6em; }
+.doc-page .md code, .doc-page .md pre code { font-size: .9em; line-height: 1.5; } /* of the text around it, which grows with the window */
 .doc-page .md img { max-width: 100%; border: 1px solid var(--line-soft); border-radius: var(--r); }
 .doc-link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
 .docs-page .doc-main c-button.doc-all { display: none; }
@@ -64,7 +64,7 @@
 @media (min-width: 2220px) {
   .doc-page .md { display: block; }
   .doc-page .md > * + * { margin-top: 14px; }
-  .doc-page .md > :is(h2, h3) { display: flow-root; }
+  .doc-page .md > h2, .doc-page .md > h3 { display: flow-root; }
   .doc-page .md > p:has(> img:only-child) { float: right; clear: right; width: min(960px, 62%); margin: 0 0 16px 32px; }
 }
 @media (pointer: coarse) { .doc-list .leaf { min-height: 44px; } }
