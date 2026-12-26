@@ -609,10 +609,11 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
 }
 
+type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 // A phone with a gallery (photos_phone.rs), and what it says of itself
 struct APhone { dir: tempfile::TempDir, listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, now: std::sync::Mutex<crate::photos_phone::Now>, lists: std::sync::atomic::AtomicUsize,
     // told of the next file opened, which waits for an answer
-    opened: Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>> }
+    opened: Arc<std::sync::Mutex<Option<Told>>> }
 impl APhone {
     fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
         std::fs::write(self.dir.path().join(name), bytes).unwrap();
