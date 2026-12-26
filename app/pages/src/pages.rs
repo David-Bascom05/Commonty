@@ -42,6 +42,8 @@ pub struct Pages {
     // the window's blocks whose text went into a block of its own, until it reads the page
     placed: HashMap<(DocId, String), String>,
     pub prefs: Prefs,
+    // each page's dates that remind, as of that version of it
+    reminds: HashMap<DocId, (Vec<u8>, Vec<dates::Reminds>)>,
     last: Option<String>,
     // documents changed since they were last journaled
     touched: Vec<DocId>,
@@ -125,7 +127,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), reminds: HashMap::new(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section

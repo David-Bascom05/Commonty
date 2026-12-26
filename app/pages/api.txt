@@ -62,6 +62,7 @@ crate::pages::comments: impl Pages
 crate::pages::comments: pub const MAX_COMMENT: usize
 crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
 crate::pages::copy: impl Pages
+crate::pages::dates: impl Pages
 crate::pages::db: impl Pages
 crate::pages::db: pub const MAX_CELL: usize
 crate::pages::db: pub const MAX_COLUMNS: usize

@@ -47,6 +47,8 @@ let holding = 0;
 let drawn = {};
 const edits = sender(async (command) => {
   const r = await ask(command);
+  // (what it reminds of may be another now)
+  dispatchEvent(new Event("commonty-dates"));
   // something went into a block of its own: it is shown
   if (r.put) takeLater();
   return r;
@@ -1558,7 +1560,7 @@ export const pages = {
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
-        if (p.at) { view.ed.focusAt(p.at.block, 0); document.getElementById("view").scrollTop = p.at.top; }
+        if (p.at) { view.ed.focusAt(p.at.block, 0); if (p.at.top !== undefined) document.getElementById("view").scrollTop = p.at.top; }
       });
     }).catch((e) => {
       wrap.querySelector(".pmain").replaceChildren(el("div", { className: "empty", text: "Pages could not be read" }));

@@ -32,23 +32,36 @@ fn reminding(b: &Block, out: &mut Vec<String>) {
     for c in &b.children { reminding(c, out); }
 }
 
+/// A line that reminds: its block, its first words, the date
+pub(super) type Reminds = (String, String, String);
+
 impl Pages {
     /// Every date that reminds, with its page and the words of its line: the window
-    /// keeps the time, as the clock is the reader's
-    pub(super) fn reminders(&self) -> Value {
+    /// keeps the time, as the clock is the reader's. A page is only read again once
+    /// it changed
+    pub(super) fn reminders(&mut self) -> Value {
+        let nodes = self.all_nodes();
+        let mut was = std::mem::take(&mut self.reminds);
         let mut all = vec![];
-        for (_, n, _) in self.all_nodes() {
-            let Some(d) = unhex(&n.page).and_then(|id| self.pages.get(&id)) else { continue };
-            for b in d.blocks() {
-                let mut dates = vec![];
-                reminding(&b, &mut dates);
-                if dates.is_empty() { continue; }
-                let words: String = table::words(&b).join(" ").chars().take(160).collect();
-                all.extend(dates.into_iter().map(|v| json!({ "page": n.page, "title": n.title, "block": b.id, "text": words, "date": v })));
-            }
+        for (_, n, _) in nodes {
+            let Some(id) = unhex(&n.page) else { continue };
+            let Some(d) = self.pages.get(&id) else { continue };
+            let now = d.version();
+            let found = was.remove(&id).filter(|(v, _)| *v == now).unwrap_or_else(|| (now, reminds(d)));
+            all.extend(found.1.iter().map(|(b, words, v)| json!({ "page": n.page, "title": n.title, "block": b, "text": words, "date": v })));
+            self.reminds.insert(id, found);
         }
         json!({ "reminders": all })
     }
+}
+
+fn reminds(d: &Doc) -> Vec<Reminds> {
+    d.blocks().iter().flat_map(|b| {
+        let mut dates = vec![];
+        reminding(b, &mut dates);
+        let words: String = if dates.is_empty() { String::new() } else { table::words(b).join(" ").chars().take(160).collect() };
+        dates.into_iter().map(move |v| (b.id.clone(), words.clone(), v)).collect::<Vec<_>>()
+    }).collect()
 }
 
 #[cfg(test)]

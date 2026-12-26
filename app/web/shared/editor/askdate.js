@@ -5,12 +5,13 @@
 import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
+import "../../kit/notice.js";
 import { popover } from "../../kit/popover.js";
 import "../../kit/select.js";
-import { choices, inDays, read, write } from "./dates.js";
+import { choices, due, inDays, read, write } from "./dates.js";
 
 export function askDate(anchor, { now = "", done }) {
-  const had = read(now), was = had ?? { day: inDays(0), time: "", before: 0 };
+  const had = read(now), was = had ?? { day: inDays(1), time: "", before: 0 };
   const day = el("c-field", { label: "Day", type: "date", value: was.day, required: true });
   const time = el("c-field", { label: "Time", type: "time", value: was.time });
   const remind = el("c-select", { label: "Remind me" });
@@ -20,12 +21,18 @@ export function askDate(anchor, { now = "", done }) {
   };
   offer(was.before);
   const chosen = () => (remind.value === "" ? null : Number(remind.value));
-  time.addEventListener("input", () => offer(chosen()));
+  const value = () => write({ day: day.value, time: time.value.slice(0, 5), before: chosen() });
+  // one that will never come is said here, not found out later
+  const late = el("c-notice", { tone: "warn", text: "That time has passed: there will be no reminder", hidden: true });
+  const look = () => { const at = due(value()); late.hidden = at === null || at > Date.now(); };
+  time.addEventListener("input", () => { offer(chosen()); look(); });
+  day.addEventListener("input", look);
+  remind.addEventListener("change", look);
   const set = (to) => { p.close(); done(to); };
   const p = popover(anchor, { label: "Date", className: "editor-date", body: el("form", { onsubmit: (e) => {
     e.preventDefault();
-    if (read(day.value)) set(write({ day: day.value, time: time.value.slice(0, 5), before: chosen() }));
-  } }, day, time, remind, el("div", { className: "go" },
+    if (read(day.value)) set(value());
+  } }, day, time, remind, late, el("div", { className: "go" },
     had ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null,
     el("c-button", { label: "Set date", size: "tiny", type: "submit" }))) });
 }

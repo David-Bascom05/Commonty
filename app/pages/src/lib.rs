@@ -111,6 +111,8 @@ impl PagesExt for Device {
         // while the client or a box is waited for: an edit gets to them, and
         // to the disk, whatever else goes on
         while !s.memory(|d: &mut Docs| d.0.is_some()).ok_or("locked")? {
+            // (asked in every app: no reason to open the documents)
+            if action["do"] == "reminders" { return Ok(json!({ "reminders": [], "shut": true })); }
             match self.with_client_away(|c| open_with(self.dir.join("pages"), c)) {
                 Some(o) => { let o = o?; s.memory(|d: &mut Docs| { d.0.get_or_insert(o); }).ok_or("locked")?; }
                 None if begun.elapsed() > OPEN_WAIT => return Err("Pages is busy, try again".into()),
