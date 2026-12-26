@@ -243,6 +243,16 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(files, &paths)
         }
+        // (lib.rs keeps their paths)
+        #[cfg(not(target_os = "android"))]
+        Mail::AttachDropped { files } => {
+            use commonty_app_pages::attach::PageFilesExt;
+            let paths = device.page_files_take_dropped();
+            if paths.iter().any(|p| p.is_dir()) {
+                return Err("a folder cannot be attached".into());
+            }
+            device.attach(files, &paths)
+        }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
         Mail::Attach { files } => {

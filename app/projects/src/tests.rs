@@ -171,6 +171,20 @@ fn a_team_its_money_and_the_timer_are_there_after_a_lock() {
 }
 
 #[test]
+fn a_change_is_kept_at_once_while_a_sync_holds_the_storage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let t = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "" })).unwrap());
+    let sync = commonty_app_device::testing::hold_client(&d);
+    ask(&d, json!({ "do": "create", "team": t, "title": "roof" })).unwrap();
+    // the sync still has it: there after a lock all the same
+    again(&d);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
+    drop(sync);
+    assert_eq!(titles(&d, &t), ["roof".to_string()].into());
+}
+
+#[test]
 fn another_devices_changes_come_in_and_its_numbers_are_not_given_again() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
@@ -289,10 +303,14 @@ fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
     let (mut a, mut b) = (Personal::default(), Personal::default());
     a.set_sub("one", true, 10);
     b.set_sub("two", true, 20);
-    You::read(d.saves(APP)).save(a.to_bytes()).unwrap();
-    // the other's is the newer, by the seconds storage tells them apart by
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    typed_elsewhere(&d, YOU, &b.to_bytes());
+    // a sync has the client: this device's text is kept beside storage, and the
+    // sync brings the other's, the newer by the seconds storage tells them apart by
+    d.with_client_mut(|c| {
+        commonty_app_device::saves::folder(&d.storage_dir()).save(APP, YOU, &a.to_bytes(), None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        c.put_on(YOU, &b.to_bytes(), None).map(drop).map_err(|e| e.to_string())
+    })
+    .unwrap();
     let was = d.saves(APP).read(YOU).unwrap().unwrap();
     assert!(!was.stamp.waits() && was.others.len() == 1 && was.others[0].stamp.waits(), "the other's first, this device's beside it");
     let mut you = You::read(d.saves(APP));
