@@ -282,7 +282,8 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
-        "from": ready.and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
+        // a song put in by hand is not of what the rest plays from
+        "from": ready.filter(|_| !s.by_hand).and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
         "error": s.last_error.map(|(_, e)| e),
@@ -877,6 +878,23 @@ impl MusicExt for Device {
                 if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
                 Ok(status_json(&p, Some(&sitting)))
             }
+            // songs into the queue, after the one that plays (`next`) or after the last: `tracks`, or the
+            // record `id` of `source`. With no queue they are one, and play
+            Some("enqueue") => {
+                let shelf = shelf(self, &sitting)?;
+                let refs = if action["id"].is_string() {
+                    let (page, songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                    crate::catalogue::ready(&page, &songs, None, &sitting)?.0
+                } else {
+                    let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
+                    to_play(&ids, 0, &o.lib, &shelf, &sitting)?.0
+                };
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
+                let p = player()?;
+                if p.snapshot().queue.is_empty() { p.set_queue_since(queue, 0, pressed) } else { p.insert(queue, action["next"] == true) }.map_err(refused)?;
+                keep_queue(self, o.lib.clone(), p.snapshot().queue.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect());
+                Ok(status_json(&p, Some(&sitting)))
+            }
             // opens no output: the page says it before anything plays
             Some("control") if action["op"] == "volume" => {
                 let to = action["to"].as_u64().ok_or("no volume")?.min(100) as u8;
@@ -893,7 +911,16 @@ impl MusicExt for Device {
                     Some("next") => p.next(),
                     Some("previous") => p.previous(),
                     // to a place in the queue, whatever its songs are from
-                    Some("jump") => p.play_ref(p.snapshot().queue.get(action["at"].as_u64().ok_or("no place")? as usize).ok_or("that song is not in the queue")?),
+                    Some("jump") => p.play_item(action["at"].as_u64().ok_or("no place")? as usize),
+                    // `at`: the place in the play order the person saw song `track` at. Gone meanwhile: nothing to do
+                    Some(op @ ("take" | "move")) => {
+                        let at = action["at"].as_u64().ok_or("no place")? as usize;
+                        match p.snapshot().queue.iter().find(|r| Some(r.id.as_str()) == action["track"].as_str()) {
+                            None => Ok(()),
+                            Some(r) if op == "take" => p.take_out(at, r),
+                            Some(r) => p.move_to(at, action["to"].as_u64().ok_or("no place")? as usize, r),
+                        }
+                    }
                     Some("seek") => p.seek(action["ms"].as_u64().unwrap_or(0)),
                     Some("shuffle") => p.set_shuffle(action["on"].as_bool().unwrap_or(false)),
                     Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
