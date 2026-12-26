@@ -647,6 +647,10 @@ pub fn export_with_policy(paths: &[PathBuf], keys: &Keys, destination: &Path,pol
             let relative=Path::new(path);
             if relative.as_os_str().is_empty() || relative.components().any(|c|!matches!(c,Component::Normal(_))) {return Err(Error::Corrupt("unsafe recovery filename"));}
             let target=destination.join(format!("{:016x}-{:016x}",version.id.device,version.id.seq)).join(relative);
+            // a folder's own entry: it has no bytes to bring back
+            if crate::client::is_folder_entry(&version.path) {
+                fs::create_dir_all(&target)?;restored+=1;versions.insert(version.id,(digest,true));continue;
+            }
             fs::create_dir_all(target.parent().unwrap())?;
             let mut options=OpenOptions::new();options.write(true).create_new(true);
             #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
