@@ -3,7 +3,7 @@
 // sent is held in memory, never stored, until it is answered for or three
 // minutes are over. The site is always the browser's own record of who is asking
 importScripts("settings.js");
-const { settings } = globalThis.chosen;
+const { settings, notOn } = globalThis.chosen;
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
 const waiting = new Map();
@@ -38,6 +38,8 @@ const fits = async (site, code, person = false) => {
 };
 // a new password, to be shown and filled after a press
 const made = (symbols, person = false) => ask({ do: "passwords.make", length: 20, symbols }, person);
+// a site where a person wants nothing offered: only what they ask for themselves
+const quiet = async (site) => (await settings()).notOn.includes(new URL(site).host);
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -72,7 +74,7 @@ async function arrived(tab, document, site) {
     if (did === true) { filled(tab, g.id, site, g.code && !wants.code); expect(tab, document, site); }
   }
 }
-const expect = (tab, document, site) => { if (next.get(tab)?.site === site) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
+const expect = async (tab, document, site) => { if (next.get(tab)?.site === site && !await quiet(site)) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
 
 // a page's frame, or the menu's own
 chrome.runtime.onMessage.addListener((m, from, answer) => {
@@ -95,7 +97,8 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // the login just filled here, whose code this is: that one alone
     const of = code && next.get(from.tab.id)?.site === site ? next.get(from.tab.id).id : null;
     if (of) drop(next, from.tab.id);
-    const first = make ? made(true) : fits(site, code).then((v) => {
+    // on a site to be left alone the app is not asked
+    const first = quiet(site).then((no) => no && m.asked !== true ? { why: "quiet" } : make ? made(true) : fits(site, code)).then((v) => {
       const its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
     });
@@ -107,7 +110,11 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     });
     return true;
   } else if (m.do === "sent") {
-    if (origin(from.origin) && from.origin === origin(from.tab.url)) login(from.tab.id, from.origin, String(m.user), String(m.password), m.asked === true);
+    if (origin(from.origin) && from.origin === origin(from.tab.url)) {
+      const { origin: site, tab } = from;
+      if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
+      else quiet(site).then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
+    }
   } else if (m.do === "closed") menus.delete(m.token);
   // for the menu alone: the app is not asked, nor told
   else if (m.do === "typed") menus.get(m.token)?.port?.postMessage({ typed: String(m.text) });
@@ -149,7 +156,10 @@ function menu(p, token) {
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
   if (at.make) making(p, page, at.first);
   else serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document });
-  p.onMessage.addListener((m) => { if (m.do === "size") page({ do: "size", height: m.height }); });
+  p.onMessage.addListener((m) => {
+    if (m.do === "size") page({ do: "size", height: m.height });
+    else if (m.do === "never") notOn(new URL(at.site).host, true).then(() => page({ do: "close" }));
+  });
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
 }
 
@@ -161,7 +171,7 @@ async function popup(p) {
   const look = async (person) => {
     const v = site ? await fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
     here = v.ok?.logins ?? [];
-    return v;
+    return site ? { ...v, host: new URL(site).host } : v;
   };
   const say = (v) => { try { p.postMessage(v); } catch { /* the popup is gone */ } };
   const page = async (m) => {
@@ -320,6 +330,7 @@ function keep(p, token) {
   p.onMessage.addListener(async (m) => {
     if (m.do === "size") page({ do: "size", height: m.height });
     else if (m.do === "no") end();
+    else if (m.do === "never") { notOn(new URL(s.site).host, true); end(); }
     else if (m.do === "unlock" || m.do === "again") look(true);
     else if (m.do === "open") ask({ do: "passwords.open" }, true);
     else if (m.do === "keep") {

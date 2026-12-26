@@ -8,6 +8,7 @@ const seen = watch(at);
 const press = (m) => (e) => { if (e.isTrusted && seen()) port.postMessage(m()); };
 const size = () => port.postMessage({ do: "size", height: Math.ceil(document.body.getBoundingClientRect().height) });
 const no = () => el("button", { className: "quiet", textContent: "Not now", onclick: press(() => ({ do: "no" })) });
+const never = () => el("button", { className: "quiet never", textContent: "Not on this site", onclick: press(() => ({ do: "never" })) });
 
 const field = (label, value) => {
   const input = el("input", { type: "text", value, spellcheck: false, autocomplete: "off" });
@@ -20,12 +21,12 @@ function question(v) {
   const [nameRow, name] = field("Name", v.host);
   const save = (words, m) => el("button", { className: "go", textContent: words, onclick: press(m) });
   if (v.ok.state === "new") {
-    return [head("Save this login?"), nameRow, userRow, el("footer", {}, no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value })))];
+    return [head("Save this login?"), nameRow, userRow, el("footer", {}, never(), no(), save("Save", () => ({ do: "keep", name: name.value, user: user.value })))];
   }
   const pick = el("select", { ariaLabel: "Login" }, ...v.ok.logins.map((l) => el("option", { value: l.id, textContent: l.user ? `${l.name}, ${l.user}` : l.name })));
   const one = v.ok.logins[0];
   const which = v.ok.logins.length > 1 ? pick : el("p", { textContent: one.user ? `${one.name}, ${one.user}` : one.name });
-  return [head("Save the new password?"), which, el("footer", {}, no(), save("Update", () => ({ do: "keep", id: pick.value, user: v.user })))];
+  return [head("Save the new password?"), which, el("footer", {}, never(), no(), save("Update", () => ({ do: "keep", id: pick.value, user: v.user })))];
 }
 
 port.onMessage.addListener((v) => {
@@ -40,7 +41,7 @@ port.onMessage.addListener((v) => {
       // Passwords is opened in the app: then on from here
       if (v.why === "closed") { go.textContent = "Continue"; go.onclick = press(() => ({ do: "again" })); }
     };
-    at.replaceChildren(el("header", {}, el("img", { src: "icons/32.png", alt: "", width: 24, height: 24 }), el("h1", { textContent: button ? "Save this login?" : "Not saved" })), el("p", { textContent: words }), el("footer", {}, no(), go));
+    at.replaceChildren(el("header", {}, el("img", { src: "icons/32.png", alt: "", width: 24, height: 24 }), el("h1", { textContent: button ? "Save this login?" : "Not saved" })), el("p", { textContent: words }), el("footer", {}, never(), no(), go));
   }
   size();
 });

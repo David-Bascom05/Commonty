@@ -17,6 +17,9 @@ export const STATES = {
   away: ["The Commonty app is not running"],
 };
 
+// the way to be left alone on this site; taken back in the popup's settings
+export const never = (onclick) => el("div", { className: "more" }, el("button", { textContent: "Not on this site", onclick }));
+
 // beside a login in the popup: its parts to copy, for where filling is no help
 const copying = (l, row, pressed) => {
   const part = (words, what) => el("button", { className: "quiet", textContent: words, onclick: (e) => pressed(e, { do: "copy", what, id: l.id, user: l.user }) });

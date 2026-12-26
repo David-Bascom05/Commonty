@@ -10,7 +10,7 @@ tried in it. How ours works: [extension.md](extension.md).
 For passwords alone, today. Each is in the tables below.
 
 1. **Passkeys.** Theirs makes them and signs in with them.
-2. **"Not on this page"**, and choosing what is offered.
+2. **Choosing what is offered**, by kind. "Not on this site" is built.
 3. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
 4. **A code put in without a press.** Theirs fills it after the login; ours
@@ -50,7 +50,7 @@ For passwords alone, today. Each is in the tables below.
 | Sites that belong together share logins | No (an empty list) | Our own list, kept by hand | M | 2 |
 | Ask before filling, chosen per kind of item | Kept (`reprompt`) | The confirm window | S | 2 |
 | Open a site and fill it, in one press | **Built**, at the page it was saved for; https only | – | S | 2 |
-| Hide on this page, and take that back | No | A list in the extension | S | 2 |
+| Hide on this page, and take that back | **Built**, for a whole site | – | S | 2 |
 | Which kinds are offered; the prompt's place; other user names offered in sign-ups | No | Options | S | 2 |
 | Favourites first in the list | Yes | Their order | S | 1 |
 | Drag a field from the popup onto a page | – | Drag, with the same site check | S | 3 |

@@ -730,6 +730,43 @@ test("signs in by itself only once that is chosen", async () => {
   assert.ok(after.url().endsWith("/go"), "off again");
 });
 
+test("not on this site", async () => {
+  await freshCounts();
+  const p = await visit("/");
+  await p.click("#u");
+  let m = await menuUp(p); await wait(300);
+  await shot(p, "never");
+  await m.locator("button", { hasText: "Not on this site" }).click();
+  await until(() => !menuOf(p), "gone");
+  // nothing by itself any more: not the menu, not the question to save; the app is not asked
+  seen = [];
+  await p.click("#p"); await noMenu(p);
+  const q = await visit("/go");
+  await q.fill("#u", "nora"); await q.fill("#p", "made-up-nora"); await q.click("button"); await wait(1000);
+  assert.ok(!barOf(q)); assert.deepEqual(seen, []);
+  // another site is as before, and here what a person asks for still comes
+  const other = await visit("/", "bank.test"); await other.click("#u"); await menuUp(other); await other.keyboard.press("Escape");
+  await p.bringToFront(); await choose(p, "#u", "login"); m = await menuUp(p); assert.ok(await m.locator(".row").count()); await p.keyboard.press("Escape");
+  // from the question to save, on a second site
+  const r = await visit("/go", "shop.test");
+  await r.fill("#u", "sue"); await r.fill("#p", "made-up-sue"); await r.click("button");
+  const b = await barUp(r); await shot(r, "never-save", 200);
+  await b.locator("button", { hasText: "Not on this site" }).click(); await until(() => !barOf(r), "gone");
+  const w = ctx.serviceWorkers()[0], kept = () => w.evaluate(() => chrome.storage.local.get());
+  assert.deepEqual(await kept(), { notOn: ["library.test", "shop.test"] }, "the names of the sites alone");
+  // taken back in the popup: this site, and one of the others
+  const pop = await popupOver(p);
+  assert.ok(await pop.locator(".row").count(), "the popup fills there all the same");
+  await pop.click("#settings"); await until(() => pop.locator("#sites button").count());
+  if (shots) await pop.screenshot({ path: join(shots, "settings-sites.png") });
+  assert.equal(await pop.locator("#here").isChecked(), false);
+  await pop.locator("#here").check();
+  await pop.locator("#sites button").click();
+  await until(async () => !Object.keys(await kept()).length, "nothing kept");
+  await pop.close();
+  await p.click("#p"); await menuUp(p);
+});
+
 test("a new password from the popup", async () => {
   const p = await visit("/join"), w = ctx.serviceWorkers()[0];
   const open = async (over) => { const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#new"); await pop.click("#new"); await until(() => pop.locator("#pw").textContent(), "made"); return pop; };
@@ -973,7 +1010,9 @@ test("started_by_the_browser", async () => {
 // browser's own word and in the files of its profile: settings, no more
 test("what is stored", async () => {
   await setSignIn(true);
-  const p = await visit("/none"), pop = await popupOver(p), w = ctx.serviceWorkers()[0];
+  const p = await visit("/", "left-alone.test"), w = ctx.serviceWorkers()[0], pop = await popupOver(p);
+  await pop.click("#settings"); await until(() => pop.locator("#here").isChecked()); await pop.locator("#here").uncheck();
+  await until(() => w.evaluate(() => chrome.storage.local.get().then((s) => s.notOn?.length === 1)), "kept");
   const kept = async (at) => at.evaluate(async () => {
     const all = {};
     for (const area of ["local", "sync", "session", "managed"]) all[area] = await chrome.storage[area].get(null).catch(() => ({}));
@@ -983,20 +1022,24 @@ test("what is stored", async () => {
     all.cookie = typeof document === "undefined" ? "" : document.cookie;
     return all;
   });
-  const only = { local: { signIn: true }, sync: {}, session: {}, managed: {}, databases: [], caches: [], page: [], cookie: "" };
+  const only = { local: { signIn: true, notOn: ["left-alone.test"] }, sync: {}, session: {}, managed: {}, databases: [], caches: [], page: [], cookie: "" };
   assert.deepEqual(await kept(w), only);
   assert.deepEqual(await kept(pop), only);
   // in its own folders on the disk, in one- and two-byte letters: no login of
   // these tests, no word searched for, no address
   const files = readdirSync(profile, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.parentPath.includes(ID)).map((f) => join(f.parentPath, f.name));
   assert.ok(files.length, "its folder is there");
+  // the names chosen under "Not on this site" may be there, those taken back
+  // too: the browser clears its file later. Whole and in quotes, nothing around
+  const chosen = ["library.test", "shop.test", "left-alone.test"].map((s) => JSON.stringify(s));
   for (const f of files) {
-    const b = readFileSync(f);
+    const b = Buffer.from(chosen.reduce((t, s) => t.replaceAll(s, ""), readFileSync(f, "latin1")), "latin1");
     for (const word of ["made-up", "moreno", "family", "4471", "bank", "library", ".test", "Slow"]) {
       assert.ok(!b.includes(word) && !b.includes(Buffer.from(word, "utf16le")), `${word} in ${f}`);
     }
   }
   // and off, nothing is left of it
+  await pop.locator("#here").check();
   await pop.close(); await p.close();
   await setSignIn(false);
   assert.deepEqual((await kept(w)).local, {});

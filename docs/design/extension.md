@@ -114,8 +114,13 @@ says that the extension can read all that is copied. Not asked for yet.
 
 **Settings** (`settings.js`) are the one thing the extension stores, in the
 browser on this computer: whether it signs in by itself, off until a person
-turns it on in the popup. No login, search or address. A test reads all that
-is stored after every other test, by the browser's word and in its files.
+turns it on in the popup; and the names of the sites where a person pressed
+"Not on this site", as `shop.example`, never a page's address. There no menu,
+code or question to save comes by itself, and the app is not asked; the popup
+and a right-click work as before. It is taken back in the popup's settings;
+the browser clears the name from its file some time later. No login or search
+is kept. A test reads all that is stored after every other test, by the
+browser's word and in its files.
 
 **Signing in by itself**: after a press has filled a form whole, the form's own
 button is pressed. Not when something else there is empty, when more than one
