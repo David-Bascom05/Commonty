@@ -5,6 +5,8 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod icons;
 pub mod passwords;
+/// Reading other managers' files, as the server does (the window walk reads one with it)
+pub use commonty_passwords::import;
 
 /// What this crate adds to the device
 pub mod prelude {

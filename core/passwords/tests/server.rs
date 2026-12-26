@@ -1234,6 +1234,83 @@ fn import_and_export() {
     assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err());
 }
 
+// Somebody who switches from 1Password: an export with every kind of entry (made up,
+// tests/1password), shown, added and read back from the vault. Whatever was typed is there
+#[test]
+fn every_kind_from_1password() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let data = include_str!("1password/export.data.json");
+    let theirs: Value = serde_json::from_str(data).unwrap();
+    let file = commonty_passwords::import::zip::write(&[("export.attributes", br#"{"version":3,"description":"1Password Unencrypted Export","createdAt":1750000000}"#), ("export.data", data.as_bytes()),
+        ("files/docreceipt__receipt.txt", b"receipt"), ("files/doccontract__contract.txt", b"the first"), ("files/docsecond__contract.txt", b"the other")]);
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let _ = sign_in(&d, approve);
+    let preview = || api.screen(&json!({ "do": "importPreview", "file": b64.encode(&file) })).unwrap();
+    let p = preview();
+    let n = |k: &str| p[k].as_u64().unwrap();
+    assert_eq!((p["format"].as_str(), n("count"), n("duplicates"), n("logins"), n("notes"), n("cards"), n("identities"), n("files")), (Some("1Password 1PUX"), 24, 0, 3, 19, 1, 1, 3), "{p}");
+    assert_eq!((&p["folders"], &p["skipped"]), (&json!(["Personal", "Bakery"]), &json!([])));
+    let ran = api.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    assert_eq!((ran["added"].as_u64(), ran["files"].as_u64(), &ran["failed"]), (Some(24), Some(3), &json!([])));
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let ours = list["items"].as_array().unwrap();
+    let folder = |name: &str| list["folders"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap()["id"].clone();
+    // every word of theirs is in our entry of that name, in its vault's folder; a number that is a day is there as one
+    fn words(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if !s.is_empty() => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|x| words(x, out)),
+            Value::Object(m) => m.iter().filter(|(k, _)| *k != "file" && *k != "fingerprint" && *k != "keyType" && *k != "reference").for_each(|(_, x)| words(x, out)),
+            _ => {}
+        }
+    }
+    let mut kinds = std::collections::BTreeSet::new();
+    for vault in theirs["accounts"][0]["vaults"].as_array().unwrap() {
+        for it in vault["items"].as_array().unwrap() {
+            kinds.insert(it["categoryUuid"].as_str().unwrap());
+            let (title, d) = (it["overview"]["title"].as_str().unwrap(), &it["details"]);
+            let all: Vec<&Value> = ours.iter().filter(|o| o["name"] == title).collect();
+            assert!(!all.is_empty(), "{title}");
+            assert_eq!(all[0]["folderId"], folder(vault["attrs"]["name"].as_str().unwrap()), "{title}");
+            let mut want = Vec::new();
+            for f in d["sections"].as_array().unwrap().iter().flat_map(|s| s["fields"].as_array().unwrap()) {
+                words(&f["value"], &mut want);
+            }
+            for f in d["loginFields"].as_array().unwrap().iter().filter(|f| f["fieldType"] != "C") {
+                words(&f["value"], &mut want);
+            }
+            for (part, key) in [(&d["passwordHistory"], "value"), (&it["overview"]["urls"], "url")] {
+                want.extend(part.as_array().into_iter().flatten().map(|x| x[key].as_str().unwrap().to_string()));
+            }
+            words(&d["notesPlain"], &mut want);
+            words(&d["password"], &mut want);
+            words(&it["overview"]["tags"], &mut want);
+            let mut held = Vec::new();
+            words(all[0], &mut held);
+            for w in want {
+                assert!(held.iter().any(|h| h.contains(w.trim())), "{title}: {}", w.chars().take(60).collect::<String>());
+            }
+        }
+    }
+    assert_eq!(kinds.len(), 22);
+    let field = |title: &str, name: &str| ours.iter().find(|o| o["name"] == title).unwrap()["fields"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap_or_else(|| panic!("{title}: {name}"))["value"].clone();
+    assert_eq!((field("Passport", "date of birth"), field("Blue card", "valid from"), field("Library card", "member since")), (json!("1955-01-01"), json!("2026-03"), json!("2019-09")));
+    // another entry is named as a person knows it
+    assert_eq!(field("Sign in with the shop", "linked item"), "Corner shop");
+    // two documents of one name are two, each with its own file
+    let mut files: Vec<Vec<u8>> = ours.iter().filter(|o| o["name"] == "Flat contract").map(|o| {
+        let key = format!("files/{}/{}", o["id"].as_str().unwrap(), o["commontyAttachments"][0]["id"].as_str().unwrap());
+        d.host.store.0.lock().unwrap().get(&key).cloned().unwrap()
+    }).collect();
+    files.sort();
+    assert_eq!(files, [b"the first".to_vec(), b"the other".to_vec()]);
+    // the same file again adds nothing
+    let again = preview();
+    assert_eq!((again["count"].as_u64(), again["duplicates"].as_u64()), (Some(0), Some(24)));
+}
+
 #[test]
 fn export_plain_and_protected() {
     let d = device();

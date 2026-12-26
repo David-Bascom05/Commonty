@@ -21,6 +21,45 @@ static HAS: AtomicBool = AtomicBool::new(false);
 // a second login (Cafe), for the walk's arrow keys: the walk asks for it
 static MORE: AtomicBool = AtomicBool::new(false);
 
+// a 1Password export with every kind of entry (made up): read by the app's own import, waiting, and added
+static WAITING: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+static BROUGHT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+const THEIRS: &str = include_str!("../../../core/passwords/tests/1password/export.data.json");
+
+fn import(action: &Value) -> Result<Value, String> {
+    use base64::Engine;
+    use commonty_app_passwords::import;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    match action["do"].as_str() {
+        Some("walk_1pux") => Ok(json!({ "file": b64.encode(import::zip::write(&[("export.data", THEIRS.as_bytes()), ("files/docreceipt__receipt.txt", b"receipt"),
+            ("files/doccontract__contract.txt", b"the first"), ("files/docsecond__contract.txt", b"the other")])) })),
+        Some("importPreview") => {
+            let file = b64.decode(action["file"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+            let had = BROUGHT.lock().unwrap().clone();
+            let (parsed, dups) = import::without_duplicates(import::parse_any(&file, action["password"].as_str(), None, None)?, &had);
+            let mut shown = parsed.summary(dups);
+            shown["token"] = "walk".into();
+            *WAITING.lock().unwrap() = parsed.items.into_iter().enumerate().map(|(n, e)| {
+                let mut r = e.record;
+                r["id"] = format!("55555555-5555-4555-8555-{n:012}").into();
+                r["editable"] = true.into();
+                r["revisionDate"] = "2026-12-22T10:00:00.000Z".into();
+                r["folderId"] = e.folder.into();
+                r["commontyAttachments"] = e.files.iter().enumerate().map(|(i, (name, b))| json!({ "id": format!("a{i}"), "fileName": name, "size": b.len() })).collect::<Vec<_>>().into();
+                r
+            }).collect();
+            Ok(shown)
+        }
+        _ => {
+            let new = std::mem::take(&mut *WAITING.lock().unwrap());
+            let files: usize = new.iter().map(|r| r["commontyAttachments"].as_array().map_or(0, Vec::len)).sum();
+            let added = new.len();
+            BROUGHT.lock().unwrap().extend(new);
+            Ok(json!({ "added": added, "files": files, "failed": [], "failedCount": 0 }))
+        }
+    }
+}
+
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
 pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
@@ -43,6 +82,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
                 DRAFTS.lock().unwrap().clear();
                 OPEN.store(false, Ordering::SeqCst);
                 HAS.store(false, Ordering::SeqCst);
+                BROUGHT.lock().unwrap().clear();
             }
             Ok(view())
         }
@@ -81,6 +121,8 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         }
         "counts" => Ok(json!({ "saves": SAVES.load(Ordering::SeqCst), "lastId": LAST_ID.lock().map(|g| g.clone()).unwrap_or_default(), "lastName": LAST_NAME.lock().map(|g| g.clone()).unwrap_or_default() })),
         "items" if OPEN.load(Ordering::SeqCst) && BREAK_ITEMS.swap(false, Ordering::SeqCst) => Err("the list could not be read".into()),
+        "walk_1pux" => import(action),
+        "importPreview" | "importRun" if OPEN.load(Ordering::SeqCst) => import(action),
         "emergency" => Ok(json!({ "available": false })),
         // the first use holds nothing; a login saved is the walk's one item, Bank
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
@@ -97,7 +139,13 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
                     "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
                     "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
             }
-            Ok(json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }], "shared": [], "revision": 1 }))
+            let brought = BROUGHT.lock().unwrap().clone();
+            let mut folders = vec![json!({ "id": "f1", "name": "Family" })];
+            for f in ["Personal", "Bakery"].into_iter().filter(|_| !brought.is_empty()) {
+                folders.push(json!({ "id": f, "name": f }));
+            }
+            items.extend(brought);
+            Ok(json!({ "items": items, "folders": folders, "shared": [], "revision": 1 }))
         }
         // a login saved (the walk keeps nothing: the list is the same Bank after it) and no Sends yet
         "save" if OPEN.load(Ordering::SeqCst) && FAIL_SAVE.load(Ordering::SeqCst) => Err("the save could not be made".into()),

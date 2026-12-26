@@ -269,8 +269,11 @@ crate::import: impl Entry :: pub fn new(record: Value, folder: Option<String>) -
 crate::import: impl Parsed
 crate::import: impl Parsed :: pub fn folders(&self) -> Vec<String>
 crate::import: impl Parsed :: pub fn push(&mut self, e: Entry) -> Result<(), String>
+crate::import: impl Parsed :: pub fn summary(&self, duplicates: usize) -> Value
 crate::import: pub const MOST_FILE: usize
 crate::import: pub const MOST_ITEMS: usize
+crate::import: pub const MOST_LINE: usize
+crate::import: pub const MOST_NOTES: usize
 crate::import: pub fn fingerprint(r: &Value) -> String
 crate::import: pub fn login(name: &str, url: &str, user: &str, pass: &str, notes: &str, totp: &str) -> Value
 crate::import: pub fn note(name: &str, notes: &str) -> Value

@@ -4,6 +4,7 @@ crate: pub fn register()
 crate: pub mod icons
 crate: pub mod passwords
 crate: pub mod prelude
+crate: pub use commonty_passwords::import
 crate::icons: impl Fetch for Web
 crate::icons: impl Resolver for PublicOnly
 crate::icons: pub struct Web

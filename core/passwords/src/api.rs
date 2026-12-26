@@ -415,18 +415,9 @@ impl Api {
                 let parsed = crate::import::parse_any(&file, action["password"].as_str(), keyfile.as_deref(), mapping.as_ref())?;
                 let existing: Vec<Value> = o.vault.items.values().cloned().collect();
                 let (parsed, dups) = crate::import::without_duplicates(parsed, &existing);
-                let kinds = |t: i64| parsed.items.iter().filter(|e| e.record["type"] == t).count();
-                let summary = json!({
-                    "format": parsed.format, "count": parsed.items.len(), "duplicates": dups,
-                    "logins": kinds(1), "notes": kinds(2), "cards": kinds(3), "identities": kinds(4),
-                    "files": parsed.items.iter().map(|e| e.files.len()).sum::<usize>(),
-                    "passkeys": parsed.items.iter().map(|e| e.record["login"]["fido2Credentials"].as_array().map_or(0, Vec::len)).sum::<usize>(),
-                    "folders": parsed.folders(), "skipped": parsed.skipped.iter().take(20).collect::<Vec<_>>(), "skippedCount": parsed.skipped.len(),
-                    "names": parsed.items.iter().take(8).map(|e| e.record["name"].clone()).collect::<Vec<_>>(),
-                });
+                let mut summary = parsed.summary(dups);
                 let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
                 o.staged = Some(Staged { token: token.clone(), parsed });
-                let mut summary = summary;
                 summary["token"] = token.into();
                 return Ok(summary);
             }

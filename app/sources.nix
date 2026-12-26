@@ -30,6 +30,8 @@
   ../core/photos/render/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
   ../core/passwords/pages
+  # the made-up 1Password export the window walk brings in (walk_passwords.rs)
+  ../core/passwords/tests/1password
   # named by the storage crate's manifest, so cargo wants the file
   ../core/storage/store/tests/scale_pins.rs
 ]

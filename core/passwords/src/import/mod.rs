@@ -16,6 +16,9 @@ use serde_json::{json, Value};
 /// Limits (passwords.md, Import)
 pub const MOST_FILE: usize = 50 * 1024 * 1024;
 pub const MOST_ITEMS: usize = 100_000;
+/// characters of a name, a username, a password; of the notes
+pub const MOST_LINE: usize = 10_000;
+pub const MOST_NOTES: usize = 1_000_000;
 
 /// One item to add: a plain record, its folder by name, its attachments
 #[derive(Debug, Clone, PartialEq)]
@@ -64,29 +67,38 @@ impl Parsed {
         self.items.push(e);
         Ok(())
     }
-}
 
-fn clip(s: &str) -> String {
-    s.chars().take(10_000).collect()
+    /// What the member is shown before anything is written
+    pub fn summary(&self, duplicates: usize) -> Value {
+        let kinds = |t: i64| self.items.iter().filter(|e| e.record["type"] == t).count();
+        json!({
+            "format": self.format, "count": self.items.len(), "duplicates": duplicates,
+            "logins": kinds(1), "notes": kinds(2), "cards": kinds(3), "identities": kinds(4),
+            "files": self.items.iter().map(|e| e.files.len()).sum::<usize>(),
+            "passkeys": self.items.iter().map(|e| e.record["login"]["fido2Credentials"].as_array().map_or(0, Vec::len)).sum::<usize>(),
+            "folders": self.folders(), "skipped": self.skipped.iter().take(20).collect::<Vec<_>>(), "skippedCount": self.skipped.len(),
+            "names": self.items.iter().take(8).map(|e| e.record["name"].clone()).collect::<Vec<_>>(),
+        })
+    }
 }
 
 fn opt(s: &str) -> Value {
     let s = s.trim();
-    if s.is_empty() { Value::Null } else { Value::String(clip(s)) }
+    if s.is_empty() { Value::Null } else { Value::String(s.to_string()) }
 }
 
 /// A login, as the apps' own layout has it
 pub fn login(name: &str, url: &str, user: &str, pass: &str, notes: &str, totp: &str) -> Value {
-    let uris: Vec<Value> = url.split_whitespace().filter(|u| !u.is_empty()).take(20).map(|u| json!({ "uri": clip(u), "match": null })).collect();
+    let uris: Vec<Value> = url.split_whitespace().map(|u| json!({ "uri": u, "match": null })).collect();
     json!({
-        "type": 1, "name": clip(if name.trim().is_empty() { "--" } else { name.trim() }), "notes": opt(notes), "favorite": false, "reprompt": 0,
+        "type": 1, "name": if name.trim().is_empty() { "--" } else { name.trim() }, "notes": opt(notes), "favorite": false, "reprompt": 0,
         "login": { "username": opt(user), "password": opt(pass), "totp": opt(totp), "uris": uris },
         "fields": [], "folderId": null,
     })
 }
 
 pub fn note(name: &str, notes: &str) -> Value {
-    json!({ "type": 2, "name": clip(if name.trim().is_empty() { "--" } else { name.trim() }), "notes": opt(notes), "favorite": false, "reprompt": 0, "secureNote": { "type": 0 }, "fields": [], "folderId": null })
+    json!({ "type": 2, "name": if name.trim().is_empty() { "--" } else { name.trim() }, "notes": opt(notes), "favorite": false, "reprompt": 0, "secureNote": { "type": 0 }, "fields": [], "folderId": null })
 }
 
 /// A value without its empty parts, so a record an app saved (with its
@@ -124,13 +136,25 @@ pub fn fingerprint(r: &Value) -> String {
 }
 
 /// `parsed` without what `existing` (the records already stored) holds, and
-/// without repeats inside the file; how many were skipped
+/// without repeats inside the file; how many were skipped. Two that read the
+/// same but bring other files are two: a scan is all that tells some apart
 pub fn without_duplicates(parsed: Parsed, existing: &[Value]) -> (Parsed, usize) {
-    let mut seen: std::collections::HashSet<String> = existing.iter().map(fingerprint).collect();
+    use sha2::Digest;
+    // what is stored has these files, by name and size
+    let mut stored: std::collections::HashMap<String, Vec<Vec<(String, u64)>>> = Default::default();
+    for r in existing {
+        let files = r["commontyAttachments"].as_array().map(|a| a.iter().map(|f| (f["fileName"].as_str().unwrap_or_default().to_string(), f["size"].as_u64().unwrap_or(0))).collect()).unwrap_or_default();
+        stored.entry(fingerprint(r)).or_default().push(files);
+    }
+    let mut seen = std::collections::HashSet::new();
     let mut out = Parsed { format: parsed.format, items: Vec::new(), skipped: parsed.skipped };
     let mut dups = 0;
     for e in parsed.items {
-        if seen.insert(fingerprint(&e.record)) {
+        let print = fingerprint(&e.record);
+        let there = stored.get(&print).is_some_and(|all| all.iter().any(|has| e.files.iter().all(|(n, b)| has.iter().any(|(m, s)| m == n && *s == b.len() as u64))));
+        let mut files: Vec<_> = e.files.iter().map(|(n, b)| (n.clone(), sha2::Sha256::digest(b).to_vec())).collect();
+        files.sort();
+        if !there && seen.insert((print, files)) {
             out.items.push(e);
         } else {
             dups += 1;
@@ -142,6 +166,27 @@ pub fn without_duplicates(parsed: Parsed, existing: &[Value]) -> (Parsed, usize)
 /// Whatever file it is, by its first bytes: KeePass, a zip (1Password's or
 /// Bitwarden's), JSON (Bitwarden's, Vaultwarden's or Proton Pass's), or CSV
 pub fn parse_any(bytes: &[u8], password: Option<&str>, keyfile: Option<&[u8]>, mapping: Option<&csvs::Mapping>) -> Result<Parsed, String> {
+    let mut p = parse_whole(bytes, password, keyfile, mapping)?;
+    cut(&mut p);
+    Ok(p)
+}
+
+/// A hostile file's endless values are not stored; what is cut is said
+fn cut(p: &mut Parsed) {
+    for e in &mut p.items {
+        let title: String = e.record["name"].as_str().unwrap_or("--").chars().take(100).collect();
+        for (at, what, most) in [("/name", "name", MOST_LINE), ("/login/username", "username", MOST_LINE), ("/login/password", "password", MOST_LINE), ("/login/totp", "one-time code", MOST_LINE), ("/notes", "notes", MOST_NOTES)] {
+            if let Some(Value::String(s)) = e.record.pointer_mut(at) {
+                if let Some((end, _)) = s.char_indices().nth(most) {
+                    s.truncate(end);
+                    p.skipped.push(format!("{title}: its {what} is longer than {most} characters, the rest is left out"));
+                }
+            }
+        }
+    }
+}
+
+fn parse_whole(bytes: &[u8], password: Option<&str>, keyfile: Option<&[u8]>, mapping: Option<&csvs::Mapping>) -> Result<Parsed, String> {
     if bytes.len() > MOST_FILE {
         return Err(format!("a file is at most {} MB", MOST_FILE / 1_048_576));
     }

@@ -167,6 +167,23 @@ await step("Turn off loses no unfinished entry unasked", async (p) => {
   assert.deepEqual(await p.run("window.__turned[2]"), { do: "turn", on: false, lose: 2 });
 });
 
+// an import: what is left out is named, with why, before it and after it
+await step("an import names what does not come in", async (p) => {
+  await p.run(`(() => { const old = window.__TAURI__.core.invoke; const some = { format: "1Password 1PUX", count: 2, duplicates: 0, logins: 2, notes: 0, cards: 0, identities: 0, files: 0, passkeys: 0, folders: [], names: ["Shop", "Gym"], skipped: ["Shop: its passkey could not be read"], skippedCount: 1, token: "t" };
+    window.__TAURI__.core.invoke = (name, args) => args?.action?.do === "importPreview" ? Promise.resolve(some) : args?.action?.do === "importRun" ? Promise.resolve({ added: 1, files: 0, failed: ["Gym: the disk is full"], failedCount: 1 }) : old(name, args); })()`);
+  await p.run(`import("./app.js").then((m) => m.go("passwordsSettings"))`);
+  const row = `[...document.querySelectorAll("c-row")].find((x) => x.checkVisibility() && x.textContent.includes("Import and export"))`;
+  await p.until(row, "the row");
+  await p.run(`${row}.querySelector("button").click()`);
+  await p.until("document.querySelector('#import-file')", "the page");
+  await p.run(`(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "a.1pux")); document.querySelector("#import-file").files = d.files; window.__press("Show what would be added"); })()`);
+  await p.until("document.querySelector('.import-result details')", "what is left out");
+  assert.match(await p.run("document.querySelector('.import-result').textContent"), /1 could not be read.*its passkey could not be read/);
+  await p.run(`window.__press("Add 2 items")`);
+  await p.until("document.querySelector('.import-result').textContent.includes('Added 1 item')", "added");
+  assert.match(await p.run("document.querySelector('.import-result').textContent"), /1 could not be added.*Gym: the disk is full/);
+});
+
 const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;
 const act = (p, words) => p.run(`(() => { const x = [...document.querySelectorAll(".pw-item c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(words)}); if (!x) throw new Error("no " + ${JSON.stringify(words)}); x.click(); })()`);
 
