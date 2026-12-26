@@ -107,6 +107,8 @@ pub struct Replica<D: Disk, S: Seal> {
     broken: bool,
     /// see [`Replica::keep_own`]
     keeps_own: bool,
+    /// something was appended and not yet synced
+    loose: bool,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -114,7 +116,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: false };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -172,14 +174,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// All held here is on the disk when this returns; an error where any of
     /// it may not be
     pub fn keep(&mut self) -> Result<(), Refused> {
-        if self.broken() || self.pages.sync().is_err() || self.disk.sync().is_err() {
+        if self.broken() || (self.loose && (self.pages.sync().is_err() || self.disk.sync().is_err())) {
             self.broken = true;
             return Err(Refused::Disk);
         }
+        self.loose = false;
         Ok(())
     }
 
     fn append(&mut self, entry: &[u8]) {
+        self.loose = true;
         if !self.broken && self.disk.append(entry).is_err() {
             self.broken = true;
         }
@@ -663,6 +667,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             self.broken = true;
             return Err(Refused::Disk);
         }
+        self.loose = false;
         self.take_own(n, &plain, sealed, batch);
         Ok(n)
     }
@@ -985,6 +990,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.disk.replace(&journal).is_err() {
             self.broken = true;
         }
+        self.loose = false;
     }
 
     /// Own writes that do not count, for a device that must join again with a

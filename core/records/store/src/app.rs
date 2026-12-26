@@ -33,6 +33,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+/// The file of the read copy
+pub(crate) const VIEW: &str = "view";
 /// The table that says which app version may write another
 const TABLES: &str = "_tables";
 const VERSION: &str = "version";
@@ -332,8 +334,8 @@ impl Db {
         let (store, loading, log, view, seen) = match kept {
             Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view, None),
             None => {
-                let store = open()?;
-                let view = copy::save(dir, &keys, &declared, &store)?;
+                let mut store = open()?;
+                let view = copy::save(dir, &keys, &declared, &mut store)?;
                 let log = store.log();
                 let seen = Mark::of(&store, log);
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
@@ -348,8 +350,8 @@ impl Db {
     pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error> {
         let declared = indexes.0;
         let lock = crate::store::lock(dir)?;
-        let (store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
-        let view = copy::save(dir, &keys, &declared, &store)?;
+        let (mut store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
+        let view = copy::save(dir, &keys, &declared, &mut store)?;
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
@@ -385,8 +387,8 @@ impl Db {
     /// Reads from here on what a [`Syncer`] brought
     pub fn refresh(&mut self) -> Result<(), Error> {
         let shared = self.shared()?.clone();
-        let store = shared.lock().unwrap_or_else(|e| e.into_inner());
-        self.follow(&store, BTreeSet::new(), MOST_LAID)
+        let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.follow(&mut store, BTreeSet::new(), MOST_LAID)
     }
 
     fn table_id(table: &Table) -> RecordId {
@@ -433,14 +435,14 @@ impl Db {
         }
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         store.write(ops, time)?;
-        self.follow(&store, touched, MOST_LAID_EDITING)?;
+        self.follow(&mut store, touched, MOST_LAID_EDITING)?;
         Ok(out)
     }
 
     /// Lays what changed over the read copy, keeping both on the device: the
     /// records `wrote` names and those that arrived since it last followed.
     /// With no saying what changed, or too long a list, the copy is built again
-    fn follow(&mut self, store: &Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
+    fn follow(&mut self, store: &mut Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         // a device that joined again writes under its new log
         let log = store.log();
@@ -554,7 +556,9 @@ impl Db {
 mod copy {
     use super::*;
 
-    const FILE: &str = "view";
+    const FILE: &str = VIEW;
+    /// How much of each end of the journal tells it from another of its length
+    const ENDS: u64 = 4096;
 
     /// The image at the head of the file, behind its length. Opened for each
     /// read, so that no file is held while another takes its place
@@ -605,7 +609,16 @@ mod copy {
         let log: LogId = crate::files::log_of(dir).ok()??;
         w.raw(&log);
         for file in [crate::store::journal_path(dir, &log), dir.join("access")] {
-            w.varint(std::fs::metadata(file).map_or(0, |m| m.len()));
+            let mut ends = Vec::new();
+            let mut len = 0;
+            if let Ok(mut f) = std::fs::File::open(file) {
+                len = f.metadata().ok()?.len();
+                (&mut f).take(ENDS).read_to_end(&mut ends).ok()?;
+                f.seek(SeekFrom::Start(len.saturating_sub(ENDS))).ok()?;
+                f.take(ENDS).read_to_end(&mut ends).ok()?;
+            }
+            w.varint(len);
+            w.raw(&commonty_records::hash(&ends));
         }
         for list in [&declared.by_value, &declared.words] {
             w.varint(list.len() as u64);
@@ -674,12 +687,14 @@ mod copy {
     }
 
     /// Builds the copy from the store and keeps it
-    pub(super) fn save(dir: &Path, keys: &Keys, declared: &Declared, store: &Store) -> Result<View<Local>, Error> {
+    pub(super) fn save(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store) -> Result<View<Local>, Error> {
         let image = view::build(store.replica.cells(), declared, &Local(keys.clone()));
         let mut file = Writer::default();
         file.bytes(&image);
         let mut kept = false;
-        if let Some(stamp) = entry(keys, dir, declared, store.log(), &[]) {
+        // on the disk before the copy says it belongs to it
+        let synced = store.replica.keep().is_ok();
+        if let Some(stamp) = synced.then(|| entry(keys, dir, declared, store.log(), &[])).flatten() {
             file.raw(&stamp);
             // a copy not kept only makes the next open slower
             kept = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None).is_ok();
@@ -696,7 +711,10 @@ mod copy {
 
     /// Keeps the changed records after the image, not synced: a lost entry
     /// only makes the next open slower
-    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &Store, touched: &BTreeSet<(String, RecordId)>) {
+    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store, touched: &BTreeSet<(String, RecordId)>) {
+        if store.replica.keep().is_err() {
+            return;
+        }
         let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
         let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return };
         if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(dir.join(FILE)) {

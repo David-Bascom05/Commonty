@@ -623,6 +623,8 @@ impl Syncing<'_> {
         if self.replica.stuck() {
             let dir = self.keys.log_dir(&self.replica.log);
             if self.away(|| able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty())))? {
+                // the read copy is told from its journal's length and ends
+                let _ = std::fs::remove_file(self.dir.join(crate::app::VIEW));
                 match self.replica.rewrite_own() {
                     // what it must see first has not come: at a later sync
                     Ok(()) | Err(Refused::Behind) => {}
