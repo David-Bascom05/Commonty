@@ -42,6 +42,7 @@ crate::games: impl Games :: pub fn take_end(&self, src: &dyn Source)
 crate::games: impl Games :: pub fn take_start(&self, src: &dyn Source) -> bool
 crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn worlds_due(&self, src: &dyn Source) -> bool
+crate::games: impl Heard
 crate::games: impl Live
 crate::games: impl Live :: pub fn new(device: &Device) -> Live
 crate::games: impl Source for Live

@@ -153,6 +153,23 @@ struct Kept {
     configuring: BTreeMap<String, Form>,
 }
 
+impl Heard {
+    /// This look with what an earlier one heard and this one did not ask or
+    /// was not told: a status alone, a box that did not answer, or one that
+    /// left the settings or backups unanswered
+    fn after(mut self, old: Heard, page: bool) -> Heard {
+        if page && self.error.is_none() {
+            if self.settings.is_null() { self.settings = old.settings; }
+            if self.backups.is_null() { self.backups = old.backups; }
+            return self;
+        }
+        // but for who was on
+        let players = if self.error.is_some() { Value::Null } else { old.players };
+        let worlds = if self.worlds.is_null() { old.worlds } else { self.worlds.clone() };
+        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, worlds, ..self }
+    }
+}
+
 /// A new server's settings, waiting for its box
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Form {
@@ -653,16 +670,7 @@ impl Games {
                 st.looking.remove(&id);
                 if let Some(h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
-                    // a look at the status alone keeps what the page heard
-                    let h = if page && h.error.is_none() {
-                        h
-                    } else {
-                        // a status alone, or a box that did not answer: what
-                        // was heard before stays, but for who was on
-                        let players = if h.error.is_some() { Value::Null } else { old.players };
-                        let worlds = if h.worlds.is_null() { old.worlds } else { h.worlds.clone() };
-                        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, worlds, ..h }
-                    };
+                    let h = h.after(old, page);
                     st.heard.insert(id.clone(), h);
                 }
                 // a Join is over once the server says it runs
@@ -2062,6 +2070,17 @@ mod tests {
     #[test]
     fn a_guests_grant_arriving_late_puts_nobody_on_a_new_server() {
         assert!(who_is_on_a_new_server(|_, _| {}, |f, t| f.granted.lock().unwrap().push(t.into())).is_empty());
+    }
+
+    #[test]
+    fn settings_a_box_leaves_unanswered_stay_as_last_heard() {
+        let old = || Heard { settings: json!({ "settings": { "A": "1" } }), backups: json!({ "backups": [] }), players: json!({ "players": ["ana"] }), ..Heard::default() };
+        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after(old(), true);
+        assert_eq!((now.settings, now.backups, now.players), (old().settings, old().backups, json!({ "players": [] })));
+        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after(old(), true);
+        assert_eq!(newer.settings["settings"]["A"], "2");
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(old(), true);
+        assert_eq!((silent.settings, silent.players), (old().settings, Value::Null));
     }
 
     // a box that stops answering takes who is on with it, never what it said
