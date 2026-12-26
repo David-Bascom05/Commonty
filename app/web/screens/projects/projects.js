@@ -1501,7 +1501,7 @@ function createIssue(given = {}, tpl = null) {
   for (const k of ["team", "status", "priority", "assignee", "project", "milestone", "cycle", "estimate", "due", "parent", "template"]) d[k] = start[k] ?? null;
   d.labels = [...(start.labels ?? [])];
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: !tpl, maxLength: 500, value: start.title ?? "" });
-  const desc = longText({ cls: "pj-in-desc", value: start.description ?? "", hint: "Add a description, or press / for commands", label: "Description", open: openSite, fail,
+  const desc = longText({ cls: "pj-in-desc", value: start.description ?? "", hint: "Add a description, or press / for commands", label: "Description", open: openSite, fail, people: () => meta(d.team)?.people ?? [],
     onchange: () => { typed = true; keep(); } });
   const nameIn = tpl ? field("Template name", { value: tpl.name ?? "", autofocus: true }) : null;
 
@@ -1702,7 +1702,7 @@ function drawIssue() {
   const titleIn = growing(el("textarea", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500, rows: 1,
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
     onblur: (e) => { const t = e.target.value.replace(/\s+/gu, " ").trim(); if (t && t !== r.title) setField(ids, "title", t); } }));
-  const desc = description({ text: v.description, open: openSite, fail, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
+  const desc = description({ text: v.description, open: openSite, fail, people: () => m.people, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null),
@@ -1815,7 +1815,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail });
+  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [] });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1853,10 +1853,10 @@ function drawThread(v) {
       el("div", { className: "who" }, face(c.name), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
         c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
-      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite })) })),
+      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people })) })),
   ].sort((a, b) => a.at - b.at);
   // half a comment stays while the page is drawn again around it
-  const box = longText({ cls: "pj-comment-in", hint: "Leave a comment", label: "Comment", value: drafts.get(v.issue.id) ?? "", open: openSite, fail,
+  const box = longText({ cls: "pj-comment-in", hint: "Leave a comment", label: "Comment", value: drafts.get(v.issue.id) ?? "", open: openSite, fail, people: () => m.people,
     onchange: (text) => drafts.set(v.issue.id, text) });
   const send = async () => {
     const t = box.value.trim();
