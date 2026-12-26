@@ -11,11 +11,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // another way. One that the walk does show is a fault too: it is to go
 const NOT_WALKED = [
   // [guide, from, name, how the walk goes]
+  ["apps/computers/delete", "More", "Delete", "deletes no computer"],
+  ["apps/computers/delete", "Restore", "Start", "restores no computer"],
   ["apps/git/compare", "Commits", "Files", "to a pull request's files from Pull requests, as the sentence says"],
+  ["apps/music/playlist-folders", "New folder", "Create", "opens the menu and makes no folder"],
   ["apps/pages/files-and-photos", "File from Files", "Search files", "opens the list of files without typing /file"],
   ["apps/projects/delete-and-undo", "Open", "Restore", "to the deleted issues by Ctrl K"],
   ["apps/projects/gantt", "Set a start", "Duration", "to an issue from a list, not from its bar"],
   ["apps/projects/projects", "Add", "Milestone", "to an issue from a list, not after making a milestone"],
+  ["apps/projects/roadmap", "Target", "Create", "makes no initiative"],
   ["apps/projects/time", "Start timer", "Time", "starts no timer"],
   ["apps/projects/time", "Time", "Stop", "starts no timer"],
   ["start-here/add-a-device", "Add a device", "Scan a code from your computer", "is on one device: this is the other's"],
@@ -129,6 +133,7 @@ function main(files) {
   if (process.env.GUIDE_UNSEEN) console.log(unseen.map((u) => `not on the walk: ${u}`).join("\n"));
   console.log(`guides: ${guides} followed over ${walk.looks.length} screens (${walk.sections.join(", ")}); ${unseen.length} names are on no screen of the walk (GUIDE_UNSEEN=1 lists them)`);
   for (const w of wrong) console.error(`guides: ${w}`);
+  if (wrong.length) console.error("guides: correct the guide; where it is right and the walk goes another way, say so in NOT_WALKED (tests/web/guide-walk.mjs)");
   return wrong.length ? 1 : 0;
 }
 
