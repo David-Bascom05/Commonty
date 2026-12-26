@@ -97,7 +97,11 @@ class Settings extends Kit {
           list.update(text ? { tabs: hits.map((h, i) => ({ key: String(i), label: h.title, note: h.title === h.label ? "" : h.label })), active: undefined } : { tabs: all, active: at.key });
         },
         onenter: () => { if (hits.length) this.pick(0, hits); },
-        onkeydown: (e) => { if (e.key === "ArrowDown") { e.preventDefault(); list.querySelector("button")?.focus(); } } });
+        onkeydown: (e) => {
+          // the key is the search's: it must not go on to what the keyboard is at next
+          if (e.key === "Enter") e.preventDefault();
+          if (e.key === "ArrowDown") { e.preventDefault(); list.querySelector("button")?.focus(); }
+        } });
       box.append(field);
       this.hits = () => (field.value.trim() ? hits : null);
     }
@@ -123,7 +127,9 @@ class Settings extends Kit {
       const row = words.closest("c-row, c-button") ?? words.closest("section") ?? words;
       row.scrollIntoView({ block: "center" });
       row.classList.add("found");
-      row.querySelector("button, input, select, a[href]")?.focus({ preventScroll: true });
+      // the row and not its button, which the key still held would press
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
       return true;
     };
     const late = new MutationObserver(() => { if (look()) late.disconnect(); });
