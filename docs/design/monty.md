@@ -479,11 +479,11 @@ power is needed.
 
 ### On the member's box
 
-Built first, and all there is today (`core/monty/src/short.rs`,
-`app/tauri/src/monty.rs`): the member's own box with a model on it decides
-and answers in one go, when AI is on and "Where AI runs" allows own boxes.
-No other box, device or provider is asked; without such a box the panel says
-what he needs.
+Built first (`core/monty/src/short.rs`, `app/tauri/src/monty.rs`): the
+member's own box with a model on it decides and answers in one go, when AI is
+on and "Where AI runs" allows own boxes. Where none is known to have its
+model, this device's own answers (below). No other box, device or provider is
+asked; with neither the panel says what he needs.
 
 - **The short form.** The model writes plain words, or `[p12]` for a place, or
   `[p12 p7]` when two fit. The first word of an answer is then the first thing
@@ -521,6 +521,42 @@ right page, 14 more offered it as a button, 10 went elsewhere. Known faults:
 the photo backup and Backups' photos are taken for each other, and as he
 answers at once, without thinking first, a fact can be wrong ("Sydney" for
 Australia's capital, asked in German).
+
+### On this device
+
+The model a member already has for AI on this device (Linux so far) answers as
+Monty too, when AI is on and may run here. None is downloaded for him, and
+nothing of a message leaves the device. The network is not waited for: a box
+known by now to have its model goes first, else the device answers.
+
+Small models get the short form's `Names` (`core/monty/src/short.rs`):
+
+- **Places by name**, `[photos.timeline]` for `[p12]`: given bare codes, the
+  2B took them for each other and offered the same three pages at every doubt.
+- **A start of its own**, with more examples of which of his two ways a
+  message is answered. The page open now is not told: he took it for the answer.
+- **No made-up steps.** Where he names a page among his words ("open
+  **photos.import** and choose"), code ends the answer and opens the page.
+
+What was read of the start is kept in the app's memory over a lock: it has
+nothing of the member in it. The engine's process, which has the words, ends.
+
+Measured on four cores at 2.3 GHz without a graphics card, the tool and the
+cases above; the start was tuned on the other half of the cases, and the 40
+fresh questions were written before any answer to them was seen:
+
+| | Qwen3.5 2B | Qwen3.5 4B | gpt-oss-20b, on a box |
+|---|---|---|---|
+| Right page, of 128 | 114 (58 with the box's form) | 117 | 104 |
+| Offered as a button | 3 | 2 | 14 |
+| Elsewhere | 11 | 9 | 10 |
+| Fresh plain questions answered wrong, of 40 | 3 | 0 | not measured |
+| First word of an answer, model ready | 0.5 s | 1.3 s | 1.3 s |
+| First word, model let go meanwhile | 1.3 s | 2.9 s | 9.3 s |
+| The start read, once for each run of the app | 16 to 24 s | 71 s | 37 to 48 s |
+
+The 2B still states wrong facts ("Gold is liquid at room temperature", Genève
+for Switzerland's capital).
 
 ### The guides in the panel
 

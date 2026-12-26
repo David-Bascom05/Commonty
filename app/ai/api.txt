@@ -10,7 +10,9 @@ crate: pub const KEYS: &str
 crate: pub const SETTINGS: &str
 crate: pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate>
 crate: pub fn handle(d: &Device, action: &Value) -> Result<Value, String>
+crate: pub fn on_this_device(d: &Device) -> Option<String>
 crate: pub fn register()
+crate: pub fn run_on_this_device(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate: pub fn tell_through(tell: Tell)
 crate: pub mod boxes
 crate: pub mod endpoint
@@ -26,6 +28,7 @@ crate::boxes: impl Mine
 crate::boxes: impl OfSitting for Known
 crate::boxes: pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String>
 crate::boxes: pub fn candidates(d: &Device) -> Vec<Candidate>
+crate::boxes: pub fn known_own(d: &Device) -> Option<String>
 crate::boxes: pub fn model(d: &Device, id: &str, what: &str) -> Result<Value, String>
 crate::boxes: pub fn own(s: &Sitting) -> Option<String>
 crate::boxes: pub fn run(d: &Device, on: &Candidate, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
