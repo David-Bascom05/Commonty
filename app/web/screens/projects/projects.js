@@ -312,7 +312,8 @@ function draw() {
 function swapAround(nav, main) {
   const wrap = held?.spot.parentElement, live = root.querySelector(":scope > .pj-main > .pj-listwrap");
   if (!live || !wrap || wrap.parentElement !== main) return false;
-  const stay = [...live.children].filter((c) => [...views.values()].some((v) => v.node === c));
+  // those of this page only: hidden rows of others would cost every search and layout
+  const stay = [...live.children].filter((c) => [...views].some(([k, v]) => v.node === c && k.startsWith(`${placeKey()} `)));
   if (!stay.length) return false;
   if (!stay.includes(held.node)) { stay[0].before(held.node); stay.push(held.node); }
   for (const c of stay) putAway(c, c !== held.node);
