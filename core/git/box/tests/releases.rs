@@ -365,7 +365,7 @@ fn sites_in_storage() {
 
     let deploy = |c: &mut Client, turn: u64, branch: &str, pull: Option<u32>, files: &[(&str, &[u8])]| {
         let f = fresh(c);
-        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, at_home: true, again: false };
+        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, at_home: true, after: Default::default(), again: false };
         sites::deploy(c, "blog", &built, &mut &archive(files)[..], TUNNEL, &f)
     };
     let page = |text: &'static str| [("commonty-site/index.html", text.as_bytes()), ("logs/x.txt", b"not the site's")];
@@ -386,9 +386,15 @@ fn sites_in_storage() {
     assert!(deploy(&mut c, 3, "main", None, &[("commonty-site/a.txt", b"x")]).unwrap_err().contains("index.html"));
     // nor what a box of someone else's gave back; a run there that left no site is no fault
     let f = fresh(&mut c);
-    let mut away = |files: &[(&str, &[u8])]| sites::deploy(&mut c, "blog", &Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: false, again: false }, &mut &archive(files)[..], TUNNEL, &f);
+    let mut away = |files: &[(&str, &[u8])]| sites::deploy(&mut c, "blog", &Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: false, after: Default::default(), again: false }, &mut &archive(files)[..], TUNNEL, &f);
     assert!(away(&page("changed on the way")).unwrap_err().contains("someone else's box"));
     assert_eq!(away(&[("logs/x.txt", b"x")]), Ok(None));
+
+    // nor what a job at home made of files a box of someone else's gave it
+    let f = fresh(&mut c);
+    let after = Built { commit: &"c".repeat(40), branch: "main", pull: None, turn: 4, now: 1_004, at_home: true, after: ["build".to_string()].into(), again: false };
+    let said = sites::deploy(&mut c, "blog", &after, &mut &archive(&page("changed on the way"))[..], TUNNEL, &f).unwrap_err();
+    assert!(said.contains("the job build before it ran on someone else's box"), "{said}");
 
     // the other device tells the box, which lacks everything
     let key = |c: &Client| c.device_key().public();

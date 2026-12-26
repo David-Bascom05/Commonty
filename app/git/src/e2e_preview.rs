@@ -42,7 +42,7 @@ fn a_members_preview_opens_on_their_device_and_closes_at_the_lock() {
         .with_client_mut(|c| {
             let f = Fresh::sync(c, 0);
             sites::set_up(c, "garden", "garden--maria", "main", Rules::default(), &f)?;
-            let built = Built { commit: &"c".repeat(40), branch: "beans", pull: Some(2), turn: 1, now: 1_000, at_home: true, again: false };
+            let built = Built { commit: &"c".repeat(40), branch: "beans", pull: Some(2), turn: 1, now: 1_000, at_home: true, after: Default::default(), again: false };
             Ok(sites::deploy(c, "garden", &built, &mut &archive("a draft")[..], TUNNEL, &f)?.ok_or("nothing deployed")?.id)
         })
         .unwrap();

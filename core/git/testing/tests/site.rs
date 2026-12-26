@@ -174,7 +174,7 @@ fn builds_and_their_logs(w: &World) {
         let mut c = fresh_client();
         let fresh = Fresh::sync(&mut c, 0);
         let commit = commit.repeat(40);
-        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, at_home: true, again: false };
+        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, at_home: true, after: Default::default(), again: false };
         sites::deploy(&mut c, "My_Blog", &built, &mut &archive[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap();
     };
     kept("early", "a", siteapp::FILE, "success", 900, &[], "before it");
@@ -358,7 +358,7 @@ fn built_again(w: &World) {
     c.sync().unwrap();
     let mut built = |page: &str, turn: u64| {
         let fresh = Fresh::sync(&mut c, 0);
-        let built = sites::Built { commit: &"e".repeat(40), branch: "main", pull: None, turn, now: turn, at_home: true, again: true };
+        let built = sites::Built { commit: &"e".repeat(40), branch: "main", pull: None, turn, now: turn, at_home: true, after: Default::default(), again: true };
         let id = sites::deploy(&mut c, "My_Blog", &built, &mut &archive(page)[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap().id;
         (id, sites::now(&mut c, "My_Blog").unwrap().unwrap())
     };

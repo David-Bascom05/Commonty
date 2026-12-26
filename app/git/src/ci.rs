@@ -688,6 +688,10 @@ impl Ci<'_> {
     fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8], at_home: bool) -> (String, Option<String>) {
         let Some(mut built) = built_for_site(spec) else { return Default::default() };
         built.at_home = at_home;
+        built.after = match self.run_queue().and_then(|q| q.runs().from_away(spec)) {
+            Ok(away) => away,
+            Err(e) => return (format!("\ncommonty: the site was not deployed: {e}\n"), Some(e)),
+        };
         self.git_ahead(&spec.repo, false);
         let kept = self.git_change(|c| {
             if commonty_git::sites::now(c, &spec.repo)?.is_none() {
@@ -768,7 +772,7 @@ fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git
         ("pull_request", Some(n)) => Some(n.try_into().ok()?),
         _ => return None,
     };
-    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false, again: spec.event == "schedule" };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false, after: Default::default(), again: spec.event == "schedule" };
     (!spec.fork).then_some(built)
 }
 
@@ -1292,6 +1296,7 @@ impl Ci<'_> {
         commonty_ci_client::approve_candidate(&mut attempt, key)?;
         let approval = commonty_control_worker::engine::Approval { result: attempt };
         control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
+        self.run_queue()?.runs().ran_away(&p.spec)?;
         self.keep_artifacts(&p.spec, &artifacts)?;
         self.report_run(&p.spec, passed, commonty_git::runs::report_of(&artifacts).outputs)
     }

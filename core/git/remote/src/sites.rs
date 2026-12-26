@@ -262,6 +262,8 @@ pub struct Built<'a> {
     /// On a box of the owner's own, or on this device. Any other box could
     /// have changed the files, and nothing would show it once they are signed.
     pub at_home: bool,
+    /// Jobs before it in its run that were not: their files may be in it.
+    pub after: BTreeSet<String>,
     /// Built again without a push: kept only if it is not as the newest.
     pub again: bool,
 }
@@ -335,6 +337,9 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
     let Some(pack) = pack(archive, way, built.now, &bundle.0)? else { return Ok(None) };
     if !built.at_home {
         return Err("it was built on someone else's box, and sites are built only on your own".into());
+    }
+    if let Some(job) = built.after.first() {
+        return Err(format!("the job {job} before it ran on someone else's box, and what a site is made of comes only from your own"));
     }
     if !pack.files.contains_key("index.html") {
         return Err("the build left no index.html: check the site's output folder".into());
