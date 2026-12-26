@@ -95,7 +95,9 @@ struct Counted {
     // the member's own star is among what the site serves
     seen: bool,
     whole: bool,
-    // the names it had when this member starred it, but for today's
+    // the names it had when this member starred it, but for today's: none
+    // unless every box said all it holds and all of it was read, as a star for
+    // another repository of that name may be in what is missing
     before: Vec<String>,
 }
 
@@ -147,12 +149,16 @@ fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: 
         let stores = crate::area::Public::of(c, repo).stores;
         let signers = c.signers();
         let mine = |k: &Key| if *k == me { signers.clone() } else { none.clone() };
+        let boxes = c.boxes().iter().filter(|b| !c.removed(b.place)).count();
+        let answered = |under: &str| stores.len() >= boxes && stores.iter().all(|s| s.list(under).is_ok());
         for name in talk::theirs_named(&stores, &h.owner) {
             let mut a = crate::area::Public::at(stores.clone(), &talk::theirs(&h.owner, &name));
             // a star for this repository, and one for another that had or has
             // the name
             let (mut this, mut other) = (false, false);
-            for (_, b) in talk::batches(&mut a) {
+            let (told, read) = (crate::area::Area::names(&mut a, talk::DIR), talk::batches(&mut a));
+            let all_read = read.len() == told.len() && answered(a.base());
+            for (_, b) in read {
                 match talk::open(&b, &h.rid, &me, &mine) {
                     Ok(o) if o.author == me && only(&o.records) == Some(true) => {
                         this = true;
@@ -162,7 +168,7 @@ fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: 
                     Err(_) => other |= talk::says(&b).is_some_and(|r| only(&r) == Some(true)),
                 }
             }
-            if this && !other && name != commonty_git_core::name::repo_key(repo) {
+            if this && !other && all_read && name != commonty_git_core::name::repo_key(repo) {
                 before.push(name);
             }
         }

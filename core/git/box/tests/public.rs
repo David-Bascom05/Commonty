@@ -698,6 +698,27 @@ fn a_star_is_taken_back_under_a_new_name() {
     assert_eq!(w.bobs_list(), [""; 0]);
 }
 
+// Another repository of ann's takes the old name, and bob stars it too. What
+// cannot be read of his stars may be that one: his list keeps it
+#[test]
+fn a_star_that_cannot_be_read_stays_in_the_list() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    w.renamed("tide-clock", "tide-hour");
+    let talk = w.p("box/o").join(hex(&w.names.0["bob"])).join("git/talk").join(hex(&w.names.0["ann"])).join("tide-clock/talk");
+    let there = || std::fs::read_dir(&talk).unwrap().map(|f| f.unwrap().path()).collect::<std::collections::BTreeSet<_>>();
+    let first = there();
+    w.ann.run(&mut w.client("ann"), Action::Create { repo: "tide-clock".into(), description: String::new(), public: true }).unwrap();
+    w.scanner.scan();
+    w.bob_stars("tide-clock", Some(true));
+    let second: Vec<_> = there().difference(&first).cloned().collect();
+    assert_eq!(second.len(), 1);
+    std::fs::write(&second[0], b"harmed").unwrap();
+    w.bob_stars("tide-hour", Some(false));
+    assert_eq!(w.bobs_list(), ["ann/tide-clock"]);
+}
+
 // Private while the list was hidden, and public again: the site knew nothing
 // of it when it was asked, and is asked again
 #[test]
