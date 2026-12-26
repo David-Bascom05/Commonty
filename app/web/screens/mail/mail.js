@@ -677,10 +677,12 @@ function drawPicked() {
 // a finger held on a row picks it; the click that follows is not another
 function held(row, id) {
   let timer = null, took = false;
-  const stop = () => clearTimeout(timer);
+  const stop = () => { clearTimeout(timer); row.classList.remove("held"); };
   row.addEventListener("pointerdown", (ev) => {
     took = false;
-    if (ev.pointerType === "touch") timer = setTimeout(() => { took = true; pickRow(id); }, 450);
+    if (ev.pointerType !== "touch") return;
+    row.classList.add("held");
+    timer = setTimeout(() => { took = true; pickRow(id); }, 450);
   });
   for (const over of ["pointerup", "pointercancel", "pointerleave"]) row.addEventListener(over, stop);
   row.addEventListener("contextmenu", (ev) => { if (took) ev.preventDefault(); });

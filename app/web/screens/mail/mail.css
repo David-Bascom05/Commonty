@@ -159,7 +159,8 @@
 
 @media (max-width: 720px) {
   .cmdbar { display: none; }
-  .msg { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  /* only while a finger is on it: text that cannot be selected is not found */
+  .msg.held { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .picking .list .phone-tabs { display: none; }
   .folders { display: none; }
   .list { width: 100%; border-right: 0; background: var(--ground); }
