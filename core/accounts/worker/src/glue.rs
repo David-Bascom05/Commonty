@@ -43,8 +43,16 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if crate::answers::nothing_here(&path) {
         return Ok(Response::error("not found", 404)?);
     }
-    let users = env.durable_object("USERS")?.get_by_name("users")?;
     let method = req.method().to_string();
+    // certain only where the secret is not there at all: anything else, one
+    // that does not read included, is the object's to answer
+    let seed_bound = !worker::js_sys::Reflect::get(&env, &"ALLOWANCE_SEED".into()).is_ok_and(|v| v.is_undefined());
+    if let Some((status, body)) = crate::answers::no_allowance_key(&method, &path, seed_bound) {
+        let h = Headers::new();
+        h.set("content-type", "application/json")?;
+        return Ok(Response::ok(body)?.with_status(status).with_headers(h));
+    }
+    let users = env.durable_object("USERS")?.get_by_name("users")?;
     if !crate::answers::keepable(&method, &path, url.query()) {
         return users.fetch_with_request(req).await;
     }
