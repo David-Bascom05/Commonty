@@ -245,6 +245,19 @@ impl Recipe {
         Self { markup, ..self }
     }
 
+    /// The size in pixels it leaves of a picture `w` by `h`, and where in the
+    /// turned one that is: left, top, width, height.
+    pub fn frame(&self, w: u32, h: u32) -> (u32, u32, u32, u32) {
+        let (w, h) = if self.turns % 2 == 1 { (h, w) } else { (w, h) };
+        let Some(r) = self.crop else { return (0, 0, w, h) };
+        let one = |at: f32, part: f32, n: u32| {
+            let from = ((at * n as f32).floor().max(0.0) as u32).min(n.saturating_sub(1));
+            (from, ((part * n as f32).round() as u32).clamp(1, (n - from).max(1)))
+        };
+        let ((x, cw), (y, ch)) = (one(r.x, r.w, w), one(r.y, r.h, h));
+        (x, y, cw, ch)
+    }
+
     /// Whether something in it is blurred.
     pub fn blurs(&self) -> bool { self.markup.iter().any(|m| matches!(m, Mark::Blur { .. })) }
 
