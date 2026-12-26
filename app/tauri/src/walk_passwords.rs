@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// the unfinished entries (draft.rs), one for each entry and one for a new entry, kept across the walk's locks
+static DRAFTS: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 // for the walk's saves: a slow one, the list failing once to be read, how many saves came, the id the last one carried
 static SLOW: AtomicBool = AtomicBool::new(false);
 static BREAK_ITEMS: AtomicBool = AtomicBool::new(false);
@@ -34,6 +36,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             let on = action["on"].as_bool().ok_or("on or off")?;
             ON.store(on, Ordering::SeqCst);
             if !on {
+                DRAFTS.lock().unwrap().clear();
                 OPEN.store(false, Ordering::SeqCst);
             }
             Ok(view())
@@ -98,6 +101,19 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "sendSave" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "id": "22222222-2222-4222-8222-222222222222" })),
         "sends" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [] })),
         "items" => Err("Passwords is closed".into()),
+        "draftKeep" if OPEN.load(Ordering::SeqCst) => {
+            let name = action["item"]["id"].as_str().unwrap_or("new").to_string();
+            let mut all = DRAFTS.lock().unwrap();
+            all.retain(|(n, _)| *n != name);
+            all.push((name, action["item"].clone()));
+            Ok(Value::Null)
+        }
+        "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "items": DRAFTS.lock().unwrap().iter().rev().map(|(_, v)| v.clone()).collect::<Vec<_>>() })),
+        "draftDrop" if OPEN.load(Ordering::SeqCst) => {
+            let name = action["id"].as_str().unwrap_or("new");
+            DRAFTS.lock().unwrap().retain(|(n, _)| n != name);
+            Ok(Value::Null)
+        }
         _ => Err("no such Passwords action".into()),
     }
 }
