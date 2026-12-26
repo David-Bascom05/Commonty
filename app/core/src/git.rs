@@ -624,7 +624,8 @@ impl Git {
             Git::Comment { owner, repo: r, number, text } => owner_opt(owner).and(repo(r)).and(number_ok(*number)).and(text_ok(text)).and(if text.trim().is_empty() { Err("say something".into()) } else { Ok(()) }),
             Git::SetIssue { owner, repo: r, number, field, key, value } => owner_opt(owner)
                 .and(repo(r))
-                .and(if matches!(field.as_str(), "state" | "title" | "body" | "label" | "lock" | "draft" | "labelDef" | "edit" | "hide" | "delete" | "resolve") { Ok(()) } else { Err("not something this changes".into()) })
+                .and(if matches!(field.as_str(), "state" | "title" | "body" | "label" | "lock" | "draft" | "labelDef" | "edit" | "hide" | "delete" | "resolve" | "base") { Ok(()) } else { Err("not something this changes".into()) })
+                .and(if field == "base" { at(&Some(value.clone())) } else { Ok(()) })
                 .and(if key.len() <= 255 && !key.chars().any(char::is_control) { Ok(()) } else { Err("not a name".into()) })
                 .and(if field == "title" { title_ok(value) } else { text_ok(value) })
                 .and(if *number == 0 && field != "labelDef" { Err("which issue?".into()) } else { Ok(()) }),
@@ -814,6 +815,8 @@ mod tests {
         assert!(check(r#"{"do":"newIssue","repo":"garden","title":"two\nlines"}"#).is_err());
         assert!(check(r#"{"do":"newIssue","repo":"garden","title":""}"#).is_err());
         assert!(check(r#"{"do":"newPull","repo":"garden","title":"Fix","base":"main","head":"--upload-pack"}"#).is_err());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":2,"field":"base","key":"","value":"stable"}"#).is_ok());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":2,"field":"base","key":"","value":"--upload-pack"}"#).is_err());
         assert!(check(r#"{"do":"comment","repo":"garden","number":0,"text":"x"}"#).is_err());
         assert!(check(r#"{"do":"comment","repo":"garden","number":3,"text":"  "}"#).is_err());
         assert!(check(r#"{"do":"setIssue","repo":"garden","number":3,"field":"state","value":"done"}"#).is_ok());
