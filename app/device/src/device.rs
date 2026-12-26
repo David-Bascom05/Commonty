@@ -416,14 +416,18 @@ impl Lent<'_> {
 impl Drop for Lent<'_> {
     fn drop(&mut self) {
         let changed = self.client.as_mut().map(|c| std::mem::take(&mut c.changed_in)).unwrap_or_default();
+        let t0 = std::time::Instant::now();
         let mut inner = self.device.inner();
+        eprintln!("STEP back: waited for the state {:?}", t0.elapsed());
         // `away` and `lent` are of the sitting now, reset at each lock
         if inner.lock.epoch() == self.epoch {
             inner.away = false;
             inner.lent = false;
             inner.holder = None;
             if let Some(mut c) = self.client.take().filter(|_| inner.lock.is_unlocked()) {
+                let t0 = std::time::Instant::now();
                 self.device.came_back(&mut c, self.epoch);
+                eprintln!("STEP back: came back in {:?}", t0.elapsed());
                 inner.client = Some(c);
             }
         }
@@ -2241,7 +2245,9 @@ impl Device {
             drop(inner);
             return self.client_change(true, by, |c| c.put(name, bytes).map(|_| ()).map_err(|e| self.write_failed(e)));
         }
+        let t0 = std::time::Instant::now();
         let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| self.write_failed(e));
+        eprintln!("STEP state saved to the inbox, the state held, in {:?}", t0.elapsed());
         self.note_unread();
         saved?;
         self.views.wrote(name, bytes.to_vec());
@@ -4707,7 +4713,9 @@ pub(crate) mod tests {
                     order.lock().unwrap().push("sync");
                     put(c, "sent").unwrap();
                     before.store(calls(slow), SeqCst);
+                    let t0 = std::time::Instant::now();
                     let _ = c.sync();
+                    eprintln!("STEP sync() returned after {:?}", t0.elapsed());
                     calls(slow) > before.load(SeqCst)
                 }).unwrap());
                 while if aged { d.aged.load(SeqCst) == 0 } else { calls(slow) <= before.load(SeqCst) } {

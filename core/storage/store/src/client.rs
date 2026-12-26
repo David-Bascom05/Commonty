@@ -1205,6 +1205,7 @@ impl Client {
         let mut n = 0;
         inbox::set_apart(&self.dir)?;
         for name in inbox::items(&self.dir)? {
+            let t0 = std::time::Instant::now();
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
                 continue;
             }
@@ -1232,8 +1233,11 @@ impl Client {
             };
             match taken {
                 Ok(_) => {
+                    let t1 = t0.elapsed();
                     self.save()?;
+                    let t2 = t0.elapsed();
                     self.dir.remove(&at)?;
+                    eprintln!("STEP inbox item: put {:?}, catalog {:?}, removed {:?}", t1, t2 - t1, t0.elapsed() - t2);
                     self.held_saves.remove(&name);
                     n += 1;
                 }

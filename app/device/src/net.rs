@@ -190,6 +190,8 @@ impl Pass {
         self.over.store(true, SeqCst);
         if let Some(g) = &self.giving {
             g.gave.store(true, SeqCst);
+            let since = g.waiting.lock().unwrap_or_else(|e| e.into_inner()).1;
+            eprintln!("STEP a call left {:?} after somebody began to wait", since.map(|t| t.elapsed()));
         }
         Err(commonty_storage::boxes::giving_way())
     }
