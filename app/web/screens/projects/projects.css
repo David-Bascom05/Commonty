@@ -365,11 +365,14 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-project-row > :nth-child(4), .pj-project-row > :nth-child(5) { display: none; }
 }
 
-/* the app's own settings: one column, a team's or the person's */
-.pj-settings { max-width: 760px; padding: var(--s4) var(--s6) var(--s10); display: flex; flex-direction: column; gap: var(--s8); }
+/* a team's settings: two columns over the page's width, one where it is narrow */
+.pj-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--s8); padding: var(--s4) var(--s6) var(--s10); }
+.pj-set-part { display: flex; flex-direction: column; gap: var(--s8); min-width: 0; } .pj-settings > :not(.pj-set-part) { grid-column: 1 / -1; }
+@media (max-width: 1100px) { .pj-settings { grid-template-columns: minmax(0, 1fr); } }
 .pj-set { display: flex; flex-direction: column; gap: 2px; }
 .pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
-.pj-set-row input, .pj-set-row select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
+:is(.pj-set-row, .pj-set-add) select, .pj-set-row input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
+.pj-set-add select { min-height: 40px; font-size: 14px; }
 .pj-set-row code { font: 600 13px var(--mono); color: var(--ink-3); }
 .pj-set input[placeholder="New label"] { margin-top: var(--s2); font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .pj-wip { width: 110px; }
@@ -559,7 +562,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-map select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); min-width: 0; }
 
 /* the team's settings the extras add */
-.pj-holidays { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pj-holidays { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .pj-holidays c-field { width: auto; }
 .pj-set-add { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: flex-end; padding-top: var(--s2); }
 
 @media (max-width: 720px) {

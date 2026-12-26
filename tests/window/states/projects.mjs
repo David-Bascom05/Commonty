@@ -513,6 +513,18 @@ async function pictured(p) {
     const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
     return found; })()`);
 }
+// A team's settings reach from one side of the page to the other, in two
+// columns that hold as much on a wide window and in one on a narrow one
+async function wideSettings(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"); m.go("projects", { place: { kind: "settings", team: "T" } }); await new Promise((r) => setTimeout(r, 400));
+    const page = document.querySelector(".pj-main"), left = page.getBoundingClientRect().left, all = [...document.querySelectorAll(".pj-settings .pj-set")].map((e) => e.getBoundingClientRect()), found = [];
+    const gap = Math.round(left + page.clientWidth - Math.max(...all.map((r) => r.right)));
+    if (gap > 40) found.push("Settings leaves " + gap + " px of the page unused");
+    const columns = new Set(all.map((r) => Math.round(r.left))).size;
+    if (columns !== (${width} > 1100 ? 2 : 1)) found.push("Settings has " + columns + " columns");
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -546,7 +558,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
