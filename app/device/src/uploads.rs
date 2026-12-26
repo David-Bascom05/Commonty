@@ -337,7 +337,8 @@ fn open(source: &Source) -> Result<Opened, String> {
 fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str>), how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
     let d = s.device();
     if let Some(space) = space {
-        let there = taken.of_space(d, space)?;
+        // a space that is not this person's says so in words, not the service's
+        let there = taken.of_space(d, space).map_err(|e| if crate::shared::not_theirs(&e) { crate::shared::MAY_NOT.to_string() } else { e })?;
         let to = free(name, &there.names);
         if there.twice.contains(top(&to)) {
             return Err(Not::Failed(format!("Two folders there are called {}", top(&to))));

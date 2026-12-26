@@ -464,6 +464,8 @@ impl Device {
     /// namespace is its own durable CAS checkpoint; retries reopen its current
     /// head and cannot overwrite a concurrent edit.
     pub fn shared_maintenance(&self) -> Result<(), String> {
+        // these wait for no turn of the pass, nor for what stops it
+        self.backs_left();
         let result=self.shared_maintenance_pass();
         if let Err(error)=&result {
             let status=commonty_app_core::commands::SharedProtection{pending:1,checked_at:now(),error:Some(error.clone()),..Default::default()};
@@ -616,7 +618,6 @@ impl Device {
         atomic_write(&self.dir.join("shared"),"maintenance-cycle.json",&bytes,None).map_err(|e|e.to_string())?;
         let protection=cycle.status(&names);
         atomic_write(&self.dir.join("shared"),"protection.json",&serde_json::to_vec(&protection).map_err(|e|e.to_string())?,None).map_err(|e|e.to_string())?;
-        self.backs_left();
         self.shared_outbox()
     }
 
@@ -686,7 +687,7 @@ pub(crate) fn not_theirs(e: &str) -> bool {
     e.contains("refused: NotHolder")
 }
 const TWO_PLACES: &str = "this folder name conflicts; choose its shared namespace";
-const MAY_NOT: &str = "You cannot add files there";
+pub(crate) const MAY_NOT: &str = "You cannot add files there";
 impl crate::sitting::OfSitting for Going {
     const APP: &'static str = "files";
 }
