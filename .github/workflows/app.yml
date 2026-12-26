@@ -34,7 +34,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
+    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf cmake glslc libvulkan-dev spirv-headers
   LINUX_MEDIA: >-
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-libav gstreamer1.0-vaapi
@@ -79,8 +79,10 @@ jobs:
           # the daily run's Linux and Android are after every merge's own
           [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
 
+  # only when something is wrong: where all passed it is skipped, and waits for
+  # no machine to say so (docs/design/ci.md)
   app-required:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [changes, linux, walk-build, walk, platforms, platforms-lint, android]
     runs-on: ubuntu-24.04
     steps:

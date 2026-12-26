@@ -797,8 +797,9 @@ Built:
 - The `compute-storage` VM test: the real storage service (its router and
   attach socket, handed to the compute service's group) beside the real
   compute service; two computers on their owner's network, one reaching
-  the other's SSH by its `.internal` name through the guest agent, and a
-  purge that frees the disks and the user.
+  the other's SSH by its `.internal` name through the guest agent, a
+  purge that frees the disks and the user, and a new game server that comes
+  up on the games image, its runner answering.
 - The app's Computers pages (`app/web/screens/computers`,
   `app/tauri/src/computers.rs`, the window's `computers` command; the
   design David approved on 2026-12-15): a full-width grid of cards, each
