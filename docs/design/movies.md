@@ -440,6 +440,9 @@ that made them).
     before it feeds them from the new place.
 - If the window's decoder stops all the same, the film goes on from the same
   place, encoded anew, and that film is encoded anew while the app runs.
+  One case is known: GStreamer 1.24.2's software H.264 decoder stops when it
+  begins at a key picture of an open group (it makes up the pictures before it
+  and loses count of them; `gst-launch-1.0` alone shows it, with nothing cut).
 - `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
   (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:

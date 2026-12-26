@@ -1113,15 +1113,16 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     // between them, and a stream from after the place would never show it
     askAhead(Math.max(0, Math.round(t) - 1));
   };
-  const askAhead = (from) => {
+  // `own`: asked for by the jump itself, as it begins, so its failure is the jump's
+  const askAhead = (from, own = false) => {
     dropPrepared();
     lastPrepared = performance.now();
-    const p = prepared = { at: from, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
+    const p = prepared = { at: from, own, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
     p.r = ask({ do: "convert", video: v.id, from, copy: whole ? null : copying(v), burn: burnIn });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
     // its first piece too, as soon as it answers
     p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null); // none ahead: the jump asks for it itself
-    p.r.catch(() => { if (prepared === p) prepared = null; });
+    p.r.catch(() => { if (prepared === p && !own) prepared = null; });
   };
   // the prepared one, when it is for where the jump lands
   const takePrepared = (at) => {
@@ -1151,7 +1152,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     asking++;
     try {
       // one that failed is no failure of the jump: asked again the ordinary way, and only then said
-      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch { trace("prepared failed", mine, at.toFixed(1)); ahead = null; } }
+      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch (e) { trace("prepared failed", mine, at.toFixed(1)); if (ahead.own) throw e; ahead = null; } }
       if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: whole ? null : copying(v), burn: burnIn });
     } catch (e) { if (!stopped && mine === asked) giveUp(String(e)); return; } finally { asking--; }
     if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
@@ -1288,7 +1289,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   };
   stop.prepare = prepare;
   // a jump to `t` has begun: its stream from exactly there, unless it is here or asked for
-  stop.ahead = (t) => { if (!stopped && sb && !here(t) && !(prepared && suits(prepared, t))) askAhead(t); };
+  stop.ahead = (t) => { if (!stopped && sb && !here(t) && !(prepared && suits(prepared, t))) askAhead(t, true); };
   stop.unprepare = dropPrepared;
   return stop;
 }
