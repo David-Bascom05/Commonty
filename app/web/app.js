@@ -36,6 +36,9 @@ import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as moviesSettingsScreens from "./screens/movies/settings.js";
+import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -124,6 +127,10 @@ const screens = {
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
+  // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...moviesSettingsScreens.screens,
+  ...musicSettingsScreens.screens,
+  ...pagesSettingsScreens.screens,
 };
 
 let current = null;
@@ -157,7 +164,8 @@ export function go(name, params = {}) {
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space,
+      appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
@@ -553,6 +561,8 @@ header.addEventListener("errors", () => popup({ title: "Recent errors", body: fa
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });
+// the one way into an app's own settings, the same in every app: the person menu
+header.addEventListener("appsettings", () => { if (current?.screen.settings) go(current.screen.settings); });
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");
