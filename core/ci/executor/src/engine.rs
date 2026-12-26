@@ -365,6 +365,24 @@ fn base(
     command
 }
 
+/// What the guest hears of a job before it ends
+pub enum Early<'a> {
+    /// once, the moment a step fails the job
+    Failing,
+    /// what the running step printed, or that a step began; masked
+    Printed(&'a str),
+}
+
+/// What an event adds to the log as it is followed: a step's name when it
+/// begins, then its lines
+fn printed(event: &Value) -> Option<String> {
+    match event["type"].as_str()? {
+        "step_started" => Some(format!("> {}\n", event["step"].as_str()?)),
+        "step_output" => Some(event["lines"].as_array()?.iter().filter_map(Value::as_str).map(|l| format!("{l}\n")).collect()),
+        _ => None,
+    }
+}
+
 /// Execute only inside an ephemeral VM. `workspace` is a fresh verified Git
 /// bundle checkout on its encrypted disk. The caller owns the VM deadline.
 pub fn run(
@@ -373,8 +391,8 @@ pub fn run(
     input: &Input,
     secrets: &BTreeMap<String, String>,
     log: &Path,
-    // told once, the moment a step fails the job, while it still runs
-    failing: &mut dyn FnMut(),
+    // told while the job still runs
+    early: &mut dyn FnMut(Early),
 ) -> Result<Verdict, String> {
     input.validate()?;
     if actual_os() != input.target.os {
@@ -503,6 +521,7 @@ pub fn run(
             "--job",
             &input.job_name,
             "--no-record",
+            "--stream-output",
         ])
         .args(event_args(input))
         .arg(&derived)
@@ -527,6 +546,7 @@ pub fn run(
     let mut file = file;
     let mut terminal = None;
     let mut failed = false;
+    let mut live_mask = crate::redact::Redactor::new(secrets.values().map(String::as_str));
     loop {
         let mut line = Vec::new();
         // Each machine event has a bounded metadata size. Logs/artifacts are
@@ -544,13 +564,22 @@ pub fn run(
             let _ = child.0.wait();
             return Err("oversized engine event".into());
         }
-        mask.push(&line, false, &mut file)
-            .map_err(|e| e.to_string())?;
-        let event: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        let event = serde_json::from_slice::<Value>(&line);
+        // the finished step says all of it again
+        if !event.as_ref().is_ok_and(|e| e["type"] == "step_output") {
+            mask.push(&line, false, &mut file)
+                .map_err(|e| e.to_string())?;
+        }
+        let event = event.map_err(|e| e.to_string())?;
+        if let Some(text) = printed(&event) {
+            let mut safe = Vec::new();
+            live_mask.push(text.as_bytes(), false, &mut safe).map_err(|e| e.to_string())?;
+            early(Early::Printed(&String::from_utf8_lossy(&safe)));
+        }
         // `conclusion` is after the step's `continue-on-error`
         if !failed && event["type"] == "step_finished" && event["conclusion"] == "failure" {
             failed = true;
-            failing();
+            early(Early::Failing);
         }
         if event["type"] == "run_finished" {
             if terminal.is_some() {
@@ -586,6 +615,60 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // what the guest's own service has in its environment stays there: the
+    // engine, and so every step, is given the job's variables and no other
+    #[cfg(unix)]
+    #[test]
+    fn a_job_is_given_its_own_variables_and_none_of_the_guests() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("engine");
+        fs::write(&engine, "#!/bin/sh\nexport -p\n").unwrap();
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = Tools {
+            engine,
+            git: "/git".into(),
+            path: "/bin".into(),
+            exporter: "/exporter".into(),
+            artifacts: "/artifacts".into(),
+            env: BTreeMap::from([("NIX_REMOTE".into(), "daemon".into())]),
+            homes: BTreeMap::new(),
+        };
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": true, "deployment": false, "fork": false,
+            "network": "None", "effect": "Unknown", "event": "push", "branch": "main", "secrets": []
+        }))
+        .unwrap();
+        // this test's own process has variables that must not come through
+        assert!(std::env::vars().any(|(k, _)| k.starts_with("CARGO")));
+        let given = BTreeMap::from([("DEPLOY_KEY".to_string(), "value".to_string())]);
+        let said = base(&tools, dir.path(), &given, &input).output().unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        let mut names: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.strip_prefix("export ").or(l.strip_prefix("declare -x "))?.split('=').next())
+            // the shell's own
+            .filter(|n| !["PWD", "OLDPWD", "SHLVL", "_"].contains(n))
+            .collect();
+        names.sort();
+        let want = ["CI", "DEPLOY_KEY", "HOME", "NIX_REMOTE", "PATH", "WRKFLW_EVERY_MATRIX_LEG", "WRKFLW_FRESH_WORKSPACE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+        assert_eq!(names, want);
+    }
+
+    #[test]
+    fn a_running_step_is_followed_by_its_name_and_lines() {
+        let event = |v: serde_json::Value| printed(&v);
+        assert_eq!(event(serde_json::json!({ "type": "step_started", "step": "Build" })).as_deref(), Some("> Build\n"));
+        assert_eq!(event(serde_json::json!({ "type": "step_output", "step": "Build", "lines": ["one", "two"] })).as_deref(), Some("one\ntwo\n"));
+        assert_eq!(event(serde_json::json!({ "type": "step_finished", "step": "Build", "output": "one" })), None);
+    }
     #[test]
     fn event_flags_follow_the_context() {
         let mut input: Input = serde_json::from_value(serde_json::json!({

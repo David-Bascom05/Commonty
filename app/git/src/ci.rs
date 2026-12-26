@@ -27,6 +27,7 @@ pub trait CiExt {
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>;
     fn stop_private_job(&self, job: &str) -> Result<(), String>;
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String>;
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String>;
     fn ci_tick(&self, scan: bool) -> Result<(), String>;
 }
 
@@ -39,6 +40,9 @@ impl CiExt for Device {
     }
     fn stop_private_job(&self, job: &str) -> Result<(), String> {
         Ci(self).stop_private_job(job)
+    }
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        Ci(self).follow_run(repo, commit, workflow)
     }
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
         Ci(self).collect_private_jobs()
@@ -385,6 +389,7 @@ impl Ci<'_> {
                 Ok(()) => {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
+                    commonty_git::app::tell_moved(&spec.repo);
                 }
                 // another device sent it: the run is that device's
                 Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
@@ -392,6 +397,43 @@ impl Ci<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The log so far of a job this device sent and still waits on, read from
+    /// the box running it and opened with the job's own key. `text` is null
+    /// while there is none: it waits for a box, printed nothing yet, or its
+    /// box is of a release that does not say; `here` is false for a job
+    /// another device sent, whose key only that device has
+    pub fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        let its = |s: &commonty_git::dispatch::JobSpec| s.repo == repo && s.commit == commit && s.workflow == workflow;
+        let private = self.pending()?.into_iter().find(|p| p.spec.as_ref().is_some_and(its)).map(|p| (p.kept, None));
+        let job = match private {
+            Some(j) => Some(j),
+            None => self.public_pending()?.into_iter().find(|p| its(&p.spec)).and_then(|p| {
+                let (assignment, _, name) = p.placed?;
+                Some((p.made.kept(&assignment), Some(name)))
+            }),
+        };
+        let Some((kept, name)) = job else { return Ok(serde_json::json!({ "here": false, "text": null, "cut": false })) };
+        // a public job's box is known by name; one's own may be any of one's
+        // boxes. The client is let go before they are asked
+        let stores: Vec<_> = self.with_client(|c| {
+            Ok(c.cat.boxes.iter().filter(|b| name.as_ref().is_none_or(|n| *n == b.name)).filter_map(|b| c.store(b.place).cloned()).collect())
+        })?;
+        let at = commonty_ci_client::objects::live(&kept.job);
+        let said: Vec<_> = stores.iter().map(|s| s.get(&at)).collect();
+        let live = said.iter().flatten().find_map(|b| commonty_ci_client::private::open_live(&kept, b).ok());
+        let gone = said.iter().any(|r| r.as_ref().is_err_and(commonty_storage::boxes::says_absent));
+        // a box takes the log away once it has reported the job's end: the
+        // results are fetched now, not with the sender's next look
+        let ended = self.this_sitting().and_then(|s| s.memory(|f: &mut Followed| f.ended(&kept.job, live.is_some(), gone)));
+        if ended == Some(true) {
+            commonty_git::changes::tell_queued();
+        }
+        Ok(match live {
+            Some(l) => serde_json::json!({ "here": true, "text": l.text, "cut": l.cut }),
+            None => serde_json::json!({ "here": true, "text": null, "cut": false }),
+        })
     }
 
     /// The private jobs this device waits on: each one the box reported done
@@ -514,11 +556,17 @@ impl Ci<'_> {
         } else {
             &artifacts
         };
-        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts)?;
+        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+        let mut refused = None;
+        if let Some(spec) = p.spec.as_ref().filter(|_| passed) {
+            let (said, why) = self.deploy_site(spec, kept_artifacts, true);
+            masked.extend_from_slice(said.as_bytes());
+            refused = why;
+        }
+        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts, refused)?;
         if report.outputs.iter().any(|o| o.name == "check") {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
-        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
         outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
         if let Some(spec) = &p.spec {
@@ -633,10 +681,38 @@ impl Ci<'_> {
         self.act_on(&queue, moved)
     }
 
+    /// The files a passed job left for the repository's site, kept as a
+    /// deployment (docs/design/sites.md). What came of it, for the end of the
+    /// run's log, and why it was not deployed: that fails no run. `at_home`: it
+    /// ran on a box of the owner's own
+    fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8], at_home: bool) -> (String, Option<String>) {
+        let Some(mut built) = built_for_site(spec) else { return Default::default() };
+        built.at_home = at_home;
+        self.git_ahead(&spec.repo, false);
+        let kept = self.git_change(|c| {
+            if commonty_git::sites::now(c, &spec.repo)?.is_none() {
+                return Ok(None);
+            }
+            let fresh = commonty_git::repo::Fresh::sync(c, 0);
+            commonty_git::sites::deploy(c, &spec.repo, &built, &mut &artifacts[..], commonty_sites::way::TUNNEL, &fresh)
+        });
+        match kept {
+            Ok(None) => Default::default(),
+            Ok(Some(d)) => {
+                let shown = match crate::sites::show(self, &spec.repo) {
+                    Ok(said) => said,
+                    Err(e) => format!("not on the boxes yet, and tried again: {e}"),
+                };
+                (format!("\ncommonty: kept as the site's deployment {}, {} files\ncommonty: {shown}\n", &d.id[..12], d.files), None)
+            }
+            Err(e) => (format!("\ncommonty: the site was not deployed: {e}\n"), Some(e)),
+        }
+    }
+
     /// A job's opened results stored as the repository's CI run (Logs)
     #[allow(clippy::too_many_arguments)]
     fn store_run(&self, repo: &str, job: &str, revision: &str, workflow: &str, job_name: &str, started: u64,
-        output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8]) -> Result<serde_json::Value, String> {
+        output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8], refused: Option<String>) -> Result<serde_json::Value, String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let log_path = tmp.join(format!("{}.log", &job[..16]));
@@ -662,6 +738,12 @@ impl Ci<'_> {
             std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
             files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
         }
+        // for the Site tab (siteapp.rs)
+        let refused_path = tmp.join(format!("{}.txt", &job[..16]));
+        if let Some(why) = refused {
+            std::fs::write(&refused_path, why).map_err(|e| e.to_string())?;
+            files.push(commonty_git::ci::File { name: commonty_git::siteapp::REFUSED.into(), kind: commonty_git::record::OutputKind::Artifact, path: refused_path.clone() });
+        }
         self.git_ahead(repo, false);
         let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
@@ -670,9 +752,24 @@ impl Ci<'_> {
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
         let _ = std::fs::remove_file(&summary_path);
+        let _ = std::fs::remove_file(&refused_path);
         let rec = r?;
         Ok(serde_json::json!({ "job": job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
     }
+}
+
+/// The deployment a passed job may make: a push to a branch, or a pull request
+/// of the repository's own. A stranger's pages are not shown at a member's
+/// address
+fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git::sites::Built<'_>> {
+    let git_ref = spec.context.github["ref"].as_str().unwrap_or("");
+    let pull = match (spec.event.as_str(), spec.pull) {
+        ("push", None) if !git_ref.starts_with("refs/tags/") => None,
+        ("pull_request", Some(n)) => Some(n.try_into().ok()?),
+        _ => return None,
+    };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), at_home: false };
+    (!spec.fork).then_some(built)
 }
 
 /// A public job this device submitted (docs/design/ci.md, Carrying a public
@@ -846,6 +943,8 @@ fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
     spec.public && spec.runs == "any-box" && spec.secrets == "none" && !spec.oidc && spec.environment.is_none()
         // only the owner's own box runs a job's virtual machines
         && !spec.kvm
+        // nor makes the files the member's device signs as their site
+        && spec.workflow != commonty_git::siteapp::FILE
         // a box building from the public repository has no earlier job's files
         && spec.resolved.as_ref().is_none_or(|r| r.artifacts.is_none())
         && builtin().iter().any(|i| Some(&i.name) == spec.image.as_ref() && i.os == Os::Linux)
@@ -896,6 +995,13 @@ impl Ci<'_> {
         let account = hex::encode(self.account_key()?);
         let local = crate::local::local(self, &self.dir.join("git"), &me);
         let at = now();
+        // a site's push whose build could not start: a folder of this device
+        // says which, mostly none
+        for repo in commonty_git::siteapp::unbuilts(&local).unwrap_or_else(|e| { eprintln!("{e}"); vec![] }) {
+            if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::build_unbuilt(c, &local, &repo, at)) {
+                eprintln!("the build of {repo}'s site: {e}");
+            }
+        }
         // the merge queues, on what a sync brought: the records and the
         // copies only, nothing asked of the controller (git.md, Merge queue)
         if scan {
@@ -938,6 +1044,13 @@ impl Ci<'_> {
                 }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
             };
             let repos: Vec<String> = self.git_beside(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            for repo in &repos {
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::end_previews(c, &local, repo)) {
+                    eprintln!("previews of {repo}: {e}");
+                }
+            }
+            crate::sites::show_all(self, &repos);
+            crate::sites::check_all(self, &local, &repos);
             for repo in repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
                     eprintln!("pull requests of {repo}: {e}");
@@ -999,6 +1112,7 @@ impl Ci<'_> {
                     list.push(PublicPending { spec: spec.clone(), made, submitted: at, sent: 0, placed: None });
                     self.save_public_pending(&list)?;
                     queue.take(&spec.job)?;
+                    commonty_git::app::tell_moved(&spec.repo);
                 }
                 Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
                 Err(e) => eprintln!("public job {}: not submitted: {e}", spec.job_name),
@@ -1147,11 +1261,18 @@ impl Ci<'_> {
             })
         };
         let result = get("result")?.ok_or("no result")?;
-        let (output, log, artifacts) = commonty_ci_client::private::open_results(
+        let (output, mut log, artifacts) = commonty_ci_client::private::open_results(
             &p.made.kept(assignment), &result, &get("log")?.ok_or("no log")?, &get("artifacts")?.ok_or("no artifacts")?,
         )?;
         let name = p.spec.name.as_deref().unwrap_or(&p.spec.job_name);
-        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, &output, &log, &artifacts)?;
+        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+        let mut refused = None;
+        if passed {
+            let (said, why) = self.deploy_site(&p.spec, &artifacts, false);
+            log.extend_from_slice(said.as_bytes());
+            refused = why;
+        }
+        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, &output, &log, &artifacts, refused)?;
         if let Some(bytes) = get("check")? {
             self.keep_check(&p.spec.repo, &assignment_runner(p), &bytes)?;
         }
@@ -1168,7 +1289,6 @@ impl Ci<'_> {
         commonty_ci_client::approve_candidate(&mut attempt, key)?;
         let approval = commonty_control_worker::engine::Approval { result: attempt };
         control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
-        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         self.keep_artifacts(&p.spec, &artifacts)?;
         self.report_run(&p.spec, passed, commonty_git::runs::report_of(&artifacts).outputs)
     }
@@ -1176,6 +1296,24 @@ impl Ci<'_> {
 
 fn assignment_runner(p: &PublicPending) -> String {
     p.placed.as_ref().map(|(_, k, _)| k.clone()).unwrap_or_default()
+}
+
+/// The jobs whose log so far was read on this device while they ran
+#[derive(Default)]
+struct Followed(std::collections::BTreeSet<String>);
+impl commonty_app_device::sitting::OfSitting for Followed {
+    const APP: &'static str = "git";
+}
+
+impl Followed {
+    /// Whether the job ended, by what its boxes said of its log: it was there
+    /// and is `gone`. Said once; a box that does not answer says nothing
+    fn ended(&mut self, job: &str, there: bool, gone: bool) -> bool {
+        if there {
+            self.0.insert(job.into());
+        }
+        !there && gone && self.0.remove(job)
+    }
 }
 
 static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1195,11 +1333,70 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// The jobs queued on this device, for the loop that sends them
+pub struct Queued {
+    seen: u64,
+    /// some are queued, and the turn was not free yet
+    waits: bool,
+}
+
+impl Queued {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Queued {
+        Queued { seen: commonty_git::changes::wait_queued(None, std::time::Duration::ZERO), waits: false }
+    }
+
+    /// Waits for `most`, or till a job is queued and can be sent: then true,
+    /// with the sender's turn taken, once for all that was queued by then
+    pub fn wait(&mut self, most: std::time::Duration) -> bool {
+        use commonty_git::changes::wait_queued;
+        let ends = std::time::Instant::now() + most;
+        loop {
+            let left = ends.saturating_duration_since(std::time::Instant::now());
+            if !self.waits {
+                let count = wait_queued(Some(self.seen), left);
+                self.waits = count != self.seen;
+            }
+            // a round under way may have looked before the job was there
+            if self.waits && ci_turn(now()) {
+                self.waits = false;
+                self.seen = wait_queued(None, std::time::Duration::ZERO);
+                return true;
+            }
+            if left.is_zero() {
+                return false;
+            }
+            if self.waits {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(200)));
+            }
+        }
+    }
+}
+
+/// A round of the sender for this sitting, its turn taken by `Queued::wait`
+pub fn send_now(device: &Device) {
+    let began = device.behind("git", |s| {
+        if let Err(e) = s.device().ci_tick(false) {
+            eprintln!("CI: {e}");
+        }
+        ci_done();
+    });
+    if !began {
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1222,6 +1419,22 @@ mod sender_tests {
             "context": commonty_ci_workflow::context::Context::default(), "run_id": 1, "queued": 1,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_the_repositorys_own_pushes_and_pull_requests_deploy_a_site() {
+        let of = |event: &str, git_ref: &str, pull: Option<u64>, fork: bool| {
+            let mut s = spec(&["ubuntu-24.04"]);
+            (s.event, s.pull, s.fork) = (event.into(), pull, fork);
+            s.context.github = serde_json::json!({ "ref": git_ref });
+            built_for_site(&s).map(|b| b.pull)
+        };
+        assert_eq!(of("push", "refs/heads/main", None, false), Some(None));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some(Some(7)));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), true), None, "a fork's");
+        assert_eq!(of("push", "refs/tags/main", None, false), None, "a tag named as the branch");
+        assert_eq!(of("release", "refs/tags/v1", None, false), None);
+        assert_eq!(of("schedule", "refs/heads/main", None, false), None);
     }
 
     #[test]
@@ -1252,6 +1465,10 @@ mod sender_tests {
         let mut vm = spec(&["ubuntu-24.04"]);
         vm.kvm = true;
         assert!(!goes_public(&vm) && goes_home(&vm));
+        // nor the build of the repository's site
+        let mut site = spec(&["ubuntu-24.04"]);
+        site.workflow = commonty_git::siteapp::FILE.into();
+        assert!(!goes_public(&site) && goes_home(&site));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
         // one that names an environment is never a public box's: it goes home,
@@ -1269,6 +1486,40 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_job_has_ended_once_the_log_it_had_is_gone() {
+        let mut f = Followed::default();
+        assert!(!f.ended("a", false, true), "nothing printed yet");
+        assert!(!f.ended("a", true, true), "one box has it, another never did");
+        assert!(!f.ended("a", false, false), "its box did not answer");
+        assert!(!f.ended("b", false, true), "another job's");
+        assert!(f.ended("a", false, true));
+        assert!(!f.ended("a", false, true), "said once");
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::time::{Duration, Instant};
+        let long = Duration::from_secs(60);
+        let mut queued = Queued::new();
+        assert!(ci_turn(now()), "a round is under way");
+        commonty_git::changes::tell_queued();
+        assert!(!queued.wait(Duration::from_millis(300)), "not beside another round");
+        ci_done();
+        let began = Instant::now();
+        assert!(queued.wait(long), "sent once the round is over, though told before");
+        ci_done();
+        assert!(!ci_due(now()), "and the next look is a while away");
+        // while it waits, however short ago the last was
+        let waits = std::thread::spawn(move || (queued.wait(long), queued));
+        std::thread::sleep(Duration::from_millis(100));
+        commonty_git::changes::tell_queued();
+        let (sent, mut queued) = waits.join().unwrap();
+        assert!(sent && began.elapsed() < long);
+        ci_done();
+        assert!(!queued.wait(Duration::from_millis(50)), "once for each");
     }
 
     #[test]

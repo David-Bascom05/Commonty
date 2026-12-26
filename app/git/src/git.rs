@@ -63,6 +63,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
         | Action::CacheDelete { .. }
+        | Action::Site { change: Some(_), .. }
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
         | Action::PackageDelete { .. }
@@ -121,6 +122,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
+        | Action::RunLog { .. }
+        | Action::RunLive { .. }
+        | Action::Site { change: None, .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
         | Action::SecretDelete { .. }
@@ -212,6 +216,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
         | Action::RunDelete { repo, .. }
+        | Action::Site { repo, change: Some(_) }
         | Action::SetIssue { repo, .. } => (repo, false),
         _ => return None,
     })
@@ -374,6 +379,9 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        if let Action::RunLive { repo, commit, workflow } = &action {
+            return self.follow_run(repo, commit, workflow);
+        }
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;
@@ -393,6 +401,10 @@ impl GitExt for Device {
         let names_key = commonty_app_device::signin::Config::from_fleet().names_key;
         // whose another member's repository is, from the names log checked whole
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
+        let site = match &action {
+            Action::Site { repo, change: Some(_) } => Some(repo.clone()),
+            _ => None,
+        };
         let run = |c: &mut dyn commonty_git::storage::Storage| {
             let local = match (&users, account) {
                 (Some(u), Some(a)) => {
@@ -436,6 +448,9 @@ impl GitExt for Device {
             if repo.is_none() {
                 copies_behind(self, &me);
             }
+        }
+        if let Some(repo) = site.filter(|_| answer.is_ok()) {
+            crate::sites::show_soon(self, &repo);
         }
         answer
     }

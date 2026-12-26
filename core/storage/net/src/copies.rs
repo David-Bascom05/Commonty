@@ -458,6 +458,16 @@ pub struct Site {
     pub service: String,
 }
 
+// The domain members' sites are under, where the box's program for them
+// answers, and the file it writes which boxes hold which site to (front.rs,
+// `Door`)
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+pub struct MemberSites {
+    pub domain: String,
+    pub local: String,
+    pub doors: PathBuf,
+}
+
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct CopiesConfig {
     #[serde(default)]
@@ -481,6 +491,9 @@ pub struct CopiesConfig {
     pub front: Option<String>,
     #[serde(default)]
     pub sites: Vec<Site>,
+    // members' sites (docs/design/sites.md), when this box serves them
+    #[serde(default)]
+    pub member_sites: Option<MemberSites>,
     // seconds between rounds
     #[serde(default = "every")]
     pub every: u64,
@@ -531,6 +544,7 @@ pub struct Copies {
     // when, and when last signed; signed again, within the owner's budget,
     // only when the last decline is about to run out
     refusals: Mutex<BTreeMap<[u8; 32], (Key, u64, u64)>>,
+    pub doors: crate::front::Doors,
 }
 
 fn meminfo_available() -> Option<u64> {
@@ -580,6 +594,7 @@ impl Copies {
             payment: std::sync::OnceLock::new(),
             signed_for: Mutex::default(),
             refusals: Mutex::default(),
+            doors: crate::front::Doors::default(),
         })
     }
 

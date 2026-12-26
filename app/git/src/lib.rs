@@ -5,6 +5,8 @@
 #[cfg(all(test, unix))]
 mod e2e_git;
 #[cfg(all(test, unix))]
+mod e2e_preview;
+#[cfg(all(test, unix))]
 mod e2e_first;
 #[cfg(all(test, unix))]
 mod e2e_keys;
@@ -21,6 +23,7 @@ pub mod keys;
 pub mod gitworld;
 pub mod local;
 pub mod shared;
+pub mod sites;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};

@@ -1,0 +1,51 @@
+//! commonty-test-site <folder> <address> [plain]: the folder as the site
+//! `site--test` under `test`, packed, signed and served by the same code as a
+//! member's. `plain` leaves out the files compressed ahead, to compare.
+use commonty_sites::bundle::{Bundle, Writer};
+use commonty_sites::pack::Pack;
+use commonty_sites::record::{Build, Choice, Deployment, Live, Record};
+use commonty_sites::rules::Rules;
+use commonty_sites::serve::{router, Sites, Taken};
+use commonty_sites::way::TUNNEL;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const SITE: &str = "site--test";
+
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() { files(&p, out) } else { out.push(p) }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [folder, address, rest @ ..] = &args[..] else { panic!("commonty-test-site <folder> <address> [plain]") };
+    let bundle = std::env::temp_dir().join(format!("commonty-test-site-{}", std::process::id()));
+    let mut to = Writer::new(std::fs::File::create(&bundle).unwrap());
+    let (mut pack, mut all) = (Pack::new(TUNNEL), Vec::new());
+    files(Path::new(folder), &mut all);
+    for f in all {
+        let name = f.strip_prefix(folder).unwrap().to_str().unwrap();
+        pack.add(name, &mut std::fs::File::open(&f).unwrap(), 1, &mut |b| to.put(b)).unwrap();
+    }
+    to.finish().unwrap();
+    if rest.iter().any(|a| a == "plain") {
+        pack.gzip.clear();
+    }
+    let key = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let rules = Rules { hashed: vec!["assets/".into()], ..Rules::default() };
+    let d = Deployment { site: SITE.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules, files: pack.files, gzip: pack.gzip };
+    let d = d.sign(&key);
+    let live = Live::of(SITE, 1, &Choice::default(), &[Build { id: d.id(), turn: 1, pull: None }]);
+    let sites = Sites::new("test");
+    sites.add(SITE, [1; 32], vec![key.verifying_key().to_bytes()]);
+    assert_eq!(sites.switch(SITE, &live.sign(&key), &mut |_| Some(d.clone())), Taken::Yes);
+    let app = router(Arc::new(sites), Arc::new(Bundle::open(&bundle).unwrap()));
+    std::fs::remove_file(&bundle).unwrap();
+    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+}

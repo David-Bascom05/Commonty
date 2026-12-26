@@ -281,6 +281,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 // the fleet's public files, signed by its admins (storage.md)
                 let s = if cfg.admin_keys.is_empty() { s } else { s.with_public(cfg.admin_keys.clone()) };
+                let s = s.with_sites(cfg.copies.as_ref().and_then(|c| Some(c.member_sites.as_ref()?.doors.clone())));
                 let s = match tpm_binding(&cfg) {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
@@ -862,6 +863,16 @@ fn run(cli: Cli) -> Result<(), Error> {
             for (_, _, r, _) in &repairers {
                 let first = r.clone();
                 std::thread::spawn(move || first.bind());
+            }
+            // what admins suspended, from the other boxes too: this one may
+            // have been away when it was given out (docs/design/sites.md)
+            let of_sites = cfg.copies.as_ref().is_some_and(|c| c.member_sites.is_some());
+            if let (true, Some(local), Some(repair)) = (of_sites, disk_servers.first().and_then(|s| s.public_store()), repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone())) {
+                let admins = cfg.admin_keys.clone();
+                std::thread::spawn(move || {
+                    use commonty_storage_net::public::{keep_suspended, ASK_SUSPENDED};
+                    keep_suspended(&admins, ASK_SUSPENDED, || repair.public_boxes(local.clone()))
+                });
             }
             // the fleet's public files as the release names them (public_fetch.rs):
             // one slow, paced thread, with disk 0's gate as this box's own area
