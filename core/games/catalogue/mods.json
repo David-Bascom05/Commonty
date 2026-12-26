@@ -394,7 +394,7 @@
   "say": "Maps go in here, and into the rotation."
  },
  "sons-of-the-forest": {},
- "soulmask": {},
+ "soulmask": {"players": "same", "ids": {"site": "steam", "tell": [{"as": "var", "var": "MOD_IDS", "sep": ","}]}, "startup": ["-online=Steam", "-online=Steam $( [ -z \"$MOD_IDS\" ] || printf %s \"-mod=$MOD_IDS\" )"]},
  "sourcecoop": {
   "ext": [
    "smx"
@@ -451,7 +451,7 @@
   "players": "sent",
   "say": "Maps go in here. To play one, set World in Settings to its name."
  },
- "teeworlds": {},
+ "teeworlds": {"folder": "data/maps", "kind": "files", "ext": ["map"], "players": "sent", "say": "Maps go in here. To play one, type sv_map and its name in the console."},
  "terraria": {
   "no": "The plain Terraria server loads none. Make a Terraria: tModLoader or Terraria: TShock server for them."
  },

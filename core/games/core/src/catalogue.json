@@ -13496,6 +13496,20 @@
    "egg": "games-steamcmd/soulmask/egg-pterodactyl-soulmask.json",
    "id": "soulmask",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ",",
+       "var": "MOD_IDS"
+      }
+     ]
+    },
+    "players": "same",
+    "source": "ids"
+   },
    "name": "Soulmask",
    "ports": {
     "ECHO_PORT": 18888,
@@ -13506,7 +13520,7 @@
     "files": {},
     "install": "#!/bin/bash\n# steamcmd Base Installation Script\n#\n# Server Files: /mnt/server\n# Image to install with is 'ghcr.io/parkervcp/installers:debian'\n\n\n# Install packages. Default packages below are not required if using our existing install image thus speeding up the install process.\n#apt -y update\n#apt -y --no-install-recommends install curl lib32gcc-s1 ca-certificates\n\n## just in case someone removed the defaults.\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\n    echo -e \"steam user is not set.\\n\"\n    echo -e \"Using anonymous user.\\n\"\n    STEAM_USER=anonymous\n    STEAM_PASS=\"\"\n    STEAM_AUTH=\"\"\nelse\n    echo -e \"user set to ${STEAM_USER}\"\nfi\n\n## download and install steamcmd\ncd /tmp\nmkdir -p /mnt/server/steamcmd\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\ntar -xzvf steamcmd.tar.gz -C /mnt/server/steamcmd\nmkdir -p /mnt/server/steamapps # Fix steamcmd disk write error when this folder is missing\ncd /mnt/server/steamcmd\n\n# SteamCMD fails otherwise for some reason, even running as root.\n# This is changed at the end of the install process anyways.\nchown -R root:root /mnt\nexport HOME=/mnt/server\n\n## install game using steamcmd\n./steamcmd.sh +force_install_dir /mnt/server +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH} $( [[ \"${WINDOWS_INSTALL}\" == \"1\" ]] && printf %s '+@sSteamCmdForcePlatformType windows' ) +app_update ${SRCDS_APPID} +app_update 1007 $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) ${INSTALL_FLAGS} validate +quit ## other flags may be needed depending on install. looking at you cs 1.6\n\n## set up 32 bit libraries\nmkdir -p /mnt/server/.steam/sdk32\ncp -v linux32/steamclient.so ../.steam/sdk32/steamclient.so\n\n## set up 64 bit libraries\nmkdir -p /mnt/server/.steam/sdk64\ncp -v linux64/steamclient.so ../.steam/sdk64/steamclient.so\n\n## add below your custom commands if needed\n## Maybe this path is just needed?\nmkdir -p /mnt/server/WS/Saved/Config/LinuxServer\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
     "ready": "Create Dungeon Successed",
-    "startup": "/home/container/WS/Binaries/Linux/WSServer-Linux-Shipping WS {{MAP}} -server -SILENT -SteamServerName=\"{{SERVER_NAME}}\" -saving={{SAVE_TIME}} -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -EchoPort={{ECHO_PORT}} -forcepassthrough -MaxPlayers={{MAX_PLAYERS}} -backup={{BACKUP_TIME}} -log -UTF8Output -MULTIHOME=0.0.0.0 {{EXTRA_ARGS}} -online=Steam -adminpsw={{ADMIN_PASSWORD}} -PSW={{SERVER_PASSWORD}}",
+    "startup": "/home/container/WS/Binaries/Linux/WSServer-Linux-Shipping WS {{MAP}} -server -SILENT -SteamServerName=\"{{SERVER_NAME}}\" -saving={{SAVE_TIME}} -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -EchoPort={{ECHO_PORT}} -forcepassthrough -MaxPlayers={{MAX_PLAYERS}} -backup={{BACKUP_TIME}} -log -UTF8Output -MULTIHOME=0.0.0.0 {{EXTRA_ARGS}} -online=Steam $( [ -z \"$MOD_IDS\" ] || printf %s \"-mod=$MOD_IDS\" ) -adminpsw={{ADMIN_PASSWORD}} -PSW={{SERVER_PASSWORD}}",
     "stop": "^C"
    },
    "settings": [
@@ -16450,6 +16464,15 @@
    "egg": "games-standalone/teeworlds/egg-teeworlds.json",
    "id": "teeworlds",
    "memory_mib": 512,
+   "mods": {
+    "ext": [
+     "map"
+    ],
+    "folder": "data/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Teeworlds",
    "ports": {
     "SERVER_PORT": 8303
