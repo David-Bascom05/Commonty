@@ -218,6 +218,44 @@ impl Api {
         Ok(())
     }
 
+    /// What is seen in Trash for the first time is noted, its 30 days begin
+    /// (`Vault::goes_at`). What was there for all of them goes, one at a time,
+    /// so that nothing else waits for it; ends when Passwords closes. `now`,
+    /// in milliseconds since 1970, is confirmed by another computer: a wrong
+    /// clock here would erase what was deleted today, on every device
+    pub fn empty_trash(&self, now: i64) {
+        let old = {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            let store = o.store.clone();
+            // not noted now (no room): its days begin at the next look, later
+            let _ = o.vault.note_trash(store.as_ref(), now);
+            o.vault.long_in_trash(now)
+        };
+        if old.is_empty() {
+            return;
+        }
+        for id in old {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            // taken out of Trash since it was listed: it stays
+            if o.vault.long_in_trash(now).contains(&id) {
+                let store = o.store.clone();
+                // not deleted now (no room, or changed on another device meanwhile): the next opening looks again
+                let _ = o.vault.purge(store.as_ref(), &id);
+            }
+        }
+        let user = self.inner().open.as_ref().map(|o| o.keys.user.clone());
+        if let Some(user) = user {
+            self.hub.sync_vault(&user);
+        }
+    }
+
+    /// Whether anything is in Trash, while open
+    pub fn has_trash(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
+    }
+
     pub fn is_open(&self) -> bool {
         self.expire();
         self.inner().open.is_some()
@@ -269,6 +307,55 @@ impl Api {
         self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
     }
 
+    /// Every unfinished entry saved as if Save were pressed on it, before
+    /// Passwords is turned off on this device; how many are left that could not
+    /// be: all of them while closed, one changed on another device since, one
+    /// in a folder that is gone, or none written at all. Those stay as they are
+    pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
+        let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
+        for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
+            let mut item = d["item"].clone();
+            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| !o.vault.items.contains_key(id)));
+            if let Some(m) = item.as_object_mut() {
+                // what the screen adds to an entry is not of it
+                m.retain(|k, _| !k.starts_with('_'));
+                // one deleted elsewhere is a new entry, as the screen has it
+                if gone {
+                    m.remove("id");
+                    m.remove("revisionDate");
+                }
+                if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
+                    m.insert("name".into(), "New item".into());
+                }
+            }
+            let known = item["revisionDate"].clone();
+            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+                self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
+            }
+        }
+        crate::draft::held(dir)
+    }
+
+    /// Unfinished entries kept on this device over a lock (draft.rs): `draftKeep`
+    /// (a draft's name and the item), `draftRead` (every draft, newest first) and
+    /// `draftDrop` (a draft's name), in `dir`, the device's own data
+    /// folder (the caller names it: the host's own lock is not taken here). Only
+    /// while open, for the keys are the opening's; nothing here reaches the apps
+    pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        let name = || action["name"].as_str().ok_or_else(|| "which draft".to_string());
+        match action["do"].as_str() {
+            Some("draftKeep") => crate::draft::keep(dir, &o.keys.user_key, name()?, &action["item"]).map(|_| Value::Null),
+            Some("draftRead") => Ok(json!({ "drafts": crate::draft::read_all(dir, &o.keys.user_key) })),
+            Some("draftDrop") => {
+                crate::draft::drop_one(dir, &o.keys.user_key, name()?);
+                Ok(Value::Null)
+            }
+            _ => Err("not an unfinished-entry action".into()),
+        }
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
@@ -281,7 +368,13 @@ impl Api {
         let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
         let out = match action["do"].as_str() {
             Some("items") => {
-                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
+                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
+                    r["editable"] = editable.into();
+                    if editable && r["deletedDate"].is_string() {
+                        r["goes"] = r["id"].as_str().and_then(|id| o.vault.goes_at(id)).into();
+                    }
+                    r
+                }).collect();
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
@@ -295,9 +388,15 @@ impl Api {
                 }
                 if let Some(m) = record.as_object_mut() {
                     m.remove("editable");
+                    m.remove("goes");
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
-                    Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
+                    Some(id) => {
+                        if let Some(old) = o.vault.items.get(&id) {
+                            keep_password_before(old, &mut record);
+                        }
+                        changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?
+                    }
                     None => changed(o.vault.create(store.as_ref(), record))?,
                 }
             }
@@ -434,6 +533,9 @@ impl Api {
                 }
                 if let Some(m) = r.as_object_mut() {
                     m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
                 }
                 r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
                 r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
@@ -1325,6 +1427,23 @@ impl Api {
             }
         })();
         r.unwrap_or_else(|e| e)
+    }
+}
+
+// a login's password changed on the screen: the one before goes on top of its
+// older ones, which are those of the record and not what the page sends (the
+// Bitwarden apps keep them themselves)
+fn keep_password_before(old: &Value, new: &mut Value) {
+    let before = old["login"]["password"].as_str().unwrap_or_default();
+    if before.is_empty() || new["login"]["password"].as_str().unwrap_or_default() == before {
+        return;
+    }
+    let now = iso(now_ms());
+    let mut all = vec![json!({ "password": before, "lastUsedDate": now })];
+    all.extend(old["passwordHistory"].as_array().cloned().unwrap_or_default());
+    new["passwordHistory"] = all.into();
+    if new["login"].is_object() {
+        new["login"]["passwordRevisionDate"] = now.into();
     }
 }
 
