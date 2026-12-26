@@ -163,7 +163,7 @@ fn a_draft_changed_at_its_start_costs_only_itself_and_leaves_no_word_behind() {
     let page = "The boat left the harbour early, and nobody saw it go. ".repeat(20);
     let chat = |draft: &str| vec![("user".to_string(), "Name a colour.".to_string()), ("assistant".into(), first.clone()), ("user".into(), draft.to_string())];
     let refs = |m: &[(String, String)]| m.iter().map(|(r, t)| (r.clone(), t.clone())).collect::<Vec<_>>();
-    let mut go = |l: &mut Llama, draft: &str, only_read: bool| {
+    let go = |l: &mut Llama, draft: &str, only_read: bool| {
         let m = refs(&chat(draft));
         let m: Vec<(&str, &str)> = m.iter().map(|(r, t)| (r.as_str(), t.as_str())).collect();
         if only_read { (String::new(), read(l, &m, usize::MAX).0) } else { let (t, a, _) = say(l, &m, 24); (t, a) }
