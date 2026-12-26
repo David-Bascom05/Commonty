@@ -3,7 +3,9 @@
 //! one-time repair (docs/design/email.md, Reading). What the person changes
 //! goes through core's one way to save (`change`): kept at once, a sync under
 //! way or not. Mail taken in is written with the client that took it.
+use crate::arrived::{self, Seen};
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
+use crate::texts::Search;
 use commonty_app_core::message;
 use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
@@ -15,7 +17,7 @@ use commonty_storage::kept;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
 use commonty_storage::merged::{self, Mergeable, Merged};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -123,8 +125,14 @@ impl OfSitting for Writing {
     const APP: &'static str = "mail";
 }
 
-/// The same with what this device saved and storage does not have yet
-pub(crate) fn here(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String> {
+/// The same with what this device saved and storage does not have yet, and
+/// with mail that came in and is still being saved
+pub(crate) fn here(d: &Device, file: &Path) -> Result<(Seen, bool), String> {
+    let (list, behind) = here_saved(d, file)?;
+    Ok((arrived::with_list(d, list), behind))
+}
+
+fn here_saved(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String> {
     let read = crate::records::record::<List>(d, INDEX).map(Option::unwrap_or_default);
     let sitting = d.this_sitting().ok_or("locked")?;
     let copied = sitting.memory(|s: &mut Copied| s.at.clone()).ok_or("locked")?;
@@ -337,6 +345,11 @@ pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
     Ok(r.value.map(|f| f.0).unwrap_or_default())
 }
 
+/// The filter as this sitting read it
+pub(crate) fn filter_here(d: &Device) -> spam::Filter {
+    crate::records::record::<Training>(d, FILTER).ok().flatten().map(|t| t.0.clone()).unwrap_or_default()
+}
+
 /// Whether a message's file was deleted: asked of the messages on the way to
 /// the screen, never of every file
 pub(crate) fn gone(c: &Client, e: &Entry) -> bool {
@@ -354,8 +367,8 @@ pub(crate) struct Threads<'a> {
 }
 
 impl<'a> Threads<'a> {
-    pub(crate) fn new(index: &'a Index) -> Self {
-        let mut mail: Vec<&Entry> = index.entries.iter().filter(|e| e.member && (e.sent || e.spam != Some(true))).collect();
+    pub(crate) fn new(list: &[&'a Entry]) -> Self {
+        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.member && (e.sent || e.spam != Some(true))).collect();
         mail.sort_by_cached_key(|e| (e.received, answered(&e.subject).0, &e.id));
         let (mut of, mut all, mut now) = (HashMap::new(), Vec::<Vec<&Entry>>::new(), HashMap::new());
         for e in mail {
@@ -394,19 +407,21 @@ fn answered(subject: &str) -> (bool, String) {
     (s.len() < whole, s.to_lowercase())
 }
 
-/// The most message texts one page of a search reads
+/// The most messages one page of a search reads for their texts
 pub(crate) const BODIES: usize = 300;
+/// and of those at once
+const TOGETHER: usize = 8;
 
 pub(crate) struct Page<'a> {
     pub entries: Vec<&'a Entry>,
     /// where the next page goes on from; none when every message was looked at
     pub next: Option<String>,
-    /// message texts read, each one a decryption
+    /// messages read for their texts
     pub bodies: usize,
     /// met on the way: messages whose file was deleted
     pub deleted: Vec<String>,
-    /// the first words of those whose text was read, by id
-    pub words: std::collections::BTreeMap<String, String>,
+    /// the texts read, by id
+    pub texts: BTreeMap<String, String>,
 }
 
 // where an entry stands in the list, newest first: what a page goes on from,
@@ -423,18 +438,20 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 /// The entries `filter` shows. With a `limit`, at most that many, from
 /// `after` on, and a search gives up reading texts at `BODIES`: what a screen
 /// asks for costs the same however large the mailbox is. Without one, all.
-/// With `threads`, a conversation is its newest message here and no other
-pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, filter: &Filter, text: Option<&str>, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
+/// With `threads`, a conversation is its newest message here and no other.
+/// `search` knows the texts this device keeps; other messages are read
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], threads: Option<&Threads>, filter: &Filter, text: Option<&str>, search: &mut Search, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
     let limit = limit.map(|l| l.max(1));
-    let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), words: Default::default() };
+    let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), texts: Default::default() };
     let mut last: Option<&Entry> = None;
     let after = after.and_then(placed);
     // looked at from the newest on every page: what a page before showed the
     // newest of is not shown again
     let mut said = HashSet::new();
     let mut deleted = Vec::new();
-    let rest = index.list(filter).into_iter()
+    let mut rest = list.iter().copied().filter(|e| e.matches(filter))
         .filter(|e| threads.and_then(|t| t.of.get(e.id.as_str())).is_none_or(|t| {
             let gone = gone(c, e);
             if gone {
@@ -443,7 +460,10 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
             !gone && said.insert(*t)
         }))
         .filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
-    for e in rest {
+    // taken from `rest` and not looked at yet, and the messages read
+    let mut ahead: VecDeque<&Entry> = VecDeque::new();
+    let mut read = HashSet::new();
+    while let Some(e) = ahead.pop_front().or_else(|| rest.next()) {
         if limit.is_some_and(|l| out.entries.len() >= l) {
             out.next = last.map(place);
             break;
@@ -455,21 +475,37 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
         let found = match &text {
             None => true,
             Some(t) => {
-                message::decode_header(&e.subject).to_lowercase().contains(t)
-                    || e.from.to_lowercase().contains(t)
-                    || e.from_address.to_lowercase().contains(t)
-                    || {
-                        if limit.is_some() && out.bodies >= BODIES {
-                            out.next = last.map(place);
-                            break;
+                headed(e, t) || match search.says(&e.id) {
+                    Some(says) => says,
+                    None => {
+                        if !read.contains(&e.id) {
+                            let left = if limit.is_some() { BODIES - out.bodies } else { TOGETHER };
+                            if left == 0 {
+                                out.next = last.map(place);
+                                break;
+                            }
+                            // with the next ones that have to be read too: each
+                            // may come from a box
+                            let mut now = vec![e];
+                            for e in ahead.iter().copied() {
+                                if now.len() < left.min(TOGETHER) && !read.contains(&e.id) && !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                    now.push(e);
+                                }
+                            }
+                            while now.len() < left.min(TOGETHER) && ahead.len() < BODIES {
+                                let Some(e) = rest.next() else { break };
+                                ahead.push_back(e);
+                                if !headed(e, t) && search.says(&e.id).is_none() && !gone(c, e) {
+                                    now.push(e);
+                                }
+                            }
+                            out.bodies += now.len();
+                            read.extend(now.iter().map(|e| e.id.clone()));
+                            out.texts.extend(texts_of(c, &now));
                         }
-                        out.bodies += 1;
-                        c.get(&message_file(e)).is_ok_and(|raw| {
-                            let text = message::text_of(&raw);
-                            out.words.insert(e.id.clone(), crate::words::of_text(&text));
-                            text.to_lowercase().contains(t)
-                        })
+                        out.texts.get(&e.id).is_some_and(|text| text.to_lowercase().contains(t))
                     }
+                }
             }
         };
         if found {
@@ -481,10 +517,23 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
     out
 }
 
+// what a search finds a message by without its text
+fn headed(e: &Entry, text: &str) -> bool {
+    message::decode_header(&e.subject).to_lowercase().contains(text) || e.from.to_lowercase().contains(text) || e.from_address.to_lowercase().contains(text)
+}
+
+fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
+    let read = |e: &Entry| c.get(&message_file(e)).ok().map(|raw| (e.id.clone(), message::text_of(&raw)));
+    std::thread::scope(|s| {
+        let all: Vec<_> = of.iter().map(|e| s.spawn(|| read(e))).collect();
+        all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+    })
+}
+
 /// Every label in use, on whatever page its message is
-pub(crate) fn labels(c: &Client, index: &Index) -> Vec<String> {
+pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
     let mut all: BTreeSet<&str> = BTreeSet::new();
-    for e in &index.entries {
+    for e in list {
         for l in &e.labels {
             if l != "filtered" && l != ARCHIVED && !all.contains(l.as_str()) && !gone(c, e) {
                 all.insert(l);
@@ -495,8 +544,8 @@ pub(crate) fn labels(c: &Client, index: &Index) -> Vec<String> {
 }
 
 /// Unread messages that are not spam
-pub(crate) fn unread(c: &Client, index: &Index) -> usize {
-    index.entries.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()
+pub(crate) fn unread(c: &Client, list: &[&Entry]) -> usize {
+    list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left

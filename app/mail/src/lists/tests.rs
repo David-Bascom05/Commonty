@@ -54,6 +54,10 @@ pub(crate) fn take(c: &mut Client, n: u32) -> Entry {
     e
 }
 
+fn rows(index: &Index) -> Vec<&Entry> {
+    index.entries.iter().collect()
+}
+
 fn edit(c: &mut Client, id: &str, f: impl Fn(&mut Entry)) {
     let (mut index, from) = read_index(c).unwrap();
     f(index.get_mut(id).unwrap());
@@ -324,17 +328,17 @@ fn what_is_held_shows_though_the_list_is_in_memory() {
     d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
     let file = tmp.path().join("last");
     let entry = |n: u32| rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
-    let ids = || here(&d, &file).unwrap().0.0.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>().len();
+    let ids = || here_saved(&d, &file).unwrap().0.0.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>().len();
     change(&d, |i| { i.add(entry(1)); Ok(()) }).unwrap();
     assert_eq!((ids(), ids()), (1, 1));
-    assert!(Arc::ptr_eq(&here(&d, &file).unwrap().0, &here(&d, &file).unwrap().0), "read again with nothing changed");
+    assert!(Arc::ptr_eq(&here_saved(&d, &file).unwrap().0, &here_saved(&d, &file).unwrap().0), "read again with nothing changed");
     d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(2)])); Ok(()) }).unwrap();
     assert_eq!((ids(), ids()), (2, 2));
     change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = true; Ok(()) }).unwrap();
-    let list = here(&d, &file).unwrap().0;
+    let list = here_saved(&d, &file).unwrap().0;
     assert_eq!((list.0.entries.len(), list.0.entries.iter().filter(|e| e.read).count()), (2, 2));
     d.lock(commonty_app_core::lock::Why::Asked);
-    assert!(here(&d, &file).is_err());
+    assert!(here_saved(&d, &file).is_err());
 }
 
 // a look says which versions the sealed copy holds, and nothing where the next
@@ -373,7 +377,7 @@ fn the_sealed_copy_follows_the_list() {
     let copy = || d.with_client(|c| Ok(load_last(c, &file))).unwrap();
     for n in 1..6 {
         change(&d, |i| { i.add(entry(n)); Ok(()) }).unwrap();
-        here(&d, &file).unwrap();
+        here_saved(&d, &file).unwrap();
     }
     // into storage, as the app's uploader does: none runs here
     d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
@@ -381,14 +385,14 @@ fn the_sealed_copy_follows_the_list() {
     while copy().index.entries.len() < 5 {
         assert!(std::time::Instant::now() < end, "{} of 5 in the copy", copy().index.entries.len());
         std::thread::sleep(std::time::Duration::from_millis(20));
-        here(&d, &file).unwrap();
+        here_saved(&d, &file).unwrap();
     }
     // held while copies are written: never lost to one
     for n in 6..12 {
         change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = n % 2 == 0; Ok(()) }).unwrap();
-        here(&d, &file).unwrap();
+        here_saved(&d, &file).unwrap();
         d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(n)])); Ok(()) }).unwrap();
-        assert_eq!(here(&d, &file).unwrap().0.0.entries.len(), n as usize);
+        assert_eq!(here_saved(&d, &file).unwrap().0.0.entries.len(), n as usize);
     }
     assert_eq!(copy().pending.len(), 6);
 }
@@ -421,7 +425,7 @@ fn a_page_of_a_large_mailbox_is_a_page() {
     let all = Filter::default();
     let (mut after, mut seen, mut pages) = (None, BTreeSet::new(), 0);
     loop {
-        let page = page(&d[0], &index, None, &all, None, after.as_deref(), Some(10_000));
+        let page = page(&d[0], &rows(&index), None, &all, None, &mut Search::default(), after.as_deref(), Some(10_000));
         assert_eq!(page.bodies, 0, "a list reads no message");
         assert!(page.entries.len() <= 10_000);
         seen.extend(page.entries.iter().map(|e| e.id.clone()));
@@ -433,7 +437,7 @@ fn a_page_of_a_large_mailbox_is_a_page() {
     }
     assert_eq!((seen.len(), pages), (50_000, 5));
     // a search gives up after its share of texts, however many there are
-    let found = page(&d[0], &index, None, &all, Some("needle"), None, Some(100));
+    let found = page(&d[0], &rows(&index), None, &all, Some("needle"), &mut Search::default(), None, Some(100));
     assert_eq!((found.bodies, found.entries.len()), (BODIES, 0));
     assert!(found.next.is_some());
 }
@@ -445,7 +449,7 @@ fn a_search_goes_on_page_by_page_to_the_oldest_message() {
     let all = Filter::default();
     let (mut after, mut found, mut bodies) = (None, Vec::new(), Vec::new());
     loop {
-        let page = page(&d[0], &index, None, &all, Some("Needle"), after.as_deref(), Some(100));
+        let page = page(&d[0], &rows(&index), None, &all, Some("Needle"), &mut Search::default(), after.as_deref(), Some(100));
         found.extend(page.entries.iter().map(|e| e.id.clone()));
         bodies.push(page.bodies);
         after = page.next;
@@ -456,7 +460,7 @@ fn a_search_goes_on_page_by_page_to_the_oldest_message() {
     assert_eq!(found, [format!("{:032x}", 3)]);
     assert_eq!(bodies, [BODIES, BODIES, 100], "each text once");
     // asked for all at once (no screen), all are read
-    assert_eq!(page(&d[0], &index, None, &all, Some("needle"), None, None).bodies, 700);
+    assert_eq!(page(&d[0], &rows(&index), None, &all, Some("needle"), &mut Search::default(), None, None).bodies, 700);
 }
 
 #[test]
@@ -469,10 +473,10 @@ fn a_deleted_message_is_not_shown_or_counted() {
     d[0].delete(&message_file(&deleted)).unwrap();
     let (index, _) = read_index(&d[0]).unwrap();
     assert_eq!(index.entries.len(), 2, "the list still names it");
-    let ids = |f: &Filter| page(&d[0], &index, None, f, None, None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    let ids = |f: &Filter| page(&d[0], &rows(&index), None, f, None, &mut Search::default(), None, Some(10)).entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&Filter::default()), std::slice::from_ref(&kept.id));
-    assert_eq!(unread(&d[0], &index), 1);
-    assert_eq!(labels(&d[0], &index), ["both"]);
+    assert_eq!(unread(&d[0], &rows(&index)), 1);
+    assert_eq!(labels(&d[0], &rows(&index)), ["both"]);
 }
 
 // one member, one subject: one conversation, both ways. A subject without its
@@ -497,7 +501,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     ] {
         index.add(e);
     }
-    let threads = Threads::new(&index);
+    let threads = Threads::new(&rows(&index));
     let short = |e: &&Entry| u64::from_str_radix(&e.id, 16).unwrap();
     let with = |n: usize| threads.with(index.entries.iter().find(|e| short(e) == n as u64).unwrap()).iter().map(short).collect::<Vec<_>>();
     assert_eq!((with(1), with(5)), (vec![1, 2, 4, 5], vec![1, 2, 4, 5]));
@@ -508,7 +512,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     let shown = |f: &Filter, limit: usize| {
         let (mut all, mut after) = (vec![], None::<String>);
         loop {
-            let p = page(&d[0], &index, Some(&threads), f, None, after.as_deref(), Some(limit));
+            let p = page(&d[0], &rows(&index), Some(&threads), f, None, &mut Search::default(), after.as_deref(), Some(limit));
             all.extend(p.entries.iter().map(short));
             after = p.next;
             if after.is_none() {
@@ -520,7 +524,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     let mut skewed = Index::default();
     skewed.add(entry(700, true, "bob", "tea"));
     skewed.add(entry(650, false, "bob", "Re: tea"));
-    assert_eq!(Threads::new(&skewed).with(&skewed.entries[0]).len(), 2);
+    assert_eq!(Threads::new(&rows(&skewed)).with(&skewed.entries[0]).len(), 2);
     // a page of any size: a conversation is not shown again further down
     for limit in [1, 2, 3, 100] {
         assert_eq!(shown(&Filter::default(), limit), [11, 10, 8, 6, 5, 3], "{limit} a page");
