@@ -91,6 +91,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .rows-block { flex-shrink: 0; content-visibility: auto; }
 .rows-block > :focus-visible { outline-offset: -2px; }
 h1, h2, h3 { margin: 0; }
+/* a fold's triangle drawn, not written: as a letter none of our fonts has it, and
+   the first one on a page made WebKit look through the system's for 16 ms and more */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:not(:has(> .icon))::before { content: ""; display: inline-block; margin-right: .5em; border: solid transparent; border-width: .3em 0 .3em .5em; border-left-color: currentColor; }
+details[open] > summary:not(:has(> .icon))::before { transform: rotate(90deg); }
 button { font: inherit; color: inherit; }
 .mono { font-family: var(--mono); }
 .link { background: none; border: 0; padding: 0; font: 600 14px var(--sans); color: var(--green); cursor: pointer; text-decoration: underline; text-align: left; }
