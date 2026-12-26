@@ -109,7 +109,7 @@
 .games-page .trash summary { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; font-weight: 700; color: var(--ink-3); margin-bottom: var(--s3); }
 .games-page .trash summary::-webkit-details-marker { display: none; }
 .games-page .trash:not([open]) summary .icon { transform: rotate(-90deg); }
-.games-page .trash .count { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--grey-bg); }
+.games-page .trash .count { font-size: var(--t-xs); padding: 1px 7px; border-radius: 999px; background: var(--grey-bg); }
 .games-page .trash c-row { margin-bottom: 4px; }
 
 /* a server's page */
