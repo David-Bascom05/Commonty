@@ -17,28 +17,44 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
   const box = el("div", { className: "pshare" });
   const list = el("div", { className: "pwho" }), say = el("p", { className: "pshare-say", role: "alert", hidden: true });
   const pin = has.manage && needsPin() ? el("c-pin", { label: "Device PIN" }) : null;
-  let busy = false;
+  // the PIN stands here only while a change waits for it, which goes on as its last digit is typed
+  const slot = el("div", { hidden: true }, pin);
+  let busy = false, waits = null;
+  pin?.addEventListener("input", () => {
+    if (!waits || !pin.complete) return;
+    const [action, words, button, then] = waits;
+    change(action, words, button, then);
+  });
+  const settled = () => {
+    waits = null;
+    slot.hidden = true;
+    if (pin) pin.value = "";
+  };
   // one change at a time; what is wrong is said in the panel, where the name still stands
-  const change = async (action, words, button) => {
-    if (busy) return false;
-    if (pin && !pin.complete) { pin.focus(); return false; }
-    busy = true;
+  const change = async (action, words, button, then) => {
+    if (busy) return;
     say.hidden = true;
+    if (pin && !pin.complete) {
+      waits = [action, words, button, then];
+      slot.hidden = false;
+      pin.focus();
+      return;
+    }
+    busy = true;
     if (button) button.busy = true;
     try {
       const now = await ask({ ...action, page, pin: pin?.value ?? null });
       has = now;
       draw();
+      then?.();
       done(now, words);
-      return true;
     } catch (e) {
       say.textContent = String(e?.message ?? e);
       say.hidden = false;
       draw();
-      return false;
     } finally {
       busy = false;
-      if (pin) pin.value = "";
+      settled();
       if (button) button.busy = false;
     }
   };
@@ -63,19 +79,26 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     let all = [];
     const offer = () => {
       const had = new Set(has.people.map((p) => p.key)), words = name.value.trim().replace(/^@/, "");
-      const l = named(all.filter((p) => !p.me && !had.has(p.key)), words).filter((p) => p.name !== words);
+      const l = named(all.filter((p) => !p.me && !had.has(p.key) && !has.people.some((x) => x.name === p.name)), words).filter((p) => p.name !== words);
       offers.replaceChildren(...l.map((p) => el("c-button", { label: p.name, icon: "person", variant: "quiet", size: "small", onclick: () => { name.value = p.name; offers.hidden = true; send.button?.focus(); } })));
       offers.hidden = !l.length;
     };
     known().then((l) => { all = l; offer(); }, () => {}); // only the offers are missing then: any name can be typed
-    name.addEventListener("input", () => { say.hidden = true; offer(); });
-    box.append(el("form", { className: "pinvite", onsubmit: async (e) => {
+    name.addEventListener("input", () => { say.hidden = true; if (waits) { settled(); draw(); } offer(); });
+    // Enter takes the first name offered, and the next one asks them in
+    name.addEventListener("keydown", (e) => {
+      const first = offers.hidden || !name.value.trim() ? null : offers.firstChild;
+      if (e.key !== "Enter" || e.isComposing || !first) return;
+      e.preventDefault();
+      first.button.click();
+    });
+    box.append(el("form", { className: "pinvite", onsubmit: (e) => {
       e.preventDefault();
       const who = name.value.trim().replace(/^@/, "");
       if (!who) { name.focus(); return; }
       offers.hidden = true;
-      if (await change({ do: "share", name: who, rung: rung.value }, `${who} ${rung.value === "read" ? "can view" : "can edit"} this page`, send)) { name.value = ""; offer(); }
-    } }, el("div", { className: "pask" }, name, rung, send), offers, pin, say));
+      change({ do: "share", name: who, rung: rung.value }, `${who} ${rung.value === "read" ? "can view" : "can edit"} this page`, send, () => { name.value = ""; offer(); });
+    } }, el("div", { className: "pask" }, name, rung, send), offers), slot, say);
     if (note) box.append(el("p", { className: "pnote", text: note }));
   }
   if (has.space) box.append(el("p", { className: "pnote", text: `Everyone in ${has.space} has this page.` }));
