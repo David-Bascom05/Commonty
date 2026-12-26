@@ -29,12 +29,12 @@ const APP = `
     return new Promise(() => {});
   } } };`;
 
-export async function serve(web) {
+export async function serve(web, script = "") {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
       const bytes = await readFile(join(web, path));
-      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'" });
+      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; object-src 'none'` });
       res.end(bytes);
     } catch { res.writeHead(404); res.end(); }
   });
@@ -96,7 +96,15 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     { name: "prefers-reduced-motion", value: still ? "reduce" : "no-preference" }] });
   if (script) await send("Page.addScriptToEvaluateOnNewDocument", { source: script });
   const run = async (expression) => {
-    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    let r = await send("Runtime.evaluate", { expression });
+    const id = r.result.objectId;
+    // the answer is held by name while it is waited for: a promise nothing in
+    // the page holds may be collected before it
+    if (id && !r.exceptionDetails) {
+      r = await send("Runtime.callFunctionOn", { objectId: id, functionDeclaration: "function () { return this; }", awaitPromise: true, returnByValue: true })
+        .catch((e) => { throw new Error(`${expression.slice(0, 300)}: ${e.message}`); });
+      send("Runtime.releaseObject", { objectId: id }).catch(() => {});
+    }
     if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
     return r.result.value;
   };

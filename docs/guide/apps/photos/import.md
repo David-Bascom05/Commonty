@@ -1,29 +1,38 @@
 ---
-title: Import from Ente or Google Photos
-description: Bring a whole library over, on a computer.
+title: Import from Google Photos
+description: Bring a whole Google Photos library over, with its albums, dates and captions.
 ---
 
 ![The Import page](import.png)
 
-## Google Photos
+You need a computer with room for the download.
 
-1. At Google Takeout, export your Google Photos and unpack the download.
-2. Open **Photos**, then **Import**.
-3. Beside **Takeout export**, click **Choose folder** and pick the unpacked folder.
-4. Click **Import from Google Photos**.
+## Get your photos from Google
 
-## Ente
+1. At Google Takeout, export your Google Photos.
+2. Unpack the download. If it came in several parts, unpack them all into one folder.
+
+## Import them
 
 1. Open **Photos**, then **Import**.
-2. Beside **Originals**, click **Choose folders**.
-3. If you have them, pick the **Records** file (results.jsonl) and the **Database dump**.
-4. For albums, captions and places, type your Ente master key. It is used for this import only.
-5. Click **Import from Ente**.
+2. Beside **Takeout export**, click **Choose folder** and pick the unpacked folder.
+3. Click **Import from Google Photos**.
 
-The page counts as it goes and lists what could not be brought in. You can use the app while it runs.
+The page counts as it goes. You can use the app meanwhile, and see your photos arrive under **Photos**.
+
+Each photo keeps the date, place, description and favourite that the export has for it. An album's folder becomes one of [your own albums](albums.md).
+
+Keep the unpacked folder until the page says it is done and lists nothing as not imported.
 
 ## If something goes wrong
 
-- Some are not imported: the list names them and why.
-- Some are waiting to go on by themselves: leave the app running and unlocked.
-- There was no room on the disk: free some space. What waits comes in after that.
+- Some are not imported: the page lists the first 20 with the reason.
+- It says "Not started" and a reason: usually no folder was picked. Pick it and start again.
+- It says "Waiting for your boxes", or counts files that go on by themselves: leave the folder where it is and Commonty running and unlocked. The rest come in later.
+- It says "This device's disk is full": free some space. The rest go on after that.
+- A file changed since the import began: import the folder again. Files already in are left out.
+
+## Related
+
+- [Import from Ente](import-ente.md)
+- [Back up a folder](backup.md)

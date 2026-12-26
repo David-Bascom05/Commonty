@@ -1,21 +1,30 @@
 ---
-title: Public, rename and delete
-description: Change who sees a repository, its name and description, or delete it.
+title: Make it public
+description: Let everyone read a repository and its history.
 ---
 
-Open one of your repositories, then **Settings**.
+A private repository is only yours and opens in the Commonty app. A public one can be read and cloned by anyone on the internet, with its whole history. Copies that other people make stay theirs.
 
-## Who can see it
+## Before you make it public
 
-A **Private** repository is only yours and opens in the Commonty app. A **Public** one can be browsed and cloned by anyone on the internet, and copies may stay after you make it private again.
+Look for passwords, tokens and private files in the code and in old commits. A file you deleted is still in the history.
 
-## Rename or describe it
+## Steps
 
-Change **Name** or **Description** and save.
+1. Open your repository, then **Settings**.
+2. Choose **Access**. Beside **Who can see it**, click **Make public**.
+3. Read what becomes public, and click **Make public** again.
 
-## Delete it
+Its releases, packages and check results become public too. Runs from before stay private. Issues and pull requests written so far are not carried over and no longer show.
 
-1. Click **Delete this repository**.
-2. **Type the repository name** and click **Delete**.
+## Say what it is
 
-It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted.
+In **Settings**, under **General**, you can change the **Description** and the **Topics**, words that help others find it. A change is kept when you leave the field, and **Saved** shows.
+
+## If something goes wrong
+
+- **Settings** is not there: the repository is another member's, or you are on a phone.
+
+## Related
+
+- [Delete a repository](delete.md)

@@ -3,6 +3,7 @@
 //! sends anything; the caller seals the bytes at rest the way the catalogue is sealed.
 
 use crate::bundle::Bundle;
+use crate::help::place_of;
 use crate::keyword::Keyword;
 use crate::passage::{Passage, SearchResult};
 use crate::vector::{Embedder, Vectors};
@@ -150,6 +151,7 @@ impl DocsIndex {
                 chunk_id: c.id.clone(),
                 page: c.page.clone(),
                 page_title: self.bundle.page(&c.page).map(|p| p.title.clone()).unwrap_or_default(),
+                place: place_of(&self.bundle, &c.page),
                 heading_path: c.heading_path.clone(),
                 version: self.bundle.version.clone(),
                 text: c.text.clone(),
