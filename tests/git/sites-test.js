@@ -106,9 +106,12 @@ try {
   is($(".site-row pre")?.textContent, "line one\nline two", "the log, without its colours");
   await press(".site-row button", "Build log");
   is($(".site-row .run-log").hidden, true, "and hidden again");
+  is([...work.querySelectorAll("c-button")].filter((b) => b.label === "Build again").length, 1, "a failed build can be built again, asked in one place");
+  await press(".site-failed button", "Build again");
+  is(asked.at(-1), "build", "it is");
   await press(".site-failed button", "Build log");
   is($(".site-failed pre")?.textContent.startsWith("The start is left out"), true, "a long log says it is cut");
-  is(asked.slice(-2).join(), "log r2,log f1", "each log read once");
+  is(asked.filter((a) => a.startsWith("log")).join(), "log r2,log f1", "each log read once");
   now.site.failed.passed = true;
   await page(to.site("david", "garden"));
   is($(".site-failed h2")?.textContent, "The last build was not deployed", "a build that passed and was refused");

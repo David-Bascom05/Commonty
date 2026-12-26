@@ -267,5 +267,15 @@ fn started_once_it_can_be(w: &World) {
     assert_eq!((said(), siteapp::unbuilts(&local).unwrap()), (Value::Null, vec![]));
     let queue = Queue::at(&local.dir);
     assert!(queue.list().iter().all(|s| s.workflow == siteapp::FILE && s.event == "push" && s.branch == "main"));
+
+    // built again when it is asked for: not beside a build that goes on, and
+    // also what was built already
+    let again = || local.run(&mut fresh(), serde_json::from_value(json!({ "do": "site", "repo": "My_Blog", "change": { "to": "build" } })).unwrap());
+    assert!(again().unwrap_err().contains("going on"));
+    let job = queue.list().into_iter().next().unwrap();
+    queue.take(&job.job).unwrap();
+    queue.runs().report(&job, commonty_ci_workflow::graph::Conclusion::Success, Default::default(), &queue, now()).unwrap();
+    assert_eq!(again().unwrap()["site"]["building"], json!({ "commit": tip.trim(), "summary": "a build", "waits": true }));
+    queue.take(&queue.list()[0].job).unwrap();
     push(&own);
 }

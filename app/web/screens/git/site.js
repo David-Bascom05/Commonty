@@ -139,6 +139,8 @@ export function sitePage(p, host, main, show) {
     };
     const bad = site.failed;
     const now = site.building;
+    // what comes of it is drawn: queued, building, or why it could not start
+    const again = () => asks("Build again", async () => draw(await host.data.changeSite(p.repo, { to: "build" })), host);
     const address = `${site.label}.${domain}`;
     const stands = live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.`
       : now ? "The first deployment is being built. It goes live when the build has passed."
@@ -149,13 +151,13 @@ export function sitePage(p, host, main, show) {
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
-        note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run)) : null,
+        note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run), now ? null : el("div", { className: "buttons" }, again())) : null,
       site.unbuilt && !now ? el("section", { className: "card set site-unbuilt" }, el("h2", { text: "The build has not started yet" }),
         note(`“${site.unbuilt.summary || "A commit"}” waits. It is started by itself as soon as it can be.`), el("p", { className: "note mono", text: site.unbuilt.why })) : null,
       el("section", { className: "card set inline site-address" }, el("div", { className: "grow-row site-switch" },
         el("span", { className: "with-copy" }, el("h2", { text: address }), show.copy(`https://${address}`, "Copy the address")), note(stands)),
       live && !site.mineOnly ? asks("Visit", () => host.data.visitSite(p.repo), host, "primary") : null),
-      el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
+      el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" }), pushes.length > 0 && !bad && !now && !site.unbuilt ? again() : null),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
         el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box of yours is free" }) : null)),
