@@ -12,6 +12,7 @@ use crate::draft::write_sealed;
 use crate::vault::now_ms;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const FILE: &str = "passwords-made";
 /// so many at most
@@ -19,6 +20,14 @@ pub const MOST: usize = 20;
 const KEEP_MS: i64 = 30 * 86_400_000;
 /// longer than any the generator makes
 const LONGEST: usize = 256;
+
+// one at a time reads the file and writes it back, or removes it: a look behind
+// the window would write back what a device leaving the account just removed
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn file(dir: &Path) -> PathBuf {
     dir.join(FILE)
@@ -53,8 +62,11 @@ pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String> {
         return Err("not a password that was made here".into());
     }
     let mut all = vec![json!({ "password": password, "at": now_ms() })];
+    let _turn = turn();
     all.extend(held(dir, user)?.into_iter().filter(|m| m["password"] != password));
     all.truncate(MOST);
+    #[cfg(test)]
+    tests::between();
     write_sealed(&file(dir), &key(user), &Value::from(all).to_string())
 }
 
@@ -67,7 +79,10 @@ pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
 /// clock, which could take today's away: they begin when one is first seen by
 /// it (`seen`; one from later than `now` is none), and what is through them goes
 pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
+    let _turn = turn();
     let all = held(dir, user)?;
+    #[cfg(test)]
+    tests::between();
     let mut left = all.clone();
     for m in &mut left {
         // five minutes: two clocks are never quite one
@@ -77,7 +92,7 @@ pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
     }
     left.retain(|m| m["seen"].as_i64().is_some_and(|t| now.saturating_sub(t) < KEEP_MS));
     if left.is_empty() && !all.is_empty() {
-        drop_all(dir);
+        gone(dir);
     } else if left != all {
         write_sealed(&file(dir), &key(user), &Value::from(left).to_string())?;
     }
@@ -86,6 +101,11 @@ pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String> {
 
 /// Gone, all of them
 pub fn drop_all(dir: &Path) {
+    let _turn = turn();
+    gone(dir);
+}
+
+fn gone(dir: &Path) {
     let _ = std::fs::remove_file(file(dir));
     let _ = std::fs::remove_file(file(dir).with_extension("tmp"));
 }
@@ -93,6 +113,20 @@ pub fn drop_all(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    thread_local! {
+        static BETWEEN: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    // what a test has this thread do between reading the file and writing it back
+    pub(super) fn between() {
+        if let Some(f) = BETWEEN.take() {
+            f();
+        }
+    }
 
     fn user(b: u8) -> SymKey {
         SymKey::from_bytes(&[b; 64]).unwrap()
@@ -156,6 +190,37 @@ mod tests {
         assert_eq!(read(&d, &user(1)).unwrap().len(), 3, "read at any time");
         keep(&d, &user(1), "next").unwrap();
         assert_eq!((left(now), left(now + 29 * day), left(now + 31 * day)), (4, 4, 0));
+    }
+
+    // Threat: the device leaves the account while a look, or a password just
+    // used, has read the file and not written it back yet: it is not back after
+    #[test]
+    fn once_removed_nothing_writes_them_back() {
+        type Writes = fn(&Path) -> Result<(), String>;
+        let looks: [(&str, Writes); 2] = [("look", |d| age(d, &user(1), now_ms())), ("used", |d| keep(d, &user(1), "second"))];
+        for (name, writes) in looks {
+            let d = dir(name);
+            keep(&d, &user(1), "first").unwrap();
+            let ((read, has_read), (go, may_go), (removed, is_removed)) = (channel(), channel::<()>(), channel());
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    BETWEEN.set(Some(Box::new(move || {
+                        read.send(()).unwrap();
+                        may_go.recv().unwrap();
+                    })));
+                    writes(&d).unwrap();
+                });
+                has_read.recv().unwrap();
+                s.spawn(|| {
+                    drop_all(&d);
+                    removed.send(()).unwrap();
+                });
+                // removed in between, or still waiting for its turn
+                let _ = is_removed.recv_timeout(Duration::from_millis(500));
+                go.send(()).unwrap();
+            });
+            assert!(!any(&d), "{name}: written back after it was removed");
+        }
     }
 
     #[test]
