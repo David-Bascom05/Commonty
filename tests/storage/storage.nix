@@ -13,7 +13,7 @@
   # retention's signed time from three test authorities on each box, which the
   # test moves on by the seconds in /run/roughtime-offset (tests/storage/expiry.nix)
   signedTime ? false,
-  # boxes that start on the released 0.46, its modules and its programs
+  # boxes that start on the release before (flake.nix, released), its modules and its programs
   # (tests/storage/mixed.nix); each becomes this release in place by
   # /etc/next/bin/switch-to-configuration
   older ? [ ],
@@ -262,14 +262,14 @@ let
         (lib.optionalAttrs old {
           environment.etc.next.source = nodes."${name}next".system.build.toplevel;
         })
-        (lib.optionalAttrs (!old) {
+        {
           # the authorities start once the pools are there, as a box imports its
           # pools at boot before any service
           systemd.services.commonty-retention-custodian.after = [ "test-pool.service" ];
           systemd.services.commonty-retention-custodian.wants = [ "test-pool.service" ];
           systemd.services.commonty-retention.after = [ "test-pool.service" ];
           systemd.services.commonty-retention.wants = [ "test-pool.service" ];
-        })
+        }
         {
           config = lib.optionalAttrs signedTime {
           systemd.services = lib.listToAttrs (
@@ -357,7 +357,7 @@ let
           addrs = lib.optional (p.home == b.home) "http://${p.ip}:7480";
         }) (lib.filterAttrs (n: _: n != name) boxes));
       }
-      // lib.optionalAttrs (flat && !old) { relayCounted = true; };
+      // lib.optionalAttrs flat { relayCounted = true; };
       # restarted sooner than on a box, as the test kills it
       commonty.shed.commonty-storage = {
         restartSec = "1s";
@@ -470,7 +470,7 @@ in
         package
         pkgs.curl
       ];
-      # the device's program of 0.46
+      # the device's program of the release before
       environment.etc.older = lib.mkIf (older != [ ]) { source = releasedPackage; };
     };
   };

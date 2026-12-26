@@ -9,7 +9,6 @@ use commonty_app_games::games_covers::store_id;
 use commonty_app_games::games_worlds::{index_path, world_path};
 use commonty_games_core::catalogue::bundled;
 use serde_json::json;
-use std::collections::BTreeSet;
 
 #[test]
 fn a_cover_is_named_by_a_store_id_alone() {
@@ -30,9 +29,13 @@ fn worlds_are_kept_in_the_apps_own_folder() {
 fn a_new_server_has_a_name_of_its_own_and_its_games_size() {
     let c = bundled();
     let v = c.game("valheim").expect("valheim in the catalogue");
-    let taken: BTreeSet<String> = ["valheim".to_string(), "valheim-2".to_string()].into();
-    let name = new_name(v, &taken);
-    assert!(!taken.contains(&name));
+    let name = new_name(v, [0x3f, 0xa9, 0xc1]);
+    assert_eq!(name, "valheim-3fa9c1");
+    // a name the controller takes: at most 40, whatever the game
+    for g in &c.games {
+        let n = new_name(g, [0xff; 3]);
+        assert!(n.len() <= 40 && !n.contains("--") && n.ends_with("-ffffff"), "{n}");
+    }
     let a = create_ask("0123456789abcdef", &name, v, "mine", "ssh-ed25519 AAAA");
     assert_eq!(a["where"], "myHardwareOnly");
     assert_eq!(create_ask("0123456789abcdef", &name, v, "any", "k")["where"], "any");

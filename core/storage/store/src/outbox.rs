@@ -8,7 +8,7 @@ pub const CHUNK:usize=1024*1024;
 const HEADER:usize=52;
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Source {pub id:[u8;32],pub bytes:u64,pub chunks:u64,pub chain:[u8;32]}
-pub struct Staged {source:Source,path:PathBuf,_lock:fs::File}
+pub struct Staged {source:Source,path:PathBuf,_lock:Lock}
 impl Staged {
     pub fn source(&self)->&Source{&self.source}
     pub fn keep(self){}
@@ -25,10 +25,14 @@ fn next_from(db:&crate::paged_set::PagedSet,prefix:&str,position:&str)->Result<O
     let next=match db.next_after(prefix,&format!("{prefix}{after}")).map_err(index_error)?{Some(n)=>Some(n),None=>db.next_after(prefix,"").map_err(index_error)?};
     Ok(next.map(|n|n[prefix.len()..].to_string()))
 }
-fn lock(base:&Path,wait:bool)->Result<Option<fs::File>,Error>{
+// let go when dropped, also while a program this one is starting has a copy of
+// the file (folder.rs, unlock)
+struct Lock(fs::File);
+impl Drop for Lock {fn drop(&mut self){crate::folder::unlock(&self.0);}}
+fn lock(base:&Path,wait:bool)->Result<Option<Lock>,Error>{
     fs::create_dir_all(base)?;let file=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(base.join("staging.lock"))?;
-    if wait{return crate::boxes::exclusive_file_lock(file).map(Some).map_err(Error::from);}
-    Ok(crate::folder::try_lock(&file)?.then_some(file))
+    if wait{return crate::boxes::exclusive_file_lock(file).map(|file|Some(Lock(file))).map_err(Error::from);}
+    Ok(crate::folder::try_lock(&file)?.then(||Lock(file)))
 }
 /// Reclaim one indexed orphan, at most 32 chunk files. No age or wall-clock
 /// claim is used. The publication lock excludes active staging and root writes.
@@ -172,6 +176,23 @@ pub fn read_chunk(base:&Path,source:&Source,index:u64,device:&dyn DeviceKey)->Re
         let staged=stage(&base,[45;32],&device.seal_public(),&mut std::io::Cursor::new(b"kept")).unwrap();let source=staged.source().clone();let intent=intents.join(format!("{}.stream",hex::encode(source.id)));std::fs::write(&intent,b"authenticated root").unwrap();staged.keep();
         let mut checked=false;assert_eq!(reclaim(&base,&intents,&mut |path,id|{assert_eq!(path,intent);assert_eq!(id,source.id);checked=true;Ok(())}).unwrap(),0);assert!(checked);
         acknowledge(&base,&intent).unwrap();reclaim(&base,&intents,&mut |_,_|panic!("no remaining reference")).unwrap();assert!(!base.join(hex::encode(source.id)).exists());
+    }
+
+    // a started program has a copy of the lock's file: what waits is found, and
+    // sent ones are ticked off, as soon as the one who took the lock is done
+    #[cfg(unix)]
+    #[test]fn the_lock_is_let_go_while_a_started_program_has_a_copy(){
+        let dir=tempfile::tempdir().unwrap();let base=dir.path().join("data");let intents=dir.path().join("intents");fs::create_dir(&intents).unwrap();let device=FileDeviceKey::from_secret([41;32]);
+        let staged=stage(&base,[46;32],&device.seal_public(),&mut std::io::Cursor::new(b"waits")).unwrap();
+        let intent=intents.join(format!("{}.stream",hex::encode(staged.source().id)));fs::write(&intent,b"intent").unwrap();
+        let copy=staged._lock.0.try_clone().unwrap();
+        let mut program=std::process::Command::new("sleep").arg("60").stdin(copy).spawn().unwrap();
+        assert!(next_intent(&base,&intents).unwrap().is_none(),"still being staged");
+        staged.keep();
+        let found=next_intent(&base,&intents);
+        let running=program.try_wait().unwrap().is_none();
+        program.kill().unwrap();program.wait().unwrap();
+        assert!(running);assert_eq!(found.unwrap(),Some(intent));
     }
 
     // the index is a cache: lost, it is rebuilt from the staged files and intents

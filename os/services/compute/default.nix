@@ -181,6 +181,8 @@ in
     # where the release says the box hosts them, and what it gives them
     commonty.control.capabilities = [
       "compute"
+      # this room is CI jobs' too: the controller counts them against it
+      "compute-shared"
       "compute-cpu:${toString cfg.capacity.cpuMillis}"
       "compute-memory:${toString (cfg.capacity.memory / (1024 * 1024))}"
     ];

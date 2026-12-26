@@ -14,11 +14,12 @@ import units
 RULES = "rules"    # core's pure decisions, the ones proofs/code proves
 CORE = "core"      # what boxes and Workers stand on: storage, accounts, transport, updates, control
 DEVICE = "device"  # the app's own core: its key, sign-in, lock, sync, updates, what programs may ask
+SHARED = "shared"  # what apps use together and none owns (a viewer): app/shared/<name>, app/web/shared/<name>. It uses core and the kit, knows no app and no device
 SHELL = "shell"    # what puts the apps together
 TESTS = "tests"    # test fleets: they use anything, and only tests use them
 # any other layer is an app, by its name
-ORDER = {RULES: 0, CORE: 1, DEVICE: 2, SHELL: 4}
-APP = 3
+ORDER = {RULES: 0, CORE: 1, SHARED: 2, DEVICE: 3, SHELL: 5}
+APP = 4
 
 # folder -> layer; the longest one that holds the crate counts. A folder of
 # core/ that is not here has no layer: say which when adding one
@@ -44,11 +45,17 @@ LAYERS = {
     "core/compute": CORE,
     "core/updates": CORE,
     "core/held": CORE,
+    # what a STEP file looks like, for the viewers of every app that holds files
+    "core/shapes": CORE,
     "core/loopback": CORE,
+    # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
+    "core/pdf": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
     # what every app's Monty tools are written against
     "core/monty/api": CORE,
+    # a viewer the apps share (docs/design/pdf.md, The viewer's door): below the apps, above core, never back
+    "app/shared": SHARED,
     "app/core": DEVICE,
     "app/device": DEVICE,
     "app/keystore": DEVICE,
@@ -68,6 +75,8 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",

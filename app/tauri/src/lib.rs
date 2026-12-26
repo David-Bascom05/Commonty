@@ -5,7 +5,12 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+#[cfg(desktop)]
+pub mod clipboard;
 mod commands;
+#[cfg(desktop)]
+mod copying;
+mod page_export;
 mod doortest;
 mod explain;
 mod frametest;
@@ -13,8 +18,11 @@ mod headless;
 mod leaving;
 mod livecheck;
 mod oslock;
+mod pdf;
 mod services;
 mod webprocess;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod smoke;
 mod tell;
 mod testexit;
@@ -23,13 +31,23 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_files;
 mod walk_games;
 mod walk_projects;
 mod walk_computers;
+#[cfg(target_os = "linux")]
+mod walk_ssh;
 mod walk_passwords;
+mod walk_emoji;
 mod walk_pages;
+mod walk_pdf;
+mod walk_save;
+#[cfg(target_os = "linux")]
+mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod walk_ai;
+mod save;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]
@@ -75,6 +93,8 @@ fn handler() -> Handler {
         commands::status,
         commands::list_things,
         commands::open_thing,
+        commands::open_pdf,
+        commands::open_mail_pdf,
         commands::unlock,
         commands::lock,
         commands::leave,
@@ -103,15 +123,21 @@ fn handler() -> Handler {
         commands::movies,
         commands::music,
         commands::pages,
+        commands::pdf,
         commands::apps,
+        commands::emoji,
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
         commands::crash,
         commands::buckets,
+        commands::git_keys,
+        commands::git_save,
         commands::projects,
         commands::passwords,
         commands::explain,
+        commands::files,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -193,6 +219,12 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            // a phone's page saves what it has not (Mail's draft) on this; a
+            // desktop's is asked for it below (leaving.rs)
+            #[cfg(not(desktop))]
+            if let Some(page) = app.get_webview_window("main") {
+                let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
+            }
             let window = window.clone();
             // off the main thread: a program's request under way may
             // hold the state
@@ -204,6 +236,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     }
                     let _ = window.hide();
                 }
+                // a phone has no one to ask: the save is on disk before
+                // anything is let go
+                #[cfg(not(desktop))]
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
                 d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -225,7 +261,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, and an open page, attach.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -235,6 +271,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    device.upload_dropped(paths.clone());
                     "'dropped'"
                 }
                 _ => return,
@@ -251,6 +288,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
+
+/// The app's runs that test it. (--live-check is not one: it is the live
+/// services' own check, with the test account)
+const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door-test", "--smoke"];
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -288,11 +329,16 @@ pub fn run() {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     webdata::tidy(&context.config().identifier);
     if std::env::args().any(|a| a == "--audit") {
-        let problems = smoke::audit(context.config());
+        let mut problems = smoke::audit(context.config());
+        problems.extend(smoke::shipped());
         for p in &problems {
             eprintln!("audit: {p}");
         }
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+    // every test mode, said once: no address fleet.json pins (signin.rs)
+    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+        commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
     agenttest::start();
@@ -307,6 +353,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
+        .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
+            }
+            pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
+        })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -367,14 +421,15 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
-                    // Music's covers (commonty-app-music)
-                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers, the library's and the catalogues' (commonty-app-music)
+                    // fetched here when it is not kept: not handed over once locked meanwhile
+                    else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -418,11 +473,19 @@ pub fn run() {
                     }
                 }
             }
+            // the emulator test's phone, likewise, before a device is opened
+            #[cfg(target_os = "android")]
+            if android::test_run() {
+                commonty_app_device::signin::refuse_pinned();
+            }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a touchpad's pinch is the page's, never the whole window's
+            #[cfg(target_os = "linux")]
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
@@ -431,6 +494,7 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            services::tell_ai(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -467,9 +531,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || {
-                handle.state::<Device>().lock(Why::SystemLocked)
-            }));
+            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -508,7 +570,7 @@ pub fn run() {
                             let device = handle.state::<Device>();
                             if device.is_unlocked() {
                                 if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
-                                    device.lock(why);
+                                    leaving::lock(&handle, why);
                                 }
                             } else {
                                 off = Default::default();
@@ -586,6 +648,7 @@ pub fn run() {
                     // locked, offline or the port taken: the screen says which
                     use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
+                    let _ = commonty_app_git::keys::serve(&commands::Window(handle.clone()), commonty_app_git::keys::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)
                 if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
@@ -647,6 +710,9 @@ pub fn run() {
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
+                // a password copied goes with the app
+                #[cfg(desktop)]
+                clipboard::take();
             }
         });
 }

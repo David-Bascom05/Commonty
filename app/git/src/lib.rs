@@ -5,6 +5,10 @@
 #[cfg(all(test, unix))]
 mod e2e_git;
 #[cfg(all(test, unix))]
+mod e2e_first;
+#[cfg(all(test, unix))]
+mod e2e_keys;
+#[cfg(all(test, unix))]
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
@@ -13,6 +17,7 @@ pub mod ci;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;
+pub mod keys;
 pub mod gitworld;
 pub mod local;
 pub mod shared;

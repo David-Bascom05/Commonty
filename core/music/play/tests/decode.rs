@@ -353,6 +353,82 @@ fn a_file_full_of_fake_pages_is_given_up_on_quickly() {
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
 }
 
+/// An MP3 of silent frames, the first half small and the second large, its
+/// first frame saying where each hundredth of the time is; `tag` bytes of tag
+/// before it. With where the frames start.
+fn uneven_mp3(tag: usize) -> (Vec<u8>, Vec<usize>) {
+    const HALF: usize = 6000;
+    let frame = |big: bool| {
+        // MPEG-1 layer III, 44,100 Hz, stereo: 32 or 320 kbps
+        let mut f = vec![0u8; if big { 144 * 320_000 / 44_100 } else { 144 * 32_000 / 44_100 }];
+        f[..4].copy_from_slice(&[0xff, 0xfb, if big { 0xe0 } else { 0x10 }, 0]);
+        f
+    };
+    let mut out = Vec::new();
+    if tag > 0 {
+        let n = tag - 10;
+        out.extend([b'I', b'D', b'3', 4, 0, 0, (n >> 21 & 127) as u8, (n >> 14 & 127) as u8, (n >> 7 & 127) as u8, (n & 127) as u8]);
+        out.resize(tag, 7);
+    }
+    let first = out.len();
+    let mut starts = Vec::new();
+    out.extend(frame(true));
+    for i in 0..2 * HALF {
+        starts.push(out.len());
+        out.extend(frame(i >= HALF));
+    }
+    let len = out.len() - first;
+    let toc: Vec<u8> = (0..100).map(|p| ((starts[p * 2 * HALF / 100] - first) * 256 / len) as u8).collect();
+    let mut x = b"Xing\0\0\0\x07".to_vec();
+    x.extend((2 * HALF as u32).to_be_bytes());
+    x.extend((len as u32).to_be_bytes());
+    x.extend(toc);
+    out[first + 36..first + 36 + x.len()].copy_from_slice(&x);
+    (out, starts)
+}
+
+/// Somewhere else: every read noted by its place.
+struct Elsewhere(Vec<u8>, std::sync::Mutex<Vec<(u64, usize)>>);
+impl RangeSource for Elsewhere {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read_at(at, buf)?;
+        self.1.lock().unwrap().push((at, n));
+        Ok(n)
+    }
+    fn far(&self) -> bool {
+        true
+    }
+}
+
+/// A jump in a song read over a network reads a little at the place jumped
+/// to, by the file's own table, not all of the song before it; and a picture
+/// in the tag is passed over, not read.
+#[test]
+fn a_jump_in_a_song_elsewhere_reads_only_near_its_place() {
+    let (bytes, starts) = uneven_mp3(900_000);
+    let size = bytes.len();
+    let src = Arc::new(Elsewhere(bytes, Default::default()));
+    let mut d = Decoder::open(src.clone(), 0, 0, None).unwrap();
+    let mut out = Vec::new();
+    assert!(d.read(&mut out).unwrap());
+    let read = |src: &Elsewhere| std::mem::take(&mut *src.1.lock().unwrap());
+    let opened = read(&src);
+    assert!(opened.iter().map(|r| r.1).sum::<usize>() < 200_000, "the picture was read: {opened:?}");
+    for part in [70, 20, 95, 50, 3] {
+        let frame = starts.len() * part / 100;
+        d.seek(frame as u64 * 1152).unwrap();
+        out.clear();
+        assert!(d.read(&mut out).unwrap(), "sound at {part} %");
+        let r = read(&src);
+        assert!(r.iter().map(|r| r.1).sum::<usize>() < 200_000, "{part} %: {r:?}");
+        let near = r.iter().map(|(at, _)| (*at as i64 - starts[frame] as i64).abs()).min().unwrap();
+        assert!(near < size as i64 / 50, "{part} %: {near} bytes from its place");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, rng_seed: RngSeed::Fixed(20261220), failure_persistence: None, ..ProptestConfig::default() })]
 

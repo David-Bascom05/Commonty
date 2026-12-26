@@ -9,11 +9,13 @@ use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
 use crate::resample::{self, Resampler};
 use crate::Error;
 use commonty_music_core::entry::TrackRef;
+use commonty_music_core::source::RangeSource;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 /// Output frames per message from a decoding thread.
 const CHUNK: usize = 4096;
@@ -123,11 +125,24 @@ pub enum Refused {
     Mismatch,
 }
 
+/// How long one waited for sound: from a press or a jump to its first samples
+/// at the output. Nothing of what played is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heard {
+    pub jump: bool,
+    pub ms: u64,
+}
+
+/// How many waits are kept until `Player::heard` takes them
+const HEARD_MOST: usize = 32;
+
 /// What the window and the media controls show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub track: Option<TrackRef>,
     pub at: usize,
+    /// the person put it in the queue by hand: it is not of the list that plays
+    pub by_hand: bool,
     pub position_ms: u64,
     pub length_ms: Option<u64>,
     pub playing: bool,
@@ -145,6 +160,9 @@ enum Msg {
     End(Option<String>),
 }
 
+/// The file a decoding thread has open.
+type Reads = Arc<Mutex<Option<Arc<dyn RangeSource>>>>;
+
 /// One track being decoded on its own thread.
 struct Stream {
     index: usize,
@@ -154,6 +172,8 @@ struct Stream {
     ended: bool,
     error: Option<String>,
     stop: Arc<AtomicBool>,
+    /// what it reads, told when the stream is let go
+    reads: Reads,
     /// the decoder has reached the file's end
     finishing: Arc<AtomicBool>,
     /// frames sent and not yet played
@@ -163,29 +183,33 @@ struct Stream {
 
 impl Stream {
     fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
-        let cap = (AHEAD_MS as usize * out.rate as usize / 1000).div_ceil(CHUNK).max(1);
+        // one chunk more is being played and one is held by the decoder until
+        // there is room: they are of the three seconds too
+        let cap = (AHEAD_MS as usize * out.rate as usize / 1000 / CHUNK).saturating_sub(2).max(1);
         let (tx, rx) = sync_channel(cap);
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
         let queued = Arc::new(AtomicU64::new(0));
-        let (s, f, q) = (stop.clone(), finishing.clone(), queued.clone());
+        let reads = Reads::default();
+        let (s, f, q, o) = (stop.clone(), finishing.clone(), queued.clone(), reads.clone());
         let thread = std::thread::Builder::new().name("music-decode".into()).spawn(move || {
             let txe = tx.clone();
             // a broken or hostile file ends its own track, never the app
-            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q)));
+            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q, &o)));
             let end = match r {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
                 Err(_) => Some("the decoder failed".into()),
             };
             f.store(true, Ordering::Release);
+            *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
             let _ = txe.send(Msg::End(end));
         });
         let (rx, thread, ended, error) = match thread {
             Ok(t) => (Some(rx), Some(t), false, None),
             Err(e) => (None, None, true, Some(e.to_string())),
         };
-        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, finishing, queued, thread }
+        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread }
     }
 
     /// Copy what is decoded into `out`; with `wait`, wait for the decoder
@@ -246,8 +270,11 @@ impl Drop for Stream {
         // the thread stops at its next step or send; joining it means its
         // file handle (and key) is gone when this returns
         self.stop.store(true, Ordering::Release);
+        let left = self.reads.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|r| r.stop());
         self.rx = None;
-        if let Some(t) = self.thread.take() {
+        // a stream of the web has neither: a jump does not wait for the
+        // answer the song before it was waiting for
+        if let Some(t) = self.thread.take().filter(|_| !left) {
             let _ = t.join();
         }
     }
@@ -261,16 +288,23 @@ fn decode(
     out: OutFormat,
     factor: f32,
     tx: &SyncSender<Msg>,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     finishing: &AtomicBool,
     queued: &AtomicU64,
+    reads: &Reads,
 ) -> Result<(), Error> {
     let (handle, delay, padding) = match (version, &item.small) {
         // the small copy is Opus: its pre-skip and end are in the file
         (Version::Small, Some(s)) => (s.clone(), 0, 0),
         _ => (item.original.clone(), item.track.delay, item.track.padding),
     };
-    let src = handle.open()?;
+    let src = crate::source::when_back(stop, || handle.open())?;
+    *reads.lock().unwrap_or_else(|e| e.into_inner()) = Some(src.clone());
+    // let go of while it was opened: nobody is left to stop its reads
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let src = Arc::new(crate::source::Patient(src, stop.clone()));
     let mut dec = Decoder::open(src, delay, padding, None)?;
     let rate = dec.rate();
     if start_ms > 0 {
@@ -323,20 +357,30 @@ fn decode(
     }
 }
 
+/// Seconds from silence to full volume.
+const VOLUME_RAMP: f32 = 0.05;
+
 struct Inner {
     out: OutFormat,
     queue: Option<LockedQueue>,
     order: Vec<usize>,
     at: usize,
     playing: bool,
+    /// the last song has played out: what is added next goes on from here
+    over: bool,
     shuffle: bool,
     repeat: Repeat,
     seed: u64,
     locked: bool,
     /// the queue's, as others hold it; ends with it, or a day after the lock
     alive: Alive,
+    /// the queue played out while locked, and was let go (`take_played_out`)
+    played_out: bool,
     clock: Clock,
     gain: Gain,
+    /// how loud the person has it, 0 to 1, and how loud it is by now: it gets there in steps too small to hear
+    volume: f32,
+    level: f32,
     network: Network,
     original_on_data: bool,
     current: Option<Stream>,
@@ -345,6 +389,9 @@ struct Inner {
     start_ms: u64,
     played: u64,
     last_error: Option<(TrackRef, String)>,
+    /// a press or a jump whose sound has not come yet, and those that have
+    waits: Option<(bool, Instant)>,
+    heard: Vec<Heard>,
     /// streams let go of, to be joined outside the lock
     dead: Vec<Stream>,
 }
@@ -366,14 +413,28 @@ impl Inner {
         self.start_ms + self.played * 1000 / u64::from(self.out.rate.max(1))
     }
 
+    /// The stream opened ahead, when it is of place `at`. One that failed
+    /// before any sound of it came is not taken: it is opened again, for what
+    /// was away then may be back.
+    fn opened(&mut self, at: usize) -> Option<Stream> {
+        let next = self.next.take();
+        if next.as_ref().is_some_and(|s| s.index == at && !(s.finishing.load(Ordering::Acquire) && s.queued_frames() == 0)) {
+            return next;
+        }
+        self.dead.extend(next);
+        None
+    }
+
     /// Start the track at `at` from `ms`, dropping what was playing.
     fn go(&mut self, at: usize, ms: u64) {
         self.drop_current();
+        let ahead = if ms == 0 { self.opened(at) } else { None };
         self.drop_next();
+        self.over = false;
         self.at = at;
         self.start_ms = ms;
         self.played = 0;
-        self.current = self.spawn(at, ms);
+        self.current = ahead.or_else(|| self.spawn(at, ms));
     }
 
     /// Where play goes when a track ends by itself.
@@ -396,6 +457,7 @@ impl Inner {
 
     /// A new queue: a token of its own, which the old one's holders do not have
     fn install(&mut self, queue: LockedQueue) {
+        self.played_out = false;
         self.queue = Some(queue);
         self.alive = Alive::new(self.clock.clone(), true);
     }
@@ -415,34 +477,32 @@ impl Inner {
         match self.after(self.at) {
             Some(n) => {
                 self.at = n;
-                self.current = match self.next.take() {
-                    Some(s) if s.index == n => Some(s),
-                    other => {
-                        self.dead.extend(other);
-                        self.spawn(n, 0)
-                    }
-                };
+                self.current = self.opened(n).or_else(|| self.spawn(n, 0));
             }
             None => {
                 self.drop_next();
                 self.playing = false;
+                self.over = true;
                 // locked, the queue played out: nothing of it is kept, its keys go
                 if self.locked {
                     self.clear();
+                    self.played_out = true;
                 }
             }
         }
     }
 
-    /// Open the next track once the current one is decoded to its end, or
-    /// is near it by the entry's length (a slow read must not leave a gap).
+    /// Open the next track once the current one plays with enough decoded
+    /// behind it, so that Next sounds at once; paused, only once the current
+    /// one is decoded to its end or is near it by the entry's length.
     fn prefetch(&mut self) {
         let Some(c) = &self.current else { return };
         if self.next.is_some() {
             return;
         }
         let left = self.item(self.at).and_then(|i| i.track.length_ms).map(|l| l.saturating_sub(self.position_ms()));
-        if !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
+        let ample = self.playing && c.queued_frames() * 1000 >= AHEAD_MS / 2 * u64::from(self.out.rate);
+        if !ample && !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
             return;
         }
         if let Some(n) = self.after(self.at) {
@@ -464,6 +524,11 @@ impl Inner {
             let n = cur.take(&mut out[i..], wait, ch);
             i += n;
             self.played += (n / ch) as u64;
+            if let Some((jump, since)) = self.waits.take_if(|_| n > 0) {
+                if self.heard.len() < HEARD_MOST {
+                    self.heard.push(Heard { jump, ms: since.elapsed().as_millis() as u64 });
+                }
+            }
             if cur.done() {
                 self.advance();
                 continue;
@@ -475,7 +540,21 @@ impl Inner {
             }
         }
         out[i..].fill(0.0);
+        self.loud(&mut out[..i]);
         self.prefetch();
+    }
+
+    fn loud(&mut self, out: &mut [f32]) {
+        if self.level == 1.0 && self.volume == 1.0 {
+            return;
+        }
+        let step = 1.0 / (self.out.rate as f32 * VOLUME_RAMP);
+        for frame in out.chunks_mut(usize::from(self.out.channels)) {
+            self.level += (self.volume - self.level).clamp(-step, step);
+            for s in frame {
+                *s *= self.level;
+            }
+        }
     }
 
     /// Streams leave through `dead`, joined once the lock is let go (`Guard`),
@@ -488,6 +567,55 @@ impl Inner {
         self.dead.extend(self.next.take());
     }
 
+    fn jump(&mut self, i: usize) -> Result<(), Refused> {
+        let at = self.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
+        self.go(at, 0);
+        self.playing = true;
+        self.waits = Some((false, Instant::now()));
+        Ok(())
+    }
+
+    fn stop_at_end(&mut self) {
+        self.drop_current();
+        self.drop_next();
+        self.playing = false;
+        self.over = true;
+        self.waits = None;
+        self.start_ms = 0;
+        self.played = 0;
+    }
+
+    /// The play order changed under what plays: `to` says where each place is
+    /// now, none for one that is gone. What plays goes on, and what was opened
+    /// ahead stays if it still follows.
+    fn moved(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        self.at = to(self.at).unwrap_or(self.at);
+        if let Some(c) = &mut self.current {
+            c.index = to(c.index).unwrap_or(c.index);
+        }
+        let next = self.next.as_ref().and_then(|n| to(n.index));
+        if next.is_some() && next == self.after(self.at) {
+            if let (Some(n), Some(i)) = (&mut self.next, next) {
+                n.index = i;
+            }
+        } else {
+            self.drop_next();
+        }
+        // in order, the queue is the order: shuffled and back, the change stays
+        if !self.shuffle {
+            if let Some(q) = &mut self.queue {
+                q.arrange(&self.order);
+            }
+            self.order = (0..self.order.len()).collect();
+        }
+    }
+
+    /// Where song `r` is, at `at` or as near to it as can be.
+    fn find(&self, at: usize, r: &TrackRef) -> Option<usize> {
+        let q = self.queue.as_ref()?;
+        (0..self.order.len()).filter(|&n| q.item(self.order[n]).is_some_and(|i| &i.track_ref == r)).min_by_key(|n| n.abs_diff(at))
+    }
+
     fn clear(&mut self) {
         self.alive.end();
         self.drop_current();
@@ -496,6 +624,8 @@ impl Inner {
         self.order.clear();
         self.at = 0;
         self.playing = false;
+        self.over = false;
+        self.waits = None;
         self.start_ms = 0;
         self.played = 0;
     }
@@ -575,13 +705,17 @@ impl Player {
             order: Vec::new(),
             at: 0,
             playing: false,
+            over: false,
             shuffle: false,
             repeat: Repeat::Off,
             seed,
             locked: false,
             alive: Alive::new(wall_clock(), false),
+            played_out: false,
             clock: wall_clock(),
             gain: Gain::default(),
+            volume: 1.0,
+            level: 1.0,
             network: Network::default(),
             original_on_data: false,
             current: None,
@@ -589,6 +723,9 @@ impl Player {
             start_ms: 0,
             played: 0,
             last_error: None,
+            waits: None,
+            // whole from the start: the output's thread only fills it
+            heard: Vec::with_capacity(HEARD_MOST),
             dead: Vec::new(),
         };
         let shared = Arc::new(Shared { inner: Mutex::new(inner) });
@@ -611,6 +748,12 @@ impl Player {
     /// Play `queue` from its track `start`, replacing the old queue (and
     /// dropping its keys). Not while locked.
     pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused> {
+        self.set_queue_since(queue, start, Instant::now())
+    }
+
+    /// The same, for a press at `since`: what was asked before the queue was
+    /// ready is part of the wait (`heard`).
+    pub fn set_queue_since(&self, queue: LockedQueue, start: usize, since: Instant) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         if queue.is_empty() {
             return Err(Refused::Empty);
@@ -625,7 +768,117 @@ impl Player {
         let at = g.order.iter().position(|&i| i == start).unwrap_or(0);
         g.go(at, 0);
         g.playing = true;
+        g.waits = Some((false, since));
         Ok(())
+    }
+
+    /// Songs after the last of the queue `of` is the token of. False, and nothing
+    /// added, once the player has another queue. One that had played out goes on.
+    pub fn add(&self, of: &Alive, more: LockedQueue) -> Result<bool, Refused> {
+        let mut g = self.unlocked()?;
+        if more.is_empty() || !Arc::ptr_eq(&g.alive.0, &of.0) || !of.is() {
+            return Ok(false);
+        }
+        let Some(queue) = g.queue.as_mut() else { return Ok(false) };
+        let old = queue.len();
+        queue.append(more);
+        let new = queue.len();
+        let last = g.at + 1 == g.order.len();
+        g.order.extend(old..new);
+        if last {
+            // what was to follow the last song was the first again, or nothing
+            g.drop_next();
+            if g.current.is_none() {
+                let at = g.at + 1;
+                g.go(at, 0);
+                g.playing = true;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Songs the person puts in: after the one that plays (`next`), or after the
+    /// last. A queue that had played out goes on with them.
+    pub fn insert(&self, more: LockedQueue, next: bool) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let (n, k, at) = (g.order.len(), more.len(), g.at);
+        if n == 0 {
+            return Err(Refused::Empty);
+        }
+        let (place, i) = if next { (at + 1, g.order[at] + 1) } else { (n, n) };
+        if let Some(q) = g.queue.as_mut() {
+            q.insert(i, more);
+        }
+        for o in g.order.iter_mut().filter(|o| **o >= i) {
+            *o += k;
+        }
+        g.order.splice(place..place, i..i + k);
+        g.moved(|x| Some(if x < place { x } else { x + k }));
+        if g.over && k > 0 {
+            g.go(place, 0);
+            g.playing = true;
+            g.waits = Some((false, Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Take the song `r` at `at` of the play order out. The one that plays gives
+    /// way to the next; one that is gone already is no error.
+    pub fn take_out(&self, at: usize, r: &TrackRef) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let Some(place) = g.find(at, r) else { return Ok(()) };
+        if g.order.len() == 1 {
+            g.clear();
+            return Ok(());
+        }
+        let i = g.order.remove(place);
+        if let Some(q) = g.queue.as_mut() {
+            q.remove(i);
+        }
+        for o in g.order.iter_mut().filter(|o| **o > i) {
+            *o -= 1;
+        }
+        let (now, playing) = (place == g.at && !g.over, g.playing);
+        if place == g.at {
+            g.drop_current();
+        }
+        g.moved(|x| match x.cmp(&place) {
+            std::cmp::Ordering::Less => Some(x),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(x - 1),
+        });
+        let n = g.order.len();
+        if now {
+            let to = if place < n { place } else { 0 };
+            if place < n || g.repeat != Repeat::Off {
+                g.go(to, 0);
+                g.playing = playing;
+                g.waits = playing.then(|| (false, Instant::now()));
+            } else {
+                g.at = n - 1;
+                g.stop_at_end();
+            }
+        }
+        g.at = g.at.min(n - 1);
+        Ok(())
+    }
+
+    /// Move the song `r` at `from` of the play order to `to`; what plays goes on.
+    pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let Some(from) = g.find(from, r) else { return Ok(()) };
+        let to = to.min(g.order.len() - 1);
+        let i = g.order.remove(from);
+        g.order.insert(to, i);
+        g.moved(|x| Some(if x == from { to } else if from < x && x <= to { x - 1 } else if to <= x && x < from { x + 1 } else { x }));
+        Ok(())
+    }
+
+    /// The waits that ended since this was last asked, each once.
+    pub fn heard(&self) -> Vec<Heard> {
+        let mut g = self.inner();
+        let n = g.heard.len();
+        g.heard.drain(..n).collect()
     }
 
     /// Drop the queue and its keys, and stop.
@@ -665,6 +918,12 @@ impl Player {
         g.clock = clock;
     }
 
+    /// Whether the queue played out while locked since this was last asked:
+    /// the app then brings it back at its first song
+    pub fn take_played_out(&self) -> bool {
+        std::mem::take(&mut self.inner().played_out)
+    }
+
     /// The queue's token, for what else holds its files (`Alive`)
     pub fn alive(&self) -> Alive {
         self.inner().alive.clone()
@@ -684,7 +943,10 @@ impl Player {
     }
 
     pub fn pause(&self) {
-        self.inner().playing = false;
+        let mut g = self.inner();
+        g.playing = false;
+        // what the person stopped waiting for is no wait
+        g.waits = None;
     }
 
     pub fn toggle(&self) -> Result<(), Refused> {
@@ -704,17 +966,14 @@ impl Player {
         if n == 0 {
             return Err(Refused::Empty);
         }
+        g.waits = g.playing.then(|| (false, Instant::now()));
         if g.at + 1 < n {
             let at = g.at + 1;
             g.go(at, 0);
         } else if g.repeat != Repeat::Off {
             g.go(0, 0);
         } else {
-            g.drop_current();
-            g.drop_next();
-            g.playing = false;
-            g.start_ms = 0;
-            g.played = 0;
+            g.stop_at_end();
         }
         Ok(())
     }
@@ -739,6 +998,7 @@ impl Player {
         let playing = g.playing;
         g.go(at, 0);
         g.playing = playing;
+        g.waits = playing.then(|| (false, Instant::now()));
         Ok(())
     }
 
@@ -752,6 +1012,10 @@ impl Player {
         let ms = len.map_or(ms, |l| ms.min(l));
         let at = g.at;
         g.go(at, ms);
+        // a song pressed and begun at a place is one press
+        if !matches!(g.waits, Some((false, _))) {
+            g.waits = g.playing.then(|| (true, Instant::now()));
+        }
         Ok(())
     }
 
@@ -760,10 +1024,12 @@ impl Player {
     pub fn play_ref(&self, r: &TrackRef) -> Result<(), Refused> {
         let mut g = self.inner();
         let i = g.queue.as_ref().ok_or(Refused::Empty)?.index_of(r).ok_or(Refused::NotInQueue)?;
-        let at = g.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
-        g.go(at, 0);
-        g.playing = true;
-        Ok(())
+        g.jump(i)
+    }
+
+    /// The same by its place among the queue's songs, where one may stand twice.
+    pub fn play_item(&self, i: usize) -> Result<(), Refused> {
+        self.inner().jump(i)
     }
 
     pub fn set_shuffle(&self, on: bool) -> Result<(), Refused> {
@@ -798,6 +1064,16 @@ impl Player {
         Ok(())
     }
 
+    /// How loud, 0 to 1 of the samples; what plays goes there at once. Also
+    /// while locked: it gives nothing away.
+    pub fn set_volume(&self, to: f32) {
+        let mut g = self.inner();
+        g.volume = if to.is_finite() { to.clamp(0.0, 1.0) } else { 1.0 };
+        if !g.playing {
+            g.level = g.volume;
+        }
+    }
+
     /// The setting "original on mobile data".
     pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
@@ -819,6 +1095,7 @@ impl Player {
         Status {
             track: item.as_ref().map(|i| i.track_ref.clone()),
             at: g.at,
+            by_hand: g.order.get(g.at).is_some_and(|&i| g.queue.as_ref().is_some_and(|q| q.by_hand(i))),
             position_ms: g.position_ms(),
             length_ms: item.and_then(|i| i.track.length_ms),
             playing: g.playing,

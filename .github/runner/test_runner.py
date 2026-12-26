@@ -55,8 +55,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(reached, [])
 
     # vm.yml as it is now: dispatched only (the merge queue's runs and runs by
-    # hand; no pull request, so no fork), on GitHub's runners, and its gate
-    # fails for anything but every test passed
+    # hand; no pull request, so no fork), on GitHub's runners. Its gate takes a
+    # machine only to say red: when changes failed, or a needed job failed or
+    # was cancelled; when all is well it is skipped and takes no machine
     def test_vm_required_fails_for_anything_but_every_test_passed(self):
         text = (WORKFLOWS / "vm.yml").read_text()
         on = triggers(text)
@@ -64,17 +65,30 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         self.assertNotIn("push", on)
         required = jobs(text)["vm-required"]
-        self.assertIn("if: ${{ !cancelled() }}", required)
-        self.assertIn("needs: [changes, build, vm]", required)
+        self.assertIn("needs: [changes, vm]", required)
+        cond = re.search(r"(?m)^    if: \$\{\{(.*)\}\}\s*$", required)
+        self.assertIsNotNone(cond, "vm-required has no if:")
+        # the condition, read as GitHub reads it for this job's two needs
+        expr = cond.group(1)
+        for a, b in (("!cancelled()", "True"), ("&&", " and "), ("||", " or "),
+                     ("needs.changes.result", "changes"),
+                     ("contains(needs.*.result, 'failure')", "('failure' in results)"),
+                     ("contains(needs.*.result, 'cancelled')", "('cancelled' in results)")):
+            expr = expr.replace(a, b)
+        self.assertNotRegex(expr, r"needs\.|contains\(|\$\{", f"an unread part in: {cond.group(1)}")
         gate = required.split("run: |\n", 1)[1].split("\n\n", 1)[0]
-        for changes, build, vm, passes in (
-                ("success", "success", "success", True), ("success", "skipped", "skipped", True),
-                ("success", "failure", "skipped", False), ("success", "success", "failure", False),
-                ("success", "success", "cancelled", False), ("failure", "skipped", "skipped", False),
-                ("skipped", "skipped", "skipped", False)):
-            ran = subprocess.run(["bash", "-e", "-c", gate], stdout=subprocess.DEVNULL,
-                                 env={"PATH": os.environ["PATH"], "CHANGES": changes, "RESULTS": f"{changes} {build} {vm}"})
-            self.assertEqual(ran.returncode == 0, passes, (changes, build, vm))
+        for changes, vm, red in (
+                ("success", "success", False), ("success", "skipped", False),
+                ("success", "failure", True), ("success", "cancelled", True),
+                ("failure", "skipped", True), ("skipped", "skipped", True),
+                ("cancelled", "skipped", True)):
+            results = [changes, vm]
+            runs = eval(expr, {}, {"changes": changes, "results": results})
+            self.assertEqual(runs, red, ("takes a machine" if runs else "is skipped", changes, vm))
+            if runs:
+                ran = subprocess.run(["bash", "-e", "-c", gate], stdout=subprocess.DEVNULL,
+                                     env={"PATH": os.environ["PATH"], "CHANGES": changes, "RESULTS": " ".join(results)})
+                self.assertNotEqual(ran.returncode, 0, ("ran and did not say red", changes, vm))
         self.assertIn("runs-on: ubuntu-24.04", jobs(text)["vm"])
 
     def test_a_vm_test_is_never_advisory_or_inconclusive(self):

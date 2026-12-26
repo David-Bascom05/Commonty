@@ -9,6 +9,8 @@ pub mod bundle;
 pub mod http;
 pub mod registry;
 pub mod names;
+pub mod pages;
+pub mod public;
 pub mod scan;
 pub mod talk;
 

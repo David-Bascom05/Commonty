@@ -476,10 +476,28 @@ fn the_s3_address_answers_only_while_unlocked() {
     device.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
     device.test_sign_up(pin()).unwrap();
 
+    // keys kept in the buckets' file, as before they had their own
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let grant = serde_json::json!({ "name": "nightly", "reach": [{ "service": "bucket", "thing": vec![7; 32], "parts": ["*"] }],
+        "actions": ["bucket.read"], "level": "all", "no_asking": false, "made": now, "ends": now + 86_400, "from": [], "max_bytes": 0 });
+    let old = old_bucket_state(serde_json::from_value(grant).unwrap(), now);
+    crate::buckets::save_sealed(&device, &crate::buckets::state_name(&device, "buckets").unwrap(), &old).unwrap();
+
     let view = act(&device, 0, Action::List {}).unwrap();
+    assert_eq!(view["keys"][0]["name"], "nightly", "{view}");
     let at: std::net::SocketAddr = view["address"].as_str().unwrap().strip_prefix("http://").unwrap().parse().unwrap();
     std::net::TcpStream::connect(at).unwrap();
 
+    // what else is served this sitting is stopped with it: git over HTTP
+    // (app/git keys.rs) is dropped from the device
+    struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *device.git_address() = Some((at, Box::new(Dropped(gone.clone()))));
     device.lock(Why::Asked);
     // the listener is closed as its runtime goes, which is not waited for
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -490,4 +508,27 @@ fn the_s3_address_answers_only_while_unlocked() {
     assert!(act(&device, 0, Action::List {}).is_err());
     assert!(start(&device, 0).is_err());
     assert!(device.s3.lock().unwrap().is_none());
+    assert!(device.keys.lock().unwrap().is_none());
+    assert!(gone.load(std::sync::atomic::Ordering::SeqCst) && device.git_address().is_none());
+}
+
+// the buckets' state as it was when it held the keys too
+fn old_bucket_state(grant: commonty_accounts_limited::rules::Grant, now: u64) -> Vec<u8> {
+    use commonty_accounts_limited::store::{Keep, Store};
+    #[derive(Clone, Default)]
+    struct Memory(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Keep for Memory {
+        fn load(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn save(&self, state: &[u8]) -> Result<(), String> {
+            *self.0.lock().unwrap() = state.to_vec();
+            Ok(())
+        }
+    }
+    let kept = Memory::default();
+    Store::open(Box::new(kept.clone())).unwrap().make(grant, now).unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&kept.0.lock().unwrap()).unwrap();
+    state["buckets"] = serde_json::json!({});
+    state.to_string().into_bytes()
 }

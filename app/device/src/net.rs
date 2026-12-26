@@ -100,6 +100,11 @@ impl Giving {
         }
         gave
     }
+    /// As after ROW passes in a row that gave way
+    #[cfg(test)]
+    pub fn hurry(&self) {
+        self.row.store(ROW, std::sync::atomic::Ordering::SeqCst);
+    }
     /// `f`, its calls to the network giving way
     pub fn within<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> T {
         Pass::within(Arc::new(Pass { giving: Some(self.clone()), over: Default::default(), silent: Default::default() }), f)

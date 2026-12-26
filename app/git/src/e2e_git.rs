@@ -60,6 +60,27 @@ fn a_repository_made_in_the_app_takes_a_stock_git_push_and_shows_it() {
     assert_eq!(code["hits"][0]["path"], "src/main.rs", "{code}");
 }
 
+// A star is kept as soon as it is given: the next look, made beside the
+// client, finds it and the member's list has it; taken back, neither does
+#[test]
+fn a_star_given_in_the_window_is_there_at_the_next_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    let look = |w: &World| (ask(w, json!({ "do": "star", "repo": "garden" }))["starred"].clone(), ask(w, json!({ "do": "stars" }))["repos"].clone());
+    assert_eq!(look(&w), (json!(false), json!([])));
+    ask(&w, json!({ "do": "star", "repo": "garden", "on": true }));
+    assert_eq!(look(&w), (json!(true), json!([{ "owner": "david", "name": "garden" }])));
+    ask(&w, json!({ "do": "stars", "show": false }));
+    assert_eq!(ask(&w, json!({ "do": "stars" }))["shown"], false);
+    ask(&w, json!({ "do": "star", "repo": "garden", "on": false }));
+    assert_eq!(look(&w), (json!(false), json!([])));
+    // one made public from the start takes them at once
+    ask(&w, json!({ "do": "create", "repo": "tool", "public": true }));
+    ask(&w, json!({ "do": "star", "repo": "tool", "on": true }));
+    assert_eq!(ask(&w, json!({ "do": "star", "repo": "tool" }))["starred"], true);
+}
+
 // A repository opened cold (the app started again, nothing in memory)
 // answers its page from the copy the fresh look of the list mirrored, with
 // no storage: its card kept beside the copy, the tree, README and history
@@ -118,6 +139,17 @@ fn a_repository_opens_cold_from_its_copy_without_storage() {
 // device kept beside it (its records, the tips it saw) stays
 #[test]
 fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
+    // whether a copy is read is told for the whole process, and the other
+    // tests here read theirs: this one runs in a process of its own
+    const ALONE: &str = "COMMONTY_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let me = concat!(module_path!(), "::a_copy_taken_away_for_room_comes_back_whole_from_storage");
+        let name = me.split_once("::").unwrap().1;
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(ALONE, "1").output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let w = World::at(tmp.path(), "david").unwrap();
     for r in ["old-orchard", "new-orchard"] {
@@ -131,19 +163,13 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     // the newer one read last: the one kept (by the use stamps' order alone)
     ask(&w, json!({ "do": "tree", "repo": "new-orchard" }));
     assert!(commonty_git::mirrors::held(&dirs) > 0);
-    // a trim waits for no reader: while another test (as another window
-    // call) reads a copy it does nothing, and the next one goes on, as the
-    // app's trim after each Git call does
-    let t = std::time::Instant::now();
-    while commonty_git::mirrors::trim(&dirs, 0) == 0 {
-        assert!(t.elapsed() < std::time::Duration::from_secs(30), "no trim found the copies free");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    // one trim: every answer above let its copy go before it came back
+    assert!(commonty_git::mirrors::trim(&dirs, 0) > 0, "a copy was still in use after the answers");
     assert!(!local.bare("old-orchard").exists(), "the least recently used copy went");
     assert!(local.bare("new-orchard").join("HEAD").exists(), "the copy just used stays");
     assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
-    // nothing of Git's in memory (as after a lock, or another test's
-    // forget_all), the kept list gone: the copy opened first is not the list
+    // nothing of Git's in memory, as after a lock, the kept list gone: the
+    // copy opened first is not the list
     commonty_git::app::forget_all(u64::MAX);
     local.forget_cards();
     // read again: mirrored from storage, as pushed
@@ -155,4 +181,106 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     assert!(local.bare("old-orchard").join("HEAD").exists());
     let list = ask(&w, json!({ "do": "repos" }));
     assert_eq!(list.as_array().unwrap().len(), 2, "both still listed: {list}");
+}
+
+// A file's bytes for a viewer, as they were pushed: of a branch, and of a
+// commit since replaced; nothing where there is no such file
+#[test]
+fn a_file_s_bytes_are_given_to_a_viewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "parts", "description": "", "public": false }));
+    w.push_example("parts").unwrap();
+    let log = ask(&w, json!({ "do": "commits", "repo": "parts" }));
+    let mut sizes = Vec::new();
+    for at in [Value::Null, log["commits"][0]["id"].clone(), log["commits"][1]["id"].clone()] {
+        let what = |d: &str| ask(&w, json!({ "do": d, "repo": "parts", "ref": at, "path": "src/main.rs" }));
+        let (bytes, blob) = (what("bytes"), what("blob"));
+        assert_eq!(bytes["size"], blob["text"].as_str().unwrap().len());
+        // "// the planner", in base64
+        assert!(bytes["data"].as_str().unwrap().starts_with("Ly8gdGhlIHBsYW5uZXIK"), "{bytes}");
+        sizes.push(bytes["size"].as_u64().unwrap());
+    }
+    assert!(sizes[0] == sizes[1] && sizes[1] > sizes[2], "{sizes:?}");
+    // a large one comes in pieces that make it whole, the same after another
+    // file was asked for in between
+    let large: String = (0..1_300_000u64).map(|i| char::from(b'a' + (i * i % 23) as u8)).chain("end".chars()).collect::<String>().repeat(4);
+    w.push_file("parts", "main", "large.txt", &large).unwrap();
+    commonty_git::app::tell_moved("parts");
+    let (mut got, mut from) = (String::new(), 0);
+    while from < large.len() {
+        let p = ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "large.txt", "from": from }));
+        ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "src/main.rs" }));
+        assert_eq!(p["size"], large.len());
+        let d = p["data"].as_str().unwrap();
+        assert!(!d.is_empty() && d.len() <= 4 << 20);
+        from += d.len() / 4 * 3 - d.bytes().rev().take_while(|b| *b == b'=').count();
+        got.push_str(d);
+    }
+    assert_eq!(got.len(), large.len().div_ceil(3) * 4);
+    assert_eq!(ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "large.txt", "from": 9_999_999_999u64 }))["data"], "");
+    let none = crate::git::action(json!({ "do": "bytes", "repo": "parts", "path": "src/none.stl" })).unwrap();
+    assert!(w.run(none).is_err());
+}
+
+/// A change here drops the kept list of repositories: the account's year is
+/// counted all the same, without Git's home opened first
+#[test]
+fn the_accounts_year_is_there_after_a_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.push_example("year-orchard").unwrap();
+    commonty_git::app::tell_moved("year-orchard");
+    ask(&w, json!({ "do": "refresh" }));
+    ask(&w, json!({ "do": "repo", "repo": "year-orchard" }));
+    w.local().count_about("year-orchard", None).unwrap();
+    let year = |w: &World| ask(w, json!({ "do": "activity" }))["repos"].clone();
+    let before = year(&w);
+    assert_eq!(before[0]["name"], "year-orchard");
+    // as every change does first (git.rs, before_client)
+    w.local().forget_cards();
+    assert_eq!(year(&w), before);
+}
+
+// A STEP file's shapes in its place: what the program that draws them gave, of
+// the file as it was pushed, apart from the file itself; and why there are none
+#[test]
+fn a_step_file_s_shapes_are_given_to_a_viewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "stand", "description": "", "public": false }));
+    w.push_example("stand").unwrap();
+    let step = |shapes: bool| crate::git::action(json!({ "do": "bytes", "repo": "stand", "path": "src/main.rs", "shapes": shapes })).unwrap();
+    let drawn = |_: &str, file: Vec<u8>, _: commonty_git::app::Beside| Ok([b"drawn ", &file[..14]].concat());
+    // the first time from storage, then from this device's copy
+    for _ in 0..2 {
+        let d = w.run_with(w.local().with_shapes(drawn), step(true)).unwrap();
+        // "drawn // the planner", in base64
+        assert_eq!((d["size"].as_u64(), d["data"].as_str()), (Some(20), Some("ZHJhd24gLy8gdGhlIHBsYW5uZXI=")));
+        let plain = w.run_with(w.local().with_shapes(drawn), step(false)).unwrap();
+        assert!(plain["size"].as_u64() > Some(20) && plain["data"].as_str().unwrap().starts_with("Ly8gdGhlIHBsYW5uZXIK"));
+    }
+    // refused once, in the program's words, and not tried again another way
+    let tried = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = tried.clone();
+    let none = w.local().with_shapes(move |_, _, _| {
+        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err("This file is too large.".into())
+    });
+    assert_eq!(w.run_with(none, step(true)).unwrap_err(), "This file is too large.");
+    assert_eq!(tried.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // what a document names is of the same commit, from storage and from this
+    // device's copy; and what is not there is none, not a failure
+    let both = |path: &str, _: Vec<u8>, beside: commonty_git::app::Beside| {
+        let notes = beside("docs/notes.md")?.ok_or("no notes")?;
+        assert!(beside("docs/none.md")?.is_none() && beside("docs")?.is_none());
+        Ok([path.as_bytes(), b": ", &notes[..8]].concat())
+    };
+    for _ in 0..2 {
+        let d = w.run_with(w.local().with_shapes(both), step(true)).unwrap();
+        // "src/main.rs: Tomatoes", in base64
+        assert_eq!(d["data"].as_str(), Some("c3JjL21haW4ucnM6IFRvbWF0b2Vz"));
+    }
+    // no STEP file at all, with the program or without it: words, not a picture
+    assert!(!w.run(step(true)).unwrap_err().is_empty());
 }
