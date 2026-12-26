@@ -98,10 +98,9 @@ class Settings extends Kit {
           none.hidden = !text || hits.length > 0;
           list.update(text ? { tabs: hits.map((h, i) => ({ key: String(i), label: h.title, note: h.title === h.label ? "" : h.label })), active: undefined } : { tabs: all, active: at.key });
         },
-        onenter: () => { if (hits.length) this.pick(0, hits); },
         onkeydown: (e) => {
           // the key is the search's: it must not go on to what the keyboard is at next
-          if (e.key === "Enter") e.preventDefault();
+          if (e.key === "Enter") { e.preventDefault(); if (hits.length) this.pick(0, hits); }
           if (e.key === "ArrowDown") { e.preventDefault(); list.querySelector("button")?.focus(); }
         } });
       box.append(field);
