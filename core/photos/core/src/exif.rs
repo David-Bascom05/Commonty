@@ -17,6 +17,59 @@ pub struct Details {
     pub orientation: Option<u16>,
 }
 
+/// How a photo was taken, as its viewer's details say it: read from the
+/// original when they are looked at, kept nowhere.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct Shot {
+    pub lens: Option<String>,
+    // seconds
+    pub exposure: Option<f64>,
+    // the f-number
+    pub aperture: Option<f64>,
+    pub iso: Option<u32>,
+    // millimetres, and what they would be on 35 mm film
+    pub focal: Option<f64>,
+    pub focal35: Option<u32>,
+}
+
+/// How a JPEG, HEIC or camera raw file says it was taken; what a raw does
+/// not say, its preview may.
+pub fn shot(file: &[u8]) -> Shot {
+    let own = shot_own(file).unwrap_or_default();
+    if own != Shot::default() || crate::raw::form(file).is_none() { return own; }
+    crate::raw::preview(file).and_then(shot_own).unwrap_or_default()
+}
+
+fn shot_own(file: &[u8]) -> Option<Shot> {
+    // a CR3's Exif IFD is a TIFF of its own, whose first IFD it is
+    if crate::raw::form(file) == Some(crate::raw::Form::Cr3) {
+        let t = T::of(cr3_part(file, b"CMT2")?)?;
+        return Some(shot_tags(&t, t.u32(4)? as usize));
+    }
+    let t = T::of(tiff_of(file)?)?;
+    let exif = t.ifd(t.u32(4)? as usize).into_iter().find(|e| e.0 == 0x8769).and_then(|(_, kind, _, place)| t.number(kind, place))?;
+    Some(shot_tags(&t, exif as usize))
+}
+
+fn shot_tags(t: &T, at: usize) -> Shot {
+    let mut s = Shot::default();
+    for (tag, kind, count, place) in t.ifd(at) {
+        // a camera that does not know writes nought
+        let size = || (kind == 5).then(|| t.rational(place)).flatten().filter(|n| *n > 0.0);
+        let whole = || t.number(kind, place).filter(|n| *n > 0);
+        match tag {
+            0x829a => s.exposure = size(),
+            0x829d => s.aperture = size(),
+            0x8827 => s.iso = whole(),
+            0x920a => s.focal = size(),
+            0xa405 => s.focal35 = whole(),
+            0xa434 => s.lens = t.text(place, count),
+            _ => {}
+        }
+    }
+    s
+}
+
 /// The details of a JPEG, HEIC or camera raw file; a raw's preview fills
 /// in what the raw itself does not say (`raw::details`).
 pub fn read(file: &[u8]) -> Details {
@@ -126,7 +179,10 @@ fn heic_exif(b: &[u8]) -> Option<&[u8]> {
 }
 
 struct T<'a> { b: &'a [u8], le: bool }
-impl T<'_> {
+impl<'a> T<'a> {
+    fn of(b: &'a [u8]) -> Option<T<'a>> {
+        Some(T { b, le: match b.get(..2)? { b"II" => true, b"MM" => false, _ => return None } })
+    }
     fn u16(&self, i: usize) -> Option<u16> {
         let x: [u8; 2] = self.b.get(i..i + 2)?.try_into().ok()?;
         Some(if self.le { u16::from_le_bytes(x) } else { u16::from_be_bytes(x) })
@@ -161,8 +217,7 @@ impl T<'_> {
 }
 
 fn tiff(b: &[u8]) -> Option<Details> {
-    let le = match b.get(..2)? { b"II" => true, b"MM" => false, _ => return None };
-    let t = T { b, le };
+    let t = T::of(b)?;
     let ifd0 = t.u32(4)? as usize;
     let mut d = Details::default();
     let (mut make, mut model, mut when, mut offset) = (None, None, None, None);
@@ -229,18 +284,19 @@ fn dated(d: &mut Details, when: Option<String>, offset: Option<String>) {
 
 // A CR3's details, from Canon's uuid box in its moov: CMT1 is a TIFF of its
 // IFD0 (camera, orientation), CMT2 one whose first IFD is its Exif IFD
-fn cr3(b: &[u8]) -> Option<Details> {
+fn cr3_part<'a>(b: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
     use crate::raw::{boxes, CANON_META};
     let total = b.len() as u64;
     let (_, moov, len) = boxes(b, 0, total).into_iter().find(|(k, _, _)| k == b"moov")?;
     let (_, meta, mlen) = boxes(b, moov, moov as u64 + len).into_iter()
         .find(|(k, at, _)| k == b"uuid" && b.get(*at..at.saturating_add(16)) == Some(&CANON_META[..]))?;
-    let cmt = |name: &[u8; 4]| boxes(b, meta.saturating_add(16), meta as u64 + mlen).into_iter()
-        .find(|(k, _, _)| k == name).and_then(|(_, at, l)| b.get(at..at.checked_add(usize::try_from(l).ok()?)?));
-    let mut d = cmt(b"CMT1").and_then(tiff).unwrap_or_default();
-    if let Some(c) = cmt(b"CMT2") {
-        let le = match c.get(..2)? { b"II" => true, b"MM" => false, _ => return Some(d) };
-        let t = T { b: c, le };
+    boxes(b, meta.saturating_add(16), meta as u64 + mlen).into_iter()
+        .find(|(k, _, _)| k == name).and_then(|(_, at, l)| b.get(at..at.checked_add(usize::try_from(l).ok()?)?))
+}
+fn cr3(b: &[u8]) -> Option<Details> {
+    let mut d = cr3_part(b, b"CMT1").and_then(tiff).unwrap_or_default();
+    if let Some(c) = cr3_part(b, b"CMT2") {
+        let Some(t) = T::of(c) else { return Some(d) };
         let (mut when, mut offset) = (None, None);
         exif_tags(&t, t.u32(4)? as usize, &mut d, &mut when, &mut offset);
         if when.is_some() { dated(&mut d, when, offset); }
@@ -347,6 +403,42 @@ pub(crate) mod tests {
         let (lat, lon) = (d.lat.unwrap(), d.lon.unwrap());
         assert!((lat - 42.36).abs() < 0.001 && (lon + 71.06).abs() < 0.001, "{lat} {lon}");
         assert_eq!(read(&sample_tiff()), d);
+    }
+
+    // the sample with an Exif IFD of how it was taken: 1/120 s, f/1.8, ISO 64,
+    // 6.8 mm (26 on film), and its lens
+    fn shot_tiff() -> Vec<u8> {
+        let mut b = sample_tiff();
+        let at = b.len() as u32;
+        let data = at + 2 + 6 * 12 + 4;
+        b[8 + 2 + 2 * 12 + 8..][..4].copy_from_slice(&at.to_le_bytes());
+        b.extend_from_slice(&6u16.to_le_bytes());
+        for (tag, kind, count, value) in [(0x829au16, 5u16, 1u32, data), (0x829d, 5, 1, data + 8), (0x8827, 3, 1, 64), (0x920a, 5, 1, data + 16), (0xa405, 3, 1, 26), (0xa434, 2, 9, data + 24)] {
+            b.extend_from_slice(&tag.to_le_bytes()); b.extend_from_slice(&kind.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes()); b.extend_from_slice(&value.to_le_bytes());
+        }
+        b.extend_from_slice(&0u32.to_le_bytes());
+        for n in [1u32, 120, 18, 10, 68, 10] { b.extend_from_slice(&n.to_le_bytes()); }
+        b.extend_from_slice(b"Main 26\0\0");
+        b
+    }
+
+    #[test]
+    fn reads_how_it_was_taken() {
+        let s = shot(&shot_tiff());
+        assert_eq!((s.lens.as_deref(), s.iso, s.focal35), (Some("Main 26"), Some(64), Some(26)));
+        assert_eq!((s.exposure, s.aperture, s.focal), (Some(1.0 / 120.0), Some(1.8), Some(6.8)));
+        // one that does not say, cut short anywhere, or no photo: nothing, never a panic
+        assert_eq!(shot(&sample_jpeg()), Shot::default());
+        assert_eq!(shot(b"not a photo"), Shot::default());
+        let whole = shot_tiff();
+        for n in 0..whole.len() { let _ = shot(&whole[..n]); }
+        // noughts are a camera that does not know
+        let mut none = shot_tiff();
+        let data = none.len() - 9 - 24;
+        none[data..data + 24].fill(0);
+        let s = shot(&none);
+        assert_eq!((s.exposure, s.aperture, s.focal), (None, None, None));
     }
 
     #[test]
