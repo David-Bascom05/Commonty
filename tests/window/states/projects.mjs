@@ -365,6 +365,13 @@ async function displayed(p) {
     no("two values are not picked in one go", list() && $(".pj-by")?.textContent === "StatusisTodo or Done"); press("Escape", $(".c-picker input")); await wait(60);
     $(".pj-by .v").click(); await wait(150); no("the values pressed do not open their list", list()?.ariaLabel === "Status" && document.querySelectorAll(".c-picker [aria-selected=true]").length === 2);
     press("Escape", $(".c-picker input")); await wait(60); $(".pj-chips-clear button").click(); await wait(100); no("the filter is not cleared", !$(".pj-chips"));
+    // Find: a symbol on every line; a related issue shows its status; time is logged on an issue picked by its symbol
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })); await wait(200); const all = [...document.querySelectorAll(".pj-find .pj-opt")];
+    no("a line of Find has no symbol", all.length > 15 && all.every((o) => o.querySelector(".icon, .pj-avatar"))); $(".c-popup-x").click(); await wait(100);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(300); no("a related issue shows no status", $(".pj-rel .pj-link .pj-dot"));
+    m.go("projects", { place: { kind: "time", team: "T" } }); await wait(300); [...document.querySelectorAll(".pj-tm c-button button")].find((b) => b.textContent === "Log time").click(); await wait(200);
+    no("time asks with a browser's list", $('.c-popup [data-choice="Issue"] .pj-dot') && !$(".c-popup select")); $('.c-popup [data-choice="Issue"]').click(); await wait(100);
+    const second = lines()[1], said = second?.querySelector(".pick-words").textContent; second?.click(); await wait(60); no("the issue picked is not shown", said && $('.c-popup [data-choice="Issue"]')?.textContent === said); $(".c-popup-x").click(); await wait(100);
     // Settings: no list of the browser's own, one picked is sent and shown
     for (const place of [{ kind: "settings" }, { kind: "settings", team: "T" }]) { m.go("projects", { place }); await wait(300); no("settings have a browser's list", $("[data-choice]") && !$(".pj-settings-page select")); }
     window.__sent.length = 0; const size = $('[data-choice="Estimates"]'); size.click(); await wait(100); lines().find((o) => o.textContent.startsWith("Hours")).click(); await wait(100);

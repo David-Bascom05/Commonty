@@ -10,7 +10,7 @@
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
-import { ask, x, again, bar, chooser, loading, crossNote, slimNote } from "./extras.js";
+import { ask, x, again, bar, chooser, issueChoice, loading, crossNote, slimNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";
 import { field } from "./parts.js";
 import { statusMark } from "./symbols.js";
@@ -78,9 +78,8 @@ async function send(p, r, change, paint) {
 }
 
 function addFollows(p, ans) {
-  const opts = () => ans.rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}` }));
-  const from = el("select", { ariaLabel: "This issue" }, ...opts());
-  const to = el("select", { ariaLabel: "Follows" }, ...opts());
+  const from = issueChoice("This issue", ans.rows);
+  const to = issueChoice("Follows", ans.rows);
   const lag = field("Lag in working days", { type: "number", value: "0" });
   const pp = popup({ title: "Add dependency", className: "small",
     body: el("div", { className: "pj-form" }, from, el("span", { className: "pj-hint", text: "starts after" }), to, lag),

@@ -1700,7 +1700,7 @@ function saveView(s, was = "") {
 
 // a team's open issues but this one, to pick one of
 const others = (r) => ask({ do: "list", team: r.team, scope: "active", filter: "" })
-  .then((ans) => Object.values(ans.rows).filter((x) => x.id !== r.id).map((x) => ({ value: x.id, label: `${x.key} ${x.title}`, row: x })));
+  .then((ans) => Object.values(ans.rows).filter((x) => x.id !== r.id).map((x) => ({ value: x.id, label: `${x.key} ${x.title}`, mark: statusMark(x.kind), row: x })));
 
 function triageDo(r, action) {
   if (action === "accept") {
@@ -1792,13 +1792,13 @@ function drawIssue() {
   if (r.was?.length) notes.push(el("p", { className: "pj-was", text: `Was ${r.was.join(", ")}. The old number still finds it.` }));
   if (v.declineReason) notes.push(el("c-notice", { text: `Declined: ${v.declineReason}` }));
   notes.push(...ex.issueNotes(v));
-  const subs = el("section", { className: "pj-subs" }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
+  const subs = el("section", { className: "pj-subs", style: `--key:${Math.max(4, ...v.subs.map((s) => s.key?.length ?? 0))}` }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
     ...v.subs.map((s) => rowEl(s, 0, false)),
     addLine("Add sub-issue", () => createIssue({ team: m.id, parent: r.id, project: r.project })));
   const rels = el("section", { className: "pj-rels" }, el("h3", { text: "Relations" }),
     ...v.relations.map((x) => el("div", { className: "pj-rel" },
       el("span", { className: "kind", text: relWord(x) }),
-      el("button", { type: "button", className: "pj-link", text: `${x.key ?? ""} ${x.title ?? ""}`, onclick: () => openIssue(x.other) }),
+      el("button", { type: "button", className: "pj-link", onclick: () => openIssue(x.other) }, x.status ? markOfStatus(m, statusOf(m, x.status)) : null, el("span", { className: "key", text: x.key ?? "" }), el("span", { className: "t", text: x.title ?? "" })),
       el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: () => {
         v.relations = v.relations.filter((y) => y !== x);
         draw();
@@ -1827,17 +1827,17 @@ function pickParent(r, v = issues.get(r?.id)) {
   } });
 }
 
-const RELATIONS = [["blocks", "Blocks"], ["blockedBy", "Blocked by"], ["relates", "Related to"], ["duplicates", "Duplicates"], ["follows", "Follows"], ["parent", "Sub-issue of"]];
+const RELATIONS = [["blocks", "Blocks", "warn"], ["blockedBy", "Blocked by", "blocked"], ["relates", "Related to", "link"], ["duplicates", "Duplicates", "copy"], ["follows", "Follows", "arrow"], ["parent", "Sub-issue of", "branch"]];
 function addRelation(r, v = issues.get(r?.id)) {
   if (!r || r.deleted) return;
-  openList(() => root.querySelector(".pj-rels .pj-addline") ?? root.querySelector(`.pj-row[data-id="${r.id}"], .pj-card[data-id="${r.id}"]`) ?? root, { label: "Relation", items: RELATIONS.map(([value, label], i) => ({ value, label, key: String(i + 1) })),
+  openList(() => root.querySelector(".pj-rels .pj-addline") ?? root.querySelector(`.pj-row[data-id="${r.id}"], .pj-card[data-id="${r.id}"]`) ?? root, { label: "Relation", items: RELATIONS.map(([value, label, ic], i) => ({ value, label, icon: ic, key: String(i + 1) })),
     onpick: (what) => {
       if (what === "parent") { pickParent(r, v); return; }
       const list = others(r), back = what === "blockedBy", kind = back ? "blocks" : what;
       picker(`${r.key}: ${RELATIONS.find((x) => x[0] === what)[1]}`, list, { none: "No other open issue in this team",
         onpick: async (to) => {
-          const { key, title: name } = (await list).find((o) => o.value === to).row;
-          v?.relations.push({ id: "new", kind, outgoing: !back, other: to, key, title: name });
+          const { key, title: name, status } = (await list).find((o) => o.value === to).row;
+          v?.relations.push({ id: "new", kind, outgoing: !back, other: to, key, title: name, status });
           draw();
           behindPage(ask({ do: "relate", from: back ? to : r.id, to: back ? r.id : to, kind }));
         },
@@ -2266,19 +2266,20 @@ function commandMenu() {
   if (!document.querySelector(".c-veil")) find("", false);
 }
 
+const PROPERTY_ICON = { Status: "status-started", Priority: "priority-high", Assignee: "person", Labels: "label", Estimate: "estimate", "Due date": "calendar", Cycle: "cycle", Project: "repo", Milestone: "milestone" };
 // all that can be done and gone to from here, with the key of what has one
 function find(text, first) {
   const ids = targets(), teams = home?.teams ?? [], open = place.kind === "project" ? projectAns.get(place.project) : null;
-  const c = (label, run, hint) => ({ label, run, hint });
-  const to = (label, p, hint) => c(`Go to ${label}`, () => moveTo(p), hint);
-  const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint)), c("Assign to me", () => setField(ids, "assignee", home?.me), "I"),
-    c("Copy branch name", () => copyBranch(), "Ctrl B"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]))] : []),
-    c("Add relation", () => addRelation(rowOf(ids[0])), "M"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P"), c("Start timer", () => ex.startTimer(ids[0], refresh)),
-    c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))), c("Delete", () => deleteIssues(ids))] : [];
+  const c = (label, run, hint, ic = "arrow") => ({ label, run, hint, mark: () => icon(ic, 16) });
+  const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
+  const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => setField(ids, "assignee", home?.me), "I", "person"),
+    c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
+    c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
+    c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),
     groups: [
-      { name: "Inbox", items: besideInbox() ? [c("Read or unread", () => inbox.does("unread"), "U"), c("Snooze", () => inbox.does("snooze"), "H"), c("Archive", () => inbox.does("archive"), "Backspace")] : [] },
+      { name: "Inbox", items: besideInbox() ? [c("Read or unread", () => inbox.does("unread"), "U", "mail"), c("Snooze", () => inbox.does("snooze"), "H", "clock"), c("Archive", () => inbox.does("archive"), "Backspace", "box")] : [] },
       { name: ids.length > 1 ? `${ids.length} issues` : shownRow(ids[0])?.key ?? "Issue", items: these },
       { name: "Recent", items: recent.filter((x) => (x.id ?? x.project) !== (place.id ?? place.project)).map((x) => {
         const r = x.kind === "issue" && rowOf(x.id), p = x.project && meta(x.team)?.projects.find((y) => y.id === x.project);
@@ -2286,13 +2287,13 @@ function find(text, first) {
       }).filter(Boolean) },
       { name: "Projects", typed: true, items: teams.flatMap((t) => (meta(t.id)?.projects ?? []).map((p) => foundProject(p, meta(t.id)))) },
       { name: "Views", typed: true, items: teams.flatMap((t) => t.views.map((v) => ({ label: v.name, sub: t.name, mark: () => icon("filter", 16), run: () => moveTo({ kind: "list", team: t.id, scope: "", view: v.id }) }))) },
-      { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id))] : []), c("New issue", () => createIssue(), "C"),
-        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F"), c("Display", () => openDisplay(), "Shift V")] : []), c("Undo", () => undoLast(), "Ctrl Z"), c("Do again", () => undoLast(true), "Ctrl Shift Z"),
-        c("New team", () => newTeam()), ...(place.team ? [c("New project", () => newProject())] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }))), c("Keys", keyList, "?")] },
-      { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I"), to("My issues", { kind: "mine" }, "G then M"), to("Roadmap", { kind: "roadmap" }, "G then R"), to("Initiatives", { kind: "initiatives" }),
-        ...teams.flatMap((t) => [["triage", "list", "triage"], ["issues", "list", ""], ["projects", "projects"], ["cycles", "cycles"], ["Gantt", "gantt"], ["time and money", "time"], ["reports", "reports"], ["deleted issues", "list", "deleted"]]
-          .map(([name, kind, scope]) => to(`${t.name} ${name}`, { kind, team: t.id, ...(scope === undefined ? {} : { scope }) }))),
-        c("Settings", () => openSettings()), c("Notification settings", () => moveTo({ kind: "notify" }))] },
+      { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id), undefined, "trash")] : []), c("New issue", () => createIssue(), "C", "plus"),
+        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F", "filter"), c("Display", () => openDisplay(), "Shift V", "sliders")] : []), c("Undo", () => undoLast(), "Ctrl Z", "undo"), c("Do again", () => undoLast(true), "Ctrl Shift Z", "redo"),
+        c("New team", () => newTeam(), undefined, "plus"), ...(place.team ? [c("New project", () => newProject(), undefined, "plus")] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }), undefined, "upload")), c("Keys", keyList, "?", "key")] },
+      { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I", "inbox"), to("My issues", { kind: "mine" }, "G then M", "person"), to("Roadmap", { kind: "roadmap" }, "G then R", "calendar"), to("Initiatives", { kind: "initiatives" }, undefined, "globe"),
+        ...teams.flatMap((t) => [["triage", "inbox", "list", "triage"], ["issues", "issue", "list", ""], ["projects", "repo", "projects"], ["cycles", "cycle", "cycles"], ["Gantt", "gantt", "gantt"], ["time and money", "clock", "time"], ["reports", "chart", "reports"], ["deleted issues", "trash", "list", "deleted"]]
+          .map(([name, ic, kind, scope]) => to(`${t.name} ${name}`, { kind, team: t.id, ...(scope === undefined ? {} : { scope }) }, undefined, ic))),
+        c("Settings", () => openSettings(), undefined, "gear"), c("Notification settings", () => moveTo({ kind: "notify" }), undefined, "bell")] },
     ] });
 }
 

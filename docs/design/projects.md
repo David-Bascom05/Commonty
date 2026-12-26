@@ -359,7 +359,11 @@ links         Git links, page links, attachments (Integrations)
   changed, a cycle whether it has ended, is under way or is to come, a
   project on the roadmap its icon and health. New project and New initiative
   ask as New issue does. A rate or a cost is asked for in a popup, so the
-  money page holds only what is known.
+  money page holds only what is known. One of a few (how a list is grouped, a
+  setting, what reaches you, the issue time is logged on) is a symbol that
+  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
+  so does the filter. Every line of Find has a symbol, and a related issue its
+  status.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -406,10 +410,7 @@ links         Git links, page links, attachments (Integrations)
   star on, listed in the sidebar by name. One deleted is left out while it is.
 - Issues are picked with X or the box beside each. A bar then holds what can
   be done to all of them; a right click offers the same, for the picked ones
-  or for the one pressed. One of a few (how a list is grouped, a
-setting, what reaches you) is a symbol too, that opens the kit's list beside it
-(`choice` in `parts.js`), never the browser's; the filter opens the same list
-beside its own symbol, a symbol on every line.
+  or for the one pressed.
 
 ## People, roles and guests
 
