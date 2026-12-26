@@ -11,6 +11,7 @@ use loro::{
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod undo;
@@ -127,6 +128,15 @@ pub struct Doc {
     taken: i32,
     steps: undo::Steps,
     waiting: bool,
+    rows_made: RefCell<RowsMade>,
+}
+
+/// Every row a table was ever given, with the place of its cells, read off the
+/// changes up to a version: None where they are cut off
+#[derive(Default)]
+struct RowsMade {
+    upto: VersionVector,
+    rows: BTreeMap<String, ((u32, u64), Option<loro::ContainerID>)>,
 }
 
 fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
@@ -153,7 +163,7 @@ impl Doc {
     pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
         let peer = peer_id(device, &id);
         let doc = new_loro(peer)?;
-        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false })
+        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false, rows_made: Default::default() })
     }
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
@@ -170,7 +180,7 @@ impl Doc {
     pub fn branch(&self) -> Result<Doc, Error> {
         self.commit();
         let doc = settled(self.doc.fork(), self.peer)?;
-        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false })
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false, rows_made: Default::default() })
     }
 
     /// Takes this device's own changes from the other of the two. Whether both
@@ -408,7 +418,7 @@ impl Doc {
     pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
         self.commit();
         let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
-        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false };
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false, rows_made: Default::default() };
         Ok(d.blocks())
     }
 
@@ -848,14 +858,52 @@ impl Doc {
         Ok(())
     }
 
-    /// A deleted row at the end of the table, with its cells
-    pub fn put_back_row(&mut self, row: &str) -> Result<(), Error> {
+    // The rows an older app deleted: it took their cells out of the table, which
+    // the changes still have
+    fn erased(&self) -> BTreeMap<String, Option<loro::ContainerID>> {
+        let mut made = self.rows_made.borrow_mut();
+        let now = self.doc.oplog_vv();
+        if made.upto != now {
+            // (a change that cannot be read says nothing of a row)
+            let new = self.doc.export_json_updates_without_peer_compression(&made.upto, &now).ok().and_then(|c| serde_json::to_value(c).ok()).unwrap_or_default();
+            for c in new["changes"].as_array().into_iter().flatten() {
+                let peer = c["id"].as_str().and_then(|i| i.split_once('@')).and_then(|(_, p)| p.parse().ok()).unwrap_or(0);
+                for (i, o) in c["ops"].as_array().into_iter().flatten().enumerate() {
+                    if o["container"] != "cid:root-rows:Map" { continue; }
+                    let Some(row) = o["content"]["key"].as_str() else { continue };
+                    let cells = o["content"]["value"].as_str().and_then(|v| loro::ContainerID::try_from(v.trim_start_matches("🦜:")).ok());
+                    let at = (c["lamport"].as_u64().unwrap_or(0) as u32 + i as u32, peer);
+                    let was = made.rows.entry(row.to_string()).or_insert((at, None));
+                    if cells.is_some() && (was.1.is_none() || was.0 < at) { *was = (at, cells); }
+                }
+            }
+            made.upto = now;
+        }
+        let rows = self.doc.get_map("rows");
+        made.rows.iter().filter(|(k, _)| rows.get(k).is_none()).map(|(k, (_, c))| (k.clone(), c.clone().filter(|c| self.doc.has_container(c)))).collect()
+    }
+
+    fn cells(&self, of: &loro::ContainerID) -> Vec<(String, LoroValue)> {
+        match self.doc.get_map(of.clone()).get_deep_value() { LoroValue::Map(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => vec![] }
+    }
+
+    /// A deleted row at the end of the table, with its cells. Whether they are
+    /// known: an older app took them away, and a copy without its history has them no more
+    pub fn put_back_row(&mut self, row: &str) -> Result<bool, Error> {
+        self.commit();
+        let mut known = true;
         if !self.gone_rows().contains_key(row) { return Err(Error::Refused("no such row".into())); }
+        if let Some(was) = self.erased().remove(row) {
+            let cells = was.as_ref().map(|c| self.cells(c));
+            known = cells.is_some();
+            let m = self.doc.get_map("rows").insert_container(row, LoroMap::new()).map_err(corrupt)?;
+            for (k, v) in cells.unwrap_or_default() { m.insert(&k, v).map_err(corrupt)?; }
+        }
         self.doc.get_map("gone_rows").delete(row).map_err(corrupt)?;
         let order = self.doc.get_movable_list("order");
         if !(0..order.len()).any(|i| self.order_at(&order, i).as_deref() == Some(row)) { order.push(row).map_err(corrupt)?; }
         self.commit();
-        Ok(())
+        Ok(known)
     }
 
     fn order_at(&self, order: &loro::LoroMovableList, i: usize) -> Option<String> {
@@ -890,7 +938,8 @@ impl Doc {
     /// The deleted rows
     pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
         let on: std::collections::BTreeSet<String> = self.order().into_iter().collect();
-        self.all_rows().into_iter().filter(|(k, _)| !on.contains(k)).collect()
+        let erased = self.erased().into_iter().map(|(k, c)| (k, c.map(|c| self.cells(&c)).unwrap_or_default().into_iter().map(|(p, x)| (p, loro_to_value(&x))).collect()));
+        self.all_rows().into_iter().filter(|(k, _)| !on.contains(k)).chain(erased).collect()
     }
 
     fn all_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {

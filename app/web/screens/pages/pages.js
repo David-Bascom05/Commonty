@@ -26,13 +26,14 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { picker } from "./move.js";
-import { menu as openMenu } from "../../shared/editor/menus.js";
+import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines } from "../../shared/editor/table.js";
 import { depths } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
+const openMenu = menus(fail);
 
 // edits go one command per animation frame, for the page they were made on
 let shown = null;
@@ -250,7 +251,11 @@ const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const dayOf = (c) => (c && c.date != null ? new Date(c.date).toISOString().slice(0, 10) : "");
 
 async function dbEdit(page, edits) {
-  try { await ask({ do: "db_edit", page, edits }); } catch (e) { fail(e); throw e; }
+  try { cameBack(await ask({ do: "db_edit", page, edits })); } catch (e) { fail(e); throw e; }
+}
+// a row put back whose values nothing knows any more
+function cameBack({ lost = [] }) {
+  if (lost.length) toast("The row is back without its values: an older version of the app deleted them");
 }
 
 // the cell with text that is not sent yet, and the saves under way. A field that is
@@ -967,7 +972,7 @@ async function deletePage(page) {
   inDeleted(n?.title, page);
 }
 const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`, "", async () => {
-  try { await ask({ do: "put_back", page }); if (tree.find((n) => n.id === page)?.row) await pages.changed(["pages"]); else go("pages", { page }); } catch (e) { fail(e); }
+  try { cameBack(await ask({ do: "put_back", page })); if (tree.find((n) => n.id === page)?.row) await pages.changed(["pages"]); else go("pages", { page }); } catch (e) { fail(e); }
 });
 
 // what was deleted, each with its way back: { icon, title, more, back }
@@ -987,13 +992,13 @@ async function deletedPages(section) {
     goneList("Deleted pages", list.map((g) => ({ title: g.title,
       icon: g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
       more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
-      back: async () => { await ask({ do: "put_back", page: g.id }); go("pages", { page: g.id }); } })));
+      back: async () => { cameBack(await ask({ do: "put_back", page: g.id })); go("pages", { page: g.id }); } })));
   } catch (e) { fail(e); }
 }
 async function deletedInTable(page, redraw) {
   try {
     const d = await ask({ do: "db_deleted", page });
-    const back = (edit) => async () => { await ask({ do: "db_edit", page, edits: [edit] }); redraw(); };
+    const back = (edit) => async () => { cameBack(await ask({ do: "db_edit", page, edits: [edit] })); redraw(); };
     goneList("Deleted in this table", [
       ...d.columns.map((c) => ({ title: c.name, more: "Column", icon: icon("all", 16), back: back({ do: "put_back_column", column: c.id }) })),
       ...d.rows.map((r) => ({ title: r.name, more: "Row", icon: icon("file", 16), back: back({ do: "put_back_row", row: r.id }) }))]);

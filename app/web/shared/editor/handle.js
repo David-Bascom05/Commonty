@@ -4,7 +4,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { menu } from "./menus.js";
 
 const FAR = 5;
 // where the pointer is: an engine says it moved too when the page did, under it
@@ -15,10 +14,10 @@ document.addEventListener("pointermove", (e) => { const now = `${e.clientX} ${e.
 const wide = matchMedia("(min-width: 721px)");
 
 // body: where the lines stand; rows(): each line's element, in the order of the page;
-// items(i): the menu of line i; drop(i, { gap, column }): line i goes before line `gap`,
+// items(i): the menu of line i, opened by menu(at, items, { label }); drop(i, { gap, column }): line i goes before line `gap`,
 // into that column; or drop(i, { by }): into a column of its own, right of line `by`,
 // where `sides(i, by)` lets it
-export function handle({ body, rows, items, drop, sides }) {
+export function handle({ body, rows, items, drop, sides, menu }) {
   const button = el("c-iconbutton", { icon: "grip", size: "small", label: "Line", popup: "menu" });
   const grip = el("span", { className: "pgrip" }, button);
   const mark = el("div", { className: "pdrop", hidden: true });

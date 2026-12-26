@@ -850,8 +850,8 @@ impl Pages {
 
     fn put_back(&mut self, page: &str) -> Result<Value, String> {
         self.restore_page(page)?;
-        self.row_back(page)?;
-        Ok(json!({ "ok": true }))
+        let lost = self.row_back(page)?;
+        Ok(json!({ "ok": true, "lost": lost }))
     }
 
     fn restore_page(&mut self, page: &str) -> Result<(), String> {
