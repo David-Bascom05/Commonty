@@ -983,6 +983,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shapes" = rec {
+      packageId = "commonty-shapes";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shapes";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -6826,6 +6836,10 @@ rec {
             packageId = "commonty-git-keys";
           }
           {
+            name = "commonty-shapes";
+            packageId = "commonty-shapes";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -11022,6 +11036,20 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-shapes" = rec {
+        crateName = "commonty-shapes";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/shapes; };
+        libName = "commonty_shapes";
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

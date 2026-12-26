@@ -384,7 +384,8 @@ in
   # links that show (tests/ui/crawl.js), and a repository's settings used with a
   # box that answers late or not at all (tests/ui/settings.js), and its front page
   # over runs run again and a count still going (tests/ui/front.js), and a pull
-  # request's files with comments on their lines (tests/ui/pull.js)
+  # request's files with comments on their lines (tests/ui/pull.js), and each tab
+  # of a repository pressed for the first time (tests/ui/tabs.js)
   ui-crawl =
     pkgs.runCommand "ui-crawl"
       {
@@ -403,6 +404,8 @@ in
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front ${../app/site} >> log || { cat log; exit 1; }
         rm -rf served home
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium pull ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium tabs ${../app/site} >> log || { cat log; exit 1; }
         cat log
         mv log $out
       '';
@@ -1098,6 +1101,12 @@ in
         cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
         cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        cp ${./web/preview/boards.mjs} web/preview/boards.mjs
+        cp ${./web/preview/robots.mjs} web/preview/robots.mjs
+        cp ${./web/preview/dwgs.mjs} web/preview/dwgs.mjs
+        cp ${./web/preview/objs.mjs} web/preview/objs.mjs
+        cp ${./web/preview/avif.mjs} web/preview/avif.mjs
+        cp ${./web/preview/cshp.mjs} web/preview/cshp.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
