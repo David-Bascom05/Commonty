@@ -367,9 +367,15 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
+    // a file of anyone's public repository, from the site, where the person says
+    if let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = &action {
+        device.unlocked_here()?;
+        let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
+        return crate::save::save(&app, name, |f| local.public_file(owner, repo, oid, f));
+    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
@@ -768,6 +774,13 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)
 #[tauri::command(async)]
 pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // a link in a page, pressed: in the system's browser, web addresses only
+    if action["do"].as_str() == Some("open_link") {
+        use tauri_plugin_opener::OpenerExt;
+        let url = action["url"].as_str().filter(|u| commonty_app_pages::web_address(u)).ok_or("not a web address")?;
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
@@ -780,11 +793,52 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     let page = action["page"].as_str().unwrap_or_default();
     match action["do"].as_str() {
-        Some("file_add") => Some(page_files_add(app, device, page)),
+        Some("export_place" | "export" | "export_open" | "export_show") => Some(page_export(app, device, action)),
+        Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
+    }
+}
+
+// a page saved as a file (page_export.rs): `export_place` asks where, `export`
+// writes it there, and the other two open what was written
+#[cfg(not(target_os = "android"))]
+fn page_export(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use crate::page_export::{self as x, Export};
+    device.unlocked_here()?;
+    let s = device.this_sitting().ok_or("locked")?;
+    match action["do"].as_str() {
+        Some("export_place") => {
+            let name = device.pages(action)?["name"].as_str().ok_or("no name")?.to_string();
+            let place = x::ask(app, &name, s.memory(|e: &mut Export| e.folder()).flatten())?;
+            s.memory(|e: &mut Export| e.choose(place)).ok_or("locked".into())
+        }
+        Some("export") => {
+            let place = s.memory(|e: &mut Export| e.take(&action["at"])).ok_or("locked")??;
+            x::write(&place, &commonty_app_pages::exported(&device.pages(action)?)?.1)?;
+            s.memory(|e: &mut Export| e.wrote(place)).ok_or("locked".into())
+        }
+        way => x::open(app, &s.memory(|e: &mut Export| e.saved()).ok_or("locked")??, way == Some("export_show")),
+    }
+}
+// the phone's dialog gives a place to write to once: the file is made first
+#[cfg(target_os = "android")]
+fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use commonty_app_device::android as phone;
+    device.unlocked_here()?;
+    match action["do"].as_str() {
+        Some("export_place") => Ok(serde_json::json!({ "ok": true, "name": device.pages(action)?["name"] })),
+        Some("export") => {
+            let (name, bytes) = commonty_app_pages::exported(&device.pages(action)?)?;
+            match phone::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "ok": true, "name": name })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+                Err(e) => Err(format!("{name} was not saved: {e}")),
+            }
+        }
+        _ => phone::open_saved().map(|()| serde_json::json!({ "ok": true })),
     }
 }
 
@@ -807,16 +861,23 @@ fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) 
     Ok(serde_json::json!({ "files": files }))
 }
 
+// `only`: the kind asked for, shown first in the dialog
 #[cfg(not(target_os = "android"))]
-fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
     use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    let picked = app.dialog().file().set_title("Add files to the page").blocking_pick_files();
+    let mut dialog = app.dialog().file().set_title("Add files to the page");
+    if let Some((name, endings)) = commonty_app_pages::attach::endings(only) {
+        // (a camera writes its endings in capitals, and some systems tell the two apart)
+        let both: Vec<String> = endings.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+        dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
+    }
+    let picked = dialog.blocking_pick_files();
     page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
 #[cfg(target_os = "android")]
-fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str, _: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
     let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
         .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
@@ -932,6 +993,12 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     answer
 })}
 
+/// The person's own emoji, for every app (docs/design/app.md, Emoji)
+#[tauri::command(async)]
+pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.emoji(&action)
+})}
+
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]
@@ -957,6 +1024,10 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
+    }
+    // an export or an attachment goes where the person says, not to the window
+    if let Some(name) = crate::save::of_passwords(&action) {
+        return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));
     }
     device.passwords(&action)
 })}

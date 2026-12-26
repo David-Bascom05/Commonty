@@ -26,7 +26,7 @@ merge-queue public-facts fleet-keys storage-alone power-report icon-lines docs-l
 image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-video app-errors long-lists app-states arm storage-config
 mail-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
 tree-window docs-window
-photos-window previews-window tips-window kit-picker projects monty-window monty-w9-ui ci-windows-lean-capability
+photos-window previews-window tips-window editor-window kit-picker projects monty-window monty-w9-ui ci-windows-lean-capability
 accounts-worker buckets control-worker control-way-back storage-released
 """.split()
 # how many names a record keeps, the newest, and how many runs it is made from
