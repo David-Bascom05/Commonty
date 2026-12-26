@@ -81,6 +81,26 @@ let
         nodeDefaults.virtualisation.restrictNetwork = true;
       }
     );
+  # the one system font the checks have
+  fonts = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+  # a check in a real Chromium, "$chromium" in its script. It has a font, and
+  # is told plainly when Chromium finds none. Every such check is made with it
+  # (.github/tests/test_browser_checks.py)
+  inBrowser =
+    name: tools: script:
+    pkgs.runCommand name
+      {
+        nativeBuildInputs = [ pkgs.nodejs ] ++ tools;
+        FONTCONFIG_FILE = fonts;
+      }
+      ''
+        export HOME=$TMPDIR chromium=${pkgs.chromium}/bin/chromium
+        mkdir font
+        cp ${./window/corner.mjs} font/corner.mjs
+        cp ${./window/font.mjs} font/font.mjs
+        node font/font.mjs "$chromium"
+        ${script}
+      '';
   # a box of each architecture must at least evaluate, whichever machine
   # checks; one is only supported once it has run (docs/design/os.md)
   evaluates =
@@ -350,68 +370,33 @@ in
 
   # git.commonty.org's page, for an anonymous visitor in a real browser
   # (tests/git/site-test.sh)
-  git-site =
-    pkgs.runCommand "git-site"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-        # a dropdown is measured in a system font, and Chromium ends without one
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  git-site = inBrowser "git-site" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} "$chromium" > log
+    cat log
+    mv log $out
+  '';
 
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
-  photos-video =
-    pkgs.runCommand "photos-video"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        bash ${./photos/video-test.sh} ${./photos} ${../app/web} ${pkgs.chromium}/bin/chromium ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
-        cat log
-        mv log $out
-      '';
+  photos-video = inBrowser "photos-video" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./photos/video-test.sh} ${./photos} ${../app/web} "$chromium" ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
+    cat log
+    mv log $out
+  '';
 
   # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
-  long-lists =
-    pkgs.runCommand "long-lists"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
-        cat log
-        mv log $out
-      '';
+  long-lists = inBrowser "long-lists" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log
+    cat log
+    mv log $out
+  '';
 
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
-  app-errors =
-    pkgs.runCommand "app-errors"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        bash ${./errors/errors.sh} ${./errors} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
-        mv log $out
-      '';
+  app-errors = inBrowser "app-errors" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./errors/errors.sh} ${./errors} ${../app/web} "$chromium" > log || { cat log; exit 1; }
+    mv log $out
+  '';
 
   # the kit's icons in the app's own engine at whole and fractional scales: no
   # line beside one (tests/kit/icon-lines.sh)
@@ -431,7 +416,7 @@ in
           pkgs.gtk3
           pkgs.webkitgtk_4_1
         ];
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        FONTCONFIG_FILE = fonts;
         # Mesa's EGL in software: there is no /run/opengl-driver in the build
         __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
         LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
@@ -1006,60 +991,38 @@ in
       '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
-  monty-corner =
-    pkgs.runCommand "monty-corner"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window/corner.mjs} ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  monty-corner = inBrowser "monty-corner" [ ] ''
+    node ${./window/corner.mjs} ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
-  photos-window =
-    pkgs.runCommand "photos-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  photos-window = inBrowser "photos-window" [ ] ''
+    node ${./window}/photos.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
-  previews-window =
-    pkgs.runCommand "previews-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-        # without a system font a file's text is there, but not drawn
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        mkdir -p window web/preview
-        cp ${./window/corner.mjs} window/corner.mjs
-        cp ${./window/previews.mjs} window/previews.mjs
-        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
-        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
-        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
-        HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  previews-window = inBrowser "previews-window" [ ] ''
+    mkdir -p window web/preview
+    cp ${./window/corner.mjs} window/corner.mjs
+    cp ${./window/previews.mjs} window/previews.mjs
+    cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
+    cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
+    cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+    node window/previews.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # a tooltip in a real Chromium: only of what is cut off, never the system's
   # own, and in the way of no click (tests/window/tips.mjs)
-  tips-window =
-    pkgs.runCommand "tips-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/tips.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  tips-window = inBrowser "tips-window" [ ] ''
+    node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
@@ -1110,21 +1073,13 @@ in
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
   # yet: nothing blank, cut off or over anything else (tests/window/states)
-  app-states =
-    pkgs.runCommand "app-states"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-        # with no system font at all Chromium loads no font a style names, and
-        # what is in the app's monospaced one (an address) is not drawn
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        for app in ${./window}/states/*.mjs; do
-          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
-        done
-        cat log
-        mv log $out
-      '';
+  app-states = inBrowser "app-states" [ ] ''
+    for app in ${./window}/states/*.mjs; do
+      node "$app" ${../app/web} "$chromium" >> log
+    done
+    cat log
+    mv log $out
+  '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
   # what Projects publishes to Monty: manifest, state, index, phrasings
