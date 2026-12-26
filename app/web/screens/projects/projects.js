@@ -146,6 +146,7 @@ export const screens = {
       root = el("div", { className: "pj-page" });
       // read with the first screen of Projects, not at the start (kit/late.js)
       const page = root;
+      import("../../kit/picker.js").catch(fail);
       import("../../kit/menu.js").then((m) => m.contextMenu(page, issueMenu, { label: "Issue" }), fail);
       if (!keysOn) { document.addEventListener("keydown", onKey); keysOn = true; }
       draw();
@@ -511,6 +512,8 @@ function rowEl(r, depth, triage) {
     onclick: (e) => {
       if (e.target.closest("button, c-button")) return;
       if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e.shiftKey); return; }
+      const cell = r.deleted || triage ? null : e.target.closest(".prio, .pj-dot, .labels, .who");
+      if (cell) { CELL_PICK[Object.keys(CELL).find((k) => cell.matches(CELL[k]))](on ? [...selected] : [r.id], r.id); return; }
       openIssue(r.id);
     } },
   el("button", { type: "button", className: "pj-pick-box", tabIndex: -1, role: "checkbox", ariaChecked: String(on), ariaLabel: `Pick ${r.key}`, onclick: (e) => toggle(r.id, e.shiftKey) }, icon("check", 12)), // one in each of hundreds of rows: as little as can be
@@ -745,7 +748,7 @@ function onKey(e) {
   // a key a popup took is not the page's too: Esc in one leaves the page
   if (!root?.isConnected || e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
-  if (document.querySelector(".c-veil, .c-menu")) return;
+  if (document.querySelector(".c-veil, .c-menu, .c-picker")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
@@ -954,30 +957,50 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
 
 const rowOf = (id) => issues.get(id)?.issue ?? [...lists.values()].map((a) => a.rows?.[id]).find(Boolean);
 
-function pickStatus(ids) {
-  const m = meta(teamOf(ids));
-  if (!ids.length || !m) return;
-  picker("Status", m.statuses.map((s) => ({ value: s.id, label: s.name, mark: el("span", { className: `pj-dot k-${s.kind}` }) })), { onpick: (v) => setField(ids, "status", v) });
+// Where a list for `what` opens: at the cell or button pressed, else at the bar
+// of the picked issues, the issue's row, card or property. `row`: the issue
+// whose cell was pressed
+const CELL = { Priority: ".prio", Status: ".pj-dot", Labels: ".labels", Assignee: ".who" };
+const CELL_PICK = { Priority: pickPriority, Status: pickStatus, Labels: pickLabels, Assignee: pickAssignee };
+function spot(ids, what, row) {
+  const seen = (e) => (e?.getClientRects().length ? e : null);
+  const line = seen(root.querySelector(`[data-id="${CSS.escape(row ?? ids[0])}"]`));
+  return (!row && [...root.querySelectorAll(".pj-picked .pj-act")].find((b) => b.label === what))
+    || (line && CELL[what] && seen(line.querySelector(CELL[what]))) || line
+    || root.querySelector(`.pj-prop[data-name="${what}"]`) || root.querySelector(".pj-title") || root;
 }
 
-function pickPriority(ids) {
+function pick(ids, what, items, opts) {
+  const { row, ...rest } = opts;
+  const find = () => spot(ids, what, row);
+  import("../../kit/picker.js").then((m) => { if (root?.isConnected) m.picker(find(), { label: what, items, find, ...rest }); }, fail);
+}
+
+function pickStatus(ids, row) {
+  const m = meta(teamOf(ids));
+  if (!ids.length || !m) return;
+  pick(ids, "Status", m.statuses.map((s) => ({ value: s.id, label: s.name, mark: () => el("span", { className: `pj-dot k-${s.kind}` }) })),
+    { row, value: rowOf(ids[0])?.status, onpick: (v) => setField(ids, "status", v) });
+}
+
+function pickPriority(ids, row) {
   if (!ids.length) return;
-  picker("Priority", [1, 2, 3, 4, 0].map((p) => ({ value: p, label: PRIORITY[p], mark: el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] }) })), { onpick: (v) => setField(ids, "priority", v) });
+  pick(ids, "Priority", [1, 2, 3, 4, 0].map((p) => ({ value: p, label: PRIORITY[p], mark: () => el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] }) })),
+    { row, value: rowOf(ids[0])?.priority, onpick: (v) => setField(ids, "priority", v) });
 }
 
-function pickAssignee(ids) {
+function pickAssignee(ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Assign", [{ value: "", label: "No assignee" }, ...m.people.filter((p) => p.kind !== "guest").map((p) => ({ value: p.account, label: p.name, mark: el("span", { className: "pj-avatar", text: initials(p.name) }) }))],
-    { onpick: (v) => setField(ids, "assignee", v || null) });
+  pick(ids, "Assignee", [{ value: "", label: "No assignee" }, ...m.people.filter((p) => p.kind !== "guest").map((p) => ({ value: p.account, label: p.name, mark: () => el("span", { className: "pj-avatar", text: initials(p.name) }) }))],
+    { row, value: rowOf(ids[0])?.assignee ?? "", onpick: (v) => setField(ids, "assignee", v || null) });
 }
 
-function pickLabels(ids) {
+function pickLabels(ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  const first = rowOf(ids[0]);
-  picker("Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })),
-    { multi: true, current: first?.labels ?? [], onpick: async (label, on) => {
+  pick(ids, "Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: () => el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })),
+    { row, many: true, value: rowOf(ids[0])?.labels ?? [], none: "No labels", onpick: async (label, on) => {
       paintRows(ids, (r) => { r.labels = on ? [...new Set([...(r.labels ?? []), label])] : (r.labels ?? []).filter((x) => x !== label); });
       try { await ask({ do: "label", ids, label, on }); } catch (e) { fail(e); }
       refresh();
@@ -988,7 +1011,8 @@ function pickEstimate(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   if (!m.scale.length) { toast("Estimates are off for this team"); return; }
-  picker("Estimate", [{ value: null, label: "No estimate" }, ...m.scale.map((s) => ({ value: s.value, label: s.word }))], { onpick: (v) => setField(ids, "estimate", v) });
+  pick(ids, "Estimate", [{ value: null, label: "No estimate" }, ...m.scale.map((s) => ({ value: s.value, label: s.word }))],
+    { value: rowOf(ids[0])?.estimate ?? null, onpick: (v) => setField(ids, "estimate", v) });
 }
 
 function pickDue(ids) {
@@ -1003,17 +1027,20 @@ function pickDue(ids) {
 function pickCycle(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Cycle", [{ value: "", label: "No cycle" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number} · ${shortDate(c.start)} to ${shortDate(c.end)}` }))], { onpick: (v) => setField(ids, "cycle", v || null) });
+  pick(ids, "Cycle", [{ value: "", label: "No cycle" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number}`, hint: `${shortDate(c.start)} to ${shortDate(c.end)}` }))],
+    { value: rowOf(ids[0])?.cycle ?? "", onpick: (v) => setField(ids, "cycle", v || null) });
 }
 
 function pickProject(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))], { onpick: (v) => setField(ids, "project", v || null) });
+  pick(ids, "Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))],
+    { value: rowOf(ids[0])?.project ?? "", onpick: (v) => setField(ids, "project", v || null) });
 }
 
 function pickMilestone(ids) {
-  picker("Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))], { onpick: (v) => setField(ids, "milestone", v || null) });
+  pick(ids, "Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))],
+    { value: rowOf(ids[0])?.milestone ?? "", onpick: (v) => setField(ids, "milestone", v || null) });
 }
 
 async function copyBranch(id = targets()[0]) {
@@ -1250,7 +1277,7 @@ function openIssue(id) {
 // one property in the issue's side column: its name, and its value as a
 // button that opens the picker
 function prop(label, value, onclick, key) {
-  return el("div", { className: "pj-prop" }, el("span", { className: "k", text: label }),
+  return el("div", { className: "pj-prop", dataset: { name: label } }, el("span", { className: "k", text: label }),
     el("button", { type: "button", className: "v", onclick, title: key ? `${label} (${key})` : label }, value));
 }
 

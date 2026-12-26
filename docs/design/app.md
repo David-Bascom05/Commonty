@@ -298,6 +298,10 @@ colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
 
+A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
+typed into to narrow it, and takes one or several. Projects' issue rows,
+picked bar and issue page set their fields with it.
+
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.
