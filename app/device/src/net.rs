@@ -1124,6 +1124,13 @@ impl Net {
         commonty_storage_net::people::leave(&reached, link.as_ref(), by, owner, body)
     }
 
+    /// What of it waits there, written with `by`, as hashes; and whether every box
+    /// said (commonty_storage_net::people)
+    pub fn left(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> (std::collections::BTreeSet<Key>, bool) {
+        let (reached, link) = self.ways(c);
+        commonty_storage_net::people::holds(&reached, link.as_ref(), by, owner)
+    }
+
     /// This month's key for stamps, as a box read it
     pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key> {
         let (reached, link) = self.ways(c);

@@ -40,6 +40,10 @@ pub struct Out {
 pub struct Sealed {
     pub to: String,
     pub item: String,
+    /// the hashes of what it was before, sealed to a key of theirs that moved: a
+    /// box may have taken one, and its answer been lost
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
 }
 
 impl Out {
