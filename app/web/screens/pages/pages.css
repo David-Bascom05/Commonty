@@ -148,10 +148,18 @@
 .pages-screen .blk.cardwords { flex-direction: column; align-items: stretch; gap: 0; }
 .pages-screen hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width: 100%; }
 .pages-screen .tail { height: 120px; margin-top: 8px; border: 0; background: none; cursor: text; width: 100%; }
-.pages-screen .slash { position: absolute; z-index: 5; left: 0; top: 100%; width: 260px; max-height: 320px; overflow-y: auto; padding: 6px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); }
-.pages-screen .slash button { display: flex; justify-content: space-between; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
+.pages-screen .slash { position: absolute; z-index: 5; left: 0; top: 100%; width: min(320px, 100%); max-height: min(360px, 45vh); overflow-y: auto; padding: 6px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); }
+.pages-screen .slash.over { top: auto; bottom: 100%; }
+.pages-screen .slash .group { display: block; padding: 8px 10px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
+.pages-screen .slash button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
 .pages-screen .slash button[aria-selected="true"],
 .pages-screen .slash button:hover { background: var(--panel); }
+.pages-screen .slash button > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .slash button > .icon { order: -1; margin: 0 3px; color: var(--ink-3); }
+.pages-screen .slash i { order: -1; flex: none; width: 22px; height: 20px; display: grid; place-items: center; border-radius: var(--r-sm); font: 700 13px var(--sans); }
+.pages-screen .slash i:not([class^="t-"]) { color: var(--ink-3); }
+.pages-screen .slash i::before { content: attr(data-sign); }
+@media (pointer: coarse) { .pages-screen .slash button { min-height: 44px; } }
 .pages-screen .slash kbd { font: 12px var(--mono, monospace); color: var(--ink-4); }
 .pages-screen .none-yet { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 120px 20px; color: var(--ink-3); }
 @media (max-width: 720px) {

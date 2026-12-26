@@ -700,7 +700,17 @@ the document model in JavaScript).
 ## Commands
 
 - "/" at the start of a line, or behind a space within it, offers the
-  commands; a word behind it finds them by their names and by other words.
+  commands in their groups, each with its symbol and what does it without the
+  menu; words behind it find them by their names and by what else people call
+  them (`kinds.js`, tested word by word). A colour, a kind to turn into and
+  what is done with the page are found by their words only: the list stays short.
+- Before the words of a line, a kind is what that line becomes. What is done
+  with a line (a colour, another kind, a place, a copy) is done with the whole.
+- "@", "[[", a pasted page's link and the words link, page, mention, insert
+  and embed all lead to a page's link. A web link asks for its address.
+- Not there: equations and diagrams (a library), a preview of a web page and
+  other sites within a page (they are asked, and told who reads), columns,
+  headings that fold, a button, a block that stands in two pages, a person.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.

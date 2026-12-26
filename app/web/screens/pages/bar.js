@@ -14,6 +14,19 @@ import { address, carried, runsOf } from "./marks.js";
 const COMMAND = /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const MARKS = [["bold", "Bold", "B"], ["italic", "Italic", "I"], ["underline", "Underline", "U"], ["strike", "Strike through", "Shift+S"], ["code", "Code", "E"]];
 
+// asks for a web address beside `anchor`; done(address), "" to take it away
+export function askLink(anchor, { now = "", done }) {
+  const field = el("c-field", { label: "Web address", placeholder: "example.com", inputmode: "url", value: now });
+  const wrong = el("c-notice", { tone: "warn", text: "Type a web address, as example.com", hidden: true });
+  const set = (to) => { p.close(); done(to); };
+  const p = popover(anchor, { label: "Link", className: "pages-link", body: el("form", { onsubmit: (e) => {
+    e.preventDefault();
+    const to = address(field.value);
+    wrong.hidden = Boolean(to);
+    if (to) set(to);
+  } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label: "Link", size: "tiny", type: "submit" }))) });
+}
+
 // chosen(): { b, text, start, end } or null; put(on, key, to) marks it;
 // kinds(b): what the line can be, as a menu's items
 export function markBar({ chosen, put, kinds }) {
@@ -27,16 +40,8 @@ export function markBar({ chosen, put, kinds }) {
     for (const [k, b] of shown.marks) b.pressed = Boolean(carried(runsOf(on.b), on.start, on.end, k));
   }
   function link() {
-    const { on } = shown, now = carried(runsOf(on.b), on.start, on.end, "link");
-    const field = el("c-field", { label: "Web address", placeholder: "example.com", inputmode: "url", value: now || "" });
-    const wrong = el("c-notice", { tone: "warn", text: "Type a web address, as example.com", hidden: true });
-    const set = (to) => { p.close(); put(on, "link", to); };
-    const p = popover(shown.marks.get("link"), { label: "Link", className: "pages-link", body: el("form", { onsubmit: (e) => {
-      e.preventDefault();
-      const to = address(field.value);
-      wrong.hidden = Boolean(to);
-      if (to) set(to);
-    } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label: "Link", size: "tiny", type: "submit" }))) });
+    const { on } = shown;
+    askLink(shown.marks.get("link"), { now: carried(runsOf(on.b), on.start, on.end, "link") || "", done: (to) => put(on, "link", to) });
   }
   function colour(anchor) {
     const { on } = shown, runs = runsOf(on.b);
