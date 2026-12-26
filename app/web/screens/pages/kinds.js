@@ -22,10 +22,14 @@ export const KINDS = [
   { type: "today", label: "Today's date", hint: "", words: "date day now time", writes: () => new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
   { type: "emoji", label: "Emoji", hint: ":", words: "smiley icon symbol face", writes: () => "" },
   { type: "database", label: "Database", hint: "", words: "table spreadsheet board calendar" },
-  { type: "attach", label: "File", hint: "", words: "attachment attach document upload pdf" },
+  { type: "attach", only: "image", label: "Photo from this device", hint: "", words: "image picture pic img upload" },
+  { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
+  { type: "attach", only: "video", label: "Video", hint: "", words: "film movie clip mp4 upload" },
+  { type: "attach", only: "audio", label: "Sound", hint: "", words: "audio music recording voice mp3 upload" },
+  { type: "attach", only: "pdf", label: "PDF", hint: "", words: "document upload" },
+  { type: "attach", label: "File from this device", hint: "", words: "attachment attach document upload computer" },
   { type: "link", label: "Link to a page", hint: "@", words: "page mention at", writes: () => "@" },
   { type: "file", label: "File from Files", hint: "", words: "insert embed" },
-  { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
 ];
 
 const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");

@@ -19,6 +19,7 @@ crate::attach: impl PageFilesExt for Device
 crate::attach: impl Read for Kept
 crate::attach: impl commonty_app_device::sitting::OfSitting for Dropped
 crate::attach: pub const DROP_MOST: usize
+crate::attach: pub fn endings(only: &str) -> Option<(&'static str, &'static[&'static str])>
 crate::attach: pub fn is_page_file(name: &str) -> bool
 crate::attach: pub fn save_name(path: &str) -> String
 crate::attach: pub trait PageFilesExt

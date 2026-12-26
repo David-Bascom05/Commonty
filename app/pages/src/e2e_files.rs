@@ -79,6 +79,26 @@ fn a_file_that_cannot_be_kept_whole_is_not_there() {
     }
 }
 
+// A picture, a film and a sound are shown in the page, with their type; anything
+// else, and a picture too large for it, is only opened or saved
+#[test]
+fn a_page_shows_what_it_can() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let page = page(&d);
+    let show = |name: &str, bytes: &[u8]| {
+        let f = d.page_file_add(&page, name, &mut &*bytes).unwrap();
+        action(&d, &json!({ "do": "file_show", "name": f["name"] })).unwrap().map(|r| r["mime"].as_str().unwrap().to_string())
+    };
+    for (name, mime) in [("a.PNG", "image/png"), ("b.mov", "video/mp4"), ("c.webm", "video/webm"), ("d.mp3", "audio/mpeg"), ("e.wav", "audio/wav")] {
+        assert_eq!(show(name, b"x").unwrap(), mime);
+    }
+    for name in ["a.svg", "b.html", "c", "d.pdf"] { assert!(show(name, b"x").is_err(), "{name}"); }
+    assert!(show("large.png", &vec![0; 21_000_000]).is_err());
+    assert!(show("large.mp4", &vec![0; 21_000_000]).is_ok());
+}
+
 #[test]
 fn a_dropped_file_is_taken_once() {
     let tmp = tempfile::tempdir().unwrap();
