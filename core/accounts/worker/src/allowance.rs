@@ -691,4 +691,14 @@ mod tests {
             assert!(Token::parse(bad).is_none(), "{bad}");
         }
     }
+
+    // one spelling only, so a token is never spent twice under two
+    #[test]
+    fn a_token_is_read_in_lower_case_only() {
+        let lower = format!("202612.{}.{}", "ab".repeat(32), "cd".repeat(64));
+        assert!(Token::parse(&lower).is_some());
+        for bad in [lower.replacen("ab", "AB", 1), lower.replacen("cd", "CD", 1), lower.replacen("202612", "202613", 1)] {
+            assert!(Token::parse(&bad).is_none(), "{bad}");
+        }
+    }
 }

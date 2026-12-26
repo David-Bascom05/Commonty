@@ -296,3 +296,54 @@ pub(crate) fn permits<'a>(
         .collect();
     signin::may_in(&state.signin, account, &holds, by, power).map_err(Failure::SignIn)
 }
+
+#[cfg(test)]
+mod links {
+    use super::*;
+
+    const ACCOUNT: Key = [1; 32];
+    const KEY: Key = [2; 32];
+    const BY: Key = [3; 32];
+    const ROOT: Key = [4; 32];
+
+    // an account with one removal asked by a vouched way at 100
+    fn asked() -> (State, Ask) {
+        let mut s = State::new([6; 32]);
+        let pending = Pending { key: KEY, since: 100, by: BY, wait: signin::DAY, contestable: false, disputed: false };
+        s.signin.accounts.push(signin::Ways { account: ACCOUNT, root: ROOT, storage: ROOT, ways: vec![], removed: vec![], last: 0,
+            vouched: vec![], pending: vec![pending], vouched_adds: 0, other_adds: 0, rotations: 0, asked_at: 0, endorsed: vec![],
+            contested: vec![], asks: vec![], root_ask: None });
+        (s, Ask { account: ACCOUNT, key: KEY, by: BY, since: 100, expires: 1000 })
+    }
+
+    #[test]
+    fn a_link_holds_only_the_ask_it_names() {
+        let (s, ask) = asked();
+        assert!(current(&s, &ask).is_some());
+        assert!(current(&s, &Ask { by: ROOT, ..ask }).is_none());
+        assert!(current(&s, &Ask { since: 101, ..ask }).is_none());
+        assert!(current(&s, &Ask { key: BY, ..ask }).is_none());
+    }
+
+    #[test]
+    fn only_a_vouched_ways_ask_is_held_by_email() {
+        let (s, _) = asked();
+        let p = s.signin.accounts[0].pending[0];
+        assert!(holdable(&s, &ACCOUNT, &p));
+        assert!(!holdable(&s, &KEY, &p));
+        for other in [Pending { contestable: true, ..p }, Pending { by: ROOT, ..p }, Pending { wait: signin::WAIT, ..p }] {
+            assert!(!holdable(&s, &ACCOUNT, &other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn times_as_dates() {
+        assert_eq!(at_utc(0), "1970-01-01 00:00");
+        assert_eq!(at_utc(951_782_400), "2000-02-29 00:00");
+        assert_eq!(at_utc(1_798_761_599), "2026-12-31 23:59");
+        assert_eq!(at_utc(1_800_000_000), "2027-01-15 08:00");
+        // the last day of an era's last year
+        assert_eq!(at_utc(13_574_563_200), "2400-02-29 00:00");
+        assert_eq!(at_utc(4_107_542_400), "2100-03-01 00:00");
+    }
+}

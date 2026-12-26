@@ -264,4 +264,36 @@ mod tests {
         // past the window the limited ones go and new sources are counted again
         assert!(l.sign_in("late", Some("172.16.1.1"), 1 + SOURCE_WINDOW));
     }
+
+    #[test]
+    fn the_windows_are_ten_minutes_and_an_hour() {
+        assert_eq!((ACCOUNT_WINDOW, SOURCE_WINDOW, SIGNUP_WINDOW), (600, 3600, 3600));
+    }
+
+    // a second source coming by takes nothing from the first one's count
+    #[test]
+    fn a_new_source_resets_no_other() {
+        let mut l = Limits::default();
+        for _ in 0..SOURCE_TRIES {
+            assert!(l.source_try("a".into(), 5));
+            l.source_try("b".into(), 5);
+        }
+        assert!(!l.source_try("a".into(), 5));
+    }
+
+    #[test]
+    fn full_of_guest_keys_new_ones_share_a_count_until_the_old_expire() {
+        let mut l = Limits::default();
+        for i in 0..MOST_KEPT {
+            l.signup_guests.insert(format!("{i}"), (0, 1));
+        }
+        let try_new = |l: &mut Limits, k: u32, at| Limits::kept_try(&mut l.signup_guests, &mut l.signup_overflow, format!("new{k}"), at);
+        let mut n = 0;
+        for k in 0..SOURCE_SIGNUPS * 3 {
+            n += u32::from(try_new(&mut l, k, 1));
+        }
+        assert_eq!((n, l.signup_guests.len()), (SOURCE_SIGNUPS, MOST_KEPT));
+        assert!(try_new(&mut l, 99, SIGNUP_WINDOW));
+        assert_eq!(l.signup_guests.len(), 1);
+    }
 }

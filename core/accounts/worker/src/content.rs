@@ -1172,6 +1172,112 @@ impl Admission {
 }
 
 #[cfg(test)]
+mod kept {
+    use super::*;
+
+    // a signed request is taken only near the Worker's time, either way
+    #[test]
+    fn a_speaker_is_heard_only_within_the_clock_window() {
+        use commonty_accounts_core::{log, signin, username::Name};
+        let me = [7; 32];
+        let mut st = State::new([9; 32]);
+        st.names.accounts.push(log::Account { key: me, kind: log::Kind::Person, name: Name::new(b"mine").unwrap(),
+            old: vec![], admin: false, renamed_at: 0, seen: 0 });
+        st.signin.accounts.push(signin::Ways { account: me, root: me, storage: me,
+            ways: vec![signin::Way { key: me, kind: signin::DEVICE }], removed: vec![], last: 0, vouched: vec![me], pending: vec![],
+            vouched_adds: 1, other_adds: 0, rotations: 0, asked_at: 0, endorsed: vec![me], contested: vec![], asks: vec![], root_ask: None });
+        let heard = |at: u64| speaker(&st, &[], &hex::encode(me), &hex::encode(me), at, 1000).is_ok();
+        let slack = orgs::AT_SLACK;
+        assert!(heard(1000 - slack) && heard(1000 + slack));
+        assert!(!heard(999 - slack) && !heard(1001 + slack));
+    }
+
+    // each request has a size it is read up to, before anything else
+    #[test]
+    fn a_request_over_its_size_is_not_read() {
+        let (zero, long) = ("0".repeat(64), "0".repeat(128));
+        let space = |body: serde_json::Value| {
+            let mut v = body;
+            for (k, x) in [("record", &zero), ("thing", &zero)] { v[k] = x.clone().into(); }
+            v["service"] = "files".into();
+            v.to_string()
+        };
+        let signed = serde_json::json!({ "account": zero, "by": zero, "at": 0, "signature": long });
+        let with = |more: serde_json::Value| {
+            let mut v = signed.clone();
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            space(v)
+        };
+        let gate = space(serde_json::json!({ "challenge": zero }));
+        let reader = with(serde_json::json!({ "keyset": zero, "epoch": 0, "generation": 0, "reader": zero, "members": [], "proof": long }));
+        let refs = with(serde_json::json!({ "objects": [] }));
+        let ticket = with(serde_json::json!({ "nonce": zero, "key": zero, "box": zero, "delete": false }));
+        let (owner, st, book, mls) = ([9; 32], State::new([9; 32]), orgs::Book::default(), crate::mls::Store::default());
+        let read = |name: &str, body: &str, len: usize| {
+            let body = format!("{body}{}", " ".repeat(len - body.len()));
+            let mut s = Store::default();
+            let b = body.as_bytes();
+            let r = match name {
+                "gate" => s.gate(&owner, &st, &book, b, 0),
+                "reader" => s.reader(&owner, &st, &[], &book, &mls, b, 0),
+                "refs" => s.refs(&owner, &st, &[], &book, b, 0),
+                _ => s.ticket(&owner, &st, &[], &book, b, 0),
+            };
+            !matches!(r, Err(Failure::Malformed(Malformed::Json)))
+        };
+        for (name, body, most) in [("gate", &gate, MAX_REQUEST), ("reader", &reader, MAX_REQUEST),
+            ("refs", &refs, MOST_REFS * 70 + MAX_REQUEST), ("ticket", &ticket, MAX_REQUEST)] {
+            assert!(read(name, body, most), "{name}");
+            assert!(!read(name, body, most + 1) && !read(name, body, most + 2), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_service_has_its_namespace() {
+        let named = |service: &str| Namespace { record: "0".repeat(64), service: service.into(), thing: "1".repeat(64) }.parsed().map(|p| p.1);
+        for (name, service) in [("files", Service::Files), ("git", Service::Git), ("photos", Service::Photos), ("movies", Service::Movies)] {
+            assert!(named(name).is_ok_and(|s| s == service), "{name}");
+        }
+        assert!(named("mail").is_err());
+    }
+
+    #[test]
+    fn a_sweep_is_asked_for_once_an_hour_and_memory_follows_it() {
+        let mut s = Store::default();
+        assert!(s.look(10) && !s.look(10 + 3599));
+        assert!(s.look(10 + 3600));
+        let (old, new) = (format!("{READERS}old"), format!("{READERS}new"));
+        s.supply(&old, Some("1".into()));
+        let mut w = Writes::default();
+        w.delete.push(old.clone());
+        w.put.insert(new.clone(), "2".into());
+        s.swept(&w);
+        assert_eq!((s.value(&old).cloned(), s.value(&new).cloned()), (None, Some("2".into())));
+    }
+
+    #[test]
+    fn a_request_asks_for_no_more_rows_than_are_held() {
+        let mut s = Store { lazy: true, ..Store::default() };
+        let keys = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+        assert_eq!(s.need(&keys(CACHE)).map(|r| r.need.len()), Some(CACHE));
+        assert_eq!(s.need(&keys(CACHE + 1)).map(|r| r.status), Some(500));
+    }
+
+    // the oldest thing opened and never saved makes room once it was held long enough
+    #[test]
+    fn a_full_list_of_unsaved_things_lets_its_oldest_go_when_its_time_is_up() {
+        let mut s = Store::default();
+        let account = [1; 32];
+        let list: Vec<Unsaved> = (0..MOST_UNSAVED).map(|i| Unsaved { row: format!("{READERS}{i}"), at: 10 + i as u64 }).collect();
+        s.supply(&unsaved_key(&account), Some(serde_json::to_string(&list).unwrap()));
+        let row = format!("{READERS}new");
+        assert!(s.unsaved(&account, &row, 10 + UNSAVED_HELD - 1).is_err());
+        let out = s.unsaved(&account, &row, 10 + UNSAVED_HELD).ok().and_then(|u| u.out);
+        assert_eq!(out, Some(format!("{READERS}0")));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

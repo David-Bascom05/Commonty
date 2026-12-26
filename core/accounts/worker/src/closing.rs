@@ -212,3 +212,11 @@ mod tests {
         assert_eq!(advance(open(), &e(Change::Expire, A, 1, u64::MAX), &ROOT, 5), Err(Refused::NotClosed));
     }
 }
+
+#[cfg(test)]
+mod days {
+    #[test]
+    fn a_closed_account_has_ninety_days_and_is_reminded_a_week_before() {
+        assert_eq!((super::CLOSE_SECONDS, super::REMIND_BEFORE), (7_776_000, 604_800));
+    }
+}
