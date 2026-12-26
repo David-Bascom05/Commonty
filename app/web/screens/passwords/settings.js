@@ -8,7 +8,6 @@
 
 import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
-import "../../kit/empty.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";

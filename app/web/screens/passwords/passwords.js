@@ -15,7 +15,6 @@ import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
 import "../../kit/sidenav.js";
 import "../../kit/listitem.js";
-import "../../kit/empty.js";
 import "../../kit/meter.js";
 import "../../kit/ring.js";
 import "../../kit/copyfield.js";
