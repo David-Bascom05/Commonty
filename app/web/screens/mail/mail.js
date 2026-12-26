@@ -14,7 +14,7 @@ import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { pieces } from "../../shared/preview/pieces.js";
 import { kindOf, preview } from "../../shared/preview/preview.js";
-import { suggest } from "./people.js";
+import { namesIn, suggest } from "./people.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -107,11 +107,13 @@ export const mail = {
     screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
       onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") { e.stopPropagation(); askLabel(false); } } });
     screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected), { disabled: true });
-    screen.reply = cmd("Reply", "reply", reply, { disabled: true });
+    screen.reply = cmd("Reply", "reply", () => reply(), { disabled: true });
     screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
+    screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
+    screen.forward = cmd("Forward", "forward", forward, { disabled: true });
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
       toggle, write, el("span", { className: "rule" }), screen.archive, screen.spam, screen.read, screen.label,
-      el("span", { className: "grow" }), screen.replyTip);
+      el("span", { className: "grow" }), screen.replyTip, screen.replyAll, screen.forward);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
     screen.title = el("h1");
@@ -452,7 +454,8 @@ function drawDrafts() {
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
-      d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
+      d.had?.length ? el("span", { className: "versions", text: `${d.had.join(", ")} ${d.had.length > 1 ? "have" : "has"} it, not everyone` })
+        : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     row.dataset.id = d.id;
     return row;
@@ -721,7 +724,8 @@ function drawMessage() {
   const r = screen.reader;
   const m = screen.message;
   park();
-  for (const b of [screen.archive, screen.spam, screen.read, screen.label, screen.reply]) b.disabled = !m;
+  for (const b of [screen.archive, screen.spam, screen.read, screen.label, screen.reply, screen.forward]) b.disabled = !m;
+  screen.replyAll.hidden = !m?.answerAll;
   // what the person sent is no spam
   if (m?.entry.sent) screen.spam.disabled = true;
   if (m?.entry.sent || m?.entry.spam) screen.archive.disabled = true;
@@ -745,7 +749,11 @@ function drawMessage() {
     badges.push(el("c-badge", { text: "Outside", tone: "grey" }));
     if (e.label === "unverified") badges.push(el("c-badge", { text: "Unverified", tone: "amber" }));
   }
-  const route = e.sent ? `${full(status.username)} → ${full(e.to)}` : `${e.member ? full(e.from) : e.fromAddress} → ${full(e.to)}`;
+  const { to = [], cc = [], bcc = [] } = m.people ?? {};
+  // to one, the whole address; to several, their names
+  const whom = to.length + cc.length + bcc.length > 1
+    ? [to.join(", "), cc.length && `Cc ${cc.join(", ")}`, bcc.length && `Bcc ${bcc.join(", ")}`].filter(Boolean).join(" · ") : full(e.to);
+  const route = `${e.sent ? full(status.username) : e.member ? full(e.from) : e.fromAddress} → ${whom}`;
   const before = (t) => idsOf(e).indexOf(t.entry.id) < idsOf(e).indexOf(e.id);
   const turns = m.conversation ?? [];
   const parts = [
@@ -778,9 +786,11 @@ function drawMessage() {
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(...turns.filter((t) => !before(t)).map((t) => turn(m, t)));
   parts.push(el("div", { className: "phone-acts" },
-    e.canReply ? el("c-button", { label: "Reply", onclick: reply }) : null,
+    e.canReply ? el("c-button", { label: "Reply", onclick: () => reply() }) : null,
     e.sent || e.spam ? null : el("c-button", { label: archived(e) ? "Move to inbox" : "Archive", variant: "secondary", onclick: () => putAway(e) }),
     withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
+      ...(m.answerAll ? [{ label: "Reply all", icon: "reply-all", onpick: () => reply(true) }] : []),
+      { label: "Forward", icon: "forward", onpick: forward },
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(e.sent ? [] : [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }]),
@@ -986,7 +996,7 @@ function step(by) {
 }
 
 const KEYS = [
-  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"],
+  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
   ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
@@ -1008,7 +1018,7 @@ function onKey(ev) {
   const on = (many, b) => () => (screen.picked.size && listShows() ? many() : press(b)());
   const act = {
     j: () => step(1), k: () => step(-1), x: () => { if (listShows()) pickRow(screen.open); }, a: () => { if (listShows()) pickAll(); },
-    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: on(() => press(screen.labelMany)(), screen.label), r: press(screen.reply),
+    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
@@ -1057,12 +1067,14 @@ async function setLabel(label, on) {
   return await behind(mine, () => mailDo({ do: "label", ids: idsOf(e), label, on }), () => show(had)) && screen === mine;
 }
 
-function reply() {
+// what went to several is answered to its sender, or to `all` who see it
+function reply(all = false) {
   const e = screen?.message?.entry;
   if (!e?.canReply) return;
-  const mine = screen;
+  const mine = screen, whom = (all && mine.message.answerAll) || mine.message.answer;
+  const people = { to: whom.to.join(", "), cc: whom.cc.join(", "), bcc: whom.bcc.join(", ") };
   if (mine.answer?.id !== e.id) {
-    const w = writer({ to: e.sent ? e.to : e.from, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` }, () => {
+    const w = writer({ ...people, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` }, () => {
       w.el.remove();
       if (mine.answer?.w === w) mine.answer = null;
       if (writing === w) writing = null;
@@ -1070,8 +1082,27 @@ function reply() {
     }, mine.message);
     mine.answer = { id: e.id, w };
     mine.reader.querySelector(".reader-in").append(w.el);
-  }
+  } else mine.answer.w.people(people);
   mine.answer.w.focus();
+}
+
+// a new mail with this one's words under a short head, and its files
+const forwarded = (m) => {
+  const e = m.entry, { to = [], cc = [] } = m.people ?? {};
+  const on = new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return ["", "", "Forwarded message", `From: ${e.member ? e.from : [e.from, e.fromAddress && `<${e.fromAddress}>`].filter(Boolean).join(" ")}`, `Date: ${on}`, `Subject: ${e.subject}`,
+    `To: ${to.length ? to.join(", ") : e.sent ? "" : e.to}`, ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []), "", m.text.trimEnd()].join("\n");
+};
+async function forward() {
+  const m = screen?.message;
+  if (!m) return;
+  const mine = screen, id = newId(), subject = m.entry.subject;
+  try {
+    const files = m.attachments.length ? await mailDo({ do: "forward", id: m.entry.id }) : [];
+    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files }, on: null, now: true });
+    if (screen === mine && screen.message === m) go("compose", { draft: id, title: "Forward", at: { id, field: "compose-to", start: 0, end: 0, top: 0 } });
+    else toast("The mail is under Drafts");
+  } catch (e) { fail(e); }
 }
 
 // drawn again, the message keeps the reply under it; another message has none:
@@ -1124,6 +1155,7 @@ function discarded(ref, text) {
 // once when the person locks, closes or leaves the app. One that ends before
 // that has it under Drafts, and Mail opens on it
 const HELD = 6000;
+const reaches = (aliases, how) => Object.entries(aliases).map(([a, whose]) => `${a} ${how} ${whose}`).join(", ");
 let outgoing = [];
 function sendSoon(message) {
   const id = message.draft.id;
@@ -1140,7 +1172,7 @@ function sendSoon(message) {
         try {
           const sent = await mailDo(message);
           // the alias passed on to somebody else since it was looked up
-          if (!sent.ok) throw new Error(`${message.to} now reaches ${sent.aliasOf}: not sent`);
+          if (!sent.ok) throw new Error(`${reaches(sent.aliases, "now reaches")}: not sent`);
           toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
           if (!writing) await forgetOpen();
         } catch (e) {
@@ -1203,8 +1235,11 @@ window.addEventListener("commonty-locked", () => { if (!status.setUp) person = {
 // discarded
 function writer(p, over, under = null) {
     let id = p.draft ?? newId();
-    const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
-    suggest(to, () => mailDo({ do: "people" }));
+    const to = el("input", { id: "compose-to", ariaLabel: "To (members)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
+    const cc = el("input", { id: "compose-cc", ariaLabel: "Cc", autocomplete: "off", spellcheck: false, value: p.cc ?? "" }); // lines of the mail's head, as To is
+    const bcc = el("input", { id: "compose-bcc", ariaLabel: "Bcc: nobody else sees these", autocomplete: "off", spellcheck: false, value: p.bcc ?? "" }); // and this one
+    const asked = () => mailDo({ do: "people" });
+    for (const f of [to, cc, bcc]) suggest(f, asked);
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
@@ -1225,12 +1260,14 @@ function writer(p, over, under = null) {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
+    // of a mail to several, kept with the draft: that it is one, and who has it already
+    let several = false, begun = null;
 
-    const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
-    const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, several, begun });
+    const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
-      const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
+      const a = [to, cc, bcc, subject, body].includes(document.activeElement) ? document.activeElement : body;
       return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
     };
     const whose = person;
@@ -1267,17 +1304,63 @@ function writer(p, over, under = null) {
       return keeper.now();
     };
     const changed = () => keeper.changed();
-    for (const f of [to, subject, body]) f.addEventListener("input", changed);
+    for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
     body.addEventListener("input", drawOwn);
 
     const drawAttached = () => {
       attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
-        el("button", { type: "button", ariaLabel: `Remove ${f.name}`, onclick: () => {
+        begun ? null : el("button", { type: "button", ariaLabel: `Remove ${f.name}`, onclick: () => {
           files = files.filter((_, n) => n !== i);
           drawAttached();
           changed();
           keeper.now();
         } }, icon("x")))));
+    };
+    // Cc and Bcc have their lines once they are asked for, or have a name
+    const more = el("c-button", { className: "ccs", label: "Cc Bcc", size: "tiny", variant: "secondary", onclick: () => { drawCopies(true); cc.focus(); } });
+    const copies = [["Cc", cc], ["Bcc", bcc]].map(([name, f]) => el("label", { className: "line" }, el("span", { text: name }), f));
+    const drawCopies = (on) => {
+      const both = on || Boolean(cc.value.trim() || bcc.value.trim());
+      more.hidden = both;
+      for (const l of copies) l.hidden = !both;
+      whom.textContent = [to.value, cc.value.trim() && `Cc ${cc.value}`, bcc.value.trim() && `Bcc ${bcc.value}`].filter(Boolean).join(" · ");
+    };
+    // under a message: whom the reply goes to
+    const whom = el("span");
+    // some have it: its words stand, and it goes to the rest
+    const went = el("div", { className: "went", hidden: true });
+    // a text for those who have it not yet
+    const rest = (t) => {
+      const had = (t.begun?.had ?? []).map((h) => h.name), left = (names) => namesIn(names ?? "").filter((n) => !had.includes(n.toLowerCase().replace(`@${status.mailDomain}`, ""))).join(", ");
+      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files };
+    };
+    const asNew = async () => {
+      try {
+        await atOnce();
+        if (mine.failed) return;
+        const fresh = newId();
+        await mailDo({ do: "draftSave", id: fresh, text: rest(text()), on: null, now: true });
+        mine.closed = true;
+        await keeper.stop();
+        // Sent has the copy of those who have it
+        if (begun.had.length && begun.had.every((h) => h.copied)) await mailDo({ do: "draftRemove", draft: { id, stamp } });
+        go("compose", { draft: fresh });
+      } catch (e) { fail(e); }
+    };
+    let busy = false;
+    const drawBegun = () => {
+      const stands = busy || Boolean(begun);
+      for (const f of [to, cc, bcc]) f.readOnly = busy;
+      subject.readOnly = body.readOnly = stands;
+      attach.disabled = emoji.disabled = stands;
+      quoting.disabled = stands || quoted;
+      discard.disabled = busy;
+      went.hidden = !begun;
+      if (!begun) return;
+      const had = begun.had.map((h) => h.name), t = rest(text()), left = [t.to, t.cc, t.bcc].filter(Boolean).join(", ");
+      went.replaceChildren(
+        el("c-notice", { text: had.length ? `${had.join(", ")} ${had.length > 1 ? "have" : "has"} this mail. ${left ? `Send goes to ${left}.` : "Send finishes it."}` : "This may already have been sent. Sent again, it arrives once." }),
+        el("c-button", { label: "Edit as new email", size: "tiny", variant: "secondary", onclick: asNew }));
     };
     // the other texts of this draft: shown until the person lets one go
     const drawOthers = (list) => {
@@ -1289,18 +1372,22 @@ function writer(p, over, under = null) {
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
-              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
+              await mailDo({ do: "draftSave", id: newId(), text: rest(o), on: null, now: true });
               await gone();
             }),
             act("Delete", gone)),
-          el("div", { className: "other-text", text: [o.to && `To ${o.to}`, o.subject, o.body].filter(Boolean).join("\n") }));
+          el("div", { className: "other-text", text: [o.to && `To ${o.to}`, o.cc && `Cc ${o.cc}`, o.bcc && `Bcc ${o.bcc}`, o.subject, o.body].filter(Boolean).join("\n") }));
       }));
     };
     const show = (d) => {
-      for (const [field, value] of [[to, d.to], [subject, d.subject], [body, d.body]]) if (field.value !== value) field.value = value;
+      for (const [field, value] of [[to, d.to], [cc, d.cc ?? ""], [bcc, d.bcc ?? ""], [subject, d.subject], [body, d.body]]) if (field.value !== value) field.value = value;
       files = d.files;
       stamp = d.stamp;
+      several = Boolean(d.several);
+      begun = d.begun ?? null;
       drawAttached();
+      drawCopies(!copies[0].hidden);
+      drawBegun();
       drawOwn();
     };
     // the draft as it is now: what another device did with it
@@ -1335,22 +1422,23 @@ function writer(p, over, under = null) {
     };
 
     const send = btn("Send", undefined, { className: "send", variant: "primary" });
-    const sendAs = async (confirmed) => {
+    const sendAs = async (confirmed = {}) => {
       problem.hidden = true;
       confirm.hidden = true;
       // a slow line: it says that it is sending, and what is being sent stands
-      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, emoji, discard]) b.disabled = on; quoting.disabled = on || quoted; };
+      const still = (on) => { send.disabled = busy = on; send.label = on ? "Sending" : "Send"; drawBegun(); };
       still(true);
       try {
         await atOnce();
-        const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
+        const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here
         const held = Boolean(message.draft) && !mine.failed;
-        const sent = await mailDo(held ? { do: "checkSend", to: message.to, subject: message.subject, body: message.body, confirm: confirmed, files } : message);
+        const sent = await mailDo(held ? { ...message, do: "checkSend" } : message);
         // an alias: only the mail service says whose it is, so the sender confirms
-        if (sent.ok === false && sent.aliasOf) {
-          say(`${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`, "wait");
-          confirm.replaceChildren(el("c-button", { label: `Send to ${sent.aliasOf}`, size: "tiny", onclick: () => sendAs(sent.aliasOf) }));
+        if (sent.ok === false && sent.aliases) {
+          const whose = Object.values(sent.aliases);
+          say(whose.length > 1 ? `The mail service says that ${reaches(sent.aliases, "reaches")}.` : `${Object.keys(sent.aliases)[0]} is an alias. The mail service says it reaches ${whose[0]}.`, "wait");
+          confirm.replaceChildren(el("c-button", { label: `Send to ${whose.join(", ")}`, size: "tiny", onclick: () => sendAs({ ...confirmed, ...sent.aliases }) }));
           confirm.hidden = false;
           return;
         }
@@ -1370,13 +1458,13 @@ function writer(p, over, under = null) {
       } finally { still(false); }
     };
     send.addEventListener("click", () => {
-      if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
-      // (no name has any of these)
-      if (/[\s,;]/u.test(to.value.trim())) { say("A mail goes to one member. Send it to each of them on its own."); to.focus(); return; }
+      const all = [to, cc, bcc].flatMap((f) => namesIn(f.value));
+      if (!all.length) { say("Who is it to? A member's username."); to.focus(); return; }
+      if (all.length > 50) { say("A mail goes to at most 50 people."); to.focus(); return; }
       // an outside address: said here, the mail service is not asked about it
-      const at = to.value.trim().toLowerCase().split("@");
-      if (at.length > 1 && status.mailDomain && at.at(-1) !== status.mailDomain) { say(`Mail can be sent to members only: ${to.value.trim()} is outside.`); to.focus(); return; }
-      sendAs(null);
+      const outside = status.mailDomain ? all.filter((n) => n.includes("@") && n.toLowerCase().split("@").at(-1) !== status.mailDomain) : [];
+      if (outside.length) { say(`Mail can be sent to members only: ${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside.`); to.focus(); return; }
+      sendAs();
     });
     const byKey = (ev) => {
       if (ev.key !== "Enter" || !(ev.ctrlKey || ev.metaKey) || ev.isComposing) return;
@@ -1433,10 +1521,17 @@ function writer(p, over, under = null) {
       const at = place(), has = stamp;
       mine.closed = true;
       over();
-      go("compose", has ? { draft: id, at } : p);
+      go("compose", has ? { draft: id, at } : { ...p, to: to.value, cc: cc.value, bcc: bcc.value });
     };
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp,
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp,
+      // Reply made Reply all, or the other way
+      people: (whose) => {
+        for (const [f, name] of [[to, "to"], [cc, "cc"], [bcc, "bcc"]]) f.value = whose[name];
+        drawCopies(false);
+        if (body.value.trim()) changed();
+      },
+      untouched: () => !stamp && !body.value.trim(),
       drop: () => { if (!attach.disabled) addFiles("attachDropped"); } };
     writing = mine;
     if (p.draft) {
@@ -1449,10 +1544,10 @@ function writer(p, over, under = null) {
         show(d);
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost
-        if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
+        if (d.maybeSent && !d.begun) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
         if (d.problem) say(d.problem);
         const at = p.at?.id === id ? p.at : null;
-        const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
+        const field = { "compose-to": to, "compose-cc": cc, "compose-bcc": bcc, "compose-subject": subject }[at?.field] ?? body;
         field.focus();
         if (at) {
           field.setSelectionRange(at.start, at.end);
@@ -1461,23 +1556,25 @@ function writer(p, over, under = null) {
         await mailDo({ do: "draftKeepOpen", open: place() });
       }).catch((e) => say(String(e)));
     }
+    drawCopies(false);
     if (under) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
-        el("div", { className: "reply-to" }, icon("reply", 16), el("span", { text: p.to }), el("span", { className: "grow" }),
+        el("div", { className: "reply-to" }, icon("reply", 16), whom, el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, pictured, attached, problem, confirm, others,
+        body, pictured, attached, went, problem, confirm, others,
         el("div", { className: "reply-acts" }, send, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
     }
     mine.el = el("div", { className: "compose" },
-      el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
+      el("div", { className: "compose-bar" }, el("h1", { text: p.title ? p.title : p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
         el("div", { className: "buttons" }, closing, attach, discard, send)),
       el("div", { className: "compose-form" },
-        el("label", { className: "line" }, el("span", { text: "To" }), to),
+        el("label", { className: "line" }, el("span", { text: "To" }), to, more),
+        ...copies,
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, problem, confirm, others, body,
+        attached, went, problem, confirm, others, body,
         el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;

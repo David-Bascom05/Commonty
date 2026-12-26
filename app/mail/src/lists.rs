@@ -377,17 +377,19 @@ impl<'a> Threads<'a> {
             if subject.is_empty() {
                 continue;
             }
-            let with = if e.sent { &e.to } else { &e.from };
-            let at = now.entry((with.as_str(), subject)).or_insert(usize::MAX);
+            // sent to several, it goes on with each of them in one
+            let with: Vec<&str> = if e.sent { crate::send::names(&e.to).collect() } else { vec![e.from.as_str()] };
+            let mut at = with.iter().filter_map(|w| now.get(&(*w, subject.clone()))).copied().max().unwrap_or(usize::MAX);
             // the two sides' clocks differ: an answer can seem a little older
             // than what it answers
             let early = |t: &Vec<&Entry>| t.iter().all(|m| answered(&m.subject).0 && e.received - m.received < 600);
-            if *at == usize::MAX || (!answer && !early(&all[*at])) {
-                *at = all.len();
+            if at == usize::MAX || (!answer && !early(&all[at])) {
+                at = all.len();
                 all.push(Vec::new());
             }
-            all[*at].push(e);
-            of.insert(e.id.as_str(), *at);
+            now.extend(with.into_iter().map(|w| ((w, subject.clone()), at)));
+            all[at].push(e);
+            of.insert(e.id.as_str(), at);
         }
         Threads { of, all }
     }
@@ -550,7 +552,8 @@ pub(crate) fn people(list: &[&Entry]) -> Vec<String> {
     let mut mail: Vec<_> = list.iter().filter(|e| e.sent || (e.member && e.spam != Some(true))).collect();
     mail.sort_by_key(|e| std::cmp::Reverse(e.received));
     let mut met = std::collections::HashSet::new();
-    mail.into_iter().map(|e| if e.sent { &e.to } else { &e.from }).filter(|n| !n.is_empty() && met.insert(n.as_str())).cloned().collect()
+    let whom = |e: &Entry| if e.sent { crate::send::names(&e.to).map(String::from).collect() } else { vec![e.from.clone()] };
+    mail.into_iter().flat_map(|e| whom(e)).filter(|n| !n.is_empty() && met.insert(n.clone())).collect()
 }
 
 /// Unread messages that are not spam
@@ -675,13 +678,15 @@ pub(crate) fn repair(c: &mut Client, me: &str) -> Result<Repair, String> {
 // so it shows as unverified
 fn rebuilt(id: String, hash: String, received: u64, raw: &[u8], me: &str, filter: &spam::Filter) -> Entry {
     let h = message::headers(raw);
-    let sent = h.from_address == me && h.to != me;
+    let whom = message::people(raw);
+    let whom: Vec<&str> = [&whom.to, &whom.cc, &whom.bcc].into_iter().flatten().map(|a| a.split('@').next().unwrap_or_default()).collect();
+    let sent = h.from_address == me && (whom.len() > 1 || h.to != me);
     let mut e = Entry {
         id,
         received,
         from: h.from,
         from_address: h.from_address,
-        to: h.to.split('@').next().unwrap_or_default().to_string(),
+        to: if sent { whom.join(", ") } else { h.to.split('@').next().unwrap_or_default().to_string() },
         subject: h.subject,
         date: h.date,
         size: raw.len() as u64,

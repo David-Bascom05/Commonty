@@ -255,6 +255,33 @@ it. Changed words make another message. The keys are new each time.
 | after the Sent copy is kept | the draft | adds nothing |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
+To several people (To, Cc and Bcc, at most 50 together), each person's copy is
+sealed to them and handed over on its own, so the mail service needs nothing
+new. It sees who sends to whom and when, as for any mail, and so can tell that
+the copies belong together, Bcc included. Every name is looked up before
+anything goes, and all the wrong ones are told at once. An alias is written as
+it was typed, never whose it is.
+
+- Every copy names To and Cc. Someone in Bcc is named in their own copy and in
+  the sender's Sent, nowhere else. Reply all goes to the sender, To and Cc.
+- Each person's message has an id made from the draft's random id and that
+  person, and from nothing it says. So one draft is one message to each of them:
+  a copy sent again, after a stop or from another device, is dropped there.
+- That it began, and who has it, is kept in the draft: before the first copy
+  and after each. From then on its words stand; "Edit as new email" makes a new
+  draft for the rest. A device that has not heard of it can still change the
+  words: those who have the mail keep the first ones, the others get the new.
+- One that is refused does not stop the rest. With no answer from the service
+  the rest wait too. The draft then says who has it, and Send goes to the others.
+- Sent has one copy, naming all who have it. When more have, one that names them
+  too takes its place.
+- An app from before this shows a received one as sent to that person alone, and
+  Sent with all the names. It opens such a draft with its words and To, and cannot
+  send it; saved there, the draft loses Cc, Bcc and who has it. The ids hold all
+  the same: sent again from here, nobody gets it twice.
+
+Forward is a new mail: the words under a short head, the files attached.
+
 The Sent copy is kept before the draft is let go. A send with no draft (a
 program on this computer) has a random id: asked again, it sends again.
 

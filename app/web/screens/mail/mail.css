@@ -126,8 +126,12 @@
 .compose-bar h1 { font-size: 20px; font-weight: 700; }
 .compose-bar .buttons { display: flex; gap: 8px; }
 .compose-form { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 24px 48px; width: 100%; }
-.compose-form .line { display: flex; align-items: center; gap: 16px; height: 52px; border-bottom: 1px solid var(--line-soft); }
+.compose-form .line { flex-shrink: 0; display: flex; align-items: center; gap: 16px; height: 52px; border-bottom: 1px solid var(--line-soft); }
 .compose-form .line > span { width: 64px; font-size: 14px; font-weight: 600; flex-shrink: 0; }
+.compose-form .line[hidden] { display: none; }
+.went { display: flex; flex-direction: column; align-items: start; gap: 8px; }
+.went[hidden] { display: none; }
+.went c-notice { align-self: stretch; }
 .compose-form .line input { flex: 1; min-width: 0; border: 0; outline: 0; font: 15px var(--sans); color: var(--ink); background: transparent; }
 .mail-names { min-width: 220px; padding: 6px; }
 .mail-names .name { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm); font: 500 var(--t-sm) var(--sans); cursor: pointer; }
@@ -141,7 +145,8 @@
 .pictured { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--t-lg); }
 .compose-form .foot { display: flex; align-items: center; gap: 12px; padding: 8px 0 16px; }
 .pictured[hidden] { display: none; }
-.chip { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; max-width: 100%; }
+.chip { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; max-width: 100%; }
+.attached .chip { overflow-wrap: anywhere; }
 .chip .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button { flex-shrink: 0;  width: 22px; height: 22px; border: 0; border-radius: 11px; background: transparent; color: var(--navy); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .chip button .icon { width: 10px; height: 10px; }

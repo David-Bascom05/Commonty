@@ -13,6 +13,7 @@
 //! target), and the app's one script in the frame (`FRAME_SCRIPT`) tells the
 //! page that place on a click; the app opens the link it parsed, after the
 //! person says yes.
+use crate::commands::People;
 use ammonia::Builder;
 use mail_builder::mime::MimePart;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
@@ -153,6 +154,18 @@ pub fn headers(raw: &[u8]) -> Headers {
         date: m.date().map(|d| d.to_rfc822()).unwrap_or_default(),
     }
 }
+
+/// Everyone a message names in To, Cc and Bcc: addresses, as they stand there
+pub fn people(raw: &[u8]) -> People {
+    let Some(m) = parse(raw) else { return People::default() };
+    let all = |a: Option<&Address>| -> Vec<String> {
+        let each = a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address());
+        each.map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(MOST_PEOPLE).collect()
+    };
+    People { to: all(m.to()), cc: all(m.cc()), bcc: all(m.bcc()) }
+}
+/// The most a mail goes to
+pub const MOST_PEOPLE: usize = 50;
 
 /// The display name of a From header, decoded; empty when it has none
 pub fn display_name(from: &str) -> String {
@@ -766,7 +779,7 @@ fn name_in(hex: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 pub fn compose(
     from: &str,
-    to: &str,
+    people: &People,
     subject: &str,
     date: u64,
     body: &str,
@@ -779,10 +792,19 @@ pub fn compose(
     }
     let mut b = mail_builder::MessageBuilder::new()
         .from(from)
-        .to(to)
         .subject(subject)
         .date(date)
         .message_id(format!("{id}{WRITTEN_HERE}"));
+    let line = |l: &[String]| l.to_vec();
+    if !people.to.is_empty() {
+        b = b.to(line(&people.to));
+    }
+    if !people.cc.is_empty() {
+        b = b.cc(line(&people.cc));
+    }
+    if !people.bcc.is_empty() {
+        b = b.bcc(line(&people.bcc));
+    }
     if emoji.is_empty() {
         b = b.text_body(body);
         for f in files {

@@ -369,6 +369,8 @@ fn opened(id: &str) -> Result<Value, String> {
     let emoji = parts.iter().any(|p| p.emoji.is_some()).then(|| format!("data:image/png;base64,{SUN}"));
     Ok(json!({
         "entry": e, "text": text, "html": html, "links": links, "parts": parts, "emoji": Vec::from_iter(emoji), "attachments": files, "blocked": blocked, "conversation": earlier,
+        "people": { "to": if id == "m3" { json!(["david", "bob"]) } else { json!(["david"]) }, "cc": [], "bcc": [] },
+        "answer": { "to": [e["from"]], "cc": [], "bcc": [] }, "answerAll": (id == "m3").then(|| json!({ "to": [e["from"], "bob"], "cc": [], "bcc": [] })),
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -799,7 +801,7 @@ fn mail(action: Value) -> Result<Value, String> {
         // the picture of m1: one dot
         "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
-        "attach" | "attachDropped" => Ok(json!([])),
+        "attach" | "attachDropped" | "forward" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();
@@ -1601,6 +1603,9 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        s("MailReplyAll", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.cmdbar button', 'Reply all'), 600)", "=/^[a-z]+, bob/.test(document.querySelector('.reply-to')?.textContent)"),
+        s("MailForward", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.cmdbar button', 'Forward'), 600)", "=document.activeElement?.id === 'compose-to' && document.querySelector('.compose textarea')?.value.includes('Forwarded message')"),
+        s("MailSeveral", "(async () => { for (const [f, v] of [['to', 'bob, sam'], ['cc', 'ann']]) { if (f === 'cc') __w.click('.compose .ccs button'); const i = document.querySelector('#compose-' + f); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } __w.click('.compose-bar .send button'); })()", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Sending')) && document.querySelector('.mail .msg')"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
         // a name's first letter offers it (the pick in one step: a list closes when the window is left)
         s("MailTo", "(async () => { const t = document.querySelector('#compose-to'); t.focus(); t.value = 'b'; t.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 40 && !document.querySelector('.mail-names .name'); i++) await new Promise((r) => setTimeout(r, 50)); document.querySelector('.mail-names .name')?.click(); })()", "=document.querySelector('#compose-to')?.value === 'bob' && !document.querySelector('.mail-names')"),

@@ -1,0 +1,553 @@
+//! Sending (docs/design/email.md, Sending): each person's copy is sealed for
+//! them on this device and handed to their hold. A draft sent again, from
+//! here or another device, reaches nobody twice.
+use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
+use crate::{drafts, lists, words};
+use commonty_accounts_core::log::Key;
+use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
+use commonty_app_core::message::{self, Attached, MOST_PEOPLE};
+use commonty_app_device::device::Device;
+use commonty_mail::keys::{mail_public, secret_for};
+use commonty_mail::member::seal_for_member_as;
+use commonty_mail::open::{open_mail, Me, Origin};
+use commonty_mail::sealed::Id;
+use commonty_mail::summary::Summary;
+use commonty_mail_box::{signed, Answer, Hold};
+use commonty_accounts_worker::service::State;
+use commonty_app_core::spam;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+pub(crate) enum Sent {
+    // delivered to all; why the sender's copy was not kept, if it was not
+    Done(Option<String>),
+    // aliases: whose the mail service says each is, for the sender to confirm
+    Aliases(BTreeMap<String, String>),
+}
+
+/// A mail as it was written: the names with commas between
+pub(crate) struct Letter<'a> {
+    pub to: &'a str,
+    pub cc: &'a str,
+    pub bcc: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    /// whose each alias is, as the person confirmed it
+    pub confirm: &'a BTreeMap<String, String>,
+    pub files: &'a [Attached],
+}
+
+/// The names in a field
+pub(crate) fn names(field: &str) -> impl Iterator<Item = &str> {
+    field.split([',', ';']).flat_map(str::split_whitespace)
+}
+
+/// A name as the mail service knows it: without this fleet's domain
+pub(crate) fn address(d: &Device, name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    name.strip_suffix(&format!("@{}", d.cfg.domain)).unwrap_or(&name).to_string()
+}
+
+struct Person {
+    name: String,
+    role: Role,
+    account: Key,
+    gen: u64,
+    key: Key,
+}
+
+// The id of a draft's message: from the draft's own random id, which no one
+// else learns, and everything the message says
+fn send_id(what: &str, draft: &DraftRef, to: &Key, address: &str, subject: &str, body: &str, files: &[Attached]) -> Id {
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-24 the id of a draft's message");
+    let mut part = |p: &[u8]| {
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p);
+    };
+    for p in [what, &draft.id, address, subject, body] {
+        part(p.as_bytes());
+    }
+    part(to);
+    for f in files {
+        part(f.name.as_bytes());
+        part(&f.bytes);
+    }
+    let mut id = Id::default();
+    let n = id.len();
+    id.copy_from_slice(&h.finalize().as_bytes()[..n]);
+    id
+}
+
+// The person's own emoji that a text names, with their pictures. One that
+// cannot be read now stays the name it is in the text: no mail waits for it
+fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
+    if !body.contains(':') {
+        return vec![];
+    }
+    let list = d.own_emoji().unwrap_or_else(|e| {
+        eprintln!("own emoji not read, their names are sent: {e}");
+        Default::default()
+    });
+    let (ids, names): (Vec<_>, Vec<_>) = list.emoji.iter().map(|(id, e)| (id.as_str(), e.name.as_str())).unzip();
+    let used: std::collections::BTreeSet<_> = message::with_emoji(body, &names).0.iter().filter_map(|p| p.emoji).collect();
+    let picture = |id: &str| d.emoji_picture(id).map_err(|e| eprintln!("an own emoji not read, its name is sent: {e}")).ok();
+    used.into_iter().filter_map(|i| picture(ids[i])).map(|(name, png)| message::Picture { name, png }).collect()
+}
+
+
+// whom a copy names. Someone in Bcc is named in their own copy only
+fn named(d: &Device, all: &[(String, Role)], reader: &str) -> People {
+    let of = |role: Role| all.iter().filter(|(n, r)| *r == role && (role != Role::Bcc || n == reader)).map(|(n, _)| format!("{n}@{}", d.cfg.domain)).collect();
+    People { to: of(Role::To), cc: of(Role::Cc), bcc: of(Role::Bcc) }
+}
+
+fn words_of(l: &Letter) -> String {
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the words of a mail to several");
+    let mut part = |p: &[u8]| {
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p);
+    };
+    part(l.subject.as_bytes());
+    part(l.body.as_bytes());
+    for f in l.files {
+        part(f.name.as_bytes());
+        part(&f.bytes);
+    }
+    h.finalize().to_hex().to_string()
+}
+
+// The id of what a draft to several sends one person: from the draft's own
+// random id and the person, and from nothing it says. So one draft is one
+// message to each of them for good: another with that id is dropped where it
+// arrives, whatever device sent it and whatever this one knew
+fn id_for(what: &str, draft: &DraftRef, whom: &[&str]) -> Id {
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the id of a mail to several");
+    for p in [&[what, draft.id.as_str()], whom].concat() {
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p.as_bytes());
+    }
+    let mut id = Id::default();
+    let n = id.len();
+    id.copy_from_slice(&h.finalize().as_bytes()[..n]);
+    id
+}
+
+// what became of one person's copy
+enum Went {
+    Arrived,
+    Refused(String),
+    // no answer was heard: it may have arrived
+    Unknown(String),
+}
+
+struct Post<'a> {
+    d: &'a Device,
+    account: &'a Key,
+    signer: &'a Signer,
+    agent: ureq::Agent,
+}
+
+impl Post<'_> {
+    // Sealed to one person's mail key, signed by this device, and handed to
+    // their hold. `again`: the id is the draft's, so one that is there is it
+    fn deliver(&self, p: &Person, id: Id, again: bool, summary: &Summary, raw: &[u8]) -> Went {
+        let summary = Summary { to: p.name.clone(), ..summary.clone() };
+        let bytes = match seal_for_member_as(id, &p.key, p.gen, self.account, self.signer, summary, raw) {
+            Ok(sealed) => sealed.encode(),
+            Err(e) => return Went::Refused(format!("{e:?}")),
+        };
+        let request = match signed(self.signer, "deliver", json!({ "to": p.name, "sha256": hex::encode(Sha256::digest(&bytes)) })) {
+            Ok(r) => r,
+            Err(e) => return Went::Refused(e),
+        };
+        let url = self.d.cfg.mail_url.as_deref().unwrap_or_default();
+        let sent = self.agent
+            .post(&format!("{}/mail/deliver", url.trim_end_matches('/')))
+            .header("x-commonty-signed", &request)
+            .header("content-type", "application/octet-stream")
+            .send(&bytes[..]);
+        let mut a = match sent {
+            Ok(a) => a,
+            Err(e) => return Went::Unknown(format!("the mail service: {e}")),
+        };
+        let status = a.status().as_u16();
+        let answer = if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() };
+        // the hold has this very message: an earlier try arrived
+        if status == 200 || (again && status == 409 && answer == "already here") {
+            return Went::Arrived;
+        }
+        let why = format!("the mail service refused it: {answer}");
+        // a server's own failure may be after it took the message
+        if a.status().is_client_error() { Went::Refused(why) } else { Went::Unknown(why) }
+    }
+}
+
+/// Mail to members: each one's mail key looked up, all of it checked before
+/// anything goes (`check`: that alone), then a copy for each
+pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
+    let account = &d.account_key()?;
+    let key = d.with_client(|c| Ok(c.device_key()))?;
+    if l.subject.chars().any(char::is_control) || l.subject.len() > 300 {
+        return Err("the subject is one line".into());
+    }
+    let mut all: Vec<(String, Role)> = Vec::new();
+    for (field, role) in [(l.to, Role::To), (l.cc, Role::Cc), (l.bcc, Role::Bcc)] {
+        for name in names(field).map(|n| address(d, n)) {
+            if !all.iter().any(|(n, _)| *n == name) {
+                all.push((name, role));
+            }
+        }
+    }
+    let was = draft.map(|draft| drafts::to_several(d, draft)).transpose()?.unwrap_or_default();
+    let begun = was.begun.unwrap_or_default();
+    let several = all.len() > 1 || was.several || !begun.words.is_empty();
+    if all.is_empty() {
+        return Err("Who is it to? A member's username.".into());
+    }
+    if several && draft.is_none() {
+        return Err("a mail to several is sent from a saved draft, and this one is not saved".into());
+    }
+    let words = words_of(l);
+    if !begun.words.is_empty() && begun.words != words {
+        return Err("Some already have this mail with other words. Write a new one.".into());
+    }
+    // those who have it stay named, whatever was changed since
+    for h in &begun.had {
+        match all.iter_mut().find(|(n, _)| *n == h.name) {
+            Some(one) => one.1 = h.role,
+            None => all.push((h.name.clone(), h.role)),
+        }
+    }
+    if all.len() > MOST_PEOPLE {
+        return Err(format!("a mail goes to at most {MOST_PEOPLE} people"));
+    }
+
+    let people = match reach(d, l, &all, &begun.had, key.clone())? {
+        Reached::All(people) => people,
+        Reached::Aliases(whose) => return Ok(Sent::Aliases(whose)),
+    };
+    let me = d.bound().map(|b| b.username).unwrap_or_default();
+    let date = commonty_app_device::device::now();
+    let emoji = emoji_in(d, l.body);
+    let from = format!("{me}@{}", d.cfg.domain);
+    let compose = |people: &People, id: Id| message::compose(&from, people, l.subject, date, l.body, l.files, &emoji, &hex::encode(id));
+    // too large is said before anything goes: by the longest there is
+    let longest = all.iter().filter(|(_, r)| *r == Role::Bcc).max_by_key(|(n, _)| n.len()).map_or("", |(n, _)| n);
+    compose(&named(d, &all, longest), Id::default())?;
+    if check {
+        return Ok(Sent::Done(None));
+    }
+
+    let signer = Signer(key);
+    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let post = Post { d, account, signer: &signer, agent };
+    let summary = Summary { subject: l.subject.to_string(), date: date.to_string(), received: date, ..Summary::default() };
+    let st = d.fresh_state()?;
+    // the sender's copy, naming who has it; why it was not kept, if it was not
+    let keep = |id: Id, had: &[(String, Role)]| -> Option<String> {
+        let sent_to = had.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+        let copy = Summary { to: me.clone(), sent_to, ..summary.clone() };
+        let mut people = named(d, had, "");
+        people.bcc = had.iter().filter(|(_, r)| *r == Role::Bcc).map(|(n, _)| format!("{n}@{}", d.cfg.domain)).collect();
+        let kept = compose(&people, id).and_then(|raw| keep_sent(d, id, account, &signer, &me, &st, copy, &raw));
+        kept.inspect_err(|e| eprintln!("sent mail, the copy not kept: {e}")).err()
+    };
+
+    if !several {
+        let p = &people[0];
+        // the same draft with the same words to the same member: the same
+        // message, however often it is sent. Without a draft each is its own
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
+        let of = |what: &str| draft.map_or(random, |draft| send_id(what, draft, &p.account, &p.name, l.subject, l.body, l.files));
+        let raw = compose(&named(d, &all, &p.name), of("message-id"))?;
+        if let Some(draft) = draft {
+            drafts::sending(d, draft)?;
+        }
+        match post.deliver(p, of("message"), draft.is_some(), &summary, &raw) {
+            Went::Arrived => {}
+            Went::Refused(why) => {
+                if let Some(draft) = draft {
+                    drafts::not_sent(d, &draft.id);
+                }
+                return Err(why);
+            }
+            Went::Unknown(why) => return Err(why),
+        }
+        // Before the draft is let go: a stop in between leaves the draft, and
+        // sending it again adds nothing and keeps the copy
+        let kept = keep(of("copy"), &all);
+        if let Some(draft) = draft {
+            drafts::delivered(d, draft);
+        }
+        return Ok(Sent::Done(kept));
+    }
+
+    let draft = draft.ok_or("not saved")?;
+    // That it began, and with which words, is in the draft before the first
+    // copy goes, and who has it after each: sealed, and with every device
+    let mut on = drafts::Going { d, draft: draft.clone(), begun };
+    on.begun.words = words;
+    on.save()?;
+    drafts::sending(d, &on.draft)?;
+    let mut kept = None;
+    // Sent has one copy, which names all who have it: once more have, one
+    // that names them too takes the place of the one before
+    let mut copied = |on: &mut drafts::Going| -> Result<(), String> {
+        if on.begun.had.iter().all(|h| h.copied) {
+            return Ok(());
+        }
+        let id_of = |had: &[&Had]| {
+            let mut whom: Vec<&str> = had.iter().map(|h| h.account.as_str()).collect();
+            whom.sort_unstable();
+            id_for("copy", draft, &whom)
+        };
+        let had: Vec<&Had> = on.begun.had.iter().collect();
+        let before: Vec<&Had> = had.iter().copied().filter(|h| h.copied).collect();
+        let all: Vec<(String, Role)> = had.iter().map(|h| (h.name.clone(), h.role)).collect();
+        if let Some(why) = keep(id_of(&had), &all) {
+            kept = Some(why);
+            return Ok(());
+        }
+        if !before.is_empty() {
+            let old = format!("mail/{}.", hex::encode(id_of(&before)));
+            d.by("mail").with_client_mut(|c| {
+                let files: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(&old)).collect();
+                files.iter().try_for_each(|f| c.delete(f).map(drop)).map_err(|e| e.to_string())
+            })?;
+        }
+        on.begun.had.iter_mut().for_each(|h| h.copied = true);
+        on.save()
+    };
+    // cut off before that the last time: the same copy, before more have it
+    copied(&mut on)?;
+    let mut missing: Vec<(&str, String)> = Vec::new();
+    let mut unknown = false;
+    for p in &people {
+        // no answer from the service: the others would wait for none either
+        if unknown {
+            missing.push((&p.name, "not tried".into()));
+            continue;
+        }
+        let whom = hex::encode(p.account);
+        let raw = compose(&named(d, &all, &p.name), id_for("message-id", draft, &[&whom]))?;
+        match post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw) {
+            Went::Arrived => {
+                #[cfg(all(test, unix))]
+                stop::here(d)?;
+                on.begun.had.push(Had { name: p.name.clone(), role: p.role, account: whom, copied: false });
+                // not written down, it would only be sent again, and dropped there
+                if let Err(e) = on.save() {
+                    eprintln!("mail: who has a mail is not written down: {e}");
+                }
+            }
+            Went::Refused(why) => missing.push((&p.name, why)),
+            Went::Unknown(why) => {
+                unknown = true;
+                missing.push((&p.name, why));
+            }
+        }
+    }
+    if let Err(e) = copied(&mut on) {
+        eprintln!("mail: that Sent has the copy is not written down: {e}");
+    }
+    if missing.is_empty() {
+        drafts::delivered(d, &on.draft);
+        return Ok(Sent::Done(kept));
+    }
+    if !unknown {
+        drafts::not_sent(d, &on.draft.id);
+        // nobody has it: it can be changed again
+        if on.begun.had.is_empty() {
+            on.begun = Default::default();
+            on.save()?;
+        }
+    }
+    let have = on.begun.had.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ");
+    let why = missing[0].1.clone();
+    let left = missing.iter().map(|m| m.0).collect::<Vec<_>>().join(", ");
+    Err(if have.is_empty() { format!("Not sent to {left}: {why}") } else { format!("Sent to {have}. Not sent to {left}: {why}") })
+}
+
+enum Reached {
+    All(Vec<Person>),
+    Aliases(BTreeMap<String, String>),
+}
+
+// Each person's account from this device's own checked users log (an alias,
+// which only the mail Worker knows, must name an account the log has), and
+// its mail key as one of its devices signed it. The mail Worker's lookup only
+// routes; it never picks the key. Everyone who cannot be reached is named
+fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>) -> Result<Reached, String> {
+    let mut wrong: Vec<String> = Vec::new();
+    let (mut aliases, mut people) = (BTreeMap::new(), Vec::<Person>::new());
+    let new: Vec<_> = all.iter().filter(|(n, _)| !had.iter().any(|h| h.name == *n)).collect();
+    // an outside address: the mail service is not asked about it
+    wrong.extend(new.iter().filter(|(n, _)| n.contains('@')).map(|(n, _)| n.clone()));
+    if !wrong.is_empty() {
+        let are = if wrong.len() > 1 { "are" } else { "is" };
+        return Err(format!("Mail can be sent to members only: {} {are} outside.", wrong.join(", ")));
+    }
+    let hold = d.mail_hold(key)?;
+    let users = d.users()?;
+    let st = d.fresh_state()?;
+    let mut found = Vec::new();
+    for (name, role) in new {
+        let at = match hold.call("lookup", json!({ "address": name }), 1 << 16)? {
+            Answer::Json(v) => v,
+            Answer::Bytes(_) => return Err("the mail service answered something else".into()),
+        };
+        let routed = commonty_accounts::users::hex32(at["account"].as_str().unwrap_or_default()).ok();
+        let account = if name.contains('.') {
+            routed.filter(|a| commonty_accounts_core::log::is_member(&st.names, a))
+        } else {
+            let named = st.member_named(name);
+            if routed.is_some() && routed != named {
+                return Err(format!("the mail service routes {name} to another account: not sent"));
+            }
+            named
+        };
+        let Some(account) = account else {
+            wrong.push(name.clone());
+            continue;
+        };
+        // An alias's owner only the mail service knows: the person confirms
+        // the username it reaches before anything is sealed
+        if name.contains('.') {
+            let who = st.username(&account).unwrap_or_default();
+            if l.confirm.get(name) != Some(&who) {
+                aliases.insert(name.clone(), who);
+            }
+        }
+        found.push((name, *role, account, at));
+    }
+    match &wrong[..] {
+        [] => {}
+        [one] => return Err(format!("{one} is not a member")),
+        some => return Err(format!("{} are not members", some.join(", "))),
+    }
+    if !aliases.is_empty() {
+        return Ok(Reached::Aliases(aliases));
+    }
+    d.load_seen_keys(&users)?;
+    for (name, role, account, at) in found {
+        // under two names: one copy
+        let there = hex::encode(account);
+        if people.iter().any(|p| p.account == account) || had.iter().any(|h| h.account == there) {
+            continue;
+        }
+        let verified = users.verified_mail_key(&st, &account);
+        d.save_seen_keys(&users)?;
+        let (gen, key) = verified.map_err(|e| format!("{name}: {e}"))?;
+        if !at["mail"].is_null() && at["mail"]["key"].as_str() != Some(hex::encode(key).as_str()) {
+            return Err(format!("the mail service holds another key for {name}: not sent"));
+        }
+        people.push(Person { name: name.clone(), role, account, gen, key });
+    }
+    Ok(Reached::All(people))
+}
+
+/// Whom a message went to, whom Reply goes to, and Reply all where that is
+/// more than one. Nobody in Bcc is answered by either, but where a sent mail
+/// has no one else
+pub(crate) fn people_of(d: &Device, account: &Key, e: &MailEntry, raw: &[u8]) -> (People, People, Option<People>) {
+    if !e.member {
+        return Default::default();
+    }
+    let short = |l: Vec<String>| l.iter().map(|n| address(d, n)).collect::<Vec<_>>();
+    let there = message::people(raw);
+    let there = People { to: short(there.to), cc: short(there.cc), bcc: short(there.bcc) };
+    let mine: Vec<String> = d.addresses(account).iter().map(|n| n.to_lowercase()).collect();
+    let mut met = std::collections::BTreeSet::new();
+    let mut new = |l: Vec<String>, sent: bool| -> Vec<String> { l.into_iter().filter(|n| (sent || !mine.contains(n)) && met.insert(n.clone())).collect() };
+    let (answer, all) = if e.sent {
+        let all = People { to: new(there.to.clone(), true), cc: new(there.cc.clone(), true), bcc: vec![] };
+        match (all.to.is_empty(), all.cc.is_empty()) {
+            (true, true) => (People { bcc: there.bcc.clone(), ..People::default() }, None),
+            (true, false) => (all, None),
+            _ => (People { to: all.to.clone(), ..People::default() }, Some(all)),
+        }
+    } else {
+        let from = new(vec![e.from.clone()], true);
+        let to = [from.clone(), new(there.to.clone(), false)].concat();
+        (People { to: from, ..People::default() }, Some(People { to, cc: new(there.cc.clone(), false), bcc: vec![] }))
+    };
+    let more = |a: &People| if e.sent { !a.cc.is_empty() } else { a.to.len() + a.cc.len() > 1 };
+    (there, answer, all.filter(more))
+}
+
+// A copy of member mail this device sent: sealed to the account's own
+// mail key of its current generation, signed by this device as the
+// recipient's copy is, then opened and kept as any message is, as sent.
+// Kept in the account's own files, so every device of it has it
+#[allow(clippy::too_many_arguments)]
+fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
+    let devices_of = |a: &Key| devices_in(Some(st), a);
+    let opened = d.with_client(|c| {
+        let (gen, keys) = c.ring().current();
+        let public = mail_public(keys);
+        let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
+        let sealed = seal_for_member_as(id, &public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
+        let addresses = [me.to_string()];
+        let mine = Me { public, addresses: &addresses, hold_keys: &[] };
+        let opened = open_mail(&secret, &sealed, &mine, devices_of).map_err(|e| format!("{e:?}"))?;
+        if opened.origin != Origin::Member(*account) {
+            return Err("the copy did not open as this account's own".into());
+        }
+        Ok(opened)
+    })?;
+    let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
+    let said = [(entry.id.clone(), message::text_of(&opened.raw))].into();
+    // a send tried again: the copy is there
+    if lists::here(d, &last_list(d, account)).is_ok_and(|(index, _)| index.all().iter().any(|e| e.id == entry.id)) {
+        return Ok(());
+    }
+    // or it is there and the app stopped before it was listed: under this
+    // message's own id, the same but for its date, so that one is listed
+    let of = format!("mail/{}.", entry.id);
+    let there = d.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
+    match there {
+        Some(hash) => entry.hash = hash,
+        None => d.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
+    }
+    words::seen(d, said);
+    lists::change(d, |index| {
+        index.add(entry.clone());
+        Ok(())
+    }).or_else(|e| {
+        // the list cannot be read yet: held here until it can
+        eprintln!("mail: the sent message is listed later: {e}");
+        match d.with_client(|c| Ok(lists::hold_here(d, c, &last_list(d, account), [entry])))? {
+            true => Ok(()),
+            false => Err("this device could not list it under Sent".into()),
+        }
+    })
+}
+
+/// The app stopped right after a copy arrived, for a test
+#[cfg(all(test, unix))]
+pub(crate) mod stop {
+    use super::Device;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    // whose device, and after how many copies
+    static AT: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+    pub(crate) fn after(d: &Device, copies: usize) {
+        *AT.lock().unwrap() = Some((d.dir.clone(), copies));
+    }
+    pub(super) fn here(d: &Device) -> Result<(), String> {
+        let mut at = AT.lock().unwrap();
+        match at.as_mut().filter(|(dir, _)| *dir == d.dir) {
+            Some((_, 1)) => {
+                *at = None;
+                Err("stopped".into())
+            }
+            Some((_, n)) => {
+                *n -= 1;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+}

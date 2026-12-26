@@ -37,7 +37,7 @@ fn aside(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn save(d: &Device, id: &str, body: &str, on: Option<&str>, files: Vec<DraftFile>) -> Result<Value, String> {
-    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files };
+    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files, ..DraftText::default() };
     d.mail(&Mail::DraftSave { id: id.into(), text, on: on.map(str::to_string), now: true })
 }
 
