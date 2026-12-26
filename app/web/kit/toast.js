@@ -1,6 +1,7 @@
 // What just happened, said for a moment at the foot of the window, with Undo
 // where it can be taken back.
 //   toast("Moved to Trash", { undo: () => restore() });
+//   toast("Saved Trip.pdf", { actions: [["Open", () => open()]] });
 //   toast(e, { tone: "error" });     an error, a failure or a string
 // An error has Copy details, and stays until closed or 30 s untouched. It
 // waits while the mouse or the focus is on it; three at most
@@ -19,6 +20,8 @@ adopt("toast", `
 .c-toast.error { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #E9C2B4; } .c-toast.error > .icon { color: inherit; }
 .c-toast button:not(.c-copy) { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: 700 var(--t-sm) var(--sans); cursor: pointer; }
 .c-toast button:hover { background: rgba(255, 255, 255, .14); } .c-toast.error button:hover { background: rgba(143, 50, 21, .1); }
+/* what can be done now goes under the words where both have no room */
+@media (max-width: 560px) { .c-toast.acts { flex-wrap: wrap; justify-content: flex-end; } .c-toast.acts .words { flex-basis: calc(100% - 60px); } }
 @media (pointer: coarse) { .c-toast button { min-width: 44px; height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .c-toast { animation: none; } }
 @media (forced-colors: active) { .c-toast { border: 1px solid CanvasText; } }
@@ -26,7 +29,7 @@ adopt("toast", `
 
 let place = null;
 
-export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = tone === "error" ? 30000 : undo ? 7000 : 4000 } = {}) {
+export function toast(text, { tone = "", undo = null, undoLabel = "Undo", actions = [], ms = tone === "error" ? 30000 : undo ? 7000 : 4000 } = {}) {
   const wrong = tone === "error" ? keep(failure(text)) : null;
   const words = wrong ? wrong.text : text;
   // the page has it from its start (index.html): a place made together with
@@ -38,10 +41,11 @@ export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = t
   let timer = 0;
   const close = () => { clearTimeout(timer); t.remove(); };
   const wait = () => { clearTimeout(timer); timer = setTimeout(close, ms); };
-  const t = el("div", { className: `c-toast ${tone}`.trim(), onpointerenter: () => clearTimeout(timer), onpointerleave: wait, onfocusin: () => clearTimeout(timer), onfocusout: wait },
+  const t = el("div", { className: `c-toast ${tone}${actions.length ? " acts" : ""}`.trim(), onpointerenter: () => clearTimeout(timer), onpointerleave: wait, onfocusin: () => clearTimeout(timer), onfocusout: wait },
     icon(tone === "error" ? "warn" : "ok"), el("span", { className: "words", text: words }),
     wrong ? copyDetails(wrong) : null,
     undo ? el("button", { type: "button", text: undoLabel, onclick: () => { close(); undo(); } }) : null,
+    ...actions.map(([label, does]) => el("button", { type: "button", text: label, onclick: () => does() })),
     el("button", { type: "button", ariaLabel: "Dismiss", onclick: close }, icon("x", 14)));
   if (wrong) t.says = words;
   place.append(t);

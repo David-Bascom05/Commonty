@@ -312,8 +312,24 @@ pub struct Project {
     pub start: Option<Date>,
     pub target: Option<Date>,
     pub description: String,
+    /// what it is in a line or two
+    pub summary: String,
+    /// web pages kept with it, the oldest first
+    pub resources: Vec<Resource>,
     pub order: String,
     pub initiative: Option<String>,
+}
+
+/// A web page a project keeps: an http or https address, and what it is called
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resource {
+    #[serde(default)]
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
