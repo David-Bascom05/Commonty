@@ -50,7 +50,7 @@ The first form writes `report.pdf` in the folder you are in, over any file of th
 commonty files delete Work/2026/report.pdf
 ```
 
-The app asks you before it deletes, unless you allowed the program everything.
+The app asks you before it deletes, unless you allowed the program everything. The file goes to **Trash** in Files, where you can [put it back](arrange.md).
 
 ## If something goes wrong
 
