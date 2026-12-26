@@ -54,6 +54,9 @@ pub const EVERY: u64 = 60;
 const KEY_EVERY: u64 = 60 * 60;
 const UNCHECKED_LIFE: u64 = 24 * 60 * 60;
 
+// a request's `a` that asks what waits here from its own key
+const HOLDS: u64 = 2;
+
 /// By which door an item came
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -211,6 +214,9 @@ impl Inboxes {
                 None => later("this box has not read this month's key yet"),
             };
         }
+        if req.a == HOLDS {
+            return self.holds(owner, &hex(&req.from), t).map_or_else(|e| Answer::status(Status::Failed, &e), Answer::ok);
+        }
         let Some((door, stamp, sealed)) = parts(&req.body) else {
             return Answer::status(Status::Bad, "not an item for an inbox");
         };
@@ -250,6 +256,15 @@ impl Inboxes {
 
     fn get(&self, owner: &Key, n: &Named) -> Option<Vec<u8>> {
         self.store.get(&format!("{}{INBOX}/{}", owner_prefix(owner), n.file())).ok()
+    }
+
+    // what waits here that the key `from` wrote, as hashes: told to that key only
+    fn holds(&self, owner: &Key, from: &str, t: u64) -> Result<Vec<u8>, String> {
+        let _one = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let inside = self.inside(owner, t)?;
+        let mut items: Vec<Vec<u8>> = inside.iter().filter(|n| n.from == from).filter_map(|n| self.get(owner, n)).collect();
+        items.extend(self.store.get(&format!("{}{NEW}{from}", owner_prefix(owner))));
+        Ok(items.iter().flat_map(|i| *blake3::hash(i).as_bytes()).collect())
     }
 
     fn ask(&self, s: &mut State, owner: &Key, from: &str, stamp: &str, sealed: &[u8], t: u64) -> Result<Answer, String> {
@@ -515,6 +530,19 @@ pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &Sign
         None if unknown => Left::Unknown,
         None => Left::Later("no box to leave it at".into()),
     }
+}
+
+/// The hashes of what waits in `owner`'s inbox written with `by`, at every box
+/// that answers, and whether all of them did
+pub fn holds(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key) -> (BTreeSet<Key>, bool) {
+    let (mut out, mut all) = (BTreeSet::new(), true);
+    for b in boxes {
+        match call(b, link, by, owner, HOLDS, vec![]) {
+            Ok(a) if a.status == Status::Ok => out.extend(a.body.chunks_exact(32).filter_map(|h| Key::try_from(h).ok())),
+            _ => all = false,
+        }
+    }
+    (out, all)
 }
 
 /// The key this month's stamps are made under, as a box read it

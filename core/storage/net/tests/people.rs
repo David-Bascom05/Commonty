@@ -74,6 +74,12 @@ impl Box {
         self.call(by, Op::People, &format!("{}{INBOX}", owner_prefix(&me())), 0, body(door, stamp, item)).status
     }
 
+    fn holds(&self, by: &SigningKey) -> Vec<[u8; 32]> {
+        let a = self.call(by, Op::People, &format!("{}{INBOX}", owner_prefix(&me())), 2, vec![]);
+        assert_eq!(a.status, Status::Ok);
+        a.body.chunks_exact(32).map(|h| h.try_into().unwrap()).collect()
+    }
+
     // the owner's device: puts its lists, reads what is there
     fn put(&self, name: &str, body: Vec<u8>) {
         assert_eq!(self.call(&owner(), Op::Put, &format!("{}{name}", owner_prefix(&me())), 0, body).status, Status::Ok);
@@ -256,6 +262,9 @@ fn a_link_takes_one_answer_until_its_time() {
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Ok);
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Ok, "the same again");
     assert_eq!(b.leave(&link, Door::Link, None, &item(2)), Status::NotFound, "opened by another");
+    // what the key wrote is told to that key, as a hash, and to no other
+    assert_eq!(b.holds(&link), [*blake3::hash(&item(1)).as_bytes()]);
+    assert!(b.holds(&key(32)).is_empty());
     // a device that had not heard put the slot back: still answered
     b.put(&slot, (now() + 60).to_be_bytes().to_vec());
     assert_eq!(b.leave(&link, Door::Link, None, &item(2)), Status::NotFound);

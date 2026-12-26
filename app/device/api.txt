@@ -550,6 +550,7 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8]) -> commonty_storage_net::people::Left
+crate::net: impl Net :: pub fn left(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> (std::collections::BTreeSet<Key>, bool)
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
