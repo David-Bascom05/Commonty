@@ -10,7 +10,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, go, take, isOpen } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
-import { passwordsSettings, lockCancel, escCancels } from "./settings.js";
+import { passwordsSettings } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
 import "../../kit/sidenav.js";
@@ -25,6 +25,7 @@ import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js"
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
 import { within } from "../../kit/within.js";
+import { lockCancel, escCancels } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
 

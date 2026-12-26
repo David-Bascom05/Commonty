@@ -23,17 +23,6 @@ function section(title, body, ...buttons) {
 const rows = (...children) => el("div", { className: "rows" }, ...children);
 const sets = section;
 
-// a lock card's way out: its Cancel, and Esc
-export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
-export function escCancels(veil, cancel) {
-  const esc = (e) => {
-    if (veil.isConnected && e.key !== "Escape") return;
-    document.removeEventListener("keydown", esc, true); // (taken away by a lock: Esc is not its any more)
-    if (veil.isConnected) cancel.button.click();
-  };
-  document.addEventListener("keydown", esc, true);
-}
-
 // entries that could not be saved before Passwords is turned off: it stays on unless the person says otherwise
 function wouldLose(n, lose) {
   const many = n === 1 ? "1 entry" : `${n} entries`;
@@ -52,6 +41,17 @@ const trustWords = (t) => ({
 })[t.state] ?? t.state;
 
 const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until Commonty locks"]];
+
+// a lock card's way out: its Cancel, and Esc
+export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
+export function escCancels(veil, cancel) {
+  const esc = (e) => {
+    if (veil.isConnected && e.key !== "Escape") return;
+    document.removeEventListener("keydown", esc, true); // (taken away by a lock: Esc is not its any more)
+    if (veil.isConnected) cancel.button.click();
+  };
+  document.addEventListener("keydown", esc, true);
+}
 
 // a Bitwarden app asks to sign in: the PIN step, as Commonty's own lock
 // card over the page (David's design, 2026-12-20); Cancel refuses it
