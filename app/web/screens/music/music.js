@@ -912,7 +912,15 @@ function followOn(was, now) {
 
 function archiveItemView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the Archive…" }));
-  ask({ do: "archiveItem", id: view.id }).then((r) => {
+  const mine = view;
+  // one its makers gave freely is a record like any other: saved, in playlists, a radio
+  ask({ do: "catalogueAlbum", source: "archive", id: view.id, kept: false }).then((a) => {
+    if (view !== mine || !page?.isConnected) return;
+    if (!a.found || !a.songs?.length) return files();
+    view = { kind: "record", source: "archive", id: a.found.id, found: a.found };
+    drawMain(undefined, true);
+  }, () => { if (view === mine && page?.isConnected) files(); });
+  const files = () => ask({ do: "archiveItem", id: mine.id }).then((r) => {
     if (view.kind !== "archiveitem" || view.id !== r.item.id) return;
     itemFiles = r;
     const art_ = `ia-${r.item.id}`;
