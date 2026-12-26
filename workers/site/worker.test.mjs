@@ -278,6 +278,12 @@ test("a path no file matches gets the 404 page with status 404", async () => {
   assert.equal((await worker.fetch(new Request("https://commonty.org/"), found)).status, 200);
 });
 
+test("markdown: a list in a list, and numbers that go on after code", () => {
+  const md = markdown("1. Choose:\n   - **One**: this\n     and more\n   - Two\n2. Run it\n   now:\n\n```\nx\n```\n\n3. Done\n");
+  assert.equal(md.html, "<ol><li>Choose:<ul><li><b>One</b>: this and more</li><li>Two</li></ul></li><li>Run it now:</li></ol>\n<pre><code>x</code></pre>\n<ol start=\"3\"><li>Done</li></ol>");
+  assert.equal(md.text, "Choose: **One**: this and more Two Run it now: x Done");
+});
+
 test("markdown: headings with ids, lists, code, notes and links, escaped", () => {
   const md = markdown("Intro with `a<b>` and [the page](/download/).\n\n## Two words\n\n1. one\n2. **two**\n\n```\nx < y\n```\n\n> **Note.** Kept.\n");
   assert.match(md.html, /<p class="intro">Intro with <code>a&lt;b&gt;<\/code> and <a href="\/download\/">the page<\/a>\.<\/p>/);
