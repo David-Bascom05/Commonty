@@ -14,7 +14,7 @@ import { Kit, el, icon, prop } from "./dom.js";
 // menu's Friends with that count, and a dot on the initial; without it (a
 // guest, no account) the menu has no Friends.
 // `wrong()`: whether there are errors to look at again, for the menu.
-// Fires: friends, home, search (detail: the text), settings, docs, errors, lock, space (detail: an id)
+// Fires: friends, home, search (detail: the text), settings, appsettings (the app's own, when it has them), docs, errors, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -41,11 +41,13 @@ class Header extends Kit {
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
+    // an app's own settings first, under its name, then Friends and Commonty's Settings
+    const own = this.opt("appSettings", "");
     const asks = this._friends;
     const has = typeof asks === "number";
     const friends = has ? item("Friends", "friends") : null;
     if (asks) friends.append(el("span", { className: "count", text: String(asks), ariaLabel: `${asks} waiting` }));
-    this.menu = el("div", { role: "menu", hidden: true }, friends, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, friends, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: `${this.opt("name", "Account")}${asks ? `, ${asks} waiting in Friends` : ""}`, ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
@@ -110,5 +112,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "monty", "me", "spaces", "friends");
+prop(Header, "service", "search", "name", "sub", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
 customElements.define("c-header", Header);
