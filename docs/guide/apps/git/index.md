@@ -5,20 +5,44 @@ description: Keep your code in Commonty, with issues, pull requests and releases
 
 ![A repository: its files and the Clone button](code.png)
 
-Git keeps your repositories. You read code, file issues and merge pull requests in the app, and push with ordinary `git`.
+Git keeps your repositories. You read code, write issues and merge pull requests in the app. You change code with ordinary `git` on your computer.
 
-## Your first repository
+**Your repositories** lists what you have. **From members** lists public repositories of other members.
 
-1. Open **Git** from Home and click **New**.
-2. Type a **Name**, choose **Private** or **Public** and click **Create repository**.
-3. [Push your code to it](first-push.md).
+On an Android phone you can read code, write issues, comment and review. Making, changing and merging repositories needs the app on a computer.
 
-## Tasks
+## Start
 
+- [Make a repository](create.md)
 - [Push your code](first-push.md)
 - [Clone a repository](clone.md)
-- [Read code and history](browse.md)
-- [Issues](issues.md)
-- [Pull requests](pull-requests.md)
-- [Releases and packages](releases.md)
-- [Settings: public, rename, delete](settings.md)
+
+## Read
+
+- [Read files](browse.md)
+- [See what changed](history.md)
+- [Make and delete branches](branches.md)
+- [Search code and repositories](search.md)
+- [See another member's repositories](members.md)
+
+## Work together
+
+- [Write and close issues](issues.md)
+- [Open a pull request](pull-requests.md)
+- [Review a pull request](review.md)
+- [Merge a pull request](merge.md)
+- [Fork a repository](fork.md)
+- [Choose what you hear of](notifications.md)
+
+## Build and publish
+
+- [See what your workflows did](runs.md)
+- [Give workflows a secret](secrets.md)
+- [Pin and update actions](actions.md)
+- [Publish a release](releases.md)
+- [Look after packages](packages.md)
+
+## Look after a repository
+
+- [Make it public](settings.md)
+- [Delete it](delete.md)

@@ -13,6 +13,8 @@ picture() {
   case $1 in
     Files) echo apps/files/list ;;
     FileMarkdown) echo apps/files/open ;;
+    FilesUploads) echo apps/files/upload ;;
+    FilesTrash) echo apps/files/trash ;;
     FilesBuckets) echo apps/files/buckets ;;
     GamesLibrary) echo apps/games/library ;;
     GamesRibbon) echo apps/games/start ;;
@@ -45,6 +47,28 @@ picture() {
     SharedOpen) echo apps/photos/shared ;;
     PhotoImport) echo apps/photos/import ;;
     PhotoTrashSettings) echo apps/photos/backup ;;
+    GitCommit) echo apps/git/commit ;;
+    GitBranches) echo apps/git/branches ;;
+    GitSearchCode) echo apps/git/search ;;
+    GitIssueLabel) echo apps/git/issue ;;
+    ProjectsTeam) echo apps/projects/list ;;
+    ProjectsRoadmap) echo apps/projects/roadmap ;;
+    ProjectsGantt) echo apps/projects/gantt ;;
+    ProjectsReports) echo apps/projects/reports ;;
+    Music) echo apps/music/home ;;
+    MusicSuggest) echo apps/music/search ;;
+    MusicQueue) echo apps/music/queue ;;
+    MusicNewList) echo apps/music/playlists ;;
+    MusicRecord) echo apps/music/record ;;
+    GameInvite) echo apps/games/invite ;;
+    GameWorlds) echo apps/games/worlds ;;
+    GameMods) echo apps/games/mods ;;
+    GameConsole) echo apps/games/console ;;
+    MailDrafts) echo apps/mail/drafts ;;
+    PhotoDetails) echo apps/photos/details ;;
+    PhotoMap) echo apps/photos/map ;;
+    SharedPeople) echo apps/photos/people ;;
+    PasswordsTyped) echo apps/passwords/edit ;;
     RecoveryShow) echo start-here/recovery-key ;;
     Home) echo start-here/home ;;
     SettingsDevice) echo start-here/this-device ;;

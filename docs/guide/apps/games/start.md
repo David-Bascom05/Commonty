@@ -1,17 +1,39 @@
 ---
 title: Start a server
-description: Pick a game, set it up and start it.
+description: Pick a game, set it up and start its server.
 ---
 
 ![The window to start a server](start.png)
 
-1. Open **Games**, search for your game and click its picture.
-2. Set the name and any passwords. More is under **More settings**.
-3. Choose where it runs. **Any box** uses your own boxes first, else any box with room. **My hardware only** uses boxes you added, up to a share of what they have.
-4. Click **Start a server**.
+## Steps
 
-The window shows the memory and cores it needs. A large game may need a box of your own with room for it. On other people's boxes you can run one game server at a time.
+1. Open **Games** and type part of the game's name in the search box.
+2. Click its picture.
+3. Fill in the settings shown, such as a password. The rest are under **More settings**. You can change them all later.
+4. Choose where it runs. **Any box** uses a box of yours if one has room, and otherwise someone else's. **My hardware only** uses only yours, up to a share of what they have.
+5. Click **Start a server**.
+
+The server's page opens. The first start downloads the game, which can take a while. It is ready when it says running.
+
+Commonty names the server after the game, with a random ending, such as `terraria-3fa9c1`. The name is part of its address and cannot be changed. Nobody else can join until you [invite them](invite.md).
+
+## Will it fit?
+
+Beside the button is the memory and the number of cores the game needs. You may run as much as all the boxes you added have together, on your own boxes or on others. Without a box of your own there is a free allowance, enough for a light game.
+
+On other people's boxes you can run one game server at a time.
 
 ## If something goes wrong
 
-- What went wrong is shown by the button.
+What went wrong shows under the button, and nothing was made. It says what the game needs and what you can do:
+
+- No box can take it: stop something on one of your boxes, choose **Any box**, or pick a smaller game.
+- It is more than **My hardware only** may use: choose **Any box**. It takes your own boxes first.
+- One game server already runs on other people's boxes: stop it first, or make room on a box of your own.
+- The server's page says failed, and what went wrong: correct it under **Settings** and save, then click **Start**. If it still fails, [the console](console.md) shows what the game said.
+
+## Related
+
+- [Connect from the game](connect.md)
+- [Change the settings and the size](settings.md)
+- [Add a box](../../your-boxes/add-a-box.md)
