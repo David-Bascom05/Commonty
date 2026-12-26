@@ -107,11 +107,14 @@ function free(l) {
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
   if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
+  if (a.do === "star") { const stars = new Set(l.stars); for (const n of a.names) stars[a.on ? "add" : "delete"](n); return { ...l, stars }; }
   const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
+  // a star goes with what it is on; one on what is deleted waits for its return
+  const stars = a.do === "delete" ? l.stars : new Set([...(l.stars ?? [])].map((s) => { const f = s.endsWith("/"), n = to(f ? s.slice(0, -1) : s, f); return f ? `${n}/` : n; }));
   // a folder that was emptied stays
   const kept = a.do === "rename" || !l.arranges ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
-  return { ...l, things, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
+  return { ...l, things, stars, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
 }
 
 export async function read(bySent) {
@@ -121,7 +124,7 @@ export async function read(bySent) {
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
     token = r.token ?? token;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
     unread.delete(key);
@@ -225,6 +228,8 @@ export function move(list, to) {
   const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
   undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
 }
+export const starred = (t) => !!list()?.stars?.has(wired(t));
+export function star(list, on) { change({ do: "star", names: list.map(wired), on }, { do: "star", names: list.map(wired), on }); }
 export function remove(list) {
   const l = seen.get("");
   const pairs = list.map((t) => [wired(t)]), to = goes(pairs);
