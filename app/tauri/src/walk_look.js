@@ -66,7 +66,8 @@
         if (rest || late) [ok, why] = holds(check);
         if (ok || Date.now() - t0 > most) break;
       }
-      await new Promise((done) => set(done, 10));
+      // often while it is short; a long step measures, and is left in peace
+      await new Promise((done) => set(done, late ? 100 : 10));
     }
     const wrong = !ok ? "did not hold"
       : was && !still && !unstepped ? "held all along, whatever its act did: ask for what the act changes, or say why it holds (still)"
