@@ -4614,6 +4614,29 @@ impl Client {
         Ok(out)
     }
 
+    /// A file's chunks in their order, each given to `each` as it comes while
+    /// the next few are on their way: for what looks at a file before it is
+    /// whole here
+    pub fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>) -> Result<(), Error>) -> Result<(), Error> {
+        const AHEAD: usize = 8;
+        self.still_open()?;
+        let refs = self.manifest(self.resolve(name)?)?;
+        let way = crate::boxes::carried();
+        std::thread::scope(|scope| {
+            let mut rest = refs.iter();
+            let mut coming = std::collections::VecDeque::new();
+            loop {
+                while coming.len() < AHEAD {
+                    let Some(r) = rest.next() else { break };
+                    let way = &way;
+                    coming.push_back(scope.spawn(move || crate::boxes::carry_on(way, || self.read_chunk(r))));
+                }
+                let Some(next) = coming.pop_front() else { return Ok(()) };
+                each(next.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?)?;
+            }
+        })
+    }
+
     /// Whether a file's chunks stay on the device once read: small, and in
     /// a folder the app named (`keep_prefixes`)
     pub fn kept_kind(&self, path: &[u8], size: u64) -> bool {
