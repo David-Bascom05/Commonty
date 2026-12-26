@@ -351,6 +351,19 @@ The Import screen (M4):
 - A file already in the library (the same bytes) is added as a second
   entry for its title without storing it again.
 
+## Player
+
+- The picture fills the window. Over it, by the bar: play, ten seconds back
+  and on, the sound, the time; subtitles, speed, a TV when one answers, picture
+  in picture where the window can, the whole screen. Each is an icon with its
+  name for a pointer that rests on it. All fade after 3 s of a still pointer.
+- Paused, the picture steps back behind the film's name, its year, length and
+  quality, and what it is about.
+- While it plays the overlay stays small and is drawn once: each large
+  see-through layer over the picture made a jump 50 to 100 ms slower where no
+  graphics chip draws (2026-12-26).
+- A finger: a tap shows or hides the controls, two on a side jump ten seconds.
+
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
