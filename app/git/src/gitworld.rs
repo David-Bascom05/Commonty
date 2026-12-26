@@ -50,6 +50,65 @@ fn ordered(owner: &[u8; 32]) {
     }
 }
 
+/// The world's one client, lent to one change or sync at a time as the
+/// device's is, and by the world's storage the copy reads have meanwhile
+static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
+static COPIES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::sync::Arc<Client>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+struct Lent {
+    c: Client,
+    at: PathBuf,
+    _lent: std::sync::RwLockWriteGuard<'static, ()>,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
+    }
+}
+
+fn waited(action: &Action, began: std::time::Instant) {
+    let waited = began.elapsed().as_millis();
+    if waited >= 50 {
+        eprintln!("walk: git {action:?} waited {waited} ms for the client");
+    }
+}
+
+/// Storage as a read has it: what little it writes waits its turn
+struct Beside<'a> {
+    world: &'a World,
+    view: std::sync::Arc<Client>,
+}
+
+impl Beside<'_> {
+    fn write<T>(&mut self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut lent = self.world.lend()?;
+        let done = f(&mut lent.c)?;
+        commonty_git::storage::Storage::sync(&mut lent.c)?;
+        self.view = std::sync::Arc::new(lent.c.read_copy());
+        Ok(done)
+    }
+}
+
+impl commonty_git::storage::Storage for Beside<'_> {
+    fn owner(&self) -> commonty_storage::keys::Key { self.view.owner() }
+    fn signers(&self) -> commonty_storage::keys::Signers { self.view.signers() }
+    fn device_key(&self) -> std::sync::Arc<dyn commonty_storage::keys::DeviceKey> { self.view.device_key() }
+    fn dir(&self) -> &Path { self.view.dir() }
+    fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { &self.view.cat.boxes }
+    fn store(&self, place: u64) -> Option<&std::sync::Arc<dyn commonty_storage::boxes::PieceStore>> { self.view.store(place) }
+    fn list(&self) -> Vec<commonty_storage::client::Listed> { self.view.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_git::storage::Storage::get(self.view.as_ref(), name) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { commonty_git::storage::Storage::get_many(self.view.as_ref(), names) }
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { commonty_git::storage::Storage::get_in_order(self.view.as_ref(), name, each) }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::put(c, name, data)) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::delete(c, name)) }
+    fn sync(&mut self) -> Result<(), String> { Ok(()) }
+    fn put_reader(&mut self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::put_reader(c, name, reader)) }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> { commonty_git::storage::Storage::reader(self.view.as_ref(), name) }
+    fn on_boxes(&self, prefix: &str) -> bool { self.view.on_boxes(prefix) }
+}
+
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
@@ -160,17 +219,52 @@ impl World {
 
     /// The same, with repositories read another way
     pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
-        // one client, lent to one change or sync at a time, as the device's
-        // is. A read has a copy of it and goes beside them (beside.rs)
-        static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
         let began = std::time::Instant::now();
-        let changes = crate::git::writes(&action) || crate::git::wants_sync(&action);
-        let lent = changes.then(|| CLIENT.write().unwrap_or_else(|e| e.into_inner()));
-        let copied = (!changes).then(|| CLIENT.read().unwrap_or_else(|e| e.into_inner()));
-        let waited = began.elapsed().as_millis();
-        if waited >= 50 {
-            eprintln!("walk: git {action:?} waited {waited} ms for the client");
+        if !crate::git::writes(&action) && !crate::git::wants_sync(&action) {
+            let mut c = self.beside()?;
+            waited(&action, began);
+            return self.answer(local, &mut c, action);
         }
+        let mut lent = self.lend()?;
+        waited(&action, began);
+        if crate::git::wants_sync(&action) {
+            let _ = lent.c.sync();
+        }
+        if !crate::git::writes(&action) {
+            // answered from a copy, the client given back
+            let mut c = Beside { world: self, view: std::sync::Arc::new(lent.c.read_copy()) };
+            drop(lent);
+            return self.answer(local, &mut c, action);
+        }
+        self.answer(local, &mut lent.c, action)
+    }
+
+    /// The client, once whoever has it gives it back; reads meanwhile have a
+    /// copy of it as it is now
+    fn lend(&self) -> Result<Lent, String> {
+        let lent = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+        let c = self.open()?;
+        let copy = std::sync::Arc::new(c.read_copy());
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert(self.storage(), copy);
+        Ok(Lent { c, at: self.storage(), _lent: lent })
+    }
+
+    /// What a read has: the client's copy, never waiting for a change or a
+    /// sync to end, as the device's reads never do (beside.rs)
+    fn beside(&self) -> Result<Beside<'_>, String> {
+        loop {
+            if let Some(view) = COPIES.lock().unwrap_or_else(|e| e.into_inner()).get(&self.storage()) {
+                return Ok(Beside { world: self, view: view.clone() });
+            }
+            // nobody has it, or whoever does is about to leave a copy
+            match CLIENT.try_read() {
+                Ok(_free) => return Ok(Beside { world: self, view: std::sync::Arc::new(self.open()?) }),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+    }
+
+    fn open(&self) -> Result<Client, String> {
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
         ordered(&c.owner());
         // each box as far away as the walk says (`BOX_MS`)
@@ -179,16 +273,15 @@ impl World {
                 c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s)));
             }
         }
-        if crate::git::wants_sync(&action) {
-            let _ = c.sync();
-        }
-        drop(copied);
-        let _lent = lent.filter(|_| crate::git::writes(&action));
+        Ok(c)
+    }
+
+    fn answer(&self, local: commonty_git::app::Local, c: &mut dyn commonty_git::storage::Storage, action: Action) -> Result<Value, String> {
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
         local
             .with_counter(counter, Some(names_key))
-            .run(&mut c, action)
+            .run(c, action)
     }
 
     pub(crate) fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
@@ -650,4 +743,20 @@ impl commonty_git::talk::Counter for Counter {
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
     }
+}
+
+/// While a change or a sync has the client, a read answers from the copy
+#[cfg(test)]
+#[test]
+fn a_read_never_waits_for_who_has_the_client() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.run(serde_json::from_value(serde_json::json!({ "do": "create", "repo": "garden" })).unwrap()).unwrap();
+    let lent = w.lend().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let there = World { root: w.root.clone(), username: w.username.clone() };
+    std::thread::spawn(move || tell.send(there.run(serde_json::from_value(serde_json::json!({ "do": "repos" })).unwrap())));
+    let repos = told.recv_timeout(std::time::Duration::from_secs(30)).expect("the read waited for the client").unwrap();
+    assert_eq!(repos[0]["name"], "garden");
+    drop(lent);
 }
