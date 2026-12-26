@@ -322,6 +322,38 @@ fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
     assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
 }
 
+// a project muted here from what was read before another device's change came:
+// both choices stay, and so they do at the change after
+#[test]
+fn a_muting_here_and_a_reach_set_elsewhere_are_both_kept() {
+    use commonty_projects::notify::{NoteKind, Reach, Scope};
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let mut mine = Personal::default();
+    mine.settings.at = 1;
+    let on = d.with_client_mut(|c| c.put(YOU, &mine.to_bytes()).map_err(|e| e.to_string())).unwrap();
+    let mut you = You::read(d.saves(APP));
+    let mut theirs = mine.clone();
+    theirs.settings.reach.insert(NoteKind::Status, Reach::Off);
+    theirs.settings.at = 900;
+    let scope = |id: &str| Scope::Project(id.into());
+    mine.settings.muted.insert(scope("one"));
+    mine.settings.at = 5;
+    let sync = commonty_app_device::testing::hold_client(&d);
+    you.save(mine.to_bytes()).unwrap();
+    drop(sync);
+    d.with_client_mut(|c| c.put_saved(YOU, &theirs.to_bytes(), Some(on), commonty_storage::client::Saved { at: 1, after: None }).map(drop).map_err(|e| e.to_string())).unwrap();
+    mine.settings.muted.insert(scope("two"));
+    mine.settings.at = 6;
+    you.save(mine.to_bytes()).unwrap();
+    // the memory has none of the other's yet, and undoes none of it
+    mine.settings.muted.remove(&scope("one"));
+    mine.settings.at = 7;
+    you.save(mine.to_bytes()).unwrap();
+    let now = Personal::from_bytes(&You::read(d.saves(APP)).load().unwrap().unwrap()).unwrap().settings;
+    assert_eq!((now.muted, now.reach), ([scope("two")].into(), [(NoteKind::Status, Reach::Off)].into()));
+}
+
 #[test]
 fn a_locked_app_answers_nothing_and_asks_no_service() {
     let tmp = tempfile::tempdir().unwrap();
