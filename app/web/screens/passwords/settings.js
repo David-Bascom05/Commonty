@@ -24,6 +24,15 @@ function section(title, body, ...buttons) {
 const rows = (...children) => el("div", { className: "rows" }, ...children);
 const sets = section;
 
+// entries that could not be saved before Passwords is turned off: it stays on unless the person says otherwise
+function wouldLose(n, lose) {
+  const many = n === 1 ? "1 entry" : `${n} entries`;
+  const box = popup({ title: `${many} not saved yet`, body: el("p", { text: `Turning Passwords off now would lose ${n === 1 ? "it" : "them"}. Open Passwords to save ${n === 1 ? "it" : "them"} first.` }),
+    foot: el("div", { className: "pw-ask" },
+      el("c-button", { label: "Open Passwords", onclick: () => { box.close(); go("passwords"); } }),
+      el("c-button", { label: `Turn off and lose ${many}`, variant: "danger", onclick: () => { box.close(); lose(); } })) });
+}
+
 const trustWords = (t) => ({
   trusted: "Trusted",
   notTrusted: "Not yet",
@@ -137,8 +146,16 @@ export const passwordsSettings = {
       // the setting goes off and nothing runs here; the passwords stay in the account
       const off = el("c-row", { icon: "trash", title: "Turn off on this device", action: "Turn off", danger: true, confirm: "Turn Passwords off here? Your passwords stay in your account." });
       off.onaction = async () => {
-        try { await ask({ do: "turn", on: false }); toast("Turned off"); go("home"); }
-        catch (e) { fail(e); }
+        // what is being typed is asked about first; other unfinished entries the app saves by itself
+        if (!(await settleEdits())) return;
+        const turn = async (lose) => {
+          try {
+            const { unsaved } = await ask({ do: "turn", on: false, ...(lose && { lose }) });
+            if (unsaved) return wouldLose(unsaved, () => turn(unsaved));
+            toast("Turned off"); go("home");
+          } catch (e) { fail(e); }
+        };
+        await turn();
       };
       here.push(off);
       parts.push(sets("This device", rows(...here)));
