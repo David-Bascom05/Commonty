@@ -431,6 +431,7 @@ crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub since: u64
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub tunnels: BTreeMap<u64, Tunnel>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites
+crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub boxes: BTreeSet<String>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub domain: String
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub doors: BTreeSet<String>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub own: Option<crate::domains::Limits>
@@ -521,6 +522,7 @@ crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub accounts_head: [u8; 32]
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub admin_floor: BTreeMap<String, u64>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub admin_log: Vec<crate::admin::Entry>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub box_domain: Option<String>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub challenges: Challenges
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute: crate::compute::Computers
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute_policy: crate::compute::Policy
