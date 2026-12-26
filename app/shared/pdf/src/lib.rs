@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{crop, fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -94,6 +94,8 @@ impl std::fmt::Display for Failure {
 pub struct PageInfo {
     pub width: f64,
     pub height: f64,
+    /// there is more of it than shows
+    pub cut: bool,
 }
 
 /// What the window needs before it draws anything
@@ -108,7 +110,7 @@ pub struct Info {
 impl Info {
     /// The pages' sizes as the window reads them
     pub fn sizes(&self) -> Value {
-        self.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect()
+        self.pages.iter().map(|p| if p.cut { json!({ "w": p.width, "h": p.height, "cut": true }) } else { json!({ "w": p.width, "h": p.height }) }).collect()
     }
 }
 
@@ -219,7 +221,7 @@ impl Viewer {
         let pages = doc.pages(cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
         let info = Info {
             title: doc.title(),
-            pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
+            pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height, cut: p.crop_box != p.media_box } }).collect(),
             warnings: doc.warnings().len(),
         };
         Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None), photos: Mutex::default() })
@@ -458,7 +460,8 @@ impl Viewer {
     /// This PDF as the window asks to save it: its pages (`"pages"`, see
     /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
     /// form filled in (`"fields"`: `[[of, value]]`, see `fields`), or lines of its
-    /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`)
+    /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`), or pages
+    /// cropped (`"crop"`: `[[page, box]]`, or null for all of the page)
     pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
             let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
@@ -467,6 +470,15 @@ impl Viewer {
         }
         if !action["lines"].is_null() {
             return self.retyped(&action["lines"], cancel);
+        }
+        if !action["crop"].is_null() {
+            let pages: Vec<(usize, Option<Bounds>)> = serde_json::from_value(action["crop"].clone()).map_err(|_| Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| crop(&self.doc, &pages, cancel));
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::OffPage => Failure::Fixed("What is left of a page is too small."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
         }
         if action["marks"].is_null() {
             if !guests.is_empty() {

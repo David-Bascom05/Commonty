@@ -39,6 +39,15 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
+## Crop (`crop.rs`)
+
+`app/web/shared/pdf/crop.js`, under Arrange. The person draws a frame around what is to show, moves it or its corners (from
+the keyboard with the arrows), on one page or as far from the edges on every page. A save writes each page's `/CropBox`
+as an update, so a signature keeps its part. What lies outside is hidden and stays in the file, also in what the search and
+Edit text read. The person is told so after the save, and that Redact takes things out for good. A page may be cropped
+down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
+its size), and a page seen whole again is seen so only after the save.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window

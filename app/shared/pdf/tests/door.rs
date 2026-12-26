@@ -381,6 +381,20 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
 }
 
 #[test]
+fn a_cropped_page_says_that_there_is_more_of_it() {
+    let v = Viewer::open(file(), &Cancel::new()).unwrap();
+    let crop = |v: &Viewer, to: Value| v.changed(&json!({ "crop": to }), &Default::default(), &Cancel::new());
+    let all = v.info().sizes();
+    let new = crop(&v, json!([[0, [10, 20, 110, 80]]])).unwrap();
+    assert_eq!(new.info().sizes()[0], json!({ "w": 100.0, "h": 60.0, "cut": true }));
+    assert_eq!(crop(&new, json!([[0, null]])).unwrap().info().sizes(), all);
+    assert!(crop(&v, json!([[0, [10, 20, 12, 80]]])).err().unwrap().to_string().contains("too small"));
+    for bad in [json!([[0]]), json!([["0", null]]), json!({}), json!([[0, [1, 2, 3]]]), json!([[7, null]]), json!([])] {
+        assert!(crop(&v, bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn pages_that_are_not_the_files_are_refused() {
     let v = commonty_shared_pdf::Viewer::open(file(), &Cancel::new()).unwrap();
     for pages in [json!([]), json!([{ "page": 1, "turn": 0 }]), json!([{ "page": 0, "turn": 4 }]), json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1 }])] {

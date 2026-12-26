@@ -60,6 +60,15 @@ Some text cannot be changed: a scan is a picture of its words, and text that is 
 3. To turn or delete pages, click them, then **Turn left**, **Turn right** or **Delete**. Shift and a click picks all pages in between, **Pick all** or Ctrl+A picks every page. Drag one of the picked pages, and the others move with it.
 4. Choose **Save**, then **Done**.
 
+## Crop pages
+
+1. Choose **Crop** in the bar.
+2. Drag a frame around what is to show. Drag its corners to change it.
+3. Pick **Every page** to crop them all as far from their edges, or leave it at **This page**.
+4. Choose **Save**.
+
+What lies outside is hidden, not taken out: anyone can bring it back. To take something out for good, use Redact. To see all of the pages again, choose **Crop**, **Show whole pages** and **Save**.
+
 ## Put PDFs together
 
 1. Open the first PDF and choose **Pages**.

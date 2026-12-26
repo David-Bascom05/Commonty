@@ -16,6 +16,7 @@ crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub mod lines
 crate: pub use arrange::
+crate: pub use crop::
 crate: pub use forms::
 crate: pub use join::join
 crate: pub use marks::
@@ -72,6 +73,8 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::crop: pub const LEAST_PAGE: f64
+crate::crop: pub fn crop(doc: &Document, pages: &[(usize, Option<Bounds>)], cancel: &Cancel) -> Result<Document, Refused>
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Curve(Point, Point, Point)
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Line(Point)

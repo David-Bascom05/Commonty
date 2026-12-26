@@ -13,6 +13,7 @@
 mod anew;
 mod append;
 mod arrange;
+mod crop;
 mod cut;
 mod forms;
 mod join;
@@ -25,6 +26,7 @@ mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
+pub use crop::{crop, LEAST_PAGE};
 pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
 pub use join::join;
 pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};

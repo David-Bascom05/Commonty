@@ -91,6 +91,17 @@
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
 /* what is to be redacted (redact.js): dark, and seen through until it is gone */
+.pdfv .pdfv-crop { position: absolute; inset: 0; z-index: 2; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* what will not show is dimmed by the frame's own shadow, cut at the page */
+.pdfv .pdfv-frame { position: absolute; outline: 2px solid var(--navy); outline-offset: -2px; box-shadow: 0 0 0 9999px color-mix(in srgb, var(--ink) 55%, transparent); cursor: move; }
+.pdfv .pdfv-frame .pdfv-end { position: absolute; width: 14px; height: 14px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); }
+.pdfv .pdfv-frame .pdfv-end:nth-child(odd) { left: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(even) { right: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(-n+2) { top: 0; }
+.pdfv .pdfv-frame .pdfv-end:nth-child(n+3) { bottom: 0; }
+.pdfv .pdfv-frame .pdfv-end:focus-visible { outline: 3px solid var(--amber); }
+.pdfv .pdfv-shows { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; font-weight: 600; color: var(--ink); pointer-events: none; }
+.pdfv .pdfv-whole { background: color-mix(in srgb, var(--paper) 80%, transparent); }
 .pdfv .pdfv-cover { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-cover:focus-visible { outline: 2px solid var(--navy); }
 .pdfv .pdfv-cover i { position: absolute; background: var(--ink); opacity: .72; }

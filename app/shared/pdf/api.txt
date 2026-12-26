@@ -15,6 +15,7 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub pages: Vec<Page
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub title: Option<String>
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub warnings: usize
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo
+crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub cut: bool
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub height: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub width: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine
