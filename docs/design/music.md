@@ -794,13 +794,25 @@ of the three songs before it plays: a press then waits for nothing. The last
 opened as soon as the one before it plays with half its buffer behind it, and
 Next plays what was opened. A record's songs are asked for once, however many
 wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
-(within a hundredth of the song), not all before it. A song or a jump let go
+(within a hundredth of the song), not all before it. In a FLAC the place is worked out
+from the time and put right by the frames found there, one or two requests, and
+lands exactly. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 While the last 64 KB in hand plays, the next 256 KB are asked for, and each 64 KB
 of them too is used as it lands: a song plays on where the line is not much faster
 than the song. The starts of the songs that follow come one after another, behind
 what the song that plays needs. A press has the line to itself: what is on its way for the songs asked ahead
 and for the song left stops there, and is asked for anew when it is wanted.
+
+**Another server's album and a plain item of the Archive** play the same way:
+the whole album or item from the song pressed, the next one opened before it is
+due, and the start of a song asked for ahead when the pointer rests on it.
+The sizes are as the server or the Archive listed them; a server that sends another
+copy than it listed says how long that is with its first answer. Where one size
+is missing only the song pressed is opened, and an item's page goes on to the
+next file itself. A server is asked over the connections its page came by. An
+episode is opened ahead in the same way. A feed, an album or an item a page has
+shown is not asked for again for 15 minutes by a press on that page.
 
 With the network away a song is not passed over. What was fetched plays on;
 then it is silent, and goes on where it was, by itself, within a few seconds
