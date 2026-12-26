@@ -189,6 +189,17 @@ pub enum Action {
     EnvironmentDelete { repo: String, name: String },
     EnvironmentWaiting { repo: String },
     EnvironmentApprove { repo: String, run: String, environment: String },
+    // who else may post (issues, comments, reviews, pull requests), and who
+    // is blocked; `member` is a username, or a key as the answer lists it
+    Posting {
+        repo: String,
+        #[serde(default)]
+        everyone: Option<bool>,
+        #[serde(default)]
+        member: Option<String>,
+        #[serde(default)]
+        blocked: bool,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -1878,6 +1889,7 @@ impl Local {
                 crate::environments::approve(c, &crate::dispatch::Queue::at(&self.dir), &repo, &run, &environment)?;
                 Ok(Value::Null)
             }
+            Action::Posting { repo, everyone, member, blocked } => crate::collabapp::posting(c, self, &repo, everyone, member.as_deref().map(|m| (m, blocked))),
             Action::OnFailure { repo, choice } => {
                 if let Some(choice) = &choice {
                     crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;

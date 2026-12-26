@@ -116,6 +116,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: P
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PackageSave { repo: String, kind: String, name: String, version: String, file: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Packages { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Paths { repo: String, reference: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Posting { repo: String, everyone: Option<bool>, member: Option<String>, blocked: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Public { path: String, query: BTreeMap<String, String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PullDiff { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Queue { repo: String, number: u64, on: bool }
@@ -326,6 +327,7 @@ crate::ci: pub struct File :: pub kind: OutputKind
 crate::ci: pub struct File :: pub name: String
 crate::ci: pub struct File :: pub path: PathBuf
 crate::collabapp: impl Held
+crate::collabapp: impl Held :: pub fn may_post(&self, me: &Key) -> bool
 crate::collabapp: impl Held :: pub fn writable(&self) -> Result<(), String>
 crate::collabapp: pub fn checks_json(all: &[commonty_ci_workflow::checks::Check], commit: &str) -> Value
 crate::collabapp: pub fn fetch_branch(local: &Local, git: &Git, owner: &str, repo: &str, branch: &str, into: &str) -> Result<String, String>
@@ -338,6 +340,7 @@ crate::collabapp: pub fn method(s: &str) -> Result<Method, String>
 crate::collabapp: pub fn move_base(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, to: &str) -> Result<(), String>
 crate::collabapp: pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, String>
 crate::collabapp: pub fn patch_id(git: &Git, base: &str, head: &str) -> Result<Vec<u8>, String>
+crate::collabapp: pub fn posting(c: &mut dyn Storage, local: &Local, repo: &str, everyone: Option<bool>, member: Option<(&str, bool)>) -> Result<Value, String>
 crate::collabapp: pub fn ref_of(id: &str) -> Result<Ref, String>
 crate::collabapp: pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String>
 crate::collabapp: pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, value: Vec<u8>, me: &Key) -> Result<Body, String>

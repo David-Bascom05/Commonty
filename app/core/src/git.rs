@@ -171,6 +171,17 @@ pub enum Git {
     EnvironmentDelete { repo: String, name: String },
     EnvironmentWaiting { repo: String },
     EnvironmentApprove { repo: String, run: String, environment: String },
+    // who else may post (issues, comments, reviews, pull requests), and who
+    // is blocked; `member` is a username, or a key as the answer lists it
+    Posting {
+        repo: String,
+        #[serde(default)]
+        everyone: Option<bool>,
+        #[serde(default)]
+        member: Option<String>,
+        #[serde(default)]
+        blocked: bool,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -605,6 +616,10 @@ impl Git {
                 },
             ),
             Git::EnvironmentApprove { repo: r, run, environment } => repo(r).and(run_ok(run)).and(environment_name(environment)),
+            Git::Posting { repo: r, member, .. } => repo(r).and(match member {
+                Some(m) if m.is_empty() || m.len() > 64 || !m.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) => Err("not a username".into()),
+                _ => Ok(()),
+            }),
             Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
                 None | Some("finish" | "stop" | "default") => Ok(()),
                 _ => Err("finish, stop or default".into()),

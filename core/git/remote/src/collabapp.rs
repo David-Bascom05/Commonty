@@ -33,6 +33,11 @@ pub struct Held {
 }
 
 impl Held {
+    /// Whether the boxes take what `me` posts here (box talk.rs, `refused`)
+    pub fn may_post(&self, me: &Key) -> bool {
+        self.mine || (self.fold.posting == 0 && !self.fold.blocked.contains(me))
+    }
+
     pub fn writable(&self) -> Result<(), String> {
         if self.mine || self.verified {
             Ok(())
@@ -230,6 +235,7 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     v["mine"] = json!(t.author == c.owner());
     v["canManage"] = json!(h.mine);
     v["verified"] = json!(h.verified);
+    v["mayPost"] = json!(h.may_post(&c.owner()));
     if t.kind == Kind::Pull {
         if let Some(l) = t.revisions.last() {
             v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
@@ -473,6 +479,11 @@ fn oid_bytes(s: &str) -> Vec<u8> {
 pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String> {
     h.writable()?;
     let me = c.owner();
+    // a star is anyone's who may read it, as a box takes it
+    let star = records.iter().all(|r| matches!(r, Body::Set(s) if s.field == Field::Star));
+    if !star && !h.may_post(&me) {
+        return Err("this repository's owner takes no posts from you".into());
+    }
     let key = c.device_key();
     let place = if h.mine { Place::Own { public: h.public } } else { Place::Theirs { owner: h.owner } };
     let b = talk::seal(&h.rid, &me, h.mine, key.as_ref(), repo::now(), None, records)?;
@@ -493,6 +504,39 @@ pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, value: Vec<u8>, me
         return Err("that value is not one this field takes".into());
     }
     Ok(b)
+}
+
+/// Who else may post in the member's own repository and who is blocked, after
+/// the change asked for. The boxes refuse what is posted against it from then
+/// on; what they took before stays
+pub fn posting(c: &mut dyn Storage, local: &Local, repo: &str, everyone: Option<bool>, member: Option<(&str, bool)>) -> Result<Value, String> {
+    let me = c.owner();
+    let changes = everyone.is_some() || member.is_some();
+    let Some(mut h) = held(c, local, &local.username, repo, changes)? else {
+        return Ok(json!({ "everyone": true, "blocked": [] }));
+    };
+    let mut records = Vec::new();
+    if let Some(on) = everyone {
+        records.push(set(&h, 0, Field::Posting, vec![], vec![if on { 0 } else { 3 }, h.fold.guests as u8], &me)?);
+    }
+    if let Some((who, on)) = member {
+        let key = unhex32(who).or_else(|| local.names.as_ref().and_then(|n| n.key_of(who))).ok_or("no member of that name")?;
+        if key == me {
+            return Err("that is you".into());
+        }
+        records.push(set(&h, 0, Field::Block, key.to_vec(), vec![on as u8], &me)?);
+    }
+    if !records.is_empty() {
+        write(c, &h, repo, &records)?;
+        h = held(c, local, &local.username, repo, false)?.ok_or("no such repository")?;
+    }
+    let blocked: Vec<Value> = h
+        .fold
+        .blocked
+        .iter()
+        .map(|k| json!({ "key": hex(k), "name": local.names.as_ref().and_then(|n| n.name_of(k)).unwrap_or_else(|| format!("member {}", &hex(k)[..8])) }))
+        .collect();
+    Ok(json!({ "everyone": h.fold.posting == 0, "blocked": blocked }))
 }
 
 // A branch of a public repository as the site serves it now, fetched into

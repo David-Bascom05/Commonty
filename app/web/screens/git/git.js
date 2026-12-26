@@ -1854,7 +1854,38 @@ function access(p, host, repo) {
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
     onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
       text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
-  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip)),
+    ...(repo.public ? [posting(p, host)] : [])];
+}
+
+// who else may open issues and pull requests, comment and review, and who
+// is blocked: from now on, as the boxes take it
+function posting(p, host) {
+  const who = el("c-select", { label: "Who can post", bare: true, size: "small", disabled: true, options: [{ value: "everyone", label: "Every member" }, { value: "me", label: "Only me" }] });
+  let was = "everyone";
+  const open = setting("Who can open issues and comment", who, () => { who.value = was; });
+  who.addEventListener("change", () => { const to = who.value; open.save(async () => { await host.data.posting(p.repo, { everyone: to === "everyone" }); was = to; }); });
+  const name = el("c-field", { label: "Username", bare: true, placeholder: "Username" });
+  const block = el("c-button", { variant: "secondary", label: "Block", disabled: true });
+  const blocking = setting("Blocked members", el("span", { className: "with" }, name, block));
+  const list = el("div");
+  const show = (r) => list.replaceChildren(...r.blocked.map((b) => {
+    const off = el("c-button", { variant: "secondary", label: "Unblock", onclick: () => { off.disabled = true; blocking.save(async () => show(await host.data.posting(p.repo, { member: b.key, blocked: false }))).finally(() => { off.disabled = false; }); } });
+    return el("div", { className: "setting" }, el("h3", { text: b.name }), off);
+  }));
+  block.onclick = () => {
+    const member = name.value.trim().replace(/^@/, "");
+    if (!member || block.disabled) return;
+    block.disabled = true;
+    blocking.save(async () => { show(await host.data.posting(p.repo, { member, blocked: true })); name.value = ""; }).finally(() => { block.disabled = false; });
+  };
+  host.data.posting(p.repo).then((r) => {
+    was = r.everyone ? "everyone" : "me";
+    who.update({ value: was, disabled: false });
+    block.disabled = false;
+    show(r);
+  }).catch((e) => says(open.row.querySelector(".said"), e));
+  return el("div", { className: "card" }, open.row, blocking.row, list);
 }
 
 function danger(p, host, repo) {
@@ -2084,7 +2115,7 @@ function thread(p, host, root) {
 
     const draw = (t) => {
       const me = host.me();
-      const canTalk = t.verified !== false && (!t.locked || t.canManage);
+      const canTalk = t.verified !== false && t.mayPost !== false && (!t.locked || t.canManage);
       const canEdit = t.mine || t.canManage;
       const [word, tone] = STATE[t.state] ?? STATE.open;
 
@@ -2236,7 +2267,7 @@ function thread(p, host, root) {
       const ends = [];
       if (host.threadEnd) ends.push(...host.threadEnd(p, t));
       else if (t.state !== "merged" && t.verified !== false) {
-        const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
+        const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : t.mayPost === false ? "The owner takes no posts from you" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
         if (canTalk) buttons.append(el("button", { type: "submit", className: "gbtn primary", text: "Comment" }));
@@ -2254,7 +2285,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
+      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && t.mayPost !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>
@@ -2626,6 +2657,7 @@ export function appData(call, me, onChange) {
     newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
     notifications: () => call({ do: "notifications" }),
     readNotifications: (upto) => call({ do: "notificationsRead", upto }),
+    posting: (r, change) => (change ? wrote(call({ do: "posting", repo: r, ...change })) : call({ do: "posting", repo: r })),
     watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
     fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     ...ciData(call, wrote),
