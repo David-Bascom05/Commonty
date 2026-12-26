@@ -73,7 +73,7 @@ pub fn tick(c: &mut dyn Storage, local: &Local, repo_name: &str, now: u64) -> Re
         // the latest time it came due, which two devices looking now agree on
         let minute = commonty_ci_workflow::cron::Cron::parse(&line).ok().and_then(|c| c.last(since, now)).unwrap_or(now / 60 * 60);
         let once = self::name(&secret, &id, &line, minute);
-        jobs += crate::queue::raise_events(c, local, repo_name, &r, &bare, vec![event], None, Some(&once))?;
+        jobs += crate::queue::raise_events(c, local, repo_name, &r, &bare, vec![event], None, Some(&once), None)?;
     }
     Ok(jobs)
 }

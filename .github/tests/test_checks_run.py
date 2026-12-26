@@ -37,7 +37,7 @@ ELSEWHERE = {
 # the same crates' `cargo test`, as app.yml's linux job runs it
 BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
-            "projects-monty", "provenance", "updates"}
+            "projects-monty", "provenance", "sites", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
 # no entry
@@ -103,6 +103,9 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    # by hand, as root: the rules of sites-config and ci-egress-rules tried in
+    # network namespaces; sites-whole and ci-reach ask the same on a box
+    "tests/lib/egress.sh": None,
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
