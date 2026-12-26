@@ -1,7 +1,7 @@
 //! What commonty-shapes promises its dependents: an answer or plain words,
 //! never a hang, and nothing left running.
 #![cfg(target_os = "linux")]
-use commonty_shapes::{by, Of, MOST};
+use commonty_shapes::{by, Of, MOST, NOWHERE};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -33,8 +33,22 @@ fn how_it_ended_is_said_plainly() {
         let e = by(&p, LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err();
         assert!(e.contains(says), "{end}: {e}");
     }
-    assert!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err().contains("not on this computer"));
+    assert_eq!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(b"x".to_vec()), || true).unwrap_err(), NOWHERE);
     assert!(by("/nonexistent/shapes".as_ref(), LONG, &Of::Step(vec![0; MOST + 1]), || true).unwrap_err().contains("too large"));
+}
+
+#[test]
+fn a_drawing_is_asked_for_as_one_and_called_one() {
+    let none = &mut |_: &str| Ok(None);
+    let of = Of::file("site/Plan.DWG", b"AC1032".to_vec(), none, || true).unwrap();
+    assert!(matches!(of, Of::Dwg(_)));
+    let (_d, p) = stand_in("echo $1; cat");
+    assert_eq!(by(&p, LONG, &of, || true).unwrap(), b"dwg\nAC1032");
+    for (end, says) in [("exit 5", "This drawing can't be read."), ("exit 6", "This drawing is too large"), ("kill -ABRT $$", "This drawing needs more memory"), ("printf 'too old'; exit 8", "too old")] {
+        let (_d, p) = stand_in(end);
+        let e = by(&p, LONG, &of, || true).unwrap_err();
+        assert!(e.contains(says), "{end}: {e}");
+    }
 }
 
 #[test]

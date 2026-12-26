@@ -15,7 +15,7 @@ const UNITS = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 25.4e-6, 9: 
 // a colour by its number, as every program that draws these has it; one too
 // dark for the ground is made lighter
 const PLAIN = [null, [255, 0, 0], [255, 255, 0], [0, 255, 0], [0, 255, 255], [0, 0, 255], [255, 0, 255], [255, 255, 255], [128, 128, 128], [192, 192, 192]];
-function lit([r, g, b]) {
+export function lit([r, g, b]) {
   const light = (0.3 * r + 0.59 * g + 0.11 * b) / 255, up = light < 0.3 ? (0.3 - light) / (1 - light) : 0;
   return `#${[r, g, b].map((v) => Math.round(v + (255 - v) * up).toString(16).padStart(2, "0")).join("")}`;
 }

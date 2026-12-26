@@ -165,6 +165,10 @@ export class Plan {
   end() { if (this.open) { this.items.push(this.hash >>> 0); this.hash = 1; this.open = false; } }
 }
 
+// Characters KiCad writes out in names, as they can't stand there: {slash}
+const WRITTEN = { slash: "/", backslash: "\\", space: " ", dblquote: "\"", lt: "<", gt: ">", colon: ":", bar: "|", brace: "{", tab: "\t", return: "\n" };
+const meant = (s) => (s.includes("{") ? s.replace(/(?<![~^_$])\{(\w+)\}/g, (all, k) => (Object.hasOwn(WRITTEN, k) ? WRITTEN[k] : all)) : s);
+
 // KiCad's marks in a text: ~{over}, ^{raised}, _{lowered}
 function runs(line) {
   if (!/[~^_]\{/.test(line)) return [[line, 0, false]];
@@ -189,13 +193,13 @@ function wayOf(line) {
 }
 export const PITCH = 1.61, UP = { top: 1.04, center: 0.46, bottom: -0.13 };
 // how wide and high a text is: [w, h], for a size of [w, h]
-export const extent = (text, [w, h]) => { const lines = text.split("\n"); return [Math.max(...lines.map(wayOf)) * w, (1 + (lines.length - 1) * PITCH) * h]; };
+export const extent = (text, [w, h]) => { const lines = meant(text).split("\n"); return [Math.max(...lines.map(wayOf)) * w, (1 + (lines.length - 1) * PITCH) * h]; };
 
 // A text on a layer. `t` is where its point is and how it is turned; `size`
 // [w, h] of a capital; `h` and `v` say which side of it is at the point
 export function text(layer, words, { t, size: [w, h], width, h: side = "center", v = "center", colour, slant = 0 }) {
-  const lines = words.split("\n"), all = lines.length;
   if (words.length > 100_000) throw new Bad(TOO_MUCH);
+  const lines = meant(words).split("\n"), all = lines.length;
   const first = v === "base" ? 0 : v === "top" ? UP.top : v === "bottom" ? UP.bottom - (all - 1) * PITCH : UP.center - ((all - 1) * PITCH) / 2;
   lines.forEach((line, n) => {
     const way = wayOf(line) * w;
