@@ -1757,6 +1757,15 @@
    "egg": "games-steamcmd/black_mesa/egg-black-mesa.json",
    "id": "black-mesa",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "vpk"
+    ],
+    "folder": "bms/addons",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Black Mesa",
    "ports": {
     "SERVER_PORT": 27015,
@@ -4482,6 +4491,11 @@
    "egg": "games-steamcmd/foundry/egg-foundry.json",
    "id": "foundry",
    "memory_mib": 8192,
+   "mods": {
+    "folder": "Mods",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Foundry",
    "ports": {
     "QUERY_PORT": 27015,
@@ -8078,6 +8092,21 @@
    "egg": "games-steamcmd/mordhau/egg-mordhau-wine.json",
    "id": "mordhau",
    "memory_mib": 8192,
+   "mods": {
+    "ids": {
+     "site": "modio",
+     "tell": [
+      {
+       "as": "lines",
+       "file": "Mordhau/Saved/Config/WindowsServer/Game.ini",
+       "line": "Mods={id}",
+       "under": "[/Script/Mordhau.MordhauGameSession]"
+      }
+     ]
+    },
+    "players": "some",
+    "source": "ids"
+   },
    "name": "Mordhau",
    "ports": {
     "BEACON_PORT": 15000,
@@ -10155,6 +10184,21 @@
    "egg": "games-steamcmd/pavlov_vr/egg-pavlov-v-r.json",
    "id": "pavlov-vr",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "site": "modio",
+     "tell": [
+      {
+       "as": "lines",
+       "file": "Pavlov/Saved/Config/LinuxServer/Game.ini",
+       "line": "AdditionalMods=UGC{id}",
+       "under": "[/Script/Pavlov.DedicatedServer]"
+      }
+     ]
+    },
+    "players": "some",
+    "source": "ids"
+   },
    "name": "Pavlov VR",
    "ports": {
     "RCON_PORT": 8188,
@@ -12977,6 +13021,17 @@
    "egg": "games-steamcmd/smalland_survive_the_wilds/egg-smalland--survive-the-wilds.json",
    "id": "smalland-survive-the-wilds",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "SMALLAND/Content/Paks",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Smalland: Survive the Wilds",
    "ports": {
     "SERVER_PORT": 27015

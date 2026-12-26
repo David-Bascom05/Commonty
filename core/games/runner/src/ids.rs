@@ -255,8 +255,10 @@ type Told = std::io::Result<(String, Vec<String>)>;
 fn in_lines(text: &str, line: &str, under: Option<&str>, empty: Option<&(String, String)>, before: &[String], mods: &[Mod]) -> Told {
     let end = if text.contains("\r\n") { "\r" } else { "" };
     let mut all: Vec<String> = text.split('\n').map(String::from).collect();
-    all.retain(|l| is_note(l) || !before.iter().any(|id| names(l, id)));
-    let new: Vec<&Mod> = mods.iter().filter(|x| !all.iter().any(|l| !is_note(l) && names(l, &x.id))).collect();
+    // the whole line too: in some an id stands right behind letters (Pavlov's UGC1)
+    let says = |l: &str, id: &str| !is_note(l) && (names(l, id) || bare(l) == bare(&line.replace("{id}", id)));
+    all.retain(|l| !before.iter().any(|id| says(l, id)));
+    let new: Vec<&Mod> = mods.iter().filter(|x| !all.iter().any(|l| says(l, &x.id))).collect();
     let lines = |pad: &str| new.iter().map(|x| format!("{pad}{}{end}", line.replace("{id}", &x.id))).collect::<Vec<_>>();
     let wrote = new.iter().map(|x| x.id.clone()).collect();
     let Some(under) = under else {
@@ -277,8 +279,19 @@ fn in_lines(text: &str, line: &str, under: Option<&str>, empty: Option<&(String,
             all.splice(i..=i, [format!("{under}{end}"), format!("{close}{end}")]);
         }
     }
-    let at = all.iter().position(|l| !is_note(l) && bare(l) == bare(under)).ok_or_else(|| err(format!("has no line {under}, so it was left as it is")))?;
-    all.splice(at + 1..at + 1, lines("  "));
+    // a section of an ini file may be missing; its lines stand unindented
+    let section = under.starts_with('[');
+    let mut at = all.iter().position(|l| !is_note(l) && bare(l) == bare(under));
+    if at.is_none() && section {
+        let last = all.pop().unwrap_or_default();
+        if !last.is_empty() {
+            all.push(format!("{last}{end}"));
+        }
+        all.extend([format!("{under}{end}"), String::new()]);
+        at = Some(all.len() - 2);
+    }
+    let at = at.ok_or_else(|| err(format!("has no line {under}, so it was left as it is")))?;
+    all.splice(at + 1..at + 1, lines(if section { "" } else { "  " }));
     Ok((all.join("\n"), wrote))
 }
 

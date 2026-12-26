@@ -44,6 +44,8 @@ fn a_games_files_keep_what_is_the_persons_own() {
         ]),
         ("quake-live", &[("baseq3/workshop.txt", "# mine\n111\n", "111\n222\n")]),
         ("avorion", &[("galaxy/Avorion/modconfig.lua", "forceEnabling = false\nmods = {\n  {workshopid = \"111\"},\n}\nallowed = {\n}\n", "mods = {\n  {workshopid = \"222\"},\n  {workshopid = \"111\"},\n}\nallowed")]),
+        ("pavlov-vr", &[("Pavlov/Saved/Config/LinuxServer/Game.ini", "[/Script/Pavlov.DedicatedServer]\nbEnabled=true\nAdditionalMods=UGC111\n", "[/Script/Pavlov.DedicatedServer]\nAdditionalMods=UGC222\nbEnabled=true\nAdditionalMods=UGC111\n")]),
+        ("mordhau", &[("Mordhau/Saved/Config/WindowsServer/Game.ini", "[/Script/Mordhau.MordhauGameSession]\r\nMods=111\r\nServerName=Own\r\n", "Session]\r\nMods=222\r\nMods=111\r\nServerName=Own")]),
         ("space-engineers", &[("config/Saves/World/Sandbox_config.sbc", sbc, "<PublishedFileId>222</PublishedFileId>")]),
     ];
     for (game, files) in cases {
@@ -69,6 +71,17 @@ fn a_games_files_keep_what_is_the_persons_own() {
             assert_eq!(text(&f, p), *before, "{p}");
         }
     }
+}
+
+#[test]
+fn a_section_an_ini_file_lacks_is_added() {
+    let (_t, f) = folder();
+    let p = "Mordhau/Saved/Config/WindowsServer/Game.ini";
+    f.write(p, b"[Other]\na=1").unwrap();
+    put(&f, "mordhau", "222");
+    told(&f, "mordhau");
+    told(&f, "mordhau");
+    assert_eq!(text(&f, p), "[Other]\na=1\n[/Script/Mordhau.MordhauGameSession]\nMods=222\n");
 }
 
 #[test]

@@ -23,7 +23,7 @@
  "banana-shooter": {},
  "barotrauma": {},
  "battalion-legacy": {},
- "black-mesa": {},
+ "black-mesa": {"folder": "bms/addons", "kind": "whole", "ext": ["vpk"], "players": "same", "say": "Maps go in here."},
  "brickadia": {},
  "citadel-forged-with-fire": {
   "no": "The game has no mod support."
@@ -106,7 +106,7 @@
   "players": "sent",
   "say": "Maps go in here. To play one, set World in Settings to its name."
  },
- "foundry": {},
+ "foundry": {"folder": "Mods", "players": "same"},
  "frozen-flame": {},
  "ground-branch": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "lines", "file": "GroundBranch/ServerConfig/mods.txt", "line": "{id}", "make": ""}]}},
  "holdfast-naw": {},
@@ -234,7 +234,7 @@
  },
  "minetest": {},
  "modiverse": {},
- "mordhau": {},
+ "mordhau": {"players": "some", "say": "A mod that is a map also needs its map in the rotation, in the server's Game.ini.", "ids": {"site": "modio", "tell": [{"as": "lines", "file": "Mordhau/Saved/Config/WindowsServer/Game.ini", "line": "Mods={id}", "under": "[/Script/Mordhau.MordhauGameSession]"}]}},
  "mount-blade-ii-bannerlord": {},
  "myth-of-empires": {},
  "necesse": {
@@ -297,7 +297,7 @@
   "players": "sent"
  },
  "palworld": {},
- "pavlov-vr": {},
+ "pavlov-vr": {"players": "some", "say": "A mod that is a map goes into MapRotation in the server's Game.ini instead.", "ids": {"site": "modio", "tell": [{"as": "lines", "file": "Pavlov/Saved/Config/LinuxServer/Game.ini", "line": "AdditionalMods=UGC{id}", "under": "[/Script/Pavlov.DedicatedServer]"}]}},
  "pixark": {},
  "plains-of-pain": {},
  "portal-knights": {},
@@ -378,7 +378,7 @@
   "kind": "files",
   "players": "none"
  },
- "smalland-survive-the-wilds": {},
+ "smalland-survive-the-wilds": {"folder": "SMALLAND/Content/Paks", "kind": "files", "ext": ["pak", "ucas", "utoc"], "players": "some"},
  "solace-crafting": {},
  "soldat": {
   "ext": [
