@@ -25,7 +25,7 @@ window.__TAURI__ = {
       const said = engine.answers[`${name} ${args?.action?.do}`];
       if (said) return structuredClone(said);
       await args?.action?.when;
-      engine.last = { name, args };
+      (engine.asked ??= []).push({ name, args });
       // nobody answered: as core/accounts/client/src/away.rs marks it
       throw engine.away ? `the box of ${MARK} did not answer\u2063\u2060\u2063` : `could not open ${MARK}`;
     },

@@ -49,6 +49,8 @@ async function open([name, params]) {
 // nobody answers: one plain line on every screen, what the app said of it only
 // in the copy, and Try again does the same once more
 async function nobody() {
+  // all that was asked of Mail by this name: a draft left open earlier may save itself meanwhile
+  const asked = (what) => (window.engine.asked ?? []).filter((q) => q.name === "mail" && q.args.action.do === what).map((q) => q.args.action);
   const raw = `the box of ${MARK} did not answer`, body = () => document.body.innerText;
   window.engine.away = true;
   let lines = 0;
@@ -70,9 +72,9 @@ async function nobody() {
   const retry = () => document.querySelector(".c-toast:last-child .c-again");
   b.click(); await settle();
   if (document.querySelector(".c-toast .words")?.textContent !== "No connection") bad.add(`said: ${document.querySelector(".c-toast .words")?.textContent}`);
-  picked = "two"; window.engine.last = null;
+  picked = "two"; window.engine.asked = [];
   retry()?.click(); await settle();
-  if (window.engine.last?.args.action.id !== "one") bad.add(`tried again: ${JSON.stringify(window.engine.last)}`);
+  if (asked("delete").map((a) => a.id).join() !== "one") bad.add(`tried again: ${JSON.stringify(window.engine.asked)}`);
   // with something typed: it stays, and is read as it is now
   const i = document.createElement("input");
   document.getElementById("view").append(i);
@@ -81,7 +83,7 @@ async function nobody() {
   b.click(); await settle();
   i.value = "typed more";
   retry()?.click(); await settle();
-  if (window.engine.last?.args.action.text !== "typed more" || !i.isConnected) bad.add(`tried again with what is typed: ${JSON.stringify(window.engine.last)}`);
+  if (asked("send").map((a) => a.text).join() !== "typed,typed more" || !i.isConnected) bad.add(`tried again with what is typed: ${JSON.stringify(window.engine.asked)}`);
   // what nobody pressed is not tried again from a toast
   await invoke("mail", { action: { do: "list" } }).catch((e) => toast(e, "error"));
   if (retry()) bad.add("Try again for what nobody asked");
