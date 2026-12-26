@@ -40,6 +40,8 @@ pub fn files(action: &Value) -> Result<Value, String> {
         return match act.as_str() {
             "list" => Ok(json!({ "things": things, "folders": [] })),
             "uploads" => Ok(uploads(&act)),
+            "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
+                "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
             _ => Err("Only in your own files".into()),
         };
     }
