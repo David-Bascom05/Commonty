@@ -18,6 +18,7 @@ export function siteData(call, k, at, me) {
     openDeployment: (r, id) => call({ do: "site", repo: r, open: id }),
     // the public address in the person's browser: the app makes it
     visitSite: (r, pull) => call({ do: "site", repo: r, visit: pull ? { pull } : {} }),
+    siteVisits: (r) => call({ do: "site", repo: r, visits: true }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
@@ -67,7 +68,21 @@ const nothing = (title) => el("c-empty", { title, quiet: true });
 const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
 
 export function sitePage(p, host, main, show) {
-  const draw = (v) => main.replaceChildren(...(v.site ? theSite(v) : [setUp(v)]));
+  // read once a page, behind it: boxes that are away answer late
+  const visits = el("section", { className: "card set site-visits", hidden: true });
+  const drawVisits = (n) => {
+    const number = (count, when) => el("div", { className: "site-number" }, el("b", { text: count.toLocaleString() }), el("span", { className: "note", text: when }));
+    visits.replaceChildren(el("h2", { text: "Pages opened" }), el("div", { className: "site-numbers" }, number(n.today, "today"), number(n.week, "in 7 days"), number(n.month, "in 30 days")),
+      ...(n.away ? [note(`${n.away} ${n.away === 1 ? "box" : "boxes"} did not answer, so there may be more.`)] : []));
+    visits.hidden = false;
+  };
+  let asked = false;
+  const readVisits = ({ site }) => {
+    if (asked || site.mineOnly || !site.deployments.some((d) => d.live)) return;
+    asked = true;
+    host.data.siteVisits(p.repo).then(drawVisits).catch((e) => { visits.replaceChildren(el("c-notice", { failure: e })); visits.hidden = false; });
+  };
+  const draw = (v) => { if (v.site) readVisits(v); main.replaceChildren(...(v.site ? theSite(v) : [setUp(v)])); };
   const change = async (what, said) => {
     try { draw(await host.data.changeSite(p.repo, what)); host.toast(said); }
     catch (e) { host.fail(e); throw e; }
@@ -170,6 +185,7 @@ export function sitePage(p, host, main, show) {
       el("section", { className: "card set inline site-address" }, el("div", { className: "grow-row site-switch" },
         el("span", { className: "with-copy" }, el("h2", { text: address }), show.copy(`https://${address}`, "Copy the address")), note(stands)),
       live && !site.mineOnly ? asks("Visit", () => host.data.visitSite(p.repo), host, "primary") : null),
+      live && !site.mineOnly ? visits : null,
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" }), pushes.length > 0 && !bad && !now && !site.unbuilt ? again() : null),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
