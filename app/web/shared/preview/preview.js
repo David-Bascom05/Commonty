@@ -18,9 +18,7 @@ for (const e of ["gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", 
 for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
 KINDS.dxf = "dxf";
 for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
-for (const e of ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]) KINDS[e] = "image";
-// named as pictures, but none that can be checked before the browser reads it (docs/design/previews.md)
-KINDS.avif = "unshown";
+for (const e of ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"]) KINDS[e] = "image";
 export function kindOf(name) {
   const end = /\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase();
   return Object.hasOwn(KINDS, end) ? KINDS[end] : null;

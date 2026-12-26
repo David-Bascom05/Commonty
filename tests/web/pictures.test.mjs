@@ -7,6 +7,7 @@ import { pictureOf } from "../../app/web/shared/preview/read/image.js";
 import { svg } from "../../app/web/shared/preview/read/svg.js";
 import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/csv.js";
 import { fg, named, solid, words } from "../../app/web/shared/preview/read/fg.js";
+import * as avif from "./preview/avif.mjs";
 import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -52,9 +53,41 @@ test("a picture that could be read in two ways is refused", () => {
   // a small icon that holds a huge picture says so, and one past every screen is refused
   assert.equal(pictureOf(icon(16, 16, inside)).w, 30000);
   refused(() => pictureOf(wrapped(60000, 60000, Buffer.from("x"))), /too large/);
-  // AVIF hides a second size in its own stream: not shown at all
-  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavif"), Array(40).fill(0))), /kind of picture/);
   refused(() => pictureOf(Buffer.from("not a picture at all")), /kind of picture/);
+});
+
+// its size is said twice, and what decodes it believes the one in the stream
+test("an AVIF is one still picture of one size, and is written anew", () => {
+  const find = (b, s) => { const at = Buffer.from(b).indexOf(s, 0, "latin1"); assert.ok(at > 0, s); return at; };
+  const but = (b, at, v) => { const c = new Uint8Array(b); c[at] = v; return c; };
+  const all = [avif.plain(), avif.clear(), avif.turned()].map((b) => new Uint8Array(b));
+  for (const b of all) {
+    const p = pictureOf(b);
+    assert.deepEqual([p.type, p.w, p.h], ["image/avif", 48, 32]);
+    // nothing of the file but what was read, and read again it is the same
+    const more = Buffer.concat([b, Buffer.from([0, 0, 0, 12]), Buffer.from("freeSECR")]);
+    assert.deepEqual(pictureOf(more).bytes, p.bytes);
+    assert.deepEqual(pictureOf(p.bytes).bytes, p.bytes);
+  }
+  assert.ok(Buffer.from(pictureOf(all[1]).bytes).includes("alpha") && Buffer.from(pictureOf(all[2]).bytes).includes("irot"));
+  const b = all[0], size = find(b, "ispe") + 8, data = find(b, "mdat") + 4;
+  // the box file says 49, or the stream does: its width is six bits after a few
+  refused(() => pictureOf(but(b, size + 3, 49)), /safely/);
+  let hidden = 0;
+  for (let i = data; i < data + 12; i++) for (let k = 0; k < 8; k++) { try { const p = pictureOf(but(b, i, b[i] ^ (1 << k))); assert.deepEqual([p.w, p.h], [48, 32]); } catch (e) { assert.ok(e instanceof Bad, e.stack); hidden++; } }
+  assert.ok(hidden > 25, `${hidden}`);
+  // the same stream twice, one after the other in one item: two pictures
+  const long = b.length - data, twice = new Uint8Array(Buffer.concat([b, b.subarray(data)])), place = Buffer.from(b).indexOf(Buffer.from([long >> 24, long >> 16, long >> 8, long]), find(b, "iloc"));
+  twice.set([0, 0, (long * 2) >> 8, (long * 2) & 255], place); twice.set([0, 0, (long * 2 + 8) >> 8, (long * 2 + 8) & 255], data - 8);
+  refused(() => pictureOf(twice), /safely/);
+  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavif"), Array(40).fill(0))), /safely/);
+  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavis"), Array(40).fill(0))), /kind of picture/);
+  const roll = dice(5);
+  for (let n = 0; n < 6000; n++) {
+    const c = new Uint8Array(all[n % 3]);
+    for (let k = 0; k <= n % 4; k++) c[Math.floor(roll() * (n % 2 ? c.length : 300))] = Math.floor(roll() * 256);
+    try { const p = pictureOf(n % 9 ? c : c.subarray(0, Math.floor(roll() * c.length))); assert.deepEqual([p.w, p.h], [48, 32]); } catch (e) { assert.ok(e instanceof Bad, e.stack); }
+  }
 });
 
 test("an SVG gets the size it says, or its drawing's", () => {
