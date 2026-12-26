@@ -467,7 +467,7 @@ keeps Owner.
   record before the engine sees it. What waits to be sent is on this device's
   disk; a turn is written whole or not at all, and one that lost to another
   person's is read again and written once more. A space sends 10 seconds after
-  the first word, for each turn asks the users Worker. An app from before this
+  the first word, since each turn asks the users Worker several things. An app from before this
   lists the objects in the space's Files under `.commonty/pages/`. Not yet:
   a page of its own people, comments for those who may only comment, files in
   a shared page.
