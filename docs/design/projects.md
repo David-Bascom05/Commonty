@@ -340,7 +340,9 @@ links         Git links, page links, attachments (Integrations)
   the value they agree on, or the different ones' marks and "Mixed"; a label
   only some have is dashed. A change there goes to all of them, and one Undo
   takes it back. Of issues of several teams, only what teams have in common is
-  there. Under 1000 px of width the panel is a sheet at the bottom.
+  there. It covers no issue: at 860 px of width and less it stands under the
+  list, and on a phone over the page's end, with the issue the keyboard is at
+  scrolled clear of it. An issue pressed to pick it stays where it is.
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.

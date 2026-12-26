@@ -326,7 +326,7 @@ function around(live, stay, next, spot, before = []) {
 // on a phone the toasts stand over the sheet of the picked issues, not on it.
 // Set on their place itself: a rule that asks whether the page has a sheet
 // costs a board 60 ms at every draw
-const sheet = matchMedia("(max-width: 1000px)");
+const sheet = matchMedia("(max-width: 860px)");
 function liftToast(on = selected.size > 0) {
   const up = on && sheet.matches ? root?.querySelector(":scope > .pj-picked")?.offsetHeight : 0;
   document.querySelector(".c-toasts").style.bottom = up ? `${up + 12}px` : "";
@@ -1116,7 +1116,14 @@ function markCursor(focus = true) {
   const r = shown?.querySelector(`.pj-row[data-id="${id}"], .pj-card[data-id="${id}"]`);
   if (!r) return;
   r.classList.add("cursor");
-  if (focus) { r.focus({ preventScroll: true }); r.scrollIntoView({ block: "nearest" }); }
+  if (focus) { r.focus({ preventScroll: true }); inView(r); }
+}
+
+// scrolled only as far as it has to be, and clear of the picked issues' sheet
+function inView(r) {
+  const over = sheet.matches ? root.querySelector(":scope > .pj-picked") : null;
+  r.style.scrollMarginBottom = over ? `${over.offsetHeight}px` : "";
+  r.scrollIntoView({ block: "nearest" });
 }
 
 // the issues a key acts on: the picked ones, else the one under the cursor,
@@ -1154,7 +1161,7 @@ function onKey(e) {
   }
   const act = {
     c: () => createIssue(), j: () => onward(1), k: () => onward(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
-    x: () => shownRows[cursor] && toggle(shownRows[cursor], false), X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
+    x: () => { if (shownRows[cursor]) { toggle(shownRows[cursor], false); markCursor(); } }, X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
     p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),

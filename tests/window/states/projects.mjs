@@ -220,7 +220,7 @@ async function picked(p, width) {
     no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
     no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
     const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
-    if (${width} > 1000) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
+    if (${width} > 860) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
     else no("the sheet is not at the bottom, or covers the list", r.bottom === innerHeight && r.width === innerWidth && r.top > innerHeight / 2);
     window.__sent.length = 0;
     document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait(60);
@@ -548,6 +548,25 @@ async function commands(p) {
     if (window.__sent.find((a) => a.do === "initiative")?.description !== "## Beds\\n- first") found.push("an initiative's text is sent as " + JSON.stringify(window.__sent));
     return found; })()`);
 }
+// The picked issues' panel covers no row at any width: at the right of the
+// list, under it, or on a phone over its end with the last row clear of it
+async function uncovered(p, width) {
+  if (width !== 1280) return [];
+  const found = [];
+  await p.run(`(async () => { window.__many = 60; const m = await import("./app.js"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await new Promise((r) => setTimeout(r, 200)); })()`);
+  for (const w of [1000, 861, 860, 721, 720, 360]) {
+    await p.resize(w, 800);
+    const said = await p.run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      document.activeElement?.blur(); await wait(150); key("ArrowDown"); key("x"); await wait(60); for (let i = 0; i < 60; i++) key("ArrowDown"); await wait(100);
+      const s = document.querySelector(".pj-picked")?.getBoundingClientRect(), r = document.querySelector(".pj-list:not(.away) .pj-row.cursor")?.getBoundingClientRect(); key("Escape"); await wait(60);
+      if (!s || !r) return "no panel or no row"; const side = innerWidth > 860;
+      if (side ? s.left < r.right - 1 || s.right !== innerWidth : s.top < r.bottom - 1 || s.bottom !== innerHeight) return "the row at " + [r.left, r.top, r.right, r.bottom].map(Math.round) + " and the panel at " + [s.left, s.top, s.right, s.bottom].map(Math.round);
+      return ""; })()`);
+    if (said) found.push(`picked, ${w} wide: ${said}`);
+  }
+  await p.resize(1280, 720); await p.run("window.__many = 0; new Promise((r) => setTimeout(r, 200))");
+  return found;
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -581,7 +600,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
