@@ -171,6 +171,7 @@ export function textEditor({ value = "", label = "Text", hint, small = false, on
     // (only lists stand inside each other in Markdown)
     nests: (b, over) => LISTS.includes(b.type) && LISTS.includes(over.type),
     sides: false,
+    addresses: true,
     send(e) { step(e.do); if (e.do === "set_type") { const b = page.blocks.find((x) => x.id === e.block); if (b) { b.asis = b.level = undefined; if (!LISTS.includes(b.type)) b.depth = undefined; } } tell(); },
     shaped(e, to) {
       step(e.do);

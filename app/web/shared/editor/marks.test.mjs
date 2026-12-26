@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, around, carried, differ, marked, tidy, toTell, turned, typed, under } from "./marks.js";
+import { address, addressed, around, carried, differ, marked, tidy, toTell, turned, typed, under } from "./marks.js";
 
 const run = (text, ...marks) => ({ text, marks });
 const plain = (text) => [run(text)];
@@ -106,4 +106,12 @@ test("Markdown's marks around words are taken once the last letter closes them",
   assert.deepEqual(got("[here](example.com)"), ["link", "here", 0]);
   assert.equal(around("[here](example.com)", 19).to, "https://example.com");
   for (const t of ["2 * 3 *", "a_b_", "my_long_", "****", "**", "``", "* a*", "[x](not an address)", "__init__".slice(0, 7)]) assert.equal(got(t), null, t);
+});
+
+test("an address in the words is seen as a link, and none in code or in a link", () => {
+  const at = (text, link, ...marks) => ({ ...run(text, ...marks), link });
+  assert.deepEqual(addressed(plain("see https://a.example/x_y, or (http://b.example).")), [run("see "), at("https://a.example/x_y", "https://a.example/x_y"), run(", or ("), at("http://b.example", "http://b.example"), run(").")]);
+  assert.equal(addressed([run("https://a.example", "code")])[0].link, undefined);
+  assert.deepEqual(addressed([at("https://a.example", "https://b.example")]), [at("https://a.example", "https://b.example")]);
+  assert.equal(addressed(plain("https:// no")), undefined);
 });

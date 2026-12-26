@@ -313,7 +313,7 @@ async function document_(p) {
     const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
     await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".c-popup-foot button").click(); } await wait(60);
     no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint" }) && !$(".c-veil"));
-    const box = () => $(".pj-update-new textarea"); box().value = "Dug over"; box().dispatchEvent(new Event("input", { bubbles: true }));
+    const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
     $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);

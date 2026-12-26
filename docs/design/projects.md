@@ -1048,6 +1048,11 @@ sections above:
   commits only link.
 - Status follows Git forward only: an issue already further on (or done)
   is never moved back by a branch or a draft.
+- Descriptions, comments, updates and a new issue's text are written in the
+  editor every app shares (app.md, The editor): "/" commands, headings,
+  checklists, tables, and an address is a link by itself. What is stored stays
+  plain Markdown. A description is one text, written where it stands and saved
+  when it is left, or before the page is drawn anew, locked or closed.
 - Mentions are `@account` in plain text descriptions and comments until
   Pages' mention atoms replace them.
 - A project's updates reach its lead unless they unfollow, and whoever

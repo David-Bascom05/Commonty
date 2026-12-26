@@ -11,7 +11,7 @@ import "../kit/tick.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
 import { ownImage } from "../emoji/own.js";
 import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
-import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
+import { addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
@@ -99,6 +99,7 @@ const bar = {
 //   kinds(k)                whether the "/" menu has this kind (kinds.js); all without it
 //   nests(b, over)          whether `b` may stand inside the line above it; a line that
 //                           may not leaves Tab to whoever is around the text
+//   addresses               true: an address in the text is a link by itself, as Markdown reads it
 //   sides                   false: a table has no column that is its head
 //   marks                   the names of the marks there are; all without it
 //   hint, label             what an empty line says, and what the whole is called
@@ -258,10 +259,14 @@ export function editor(host) {
     return tick;
   }
 
+  // the marked runs of a line; where the host reads an address as a link, it is one here too
+  const shownRuns = (b) => (host.addresses && b.type !== "code" && /https?:\/\//i.test(b.text ?? "") ? addressed(runsOf(b)) : b.spans);
+
   // a block's text, its marked runs as elements (the mark's name a class)
   function painted(b) {
-    if (!b.spans) return [document.createTextNode(b.text ?? "")];
-    return b.spans.map((sp) => {
+    const runs = shownRuns(b);
+    if (!runs) return [document.createTextNode(b.text ?? "")];
+    return runs.map((sp) => {
       let node = sp.emoji ? el("span", {}, ...emojiEls(sp)) : document.createTextNode(sp.text);
       if (sp.page) node = host.link(sp, node);
       for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
@@ -273,11 +278,11 @@ export function editor(host) {
   // the lines that have or had marks on the screen
   const styled = new WeakSet();
   function paintText(text, b) {
-    if (b.spans) { styled.add(text); text.replaceChildren(...painted(b)); } else text.textContent = b.text ?? "";
+    if (shownRuns(b)) { styled.add(text); text.replaceChildren(...painted(b)); } else text.textContent = b.text ?? "";
   }
   // the engine puts what is typed where it likes at the edge of a mark
   function asPainted(text, b) {
-    if (!b.spans && !text.querySelector("b, i, u, s, code, a, span")) return true;
+    if (!shownRuns(b) && !text.querySelector("b, i, u, s, code, a, span")) return true;
     const has = text.cloneNode(true), want = el("div", {}, ...painted(b));
     has.normalize();
     return has.childNodes.length === want.childNodes.length && [...has.childNodes].every((n, i) => n.isEqualNode(want.childNodes[i]));
@@ -466,7 +471,8 @@ export function editor(host) {
   function onInput(b, text, mirror) {
     let value = plain(text);
     const was = b.text ?? "", runs = runsOf(b);
-    const short = b.type === "text" && host.shortcuts() ? shortcut(value) : null, s = short && has(short) ? short : null;
+    // (behind "- " the box of a checklist too, as Markdown has it)
+    const short = !host.shortcuts() ? null : b.type === "text" ? shortcut(value) : b.type === "bullet" && /^\[ ?\] /.test(value) ? shortcut(value) : null, s = short && has(short) ? short : null;
     if (s) {
       // as typed, first: one undo gives that back
       sendText(b, value, typed(runs, was, value).spans);
@@ -705,8 +711,18 @@ export function editor(host) {
         el("kbd", { text: k.keys ?? k.hint ?? "" }), k.icon ? icon(k.icon, 16) : k.sign ? el("i", { className: k.does === "tone" && k.tone ? `${k.key === "color" ? "t" : "bg"}-${k.tone}` : "", dataset: { sign: k.sign }, ariaHidden: "true" }) : null)]).filter(Boolean));
     text.closest(".blk").append(menu);
     // over the line where there is no room under it
-    const r = menu.getBoundingClientRect(), line = text.closest(".blk").getBoundingClientRect(), high = visualViewport?.height ?? innerHeight;
-    menu.classList.toggle("over", r.bottom > high && line.top - r.height > 0);
+    // (in a window what scrolls there cuts it off); where there is not enough on either side, less high
+    const line = text.closest(".blk").getBoundingClientRect(), high = menu.offsetHeight;
+    let top = 0, bottom = visualViewport?.height ?? innerHeight;
+    for (let x = body.parentElement; x; x = x.parentElement) {
+      if (getComputedStyle(x).overflowY === "visible") continue;
+      const has = x.getBoundingClientRect();
+      top = Math.max(top, has.top);
+      bottom = Math.min(bottom, has.bottom);
+    }
+    const under = bottom - line.bottom, above = line.top - top, up = high > under && above > under;
+    menu.classList.toggle("over", up);
+    if (high > (up ? above : under)) menu.style.maxHeight = `${Math.max(120, (up ? above : under) - 4)}px`;
   }
   function menuKey(e) {
     e.preventDefault();

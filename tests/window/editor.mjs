@@ -86,6 +86,26 @@ await p.type("a|b"); await p.press("Tab"); await p.type("c");
 hold((await p.value()).endsWith("done\n\n| a\\|b | c |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"), `a table is Markdown's (${JSON.stringify(await p.value())})`);
 await p.picture("table");
 
+// a checklist typed as Markdown has it, and an address that is a link by itself
+await p.put("{}");
+await p.run("__t.e.focus()");
+await p.type("- [ ] see https://example.org/a_b, then `https://x.org`");
+same(await p.value(), "- [ ] see https://example.org/a_b, then `https://x.org`", "a checklist and an address");
+same(await p.run("[document.querySelectorAll('.blk.todo').length, [...document.querySelectorAll('.etext a')].map((a) => a.textContent)]"), [1, ["https://example.org/a_b"]], "the box and the link are there");
+await p.run("document.querySelector('.etext a').click()");
+same(await p.run("__t.opened.pop()"), "https://example.org/a_b", "and it opens");
+
+// in a window that scrolls, the commands are all inside it
+await p.run("(() => { const s = document.getElementById('around').style; s.inset = 'auto'; s.top = '200px'; s.height = '240px'; s.boxSizing = 'border-box'; })()");
+for (const before of ["", "a\nb\nc\nd"]) {
+  await p.put(`{ small: true, value: ${JSON.stringify(before.replaceAll("\n", "\n\n"))} }`);
+  await p.run("__t.e.focus()");
+  if (before) await p.press("Enter");
+  await p.type("/");
+  hold(await p.run("(() => { const m = document.querySelector('.slash').getBoundingClientRect(), a = document.getElementById('around').getBoundingClientRect(); return m.top >= a.top - 1 && m.bottom <= a.bottom + 1; })()"), `the commands are cut off behind ${JSON.stringify(before)}`);
+}
+await p.run("(() => { const s = document.getElementById('around').style; s.inset = '0'; s.height = ''; })()");
+
 // the keys it has no use for reach what is around it; those it has do not
 await p.put("{ small: true, value: 'words' }");
 await p.run("__t.e.focus()");

@@ -174,7 +174,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-create .c-popup-foot { flex-wrap: wrap; } .pj-create .c-popup-foot .pj-discard { margin-right: auto; }
 .pj-create-body { display: flex; flex-direction: column; gap: var(--s3); }
 .pj-in-title { font: 600 var(--t-lg) var(--sans); border: 0; outline: none; padding: 4px 0; }
-.pj-in-desc { font: inherit; border: 0; outline: none; resize: vertical; color: var(--ink-2); }
+.pj-in-desc.etext { min-height: 200px; padding: 0; border: 0; color: var(--ink-2); }
 .pj-create-syms { display: flex; flex-wrap: wrap; gap: 6px; }
 .pj-create-syms .pj-sym { height: 30px; min-width: 32px; max-width: 220px; justify-content: center; padding: 0 8px; border-color: var(--line); background: var(--paper); color: var(--ink); font-size: var(--t-sm); }
 .pj-create-syms .pj-sym:hover, .pj-create-syms .pj-sym[aria-expanded="true"] { border-color: var(--edge); background: var(--bar); }
@@ -212,18 +212,15 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-chip:hover { border-color: var(--navy-2); background: var(--bar); }
 .pj-chip .k { color: var(--ink-5); font-size: 12px; }
 .pj-chip .v { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 600; }
-.pj-issue-desc { min-height: 140px; font: 15px/1.55 var(--sans); border: 1px solid transparent; border-radius: var(--r); padding: var(--s2); resize: vertical; color: var(--ink-2); }
-.pj-issue-desc:hover { border-color: var(--line-soft); }
-/* what someone wrote, as it reads (written.js), and the field under it */
-.pj-desc { position: relative; display: flex; flex-direction: column; }
-.pj-desc > .pj-written { min-height: 72px; padding: calc(var(--s2) + 1px) 44px calc(var(--s2) + 1px) calc(var(--s2) + 1px); color: var(--ink-2); cursor: text; }
-.pj-desc-pen { position: absolute; top: 2px; right: 2px; }
+/* what someone writes (written.js) and how it reads: the size of the app's own text */
+.pj-desc { min-height: 72px; color: var(--ink-2); }
+.pj-page .etext .blk .txt { font-size: var(--t); line-height: 1.55; } .pj-page .etext .blk.code .txt { font-size: var(--t-sm); }
+.pj-page .etext .blk .txt.h1 { font-size: var(--t-lg); } .pj-page .etext .blk .txt.h2 { font-size: var(--t-md); } .pj-page .etext .blk .txt.h3 { font-size: var(--t); }
+@media (max-width: 720px) { .pj-page .etext .tail { margin-top: 20px; } } /* clear of the last line's handle */
 .pj-written { gap: var(--s2); min-width: 0; }
-.pj-written h1, .pj-written h2 { font-size: var(--t-md); } .pj-written h3 { font-size: var(--t); }
-.pj-written > ul { list-style: disc; } .pj-written blockquote > * { margin: 0; }
-.pj-written li.task li.task { margin-left: 0; } .pj-written li.task input:enabled { cursor: pointer; }
-.pj-issue-desc:focus { border-color: var(--line); outline: none; }
-.pj-issue h3:not(.pj-written h3) { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); margin: var(--s3) 0 var(--s2); }
+.pj-written h1 { font-size: var(--t-lg); } .pj-written h2 { font-size: var(--t-md); } .pj-written h3 { font-size: var(--t); }
+@media (pointer: coarse) { .pj-page .etext .blk .txt { font-size: 16px; } }
+.pj-issue h3:not(.pj-written h3, .etext h3) { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); margin: var(--s3) 0 var(--s2); }
 .pj-subs .pj-row { padding: 0 var(--s2) 0 26px; }
 .pj-rel { display: flex; align-items: center; gap: var(--s2); padding: 4px 0; font-size: 14px; }
 .pj-rel .kind { color: var(--ink-5); min-width: 96px; font-size: 13px; }
@@ -240,7 +237,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-comment .pj-written, .pj-comment p.gone { margin: var(--s1) 0 0 32px; }
 .pj-comment p.gone { color: var(--ink-off); font-style: italic; }
 .pj-comment-box { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-top: var(--s3); }
-.pj-comment-in { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2) var(--s3); resize: vertical; }
+.pj-comment-in { width: 100%; box-sizing: border-box; min-height: 72px; }
 
 /* what an issue was called before (Numbers) */
 .pj-was { margin: 0; font-size: 13px; color: var(--ink-4); }
@@ -277,10 +274,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-doc-syms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--s2); } .pj-doc-syms .pj-progress { margin-left: var(--s2); } .pj-doc-syms .pj-avatar { box-shadow: 0 0 0 2px var(--paper); }
 .pj-doc-syms .pj-sym, .pj-update-new .pj-sym { height: 30px; padding: 0 9px; gap: 7px; border: 1px solid var(--line); font-size: var(--t-sm); }
 .pj-doc h2 { margin: 0 0 var(--s2); font: 700 var(--t-md) var(--sans); color: var(--ink); } .pj-doc h3:not(.pj-written h3) { margin: var(--s4) 0 var(--s1); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
-.pj-doc .pj-desc { font-size: var(--t); } .pj-doc .pj-project-desc { min-height: 44px; padding: 0; } .pj-doc .pj-desc > .pj-written { padding-left: 0; }
+.pj-doc .pj-desc { min-height: 44px; }
 .pj-prio.h-onTrack { --m: var(--green); } .pj-prio.h-atRisk { --m: var(--amber); } .pj-prio.h-offTrack { --m: var(--danger); }
-.pj-update-new { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; } .pj-update-new:focus-within { border-color: var(--edge); }
-.pj-update-new .pj-comment-in { display: block; box-sizing: border-box; border: 0; outline: 0; resize: none; } .pj-update-new .foot { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s2) var(--s2); }
+.pj-update-new { border: 1px solid var(--line); border-radius: var(--r); } .pj-update-new:focus-within { border-color: var(--edge); }
+.pj-update-new .pj-comment-in { min-height: 44px; border: 0; background: none; } .pj-update-new .foot { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s2) var(--s2); }
 .pj-update { padding: var(--s4) 0; border-bottom: 1px solid var(--line-soft); } .pj-update:last-child { border-bottom: 0; }
 .pj-update .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); font-size: var(--t-sm); }
 .pj-project-issues-head { display: flex; align-items: center; justify-content: space-between; } .pj-project-issues-head h2 { margin: 0; }

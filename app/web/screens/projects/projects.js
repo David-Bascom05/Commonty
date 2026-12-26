@@ -17,7 +17,7 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
-import { description, longText, written } from "./written.js";
+import { description, forgetWritten, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -169,7 +169,7 @@ links.init({ ...kit, go, openSite });
 
 export const screens = {
   projects: {
-    frame: "app", service: "Projects", placeholder: "Search issues",
+    frame: "app", service: "Projects", placeholder: "Search issues", flush: settle,
     render: (params) => {
       if (params.place) { place = params.place; selected = new Set(); cursor = 0; } // what was picked is the last page's
       root = el("div", { className: "pj-page" });
@@ -211,6 +211,7 @@ const ISSUE_PAGE = "{\"kind\":\"issue\"";
 const seenAt = new Map(); // the page as drawn -> where it was scrolled
 function draw() {
   if (!root) return;
+  settle();
   // each layout has its own place, and comes back to it
   const page = JSON.stringify(place), at = ["list", "project", "mine"].includes(place.kind) ? `${page} ${shape().layout}` : page;
   if (root.childElementCount) seenAt.set(drawnAt, scrolled(drawnAt).map((q) => { const e = root.querySelector(q); return [q, e?.scrollLeft, e?.scrollTop]; }).filter(([, x, y]) => x || y));
@@ -1405,7 +1406,8 @@ function createIssue(given = {}, tpl = null) {
   for (const k of ["team", "status", "priority", "assignee", "project", "milestone", "cycle", "estimate", "due", "parent", "template"]) d[k] = start[k] ?? null;
   d.labels = [...(start.labels ?? [])];
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: !tpl, maxLength: 500, value: start.title ?? "" });
-  const desc = longText({ className: "pj-in-desc", value: start.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 5 });
+  const desc = longText({ cls: "pj-in-desc", value: start.description ?? "", hint: "Add a description, or press / for commands", label: "Description", open: openSite, fail,
+    onchange: () => { typed = true; keep(); } });
   const nameIn = tpl ? field("Template name", { value: tpl.name ?? "", autofocus: true }) : null;
 
   // what this team has too stays as it was, by itself or by its name
@@ -1496,10 +1498,10 @@ function createIssue(given = {}, tpl = null) {
   };
   const p = popup({ title: tpl ? (tpl.remove ? "Template" : "New template") : given.parent ? "New sub-issue" : "New issue", className: "pj-create",
     body: el("div", { className: "pj-create-body", onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); make(false); } } },
-      nameIn, titleIn, desc, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...asked.values())),
+      nameIn, titleIn, desc.el, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...asked.values())),
     foot: (tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })]
       : [kept ? el("c-button", { className: "pj-discard", label: "Discard", variant: "quiet", onclick: () => { unmade.delete(under); p.close(); } }) : null, el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })]).filter(Boolean) });
-  for (const x of [titleIn, desc]) x.addEventListener("input", () => { typed = true; keep(); });
+  titleIn.addEventListener("input", () => { typed = true; keep(); });
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
 }
 
@@ -1605,7 +1607,7 @@ function drawIssue() {
   const titleIn = growing(el("textarea", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500, rows: 1,
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
     onblur: (e) => { const t = e.target.value.replace(/\s+/gu, " ").trim(); if (t && t !== r.title) setField(ids, "title", t); } }));
-  const desc = description({ text: v.description, open: openSite, save: (text) => { v.description = text; ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
+  const desc = description({ text: v.description, open: openSite, fail, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null),
@@ -1704,7 +1706,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = longText({ className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text });
+  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1722,11 +1724,11 @@ function editComment(issue, c, item) {
     }
     refresh();
   };
-  box.addEventListener("keydown", (e) => {
+  box.el.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
     if (e.key === "Escape") { e.stopPropagation(); draw(); }
   });
-  item.querySelector(".pj-written").replaceWith(el("div", { className: "pj-comment-box" }, box,
+  item.querySelector(".pj-written").replaceWith(el("div", { className: "pj-comment-box" }, box.el,
     el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => draw() }), el("c-button", { label: "Save", size: "small", onclick: save })));
   box.focus();
 }
@@ -1745,8 +1747,8 @@ function drawThread(v) {
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite })) })),
   ].sort((a, b) => a.at - b.at);
   // half a comment stays while the page is drawn again around it
-  const box = longText({ className: "pj-comment-in", placeholder: "Leave a comment", ariaLabel: "Comment", rows: 3, value: drafts.get(v.issue.id) ?? "",
-    oninput: () => drafts.set(v.issue.id, box.value) });
+  const box = longText({ cls: "pj-comment-in", hint: "Leave a comment", label: "Comment", value: drafts.get(v.issue.id) ?? "", open: openSite, fail,
+    onchange: (text) => drafts.set(v.issue.id, text) });
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
@@ -1760,9 +1762,9 @@ function drawThread(v) {
     }
     refresh();
   };
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+  box.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)),
-    el("div", { className: "pj-comment-box" }, box, el("c-button", { label: "Comment", size: "small", onclick: send })));
+    el("div", { className: "pj-comment-box" }, box.el, el("c-button", { label: "Comment", size: "small", onclick: send })));
 }
 
 // ---- projects, the roadmap, cycles ----
@@ -1851,7 +1853,10 @@ function drawProject() {
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
     inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
     el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, progress(p.done, p.issues)));
-  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
+  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, fail, save: (text) => {
+    p.description = text;
+    return ask({ do: "setProject", id: p.id, field: "description", value: text }).then(refresh, fail);
+  } });
   const miles = el("section", { className: "pj-miles" }, el("h2", { text: "Milestones" }),
     ...v.milestones.map((x) => el("button", { type: "button", className: "pj-mile", title: "Change milestone", onclick: () => { if (x.id !== "new") addMilestone(v, x); } },
       icon("milestone", 16), el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))),
@@ -1885,7 +1890,7 @@ function pickForProject(name) {
 function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
-  const text = longText({ className: "pj-comment-in", placeholder: "Write an update", ariaLabel: "Update", rows: 2, value: half.text, oninput: () => keep({ text: text.value }) });
+  const text = longText({ cls: "pj-comment-in", hint: "Write an update", label: "Update", value: half.text, open: openSite, fail, onchange: (words) => keep({ text: words }) });
   const HEALTH = { mark: (m, h) => healthMark(h), word: (m, h) => HEALTH_WORD[h] };
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
@@ -1898,8 +1903,8 @@ function writeUpdate(v) {
     try { await ask({ do: "postUpdate", project: id, ...u }); } catch (e) { fail(e); if (!halfUpdates.has(id)) halfUpdates.set(id, u); }
     refresh();
   };
-  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
-  return el("div", { className: "pj-update-new" }, text, el("div", { className: "foot" }, health, el("c-button", { label: "Post", size: "small", onclick: post })));
+  text.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+  return el("div", { className: "pj-update-new" }, text.el, el("div", { className: "foot" }, health, el("c-button", { label: "Post", size: "small", onclick: post })));
 }
 
 function pickProjectIcon(p) {
