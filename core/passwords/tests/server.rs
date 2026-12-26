@@ -772,8 +772,9 @@ fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
 }
 
 // Threat: an update erases what was long in Trash. An entry 100 days in it is
-// there after the first opening, says its day, and goes 30 days later, its
-// files with it; what is not in Trash never goes
+// there after the first opening, says its day, and goes 30 days later; its
+// files wait for what other devices say of them (app/passwords,
+// `let_files_go`); what is not in Trash never goes
 #[test]
 fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     let d = device();
@@ -795,7 +796,7 @@ fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     days_pass(store.as_ref(), 2);
     opened_again(&api);
     assert_eq!(there(&api), ["3"], "31 days later");
-    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 3);
     // no note is left of what is gone
     opened_again(&api);
     assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
@@ -1735,10 +1736,11 @@ fn attachments_from_the_screen() {
     let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_HELD as usize + 1]);
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
-    // taken off: the file goes
+    // taken off: it cannot be opened any more, and its file waits, as above
     let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
     assert!(gone["commontyAttachments"].is_null());
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+    assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": att })).is_err());
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
 }
 
 // unfinished entries (draft.rs): kept as they are typed, over a lock, a draft for each entry and for each new
