@@ -126,11 +126,14 @@ pub(crate) fn sources() -> Vec<Box<dyn Catalogue>> {
 /// An album's songs made ready to play, each under an id the queue holds, and
 /// where in them `song` is. Nothing is asked: the source has said their sizes.
 pub(crate) fn ready(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, ready: &dyn crate::music_podcast::Ready) -> Result<(Vec<commonty_music_core::entry::TrackRef>, usize), String> {
+    ready_by(&crate::music_remote::new_agent(true), page, songs, song, ready)
+}
+/// The same for many records at once: what asks for their songs is made once.
+pub(crate) fn ready_by(agent: &ureq::Agent, page: &Page, songs: &[(Song, Stream)], song: Option<&str>, ready: &dyn crate::music_podcast::Ready) -> Result<(Vec<commonty_music_core::entry::TrackRef>, usize), String> {
     use crate::music_podcast::{self, Playing, Record};
     use commonty_music_core::entry::TrackRef;
     use std::sync::Arc;
     let start = match song { Some(id) => songs.iter().position(|(s, _)| s.id == id).ok_or("that song is not there any more")?, None => 0 };
-    let agent = crate::music_remote::new_agent(true);
     let refs = songs.iter().map(|(s, stream)| {
         let Stream::File { url, near, bytes } = stream else { return Err("a station does not play here yet".to_string()) };
         let by = if s.by.is_empty() { &page.found.title } else { &s.by };
@@ -138,7 +141,7 @@ pub(crate) fn ready(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, r
         // asked for ahead, or played before: what is here of it is used
         let remote = match ready.get(&id) {
             Some((_, r)) => r,
-            None => Arc::new(crate::music_remote::Remote::listed(url, near.as_deref(), *bytes, &agent).map_err(|e| e.to_string())?),
+            None => Arc::new(crate::music_remote::Remote::listed(url, near.as_deref(), *bytes, agent).map_err(|e| e.to_string())?),
         };
         ready.put(&id, Arc::new(Playing {
             feed: String::new(), episode: String::new(), key: String::new(), art: shelf::art(&page.found), title: s.title.clone(), show: by.clone(), seconds: s.seconds, mime: Some(s.mime.clone()),

@@ -29,7 +29,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -88,6 +88,7 @@ own!(Subscriptions, Subscriptions::valid);
 own!(Servers, Servers::valid);
 own!(Folders, Folders::valid);
 own!(Saved, Saved::valid);
+own!(Free, Free::valid);
 own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
@@ -110,6 +111,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::servers().as_str() { Some(join_of::<Servers>) }
     else if name == Personal::folders().as_str() { Some(join_of::<Folders>) }
     else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
+    else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
@@ -299,6 +301,8 @@ struct Own {
     #[serde(default)]
     saved: Saved,
     #[serde(default)]
+    free: Free,
+    #[serde(default)]
     settings: Settings,
 }
 
@@ -339,7 +343,7 @@ struct Local {
 /// Counted up with each new kind of record of the person's (`Own`): a version
 /// without it stamps such an object as read and keeps nothing of it, so with
 /// another count they are all read once more.
-const READS: u32 = 1;
+const READS: u32 = 2;
 
 /// What `fetch` read from storage with nothing held.
 pub struct Fetched {
@@ -852,6 +856,10 @@ impl Music {
         } else if n == Personal::saved().as_str() {
             if let Ok(s) = serde_json::from_slice::<Saved>(bytes) {
                 if s.valid() { own.saved = own.saved.merge(&s); }
+            }
+        } else if n == Personal::free().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Free>(bytes) {
+                if s.valid() { own.free = own.free.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -1486,6 +1494,25 @@ impl Music {
         let here = self.local.own.saved.clone();
         let merged = Self::write_own(mine, Personal::saved().as_str(), &|there: Option<Saved>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many saved records".to_string() } else { e })?;
         self.local.own.saved = merged;
+        self.save()
+    }
+
+    /// The catalogues' songs that are in playlists.
+    pub fn free(&self) -> &Free { &self.local.own.free }
+
+    /// What catalogues' songs are, kept before a playlist names them. Ones that are here already
+    /// are not written again.
+    pub fn keep_free(&mut self, mine: &Mine, songs: Vec<FreeSong>) -> Result<(), String> {
+        let mut c = Free::default();
+        for s in songs {
+            let id = FreeSong::id(&s.source, &s.record, &s.song);
+            if !self.local.own.free.items.contains_key(&id) { c.items.insert(id, s); }
+        }
+        if c.items.is_empty() { return Ok(()); }
+        if !c.valid() { return Err("not a song".into()); }
+        let here = self.local.own.free.clone();
+        let merged = Self::write_own(mine, Personal::free().as_str(), &|there: Option<Free>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many songs in playlists".to_string() } else { e })?;
+        self.local.own.free = merged;
         self.save()
     }
 

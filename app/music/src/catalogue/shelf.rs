@@ -320,6 +320,17 @@ impl Shelf {
         Ok((page, songs))
     }
 
+    /// Where a song is read from, when what it is was kept outside this shelf (a playlist's).
+    pub fn stream(&self, page: &Page, song: &Song) -> Option<Stream> { self.sources[self.source(&page.found.source).ok()?].stream(page, song) }
+
+    /// One song of a record, with the record: from this device when it is here, else asked for.
+    pub fn song(&self, source: &str, id: &str, song: &str) -> Result<(Found, Song), String> {
+        let kept = self.page_of(source, id, true)?.0;
+        let page = match kept { Some(p) => p, None => self.page_of(source, id, false)?.0.ok_or("that could not be opened just now")? };
+        let song = page.songs.into_iter().find(|s| s.id == song).ok_or("that song is not there any more")?;
+        Ok((page.found, song))
+    }
+
     /// A cover, from this device or asked for once. A record without one is remembered.
     pub fn cover(&self, source: &str, id: &str) -> Result<Vec<u8>, String> {
         let at = self.source(source)?;

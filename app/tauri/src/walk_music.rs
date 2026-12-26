@@ -32,6 +32,7 @@ static LOOKUPS: AtomicBool = AtomicBool::new(false);
 pub fn set(value: &Value) {
     if let Some(on) = value["musicEmpty"].as_bool() {
         EMPTY.store(on, Ordering::SeqCst);
+        if on { LISTS.lock().unwrap_or_else(|e| e.into_inner()).0.retain(|p| p["fresh"] != true); }
         // nothing plays in a library with nothing in it
         if on { *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = None; *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     }
@@ -69,6 +70,18 @@ fn look(id: &str) -> Option<Value> {
     Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song, "title": RECORDS[i].0, "by": RECORDS[i].1 } }))
 }
 
+// the records' songs the playlists name, as the app gives them beside the library's
+fn free(lists: &[Value]) -> Vec<Value> {
+    let named: std::collections::BTreeSet<&str> = lists.iter().flat_map(|p| p["tracks"].as_array().into_iter().flatten()).filter_map(Value::as_str).filter(|t| t.contains('/')).collect();
+    named.into_iter().filter_map(|key| {
+        let (_, id) = key.split_once('/')?;
+        let (r, song) = id.split_once('/')?;
+        let i = at(&json!(r)).ok()?;
+        let s = record_songs(i).into_iter().find(|s| s["id"] == song)?;
+        Some(json!({ "id": key, "title": s["title"], "artist": s["by"], "album": RECORDS[i].0, "ms": s["seconds"].as_u64().map(|s| s * 1000), "art": record(i)["art"], "song": song, "record": record(i) }))
+    }).collect()
+}
+
 // the playlists and the folders, as the walk leaves them
 static LISTS: LazyLock<Mutex<(Vec<Value>, Vec<Value>)>> = LazyLock::new(|| Mutex::new((vec![json!({ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"], "folder": null })], vec![])));
 fn change(action: &Value) -> Result<Value, String> {
@@ -77,7 +90,7 @@ fn change(action: &Value) -> Result<Value, String> {
     let id = action["id"].clone();
     if action["op"] == "new" {
         let id = format!("p{}", lists.len() + 1);
-        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"] }));
+        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"], "fresh": EMPTY.load(Ordering::SeqCst) }));
         return Ok(json!({ "id": id }));
     }
     if action["op"] == "newFolder" {
@@ -121,14 +134,17 @@ fn library() -> Value {
     let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let here = |ids: &[&str]| ids.iter().filter(|id| !gone.iter().any(|g| g == *id)).map(|id| id.to_string()).collect::<Vec<_>>();
     if EMPTY.load(Ordering::SeqCst) {
-        return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
-            "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": null });
+        // nothing of one's own: the playlists made since of the records' songs alone
+        let lists: Vec<Value> = LISTS.lock().unwrap_or_else(|e| e.into_inner()).0.iter().filter(|p| p["fresh"] == true).cloned().collect();
+        return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "free": free(&lists), "playlists": lists, "loose": [], "trash": 0,
+            "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": status() });
     }
     let songs: Vec<Value> = SONGS.iter().enumerate().filter(|(_, s)| !here(&[s.0]).is_empty()).map(|(i, (id, title, artist, album, ms, lyrics))|
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
         "songs": songs,
+        "free": free(&LISTS.lock().unwrap_or_else(|e| e.into_inner()).0),
         "albums": [
             { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": here(&["s1", "s2", "s3"]), "added": 102 },
             { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": "mr/made/r5", "ms": 500_000, "tracks": here(&["s4", "s5"]), "added": 104 },
@@ -180,7 +196,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(json!({ "running": true, "done": 0, "total": SONGS.len(), "added": 0, "failed": [] }))
         }
         "play" => {
-            let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
+            let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(|t| t.strip_prefix("made/").unwrap_or(t).to_string())).collect();
             let start = action["start"].as_u64().unwrap_or(0) as usize;
             if queue.is_empty() { return Err("nothing is queued".into()); }
             RADIO.store(false, Ordering::SeqCst);

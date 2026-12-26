@@ -45,8 +45,10 @@ crate::catalogue::shelf: impl Shelf :: pub fn refresh_songs(&self, still: &(dyn 
 crate::catalogue::shelf: impl Shelf :: pub fn row(&self, source: &str, key: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn search(&self, source: &str, words: &str, turn: u64, kept: bool, pause: &dyn Fn()) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn searched(&self, words: &str) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn song(&self, source: &str, id: &str, song: &str) -> Result<(Found, Song), String>
 crate::catalogue::shelf: impl Shelf :: pub fn songs(&self) -> (Vec<Value>, bool)
 crate::catalogue::shelf: impl Shelf :: pub fn still_pressed(&self, press: u64) -> bool
+crate::catalogue::shelf: impl Shelf :: pub fn stream(&self, page: &Page, song: &Song) -> Option<Stream>
 crate::catalogue::shelf: impl Shelf :: pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String>
 crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp: u64, own: impl FnOnce() -> Vec<Name>) -> Value
 crate::catalogue::suggest: impl Index

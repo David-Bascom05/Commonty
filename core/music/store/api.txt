@@ -72,10 +72,12 @@ crate: impl Music :: pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl 
 crate: impl Music :: pub fn entry(&self, id: &str) -> Option<&Entry>
 crate: impl Music :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
 crate: impl Music :: pub fn folders(&self) -> &Folders
+crate: impl Music :: pub fn free(&self) -> &Free
 crate: impl Music :: pub fn grouped(&self) -> commonty_music_core::group::Grouped
 crate: impl Music :: pub fn history(&self) -> Vec<Play>
 crate: impl Music :: pub fn hold_saves(&self)
 crate: impl Music :: pub fn holds(&self, fp: &str) -> Option<String>
+crate: impl Music :: pub fn keep_free(&mut self, mine: &Mine, songs: Vec<FreeSong>) -> Result<(), String>
 crate: impl Music :: pub fn library_settings(&self) -> LibrarySettings
 crate: impl Music :: pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics>
@@ -164,6 +166,8 @@ crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Des
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders :: pub items: BTreeMap<String, Folder>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders :: pub places: BTreeMap<String, Place>
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Free
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Free :: pub items: BTreeMap<String, FreeSong>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Marks
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Marks :: pub items: BTreeMap<String, Mark>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Queue
@@ -195,6 +199,21 @@ crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub at: i64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub name: String
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Folder :: pub removed: bool
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub album: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub at: i64
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub by: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub bytes: u64
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub cover: bool
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub licence: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub link: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub maker: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub mime: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub record: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub seconds: Option<u64>
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub song: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub source: String
+crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FreeSong :: pub title: String
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Mark
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Mark :: pub at: i64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Mark :: pub rating: Option<u8>
@@ -240,6 +259,11 @@ crate::mine: impl Folders :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Folders :: pub fn merge(&self, other: &Folders) -> Folders
 crate::mine: impl Folders :: pub fn of(&self, playlist: &str) -> Option<&str>
 crate::mine: impl Folders :: pub fn valid(&self) -> bool
+crate::mine: impl Free
+crate::mine: impl Free :: pub fn merge(&self, other: &Free) -> Free
+crate::mine: impl Free :: pub fn valid(&self) -> bool
+crate::mine: impl FreeSong
+crate::mine: impl FreeSong :: pub fn id(source: &str, record: &str, song: &str) -> String
 crate::mine: impl Item
 crate::mine: impl Item :: pub fn key(&self) -> String
 crate::mine: impl Marks
@@ -267,6 +291,7 @@ crate::mine: impl Subscriptions :: pub fn active(&self) -> impl Iterator<Item = 
 crate::mine: impl Subscriptions :: pub fn merge(&self, other: &Subscriptions) -> Subscriptions
 crate::mine: impl Subscriptions :: pub fn valid(&self) -> bool
 crate::mine: impl std::fmt::Debug for Source
+crate::mine: pub const FREE: &str
 crate::mine: pub const MOST_FOLDERS: usize
 crate::mine: pub const MOST_MARKS: usize
 crate::mine: pub const MOST_NAME: usize
