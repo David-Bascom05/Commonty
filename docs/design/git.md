@@ -1309,13 +1309,18 @@ Not yet:
   names, whichever is picked in the header. Their issues and pull requests
   are kept in the space as its files are: each batch is signed by its
   writer's device and judged by the rung the writer held when it was
-  written, so what someone wrote stays after they leave. That time is the writer's
-  own word, and whoever has Write can change any file of the space: its
+  written, so what someone wrote stays after they leave. That time is the
+  writer's own word, and whoever has Write can change any file of the space: its
   members with Write trust each other. Writing an issue is writing to the
   space, so it takes Write; those with Read or Comment read them. A merge
   and its record go out as one change; a change that comes second to
-  another member's is made again on theirs. Notifications, stars and branch
-  rules there, and moving a repository into an organisation: next.
+  another member's is made again on theirs. The bell counts every
+  organisation's repositories with one's own; unless a member says
+  otherwise they hear there of what they take part in, not of everything.
+  A star there is a record in the space, so it takes Write, and the
+  repository joins the member's own list of stars, which stays in their own
+  storage. Branch rules there, and moving a repository into an
+  organisation: next.
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).
