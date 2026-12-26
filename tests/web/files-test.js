@@ -137,7 +137,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Make a copy,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Download,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -171,6 +171,38 @@ const tests = {
     await until("put back", () => device.asked.some((a) => a.do === "restore"));
     check("the one asked for", device.asked.find((a) => a.do === "restore").version === "1.2", device.asked);
     files.look({ details: false }); device.more = {};
+  },
+  async "a file that cannot be shown is saved from where it is open, and says how far it is and why it is not"() {
+    const { go } = await import("/app.js");
+    await fresh(["model.blend"]);
+    let down = { active: false, count: 0, done: 0, sent: 0, total: 0, missing: 0, failed: [] };
+    const view = () => ({ active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], down });
+    Object.assign(device.more, { uploads: view,
+      download: () => { down = { ...down, active: true, count: 1, sent: 2, total: 5 }; return view(); },
+      downloadStop: () => { down = { ...down, active: false, missing: 0, failed: [] }; return view(); } });
+    const box = () => document.querySelector(".fv-save"), button = (l) => [...(box()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === l);
+    try {
+      go("file", { name: "model.blend", size: 5 });
+      await until("the button", () => button("Download"));
+      button("Download").click();
+      await until("how far it is", () => /Downloading, 2 B of 5 B/.test(box().textContent));
+      check("that very file", JSON.stringify(device.asked.find((a) => a.do === "download")) === JSON.stringify({ do: "download", names: ["model.blend"] }), device.asked);
+      down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
+      await until("why it is not saved", () => box().textContent.includes("Not saved: the disk is full") && button("Download"));
+      button("Download").click();
+      await until("tried again", () => button("Stop"));
+      button("Stop").click();
+      await until("stopped", () => button("Download") && !box().textContent.includes("Not saved"));
+      go("files", {});
+      await until("the list", () => row("model.blend"));
+      (await import("/screens/files/files.js")).files.pick(["model.blend"]);
+      const top = document.querySelector(".fs-top [aria-label=Download]");
+      check("and from the list", Boolean(top));
+      top.click();
+      await until("the line", () => document.querySelector(".fs-line.out b")?.textContent === "0 of 1");
+      down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
+      await until("told", () => document.querySelector(".fs-line .bad")?.textContent === "model.blend: the disk is full");
+    } finally { device.more = {}; }
   },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);
@@ -321,7 +353,7 @@ const tests = {
     check("Enter opens the first", here() === "file" && document.querySelector(".fv-bar .name").textContent === "steps.bin", here());
     // one that cannot be shown says what it is and how large
     await until("it is open", () => document.querySelector(".fv-other"));
-    check("what it is, and how large", /, 11 B$/.test(document.querySelector(".fv-other span:last-child").textContent), document.querySelector(".fv-stage").innerHTML.slice(0, 600));
+    check("what it is, and how large", /, 11 B$/.test(document.querySelector(".fv-other > b + span").textContent), document.querySelector(".fv-stage").innerHTML.slice(0, 600));
     document.querySelector(".fv-bar [aria-label=Back]").click();
     check("back to what was found", names().join() === "Lake house/steps.bin" && document.querySelector("c-header .search input").value === "steps", names());
     // from an open file too, letter by letter, in the field as it then is
@@ -346,21 +378,24 @@ const tests = {
     answers.open_thing = ({ name }) => ({ name, size: 5, text: /\.(md|py|txt)$/.test(name) ? "words" : null });
     await fresh(kinds);
     for (const t of device.things) t.size = 5;
+    // the first was asked for and not saved: that is read there too
+    device.more.uploads = () => ({ active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], down: { active: false, count: 1, done: 0, sent: 0, total: 5, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] } });
     window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
     await until("their sizes", () => all(".fs-body [data-id]").every((r) => r.textContent.includes("5 B")));
     try {
       for (const name of kinds) {
         go("file", { name }); // as from the search over every app, which says no size
         const words = () => all(".fv-stage *").filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length);
+        if (name === "model.blend") await until("why it is not saved", () => document.querySelector(".fv-save .bad"));
         await until(`${name} open`, () => words().length || document.querySelector(".fv-stage :is(img, video, audio)"));
         for (const e of words()) {
           const [a, b] = [rgb(getComputedStyle(e).color).l, ground(e)].sort((x, y) => y - x), contrast = (a + .05) / (b + .05);
           check(`${name}: "${e.textContent.slice(0, 20)}" can be read`, contrast >= 4.5, contrast.toFixed(1));
         }
-        if (document.querySelector(".fv-other")) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other").textContent), document.querySelector(".fv-other").textContent);
+        if (document.querySelector(".fv-other")) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other > b + span").textContent), document.querySelector(".fv-other").textContent);
         check(`${name}: the stage is the viewer's own dark`, ground(document.querySelector(".fv-stage")) < .05, kindOf(name));
       }
-    } finally { delete answers.open_thing; }
+    } finally { delete answers.open_thing; device.more = {}; }
   },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);

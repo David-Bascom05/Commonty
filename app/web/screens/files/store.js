@@ -39,9 +39,9 @@ const watchers = new Set();
 // nothing of the account's is kept over a lock
 addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = photosAt = undone = sending = token = cut = null; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
-// still to come in: the app waits for the change
+// still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
-export const holds = () => asked.size > 0 || Boolean(sending?.active);
+export const holds = () => asked.size > 0 || Boolean(sending?.active || sending?.down?.active);
 export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
@@ -202,18 +202,21 @@ function change(a, wire, meant) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
+  const active = u.active || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
   sending = u;
   cut = u.cut ?? (u.active ? null : cut);
   held();
   if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
   tell("sent");
-  if (!u.active || looking) return;
+  if (!active || looking) return;
   looking = true;
   setTimeout(() => { looking = false; if (sending) look(); }, 400);
 }
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
 export function upload(action) { return ask(action).then(sent, fail); }
+
+export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }

@@ -423,6 +423,7 @@ impl Device {
         if let Some(c) = self.uploads_cut.lock().unwrap_or_else(|e| e.into_inner()).take() {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
+        u["down"] = self.downloads()?;
         Ok(u)
     }
 
