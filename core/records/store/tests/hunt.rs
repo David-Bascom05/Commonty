@@ -1166,3 +1166,180 @@ fn a_newer_app_is_not_silent() {
         assert_eq!(cut, None, "month {month}: closed after so many batches of its log");
     }
 }
+
+/// As `open`, by a device that holds the keys up to generation `most`
+fn open_with_keys(dir: &Path, who: u8, most: u64) -> Db {
+    let mut ring = Ring::default();
+    for g in 0..=most {
+        ring.gens.insert(g, GenKeys::from_secret([5; 32], &[6 + g as u8; 32]));
+    }
+    let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[who; 32])), "personal");
+    Db::open(dir, keys, Box::new(|_| Standing::Now), Indexes::default()).unwrap()
+}
+
+/// The keys change and one device learns of it only after so many months, in
+/// which the other wrote every month. All of it is shown in the end
+#[test]
+fn a_device_that_learns_of_new_keys_late() {
+    let mut said = Vec::new();
+    for months in [1, 5, 9] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut n) = (open_with_keys(&d.path().join("a"), 11, 0), open_with_keys(&d.path().join("n"), 12, 0));
+        for _ in 0..2 {
+            sync(&mut n, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(n);
+        let mut n = open_with_keys(&d.path().join("n"), 12, 1);
+        let log = n.store().unwrap().log();
+        for month in 0..months {
+            add(&mut n, &format!("n {month}"));
+            let n_said = n.syncer().unwrap().sync_at(&boxes, days(30 * month + 2));
+            add(&mut a, &format!("a {month}"));
+            let a_said = a.syncer().unwrap().sync_at(&boxes, days(30 * month + 2));
+            for (who, one) in [("n", n_said), ("a", a_said)] {
+                if let Err(e) = one {
+                    said.push(format!("{months} months: in month {month} {who} says {e}"));
+                }
+            }
+        }
+        drop(a);
+        let mut a = open_with_keys(&d.path().join("a"), 11, 1);
+        for round in 0..4 {
+            for (who, db) in [("n", &mut n), ("a", &mut a)] {
+                if let Err(e) = db.syncer().unwrap().sync_at(&boxes, days(30 * months + 3)) {
+                    said.push(format!("{months} months: with all keys, sync {round} of {who} says {e}"));
+                }
+                db.refresh().unwrap();
+            }
+        }
+        // after half a year its log was closed: it wrote all of it again
+        assert_eq!(n.store().unwrap().log() != log, months > 6);
+        let shown = (a.list(&T, 1000).len() as u64, n.list(&T, 1000).len() as u64);
+        if shown != (2 * months, 2 * months) {
+            said.push(format!("{months} months: {} notes written, shown at last {shown:?}", 2 * months));
+        }
+    }
+    assert!(said.is_empty(), "{said:#?}");
+}
+
+/// One batch goes bad on the only box. Its writer has it whole and syncs every
+/// day: the other device gets it, and all that was written after it
+#[test]
+fn a_batch_that_went_bad_on_the_box() {
+    let mut said = Vec::new();
+    for lost in [true, false] {
+        let d = tempfile::TempDir::new().unwrap();
+        let at = d.path().join("box");
+        let place = Once(DirStore::create_local(&at).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        let dir = keys(12).log_dir(&b.store().unwrap().log());
+        let before = place.list(&dir).unwrap();
+        add(&mut b, "goes bad");
+        sync(&mut b, &boxes, days(2));
+        let name = place.list(&dir).unwrap().into_iter().find(|n| !before.contains(n)).unwrap();
+        let mut bytes = place.get(&name).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        place.delete(&name).unwrap();
+        if !lost {
+            place.put(&name, &bytes).unwrap();
+        }
+        let mut shown = Vec::new();
+        for day in [3, 4, 5, 30, 100, 170, 200, 201, 202, 203] {
+            add(&mut b, &format!("day {day}"));
+            sync(&mut b, &boxes, days(day));
+            sync(&mut a, &boxes, days(day));
+            shown.push((day, b.list(&T, 1000).len(), a.list(&T, 1000).len()));
+        }
+        if shown.iter().any(|(_, b, a)| a != b) {
+            said.push(format!("{}: (day, notes on its writer, on the other) {shown:?}", if lost { "gone" } else { "bad" }));
+        }
+    }
+    assert!(said.is_empty(), "{said:#?}");
+}
+
+/// A newer app put an entry of its own into the journal, and the older one is
+/// back: it neither opens nor recovers, and all is left for the newer one
+#[test]
+fn a_journal_with_an_entry_of_a_newer_app() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let dir = d.path().join("a");
+    let mut a = open(&dir, 11);
+    add(&mut a, "sent");
+    sync(&mut a, &boxes, days(1));
+    add(&mut a, "not sent");
+    let journal = dir.join(format!("{}.journal", commonty_storage::stripe::hex(&a.store().unwrap().log())));
+    drop(a);
+    let journal = if journal.exists() { journal } else { fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.to_string_lossy().contains("journal")).unwrap() };
+    let mut bytes = fs::read(&journal).unwrap();
+    bytes.extend(commonty_records::disk::frame(9, b"of a newer app"));
+    fs::write(&journal, &bytes).unwrap();
+    let opened = Db::open(&dir, keys(11), Box::new(|_| Standing::Now), Indexes::default()).and_then(|db| db.store().map(drop));
+    assert!(opened.is_err());
+    assert_eq!(fs::read(&journal).unwrap(), bytes, "opening changed it");
+    // recovering refuses too, and leaves it as it is for the newer app
+    let recovered = Db::recover(&dir, keys(11), Box::new(|_| Standing::Now), Indexes::default()).map(drop);
+    assert!(recovered.is_err());
+    assert_eq!(fs::read(&journal).unwrap(), bytes, "recovering changed it");
+}
+
+/// Who may write changed in a way this version does not know: it goes on
+/// showing and keeping what is written on it, and an older one that has
+/// changes not sent when a newer app takes the table over keeps those too
+#[test]
+fn an_older_app_keeps_what_it_has() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut n) = (open(&d.path().join("a"), 11), open(&d.path().join("n"), 12));
+    for _ in 0..2 {
+        sync(&mut n, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    add(&mut a, "not sent");
+    let newer = Table::new("notes", 2);
+    n.edit(&newer, |e| {
+        let id = e.new_record();
+        e.put(id, A, "of the newer app");
+    })
+    .unwrap();
+    for _ in 0..2 {
+        sync(&mut n, &boxes, days(2));
+        sync(&mut a, &boxes, days(2));
+    }
+    assert_eq!((a.list(&T, 10).len(), n.list(&newer, 10).len()), (2, 2));
+    assert!(!a.writable(&T));
+    // now the link
+    let number = n.store().unwrap().chain().length;
+    let head = n.store().unwrap().chain().head;
+    let k = keys(12);
+    let mut w = commonty_records::codec::Writer::default();
+    w.raw(b"CRA1");
+    w.varint(number);
+    w.raw(&head);
+    w.u8(9);
+    let name = k.link_name(number);
+    place.put(&name, &k.seal_as(&name, &w.0).unwrap()).unwrap();
+    let other = Table::new("others", 1);
+    for day in 3..6 {
+        a.edit(&other, |e| {
+            let id = e.new_record();
+            e.put(id, A, "x");
+        })
+        .unwrap();
+        assert!(a.syncer().unwrap().sync_at(&boxes, days(day)).is_err());
+        a.refresh().unwrap();
+        drop(a);
+        a = open(&d.path().join("a"), 11);
+        assert_eq!((a.list(&T, 10).len(), a.list(&other, 10).len() as u64), (2, day - 2));
+    }
+}

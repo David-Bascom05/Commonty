@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const DEVICES: u64 = 3;
-const KINDS: u64 = 6;
+const KINDS: u64 = 7;
 
 fn step(kind: u64, device: u64) -> Step {
     let (record, box_) = (0, 0);
@@ -18,6 +18,8 @@ fn step(kind: u64, device: u64) -> Step {
         2 => Step::Restore { device, record },
         3 => Step::Count { device, record, by: 1 },
         4 => Step::Sync { device, box_ },
+        // a field that keeps both of two values written apart
+        5 => Step::Write { device, record, field: 2, value: device },
         _ => Step::Checkpoint { device, box_ },
     }
 }
@@ -82,10 +84,21 @@ fn every_short_history() {
 #[test]
 fn every_short_history_after_a_deletion_settled() {
     let all = |kind| (0..DEVICES).map(move |d| step(kind, d));
-    let before: Vec<Step> = [step(0, 0)].into_iter().chain(all(4)).chain([step(1, 0), step(5, 0)]).chain(all(4)).chain(all(4)).collect();
+    let before: Vec<Step> = [step(0, 0)].into_iter().chain(all(4)).chain([step(1, 0), step(6, 0)]).chain(all(4)).chain(all(4)).collect();
     let cfg = Config { devices: DEVICES, records: 1, ..Config::default() };
     let there = run(&Script { seed: 0, steps: [&[Step::NewDevice, Step::NewDevice, Step::NewDevice], &before[..]].concat() }, &cfg).coverage;
     assert!(there.settled > 0 && there.forgot > 0, "nothing settled or nothing was forgotten");
+    every(&before, len(3));
+}
+
+/// From a record all three have settled, with a field that keeps both values
+#[test]
+fn every_short_history_after_a_write_settled() {
+    let all = |kind| (0..DEVICES).map(move |d| step(kind, d));
+    let before: Vec<Step> = [step(0, 0), step(5, 0)].into_iter().chain(all(4)).chain([step(6, 0)]).chain(all(4)).chain(all(4)).collect();
+    let cfg = Config { devices: DEVICES, records: 1, ..Config::default() };
+    let there = run(&Script { seed: 0, steps: [&[Step::NewDevice, Step::NewDevice, Step::NewDevice], &before[..]].concat() }, &cfg).coverage;
+    assert!(there.settled > 0, "nothing settled");
     every(&before, len(3));
 }
 
