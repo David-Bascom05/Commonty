@@ -892,9 +892,13 @@ fn last_words(t: &T) {
     let mut lost = vec![];
     for (id, field) in [(&page, ".blocks .txt"), (&table, ".dbtable tbody tr input[type=text]")] {
         for round in 0..20u64 {
-            // what stands in the field when the lock comes goes into the address
+            // the page hears of the unlock after the device: once its lock
+            // screen is gone, what stands in the field when the lock comes
+            // goes into the address
             t.eval(&format!(
-                "(async () => {{ history.replaceState(null, '', '#'); const {{ go }} = await import('./app.js'); go('pages', {{ page: {id:?} }});\
+                "(async () => {{ history.replaceState(null, '', '#'); const {{ go }} = await import('./app.js');\
+                   const shut = () => document.body.className === 'frame-locked'; if (shut()) window.__late = (window.__late ?? 0) + 1;\
+                   while (shut()) await new Promise((r) => setTimeout(r, 10)); go('pages', {{ page: {id:?} }});\
                    let f; for (let i = 0; i < 600 && !(f = document.querySelector('.pages-screen ' + {field:?})); i++) await new Promise((r) => setTimeout(r, 50));\
                    f.focus(); let n = 0, all = 'r{round}-';\
                    const stop = () => {{ clearInterval(typing); history.replaceState(null, '', '#' + all); }};\
@@ -916,6 +920,10 @@ fn last_words(t: &T) {
             }
         }
     }
+    t.eval("history.replaceState(null, '', '#late' + (window.__late ?? 0))");
+    let late = || t.app.get_webview_window("main")?.url().ok()?.fragment()?.strip_prefix("late").map(str::to_string);
+    t.wait("the unlocks counted", 60, || late().is_some());
+    mark(&format!("the lock screen still stood just after {} of 40 unlocks, then went", late().unwrap_or_default()));
     if !lost.is_empty() {
         fail(format!("{} of 40 locks lost what was typed last: {}", lost.len(), lost.join("; ")));
     }
