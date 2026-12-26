@@ -10,6 +10,7 @@ import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import * as kicad from "../web/preview/kicad.mjs";
 import * as boards from "../web/preview/boards.mjs";
+import * as robots from "../web/preview/robots.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
@@ -64,6 +65,8 @@ const made = {
   "parts.3mf": parts(),
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
   "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
+  "urdf/arm.urdf": robots.robot(), "urdf/arm2.urdf": robots.robot({ elbow: "0 0 0.26" }), "gone.urdf": Buffer.from('<robot><link name="a"><visual><geometry><mesh filename="nowhere.stl"/></geometry></visual></link></robot>'),
+  "arm_parts/meshes/arm.stl": robots.arm(), "meshes/hand.dae": robots.hand(),
   "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(), "plate.dxf": boards.plate(), "plate2.dxf": boards.plate(boards.pairs(0, "CIRCLE", 8, "OUTLINE", 10, 28, 20, 30, 40, 8)), "cut.dxf": boards.plate().subarray(0, 40),
   "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
   "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
@@ -85,8 +88,9 @@ window.show = async (name, other) => {
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
   const plain = () => el("pre", { text: "the text of " + name });
+  const beside = async (at) => { if (!window.made[at]) throw new Error("no such file"); return window.made[at]; };
   const shapes = (n) => async () => { (window.asked ??= []).push(n); await window.gate; if (n.endsWith(".fg")) { if (window.made[n + " 3D"]) return window.made[n + " 3D"]; throw new Error("Line 2: no c here"); } if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside });
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
@@ -289,6 +293,16 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("cut.kicad_sch");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
+  // a robot, of meshes beside it
+  await p.show("urdf/arm.urdf");
+  hold(await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "foot,upper,lower,hand", `a robot's links ${at}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "330 × 200 × 290 mm", `a robot's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`robot-${width}`), (r, g, bl) => r > 120 && g > 40 && g < 160 && bl < 90) > 0.008, `a robot in its colours ${at}`);
+  await p.show("urdf/arm.urdf", "urdf/arm2.urdf");
+  await p.rest();
+  await p.keep(`robot-change-${width}`);
+  await p.show("gone.urdf");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.includes(\"aren't in this repository\") && p.innerText.endsWith('the text of gone.urdf')"), `a robot without its meshes gives way ${at}`);
   // an assembly: its parts, shown and hidden
   await p.show("stand.step");
   if (coarse) { hold(await p.run("p.querySelector('.pv-list').hidden"), `the parts are closed at first ${at}`); await p.run("[...p.querySelectorAll('c-iconbutton')].at(-1).click()"); }
