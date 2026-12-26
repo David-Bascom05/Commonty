@@ -196,7 +196,8 @@ function sidebar(page) {
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   sectionName = sects.find((x) => x.key === kind)?.label ?? "";
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.(); showList(page); });
+  // the focus without its scrolling on a phone: WebKit would bring the section back into sight after the list
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); page.querySelector(".pw-side c-sidenav")?.focusActive?.({ preventScroll: !wide() }); showList(page); });
   return [nav];
 }
 
