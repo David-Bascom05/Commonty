@@ -14,6 +14,18 @@ export function asked(text, at) {
   return { from: at - query.length - (m[2] === undefined ? 1 : 2), query };
 }
 
+// the word behind a "/" right before the cursor, within a line
+export function commandAsked(text, at) {
+  const m = /[\s(]\/([^\s/]{0,30})$/.exec(text.slice(0, at));
+  return m ? { from: at - m[1].length - 1, to: at, query: m[1] } : null;
+}
+
+// the word behind a ":" right before the cursor, for an emoji
+export function emojiAsked(text, at) {
+  const m = /(?:^|[\s(]):(\p{L}[\p{L}\p{N}_-]{1,30})$/u.exec(text.slice(0, at));
+  return m ? { from: at - m[1].length - 1, to: at, query: m[1].replace(/[_-]/g, " ") } : null;
+}
+
 // the pages for it: titles that begin with the words, then those that hold them
 export function pagesFor(tree, query, most = 8) {
   const q = query.trim().toLowerCase();
@@ -27,7 +39,7 @@ export const inside = (tree, page) => tree.filter((n) => n.parent === page).flat
 
 // what is said once a page is deleted: the pages inside it went along
 export function goneWords(tree, page, title) {
-  const name = title || "Untitled", n = inside(tree, page).length;
+  const name = title || "Untitled", n = inside(tree, page).filter((x) => !x.row).length;
   return n ? `${name} and the ${n === 1 ? "page" : `${n} pages`} inside it are in Deleted` : `${name} is in Deleted`;
 }
 
@@ -36,5 +48,5 @@ export function goneWords(tree, page, title) {
 export function places(tree, page, query = "", most = 50) {
   const n = tree.find((x) => x.id === page), not = new Set([page, n?.parent, ...inside(tree, page).map((x) => x.id)]), q = query.trim().toLowerCase();
   const path = (x) => { const up = tree.find((y) => y.id === x.parent); return up ? [...path(up), up.title || "Untitled"] : []; };
-  return tree.filter((x) => x.section === n?.section && !not.has(x.id) && (x.title || "Untitled").toLowerCase().includes(q)).slice(0, most).map((x) => ({ ...x, in: path(x).join(" / ") }));
+  return tree.filter((x) => x.section === n?.section && !x.row && !not.has(x.id) && (x.title || "Untitled").toLowerCase().includes(q)).slice(0, most).map((x) => ({ ...x, in: path(x).join(" / ") }));
 }
