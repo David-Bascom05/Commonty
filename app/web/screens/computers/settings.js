@@ -202,7 +202,7 @@ function oneAccessTab(c) {
   run();
   return sections(
     section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user))),
-    section("Access key", key, el("p", { className: "cp-quiet", text: "It lets in the key of the device it was made on." })));
+    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "It lets in the key of the device it was made on." })));
 }
 
 export const computerSettings = {
