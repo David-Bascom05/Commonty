@@ -2780,6 +2780,7 @@ fn beside_computers(shared: bool) -> (Engine, Config) {
             kvm: true,
             images: vec!["nixos".into()],
             jobs: Default::default(),
+            size: Default::default(),
         };
         let ask = Ask {
             id: format!("{id:016x}"),

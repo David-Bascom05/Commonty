@@ -318,6 +318,8 @@ pub struct Candidate {
     pub images: Vec<String>,
     /// what CI jobs placed there take, of the same room
     pub jobs: Res,
+    /// the whole machine, as the box reported it; nothing when not known
+    pub size: Res,
 }
 /// Whether a box's release says its room is CI jobs' too. One that does not
 /// is placed on as before: its jobs are not counted against it, nor its
@@ -343,7 +345,21 @@ pub fn size_of(capabilities: &[String]) -> Option<Res> {
     res("box-cpu:", "box-memory:").or_else(|| room_of(capabilities))
 }
 
+/// What a release keeps from computers and servers, and how often it promises
+/// a core (os/services/compute/capability.nix)
+const KEPT_MEMORY: u64 = 4 * GIB;
+const CORES_PROMISED: u64 = 2;
+
 impl Candidate {
+    /// What it will give them once updated, when its release is one of those
+    /// up to 0.47, which gave a quarter (and did not say the machine's size)
+    pub fn once_updated(&self) -> Option<Res> {
+        if self.capabilities.iter().any(|c| c.starts_with("box-memory:")) || self.size.memory == 0 {
+            return None;
+        }
+        Some(Res { cpu_millis: self.size.cpu_millis * CORES_PROMISED, memory: self.size.memory.saturating_sub(KEPT_MEMORY) })
+    }
+
     /// What its release gives computers, if it hosts them
     pub fn capacity(&self) -> Option<Res> {
         room_of(&self.capabilities)
@@ -1108,6 +1124,7 @@ pub(crate) mod tests {
             kvm: true,
             images: vec!["nixos".into()],
             jobs: Res::default(),
+            size: Default::default(),
         }
     }
 

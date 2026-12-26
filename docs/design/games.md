@@ -327,8 +327,9 @@ stays instant.
 - A server that cannot start is refused in numbers, by the controller: what
   it needs, the most free on one of the member's boxes and on one of other
   people's (or what is left of the half rule or of their allowance), and
-  what they can do now: stop something on the box named, choose Any box, or
-  add a larger one. The ribbon keeps the words by its button.
+  what they can do now, where it would help: stop something on the box
+  named, choose Any box, or add a larger one. A box large enough whose older
+  release offers less of itself is named, with that its update helps. The ribbon keeps the words by its button.
 - Opening a game opens the ribbon over the library (David, 2026-12-25: the
   old look, not a card): a 460 px ribbon the full width of the window, the
   450 px rounded cover standing proud of it on the left, the name, a
