@@ -183,6 +183,12 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.saves().update_joined(name, join, change)
     }
+    // these ask no box (saves.rs)
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        self.saves().change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now))
+    }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.saves().update_here(name, join, change) }
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { self.saves().put_stamped(name, bytes).map(Some) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         let stamp = |v: &commonty_storage::VersionId| format!("{}.{}", v.device, v.seq);
         let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(match &c.heads_of(prefix)[..] {
