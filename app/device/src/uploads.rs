@@ -101,7 +101,7 @@ struct Queue {
     pace: VecDeque<(Instant, u64)>,
     dropped: Vec<PathBuf>,
     /// a test holds the look through a folder between two of its files
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     held: tests::Held,
 }
 
@@ -264,7 +264,7 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
             }
         };
         if meta.is_file() {
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             tests::hold(s);
             put(&at, &name, meta.len(), State::Waiting);
         } else if meta.is_dir() {
