@@ -569,7 +569,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             // the question with a PIN goes on waiting until it is right
-            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+            let proof = AGENT_PIN.load(Ordering::SeqCst) || AGENT_CARD.lock().is_ok_and(|c| c.as_ref().is_some_and(|r| r.proof()));
+            if proof && args["action"]["do"] == "answer" {
                 if args["action"]["allow"] == true && args["pin"] != "123456" {
                     return Err("wrong PIN".into());
                 }
