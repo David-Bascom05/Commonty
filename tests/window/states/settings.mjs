@@ -1,0 +1,71 @@
+// Settings' pages and the pages of their own they open, in a real window
+// (tests/window/look.mjs). Network and API keys have files of their own.
+//   node states/settings.mjs <app/web> <chromium> [folder for pictures]
+import { look } from "../look.mjs";
+
+const APP = `(() => {
+  const now = Math.floor(Date.now() / 1000), full = () => window.__mode === "full";
+  const ways = [{ key: "1", name: "Laptop", kind: "device", thisDevice: true, vouched: true }, { key: "2", name: "Pixel", kind: "device", vouched: true }, { key: "3", name: "YubiKey", kind: "security key", vouched: true }, { key: "4", name: "", kind: "password" }];
+  const removals = [{ key: "2222222222", name: "Pixel", asker: "device", by: "Laptop", until: now + 86400 }];
+  window.__asked = [];
+  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, developer: true, signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
+    settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [], homesShort: full() ? 1 : 0,
+    account: { username: "ann", admin: true, vouched: true, ways: full() ? ways : ways.slice(0, 1), removals: full() ? removals : [] } });
+  const box = (key, more) => ({ key, lifecycle: "active", seen: now, owner: "ann", ...more });
+  const answers = {
+    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    my_boxes: () => (full() ? [{ id: "a", name: "home", up: true }, { id: "b", name: "cabin", up: false }] : []),
+    control: (a) => ({ joined: full() ? [box("a1b2c3d4")] : [], adminBoxesKept: null, adminBoxes: { published: false, boxes: full() ? [box("a1b2c3d4"), box("e5f6a7b8", { owner: "bo" })] : [] }, claimTicket: "/home/ann/ticket" })[a.do],
+    admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, ...(full() ? [{ name: "bo", key: "2" }] : [])], invites: full() ? [{ key: "1", email: "sam@example.com", sent: now }] : [] })[a.do],
+    monty: (a) => { window.__asked.push(a); return { on: true, notes: full() ? [{ id: 1, text: "Short answers, and never more than three points in a list unless asked for more" }, { id: 2, text: "Anna is my cousin", new: true }] : [] }; },
+    agent: () => ({ on: true, left: [], services: [{ name: "git", label: "Git", on: true, app: true }], programs: full() ? [{ key: "k", name: "kitty", path: "/usr/bin/kitty", services: ["Git", "Files"], last: now, allowed: true, levels: {} }] : [] }),
+    storage_usage: () => ({ used: 4.1e9, limit: 189e9 }),
+    manage: () => ({ recovery: "CRK1-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", check: [1, 4] }),
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "status") return Promise.resolve(status());
+    if (["my_boxes", "control", "admin", "monty", "agent", "storage_usage", "manage"].includes(name)) {
+      if (window.__mode === "refused") return Promise.reject("the disk does not answer");
+      if (window.__mode === "waiting") return new Promise(() => {});
+    }
+    return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
+  } } };
+})();`;
+
+const tab = (key, says, press = "") => [key, "settings", { tab: key }, press, says];
+const form = (screen, says = {}, params = {}) => [screen, screen, params, "", says];
+
+// the parts of a form stand apart: none touches the next (the recovery
+// key's pages had none between them)
+const TOUCH = `(() => {
+  const parts = [...document.querySelectorAll(".flow .card-in :is(c-field, c-pin, c-button, c-notice, c-codebox, h1, h2, p)")].filter((e) => e.checkVisibility() && e.offsetHeight && !e.parentElement.closest("c-field, c-pin, c-button, c-notice, c-codebox"));
+  const at = parts.map((e) => e.getBoundingClientRect());
+  return at.slice(1).flatMap((r, i) => (r.top >= at[i].bottom - 1 && r.top - at[i].bottom < 6 ? [parts[i].localName + " touches " + parts[i + 1].localName] : []));
+})()`;
+
+const FORMS = ["addPasskey", "addKey", "password", "replaceRecovery", "askRecovery", "finishAskRecovery", "checkRecovery", "finishRecovery", "renewRecovery", "changePin", "devOn", "closeAccount"];
+
+await look({
+  app: APP,
+  views: [
+    tab("account", { full: [["Signing in", true], ["YubiKey", true], ["Removals waiting", true]], empty: [["Set", true], ["Removals waiting", false]] }),
+    ...FORMS.map((f) => form(f)),
+    ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
+  ],
+  also: async (p, mode) => {
+    if (mode !== "full") return [];
+    const found = [];
+    for (const [screen, params] of [...FORMS.map((f) => [f, {}]), ["decideRemoval", { key: "2222222222" }]]) {
+      await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); })`);
+      await p.until("document.querySelector('.flow .card-in')", screen);
+      for (const w of await p.run(TOUCH)) found.push(`${screen}: ${w}`);
+    }
+    // the new recovery key, once the old one is typed, and its check
+    await p.run(`import("./app.js").then((m) => { m.go("replaceRecovery"); })`);
+    await p.until("document.querySelector('#current-recovery input')", "the recovery key's field");
+    await p.run("(() => { for (const [id, v] of [['current-recovery', 'CRK1-AAAAA'], ['again', '123456']]) { const i = document.querySelector('#' + id + ' input'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } document.querySelector('#current-recovery').closest('form').requestSubmit(); })()");
+    await p.until("document.querySelector('.flow c-codebox')", "the new recovery key");
+    for (const w of await p.run(TOUCH)) found.push(`the new recovery key: ${w}`);
+    return found;
+  },
+});
