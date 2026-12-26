@@ -9,6 +9,9 @@ mod music_cast_serve;
 mod music_folders;
 mod music_lookup;
 mod music_network;
+// the phone's own controls: a computer has none
+#[cfg(any(test, target_os = "android"))]
+mod music_phone;
 mod music_podcast;
 mod music_queue;
 // they stand on the test device, which is unix-only

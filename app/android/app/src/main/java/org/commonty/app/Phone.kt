@@ -376,11 +376,34 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // Music's controls (Media.kt): the queue's songs, a cover of theirs, and
+    // a look at the player when something of it changed
+    @JvmStatic
+    fun mediaQueue(context: Context, songs: String): String =
+        try {
+            JSONObject().put("have", Media.queue(context, songs)).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    @JvmStatic
+    fun mediaCover(context: Context, art: String, @Suppress("UNUSED_PARAMETER") mime: String, bytes: ByteArray): String {
+        Media.cover(context, art, bytes)
+        return ok()
+    }
+
+    @JvmStatic
+    fun mediaLook(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        Media.look(context)
+        return JSONObject().put("told", Media.songs.isNotEmpty()).toString()
+    }
+
     // The app closes itself (hooks.rs, end_app). The window goes first: a
     // process that ends with one in front is started again by the system
     @JvmStatic
     fun leave(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         context.stopService(Intent(context, UnlockedService::class.java))
+        context.stopService(Intent(context, MediaService::class.java))
         MainActivity.activity()?.let { a ->
             val gone = java.util.concurrent.CountDownLatch(1)
             a.runOnUiThread {

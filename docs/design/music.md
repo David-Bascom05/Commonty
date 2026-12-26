@@ -633,6 +633,13 @@ one's keys.
   Kotlin in the app, with a `mediaPlayback` foreground service while playing,
   passing each press to the Rust player; no Media3 (David, 2026-12-26). The
   lock screen and Bluetooth (AVRCP) controls come with the session.
+  The service (`Media.kt`) is told the queue's titles, artists and covers
+  while Commonty is unlocked, keeps them in memory only, and forgets them
+  when the queue ends or a lock drops it. It asks the player what plays once
+  a second while it plays, and at each press. Paused for ten minutes, it is
+  no longer a foreground service: its notification stays, and Android may
+  stop the app. Music pauses for a call, for another app's sound and when
+  the headphones come out; after a call it plays on.
   Its browse tree (recent, playlists, albums, artists, podcasts, radio)
   serves Android Auto; it reads only the device's sealed index, and
   answers "Unlock Commonty on the phone" while locked beyond the queue.
@@ -1314,9 +1321,8 @@ pull request), **in main**.
      account; Android Auto lists it with its developer setting on.
    - Stands on: the app's Kotlin beside its other services
      (`app/android`), and `OfflineFile` in the store.
-   - State: not begun. First a test on the emulator: whether Android stops
-     the music after the lock today, which is only known from reading the
-     code.
+   - State: the controls are built (`Media.kt`, `music_phone.rs`), not yet
+     tried on a phone or an emulator. The car's screen is not begun.
 3. **A family's library.**
    - Does: an organisation has a music library, played and added to by its
      members; playlists, stars and history stay each person's own.

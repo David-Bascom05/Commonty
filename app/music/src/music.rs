@@ -174,6 +174,25 @@ fn player_slot() -> &'static Mutex<Option<Arc<Player>>> {
     P.get_or_init(Default::default)
 }
 
+/// The player there is, for the phone's controls (music_phone.rs).
+#[cfg(target_os = "android")]
+pub(crate) fn the_player() -> Option<Arc<Player>> { player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+/// The queue's songs in the words the phone shows; none when Commonty is locked.
+#[cfg(target_os = "android")]
+pub(crate) fn songs_for_the_phone(s: &commonty_app_device::sitting::Sitting, queue: &[TrackRef]) -> Option<Vec<Value>> {
+    let o = opened(s.device()).ok()?;
+    let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+    Some(crate::music_phone::songs(&lib, queue, &|id| crate::music_podcast::who(id, s)))
+}
+
+/// A cover by the name the window has for it.
+#[cfg(target_os = "android")]
+pub(crate) fn cover_for_the_phone(device: &Device, art: &str) -> Option<Vec<u8>> {
+    let token = opened(device).ok()?.token.clone();
+    device.music_art(&if art.starts_with("mr/") { format!("/{token}/{art}") } else { format!("/{token}/mu/{art}") }).ok()
+}
+
 /// Why nothing plays, in the words the player shows when no sound output opened.
 fn no_output(detail: &str) -> String {
     let how = if cfg!(target_os = "linux") { " Music plays through ALSA: with PipeWire or PulseAudio the ALSA plug-in has to be installed (pipewire-alsa, or pulseaudio's ALSA plug-in) and a sound device present." } else { "" };
@@ -274,6 +293,8 @@ pub fn forget(device: &Device) {
     if let Some(p) = &player { lock_player(p, lib); }
     // the Subsonic server keeps the queue's tracks kept whole while that queue is alive, and lets the library go
     crate::music_server::locked(device, &queued, player.as_ref().map(|p| p.alive()));
+    #[cfg(target_os = "android")]
+    crate::music_phone::look();
 }
 
 fn now_ms() -> u64 {
@@ -376,6 +397,8 @@ fn keep_while_playing(sitting: &commonty_app_device::sitting::Sitting, look_ms: 
         // asked first, so that the pause this ends at is saved
         let plays = playing();
         save_queue_state(s.device(), s, every_ms);
+        #[cfg(target_os = "android")]
+        crate::music_phone::show(s);
         if !plays {
             s.memory(|k: &mut QueueKept| k.watched = false);
             // played again just now: this one goes on, unless another began
@@ -400,6 +423,8 @@ pub fn revoked() {
     crate::music_server::revoked();
     crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
     if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.lock_out(); }
+    #[cfg(target_os = "android")]
+    crate::music_phone::look();
 }
 
 /// Commonty locked. A queue whose every track is kept whole on this device
@@ -443,7 +468,7 @@ fn keep_queue(on: &Device, lib: Arc<RwLock<Music>>, ids: Vec<String>) {
 
 // ---- what the window sees ----------------------------------------------
 
-fn text_of(t: &Tags) -> (String, String, String) {
+pub(crate) fn text_of(t: &Tags) -> (String, String, String) {
     (t.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled".into()), t.artists.join(", "), t.album.clone().unwrap_or_default())
 }
 
@@ -1577,6 +1602,8 @@ impl MusicExt for Device {
             _ => Err("no such action".into()),
         };
         save_queue_state(self, &sitting, crate::music_queue::EVERY_MS);
+        #[cfg(target_os = "android")]
+        crate::music_phone::show(&sitting);
         keep_while_playing(&sitting, crate::music_queue::LOOK_MS, crate::music_queue::EVERY_MS);
         out
     }
@@ -1992,6 +2019,60 @@ pub(crate) mod tests {
         r.set_queue(queue(&done.added), 0).unwrap();
         lock_player(&r, None);
         assert!(r.status().locked && r.status().track.is_none());
+    }
+
+    // the lock screen's controls: the queue's songs in words, and presses that
+    // work within it, Commonty locked or not; a dropped queue leaves nothing
+    #[test]
+    fn the_phones_controls_show_and_work_the_queue_and_nothing_else() {
+        use crate::music_phone::{now, press, songs};
+        use commonty_music_store::CacheAsk;
+        let (d, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for (n, a) in [("The Low Tide Choir - Harbour Lights.wav", 0.05), ("Rope.wav", 0.09), ("Unplayed.wav", 0.2)] { std::fs::write(src.path().join(n), wav(8000, 8, a)).unwrap(); }
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        let id = |title: &str| lib.read().unwrap().tracks().find(|t| text_of(&t.tags()).0 == title).unwrap().id.clone();
+        assert_eq!(done.added.len(), 3, "{done:?}");
+        let refs = [TrackRef::new(ME, &id("Harbour Lights")), TrackRef::new(ME, &id("Rope"))];
+        for r in &refs {
+            let mut m = lib.write().unwrap();
+            let o = m.cache_start(&*mem, &r.id, Quality::Original, 1, 1 << 30, CacheAsk::default()).unwrap().unwrap();
+            let mut i = 0;
+            while !m.download_part(&*mem, &o, i).unwrap() { i += 1; }
+        }
+        // the queue's songs only; one of nobody's library is left out
+        let shown = songs(&lib.read().unwrap(), &[refs[0].clone(), TrackRef::new("someone", "x"), refs[1].clone()], &|_| None);
+        assert_eq!(shown.iter().map(|s| (s["title"].as_str().unwrap(), s["artist"].as_str().unwrap())).collect::<Vec<_>>(), [("Harbour Lights", "The Low Tide Choir"), ("Rope", "")]);
+        // nothing plays: nothing to show, and a press does nothing
+        assert_eq!(now(None), json!({}));
+        press(None, "play", 0);
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        assert_eq!(now(Some(&p)), json!({}));
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
+        p.set_queue(LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false, ready: None }, &refs).unwrap(), 0).unwrap();
+        clock.run_ms(300);
+        let at = || { let v = now(Some(&p)); (v["id"].as_str().map(str::to_string), v["playing"].as_bool()) };
+        let named = |i: usize| shown[i]["id"].as_str().map(str::to_string);
+        assert_eq!(at(), (named(0), Some(true)));
+        for locked in [false, true] {
+            if locked { lock_player(&p, Some(lib.clone())); }
+            press(Some(&p), "pause", 0);
+            assert_eq!(at().1, Some(false), "locked: {locked}");
+            press(Some(&p), "play", 0);
+            press(Some(&p), "next", 0);
+            assert_eq!(at(), (named(1), Some(true)), "locked: {locked}");
+            press(Some(&p), "previous", 0);
+            assert_eq!(at().0, named(0), "locked: {locked}");
+            press(Some(&p), "seek", 4_000);
+            assert!((4_000..5_000).contains(&now(Some(&p))["ms"].as_u64().unwrap()), "locked: {locked}");
+            // not a control: no way out of the queue
+            press(Some(&p), "clear", 0);
+            assert_eq!(at().0, named(0), "locked: {locked}");
+        }
+        p.lock_out();
+        assert_eq!(now(Some(&p)), json!({}));
     }
 
     // a queue that played out while locked comes back at its first song,
