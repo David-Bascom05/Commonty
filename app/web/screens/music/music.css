@@ -208,13 +208,13 @@ button.mu-hubcover { cursor: pointer; }
 .mu-hubcover .mu-art b { font-size: var(--t-xl); padding: 20px; }
 .mu-hubnames { display: flex; align-items: center; gap: 12px; width: 100%; }
 .mu-hubnames > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 4px; color: var(--mu-muted); }
-.mu-hubnames h1 { max-width: 100%; margin: 0; color: var(--mu-ink); font-size: var(--t-lg); line-height: 1.2; font-weight: 800; }
+.mu-hubnames h1 { max-width: 100%; margin: 0; color: var(--mu-ink); font-size: var(--t-xl); line-height: 1.2; font-weight: 800; }
 .mu-hubnames h1 .mu-lead { white-space: normal; overflow-wrap: anywhere; }
 .mu-hub .mu-lead.of { display: block; }
 .mu-hub .mu-from { justify-self: start; padding: 0; }
 .mu-hubmore { display: grid; gap: 28px; min-width: 0; }
 .mu-hubpart { min-width: 0; }
-.mu-hubpart h2 { margin: 0 0 8px; padding: 0 8px; font-size: 18px; font-weight: 800; }
+.mu-hubpart h2 { margin: 0 0 8px; padding: 0 8px; font-size: var(--t-lg); font-weight: 800; }
 .mu-hubpart > div { display: grid; }
 .mu-hubpart .mu-q .mu-qp { color: var(--mu-soft); }
 .mu-hublyrics > div { position: relative; max-height: 260px; overflow-y: auto; gap: 8px; padding: 0 8px; }
