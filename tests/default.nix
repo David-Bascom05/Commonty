@@ -1235,7 +1235,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home
