@@ -635,6 +635,12 @@ impl Syncing<'_> {
             for b in &able {
                 self.pull(*b)?;
             }
+            // what it sent before it had read what is first to be read can never
+            // count: made again in a new log, on top of that
+            if listed && self.tried() > 0 && self.replica.shut_out(&self.replica.log) {
+                let counts = self.replica.applied().get(&self.replica.log).map_or(0, |h| h.count);
+                self.note_fork(counts)?;
+            }
             // a pull may find only now that a copy wrote on: dealt with at once
             if moved || self.fork().is_none() || !listed {
                 links = before;
@@ -649,7 +655,7 @@ impl Syncing<'_> {
         }
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
-        if self.replica.stuck() {
+        if self.replica.stuck() && self.tried() == 0 {
             let dir = self.keys.log_dir(&self.replica.log);
             if self.away(|| able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty())))? {
                 self.rewrite_own()?;
@@ -912,10 +918,19 @@ impl Syncing<'_> {
         // the checkpoint being agreed, if this device has none yet to agree to
         let name = self.candidate_name();
         let applied: u64 = self.replica.applied().values().map(|h| h.count).sum();
-        let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX));
+        let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX && !self.replica.contested()));
         if !seen && !self.replica.owes_ack() && self.admitted() && self.listed() {
             if let Some((manifest, _)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
                 let agreed = self.replica.verify_manifest(&manifest);
+                // of two agreed to apart, all go over to the lower: it takes the
+                // other's place
+                if !agreed && self.replica.stands_before(&manifest) {
+                    if let Some(own) = self.replica.next_checkpoint() {
+                        let sealed = self.keys.seal_as(&name, &own.manifest()).ok_or(Error::Keys)?;
+                        self.away(|| b.delete(&name))?;
+                        self.put_once(b, &name, &sealed)?;
+                    }
+                }
                 self.examined = Some((name, if agreed { u64::MAX } else { applied }));
             }
         }

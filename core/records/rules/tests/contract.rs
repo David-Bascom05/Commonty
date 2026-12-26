@@ -1,5 +1,5 @@
 //! The promises the core relies on.
-use commonty_records_rules::{leave, may_forget, most_num, saw_all, Agreed, Cut, Leaving, Need, MOST_STEP};
+use commonty_records_rules::{leave, may_forget, may_switch, most_num, saw_all, Agreed, Cut, Leaving, Need, Vote, MOST_STEP};
 
 #[test]
 fn the_rules_at_their_edges() {
@@ -11,6 +11,11 @@ fn the_rules_at_their_edges() {
     assert!(!may_forget(&[Cut { covered: 1, counted: 2 }], &[open(5, 4)]));
     assert!(!may_forget(&[], &[open(4, 4)]));
     assert!(!may_forget(&[], &[open(u64::MAX, u64::MAX)]));
+    let vote = |held, other| Vote { held, other };
+    assert!(may_switch(true, &[vote(true, false), vote(false, true)]));
+    assert!(!may_switch(false, &[vote(false, true)]));
+    // whoever agreed to both may have made the first whole
+    assert!(!may_switch(true, &[vote(true, true), vote(true, false), vote(false, false)]));
     let left = |ends, sent, tried, whole| {
         let l = leave(Leaving { ends, sent, tried, whole });
         (l.from, l.sure)

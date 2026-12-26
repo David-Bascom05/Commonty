@@ -377,7 +377,9 @@ impl Syncing<'_> {
         }
         // or else two batches stand at the next number: neither counts, and
         // what each copy wrote from there on is its own to make again
-        if head.count < at.keys().next_back().map_or(0, |n| n + 1) && at.get(&head.count).is_none_or(|held| *held < 2) {
+        // nor does one that can never count, or any after it
+        let ends = at.get(&head.count).is_some_and(|held| *held >= 2) || self.replica.shut_out(&log);
+        if head.count < at.keys().next_back().map_or(0, |n| n + 1) && !ends {
             return Ok(false);
         }
         self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })

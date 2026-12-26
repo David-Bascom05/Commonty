@@ -32,6 +32,7 @@ crate::access: impl Access
 crate::access: impl Access :: pub fn admit(&mut self, log: LogId, start: Vec<(LogId, u64)>)
 crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Hash)>
 crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
+crate::access: impl Access :: pub fn named(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
@@ -159,6 +160,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> 
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn contested(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
@@ -182,6 +184,8 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut 
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn shut_out(&self, log: &LogId) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stands_before(&self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)

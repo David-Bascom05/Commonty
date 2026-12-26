@@ -1,6 +1,6 @@
 //! One device's copy of a store: the batches it holds above its last settled
 //! checkpoint, the cells they fold into, and its own log.
-use commonty_records_rules::{self as rules, Cut, Need};
+use commonty_records_rules::{self as rules, Cut, Need, Vote};
 use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_MEMBER, MOST_NAME};
 use crate::checkpoint::{self, PageStore};
 use crate::checkpoint::{count, Checkpoint, Frontier, Head};
@@ -766,10 +766,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// the run's first order number. False where nothing was joined.
     pub fn gather(&mut self, from: u64) -> bool {
         let under = |c: &Checkpoint| count(&c.frontier, &self.log);
-        // nor under what another's batch applied here says it had seen: with
+        // nor under what another's batch applied here, or the list of writers,
+        // says is to be seen: with
         // fewer, that one would wait for changes that wait for it
         let claimed = self.fold.seen.iter().filter(|(log, _)| **log != self.log).flat_map(|(_, seen)| seen).filter(|(log, _)| *log == self.log).map(|(_, c)| *c).max().unwrap_or(0);
-        let from = from.max(under(&self.base.checkpoint)).max(self.candidate.as_ref().map_or(0, |c| under(&c.1))).max(claimed);
+        let from = from.max(under(&self.base.checkpoint)).max(self.candidate.as_ref().map_or(0, |c| under(&c.1))).max(claimed).max(self.access.named(&self.log));
         let applied = count(&self.fold.applied, &self.log);
         if self.broken() || self.stuck() || applied <= from.saturating_add(1) || self.access.upto(&self.log) != u64::MAX {
             return false;
@@ -954,25 +955,73 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// A checkpoint of everything applied, to be agreed by every writer
     pub fn make_checkpoint(&mut self) -> Option<Checkpoint> {
         let cp = self.next_checkpoint()?;
-        self.take_candidate(cp.clone());
+        self.offered(cp.clone());
         Some(cp)
     }
 
     /// The same, not agreed to yet: it is once a box took it
     /// ([`Replica::offered`]), for another writer's may be there first
     pub fn next_checkpoint(&self) -> Option<Checkpoint> {
-        self.checkpoint_of(&self.fold)
+        match self.voted() {
+            // agreed to already: a box may have lost it
+            Some((_, cp)) => Some(cp.clone()),
+            None => self.checkpoint_of(&self.fold),
+        }
+    }
+
+    /// The checkpoint this log has agreed to after the settled one, in a batch
+    fn voted(&self) -> Option<&(Hash, Checkpoint)> {
+        let mut own = self.held.range((self.log, 0)..=(self.log, u64::MAX)).flat_map(|(_, v)| v);
+        self.candidate.as_ref().filter(|(id, cp)| cp.access == self.access.version && cp.after == self.base.id && own.any(|h| h.batch.ack == Some(*id)))
+    }
+
+    /// Whether this log may agree to the checkpoint `id`: to one after each
+    /// settled one, or two could be settled that no later one follows
+    fn may_agree(&self, id: &Hash) -> bool {
+        let Some((held, _)) = self.voted() else { return true };
+        let none = BTreeMap::new();
+        let (to_held, to_other) = (self.fold.acks.get(held).unwrap_or(&none), self.fold.acks.get(id).unwrap_or(&none));
+        let votes: Vec<Vote> = self.access.open().map(|log| Vote { held: to_held.contains_key(log) || *log == self.log, other: to_other.contains_key(log) }).collect();
+        held == id || rules::may_switch(id < held, &votes)
+    }
+
+    /// Whether an open writer agreed to another checkpoint than this log did:
+    /// what the boxes offer is to be looked at again
+    pub fn contested(&self) -> bool {
+        let Some((held, _)) = self.voted() else { return false };
+        let to_held = self.fold.acks.get(held);
+        self.fold.acks.iter().filter(|(id, _)| *id != held && Some(**id) != self.base.id).flat_map(|(_, by)| by.keys()).any(|log| self.access.upto(log) == u64::MAX && to_held.is_none_or(|by| !by.contains_key(log)))
+    }
+
+    /// Whether the checkpoint this log agreed to belongs in the place of the
+    /// one offered: of two, all go over to the lower
+    pub fn stands_before(&self, manifest: &[u8]) -> bool {
+        let same_place = Checkpoint::decode_manifest(manifest).is_some_and(|cp| cp.access == self.access.version && cp.after == self.base.id);
+        same_place && self.voted().is_some_and(|(held, _)| *held < hash(manifest))
+    }
+
+    /// Whether the next batch of `log` can never count, here or anywhere: it
+    /// had not seen what was first to be seen, and some of that is forgotten.
+    /// So of a device that joined while the boxes had lost the store
+    pub fn shut_out(&self, log: &LogId) -> bool {
+        let Some(held) = self.chosen(log, count(&self.fold.applied, log)) else { return false };
+        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+        !self.saw_all(&held.batch, floor) || !self.saw_all(&held.batch, self.access.start(log).iter().copied())
     }
 
     /// Agrees to one of [`Replica::next_checkpoint`], unless what it stands on
     /// changed meanwhile
     pub fn offered(&mut self, cp: Checkpoint) {
-        if cp.access == self.access.version && cp.after == self.base.id {
+        if cp.access == self.access.version && cp.after == self.base.id && self.may_agree(&cp.id()) {
             self.take_candidate(cp);
         }
     }
 
     fn take_candidate(&mut self, cp: Checkpoint) {
+        // said once is enough
+        if self.voted().is_some_and(|(id, _)| *id == cp.id()) {
+            return;
+        }
         // the pages it names, on disk before it
         if self.pages.sync().is_err() {
             self.broken = true;
@@ -993,8 +1042,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// The same from the manifest alone, which names every page by its hash
     pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool {
         let Some(cp) = Checkpoint::decode_manifest(manifest) else { return false };
-        if cp.access != self.access.version || cp.after != self.base.id || !self.ahead_of_base(&cp.frontier) {
+        if cp.access != self.access.version || cp.after != self.base.id || !self.ahead_of_base(&cp.frontier) || !self.may_agree(&hash(manifest)) {
             return false;
+        }
+        if self.voted().is_some_and(|(id, _)| *id == hash(manifest)) {
+            return true;
         }
         // what is applied here is what it names: no second fold is needed
         let own = if self.fold.applied == cp.frontier {

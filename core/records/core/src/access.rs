@@ -64,6 +64,10 @@ impl Access {
     pub fn start(&self, log: &LogId) -> &[(LogId, u64)] {
         self.starts.get(log).map_or(&[], Vec::as_slice)
     }
+    /// How much of `log` some writer must have seen before its first write
+    pub fn named(&self, log: &LogId) -> u64 {
+        self.starts.values().flatten().filter(|(of, _)| of == log).map(|(_, count)| *count).max().unwrap_or(0)
+    }
     /// The logs that may still write
     pub fn open(&self) -> impl Iterator<Item = &LogId> {
         self.logs.iter().filter(|(_, cut)| cut.is_none()).map(|(log, _)| log)

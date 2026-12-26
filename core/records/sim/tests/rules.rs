@@ -493,3 +493,88 @@ fn nobody_writes_another_ones_count() {
     let (_, held) = a.cells().record("t", &R).into_iter().find(|(k, _)| k.member == A).unwrap();
     assert_eq!(held.last().unwrap().bytes, 7u64.to_le_bytes());
 }
+
+/// Two devices offer a checkpoint apart, and each agrees to its own first: all
+/// settle one of them, and no device ever the other
+#[test]
+fn two_checkpoints_agreed_apart_settle_as_one() {
+    let mut firsts = std::collections::BTreeSet::new();
+    for more in 0..8 {
+        let acc = access(&[A, B, C]);
+        let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+        put(&mut a, "f", "a");
+        put(&mut b, "g", &format!("b{more}"));
+        let of_a = a.make_checkpoint().unwrap();
+        let of_b = b.make_checkpoint().unwrap();
+        a.write(Vec::new(), 0).unwrap();
+        b.write(Vec::new(), 0).unwrap();
+        // a third that hears of either first
+        give(if more % 2 == 0 { &a } else { &b }, &mut c);
+        for cp in [&of_a, &of_b] {
+            if !c.owes_ack() {
+                c.verify(cp);
+            }
+        }
+        c.write(Vec::new(), 0).unwrap();
+        let mut settled = std::collections::BTreeSet::new();
+        for _ in 0..6 {
+            exchange(&mut a, &mut b);
+            exchange(&mut b, &mut c);
+            exchange(&mut a, &mut c);
+            for d in [&mut a, &mut b, &mut c] {
+                settled.extend(d.settled().map(|c| c.id()));
+                for cp in [&of_a, &of_b] {
+                    if d.settled().is_none() && !d.owes_ack() {
+                        d.verify(cp);
+                    }
+                }
+                if d.owes_ack() {
+                    d.write(Vec::new(), 0).unwrap();
+                }
+            }
+        }
+        assert_eq!(settled.len(), 1, "with {more}");
+        firsts.insert(settled.contains(&of_a.id()));
+    }
+    assert_eq!(firsts.len(), 2, "either is the lower at times");
+}
+
+/// A writer who joined unseen by a store that had cleaned up: what it wrote
+/// can never count there, and that is said
+#[test]
+fn what_had_not_seen_the_forgotten_is_shut_out() {
+    let mut acc = access(&[A]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "x");
+    a.write(vec![set("t", R, "deleted", Kind::Latest, b"", Some(&[1]))], 0).unwrap();
+    for _ in 0..2 {
+        a.make_checkpoint().unwrap();
+        a.write(Vec::new(), 0).unwrap();
+    }
+    assert!(!a.settled().unwrap().floor.is_empty());
+    acc.admit(B, Vec::new());
+    let mut b = device(B, &acc);
+    put(&mut b, "g", "y");
+    a.set_access(acc);
+    assert!(!a.shut_out(&B));
+    for (l, n, bytes) in b.batches() {
+        a.receive(l, n, bytes);
+    }
+    assert!(a.shut_out(&B) && value(&a, "g").is_none());
+}
+
+/// What the list of writers says a new one is to see first is not joined into
+/// fewer: it would wait for a batch that never comes
+#[test]
+fn what_a_new_writer_waits_for_is_not_joined() {
+    let mut acc = access(&[A]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "x");
+    put(&mut a, "g", "y");
+    acc.admit(B, vec![(A, 2)]);
+    a.set_access(acc.clone());
+    a.gather(0);
+    let mut b = device(B, &acc);
+    give(&a, &mut b);
+    put(&mut b, "h", "z");
+}

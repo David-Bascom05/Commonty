@@ -240,7 +240,7 @@ impl World {
         }
         if broken {
             self.fail(format!("device {i} {when}: cannot read its own pages"));
-        } else if !self.as_should(&got, &want) {
+        } else if !self.as_should(i, &got, &want) {
             self.fail(format!("device {i} {when}: {}", differs(&got, &want)));
         }
     }
@@ -248,7 +248,8 @@ impl World {
     /// The same, but for a record that was put back: a clean-up may have
     /// forgotten what of it had been written without knowing it was back, each
     /// time it was
-    fn as_should(&self, got: &model::View, want: &model::View) -> bool {
+    fn as_should(&self, i: usize, got: &model::View, want: &model::View) -> bool {
+        let r = &self.people[i].replica;
         if self.restored.is_empty() {
             return got == want;
         }
@@ -264,7 +265,16 @@ impl World {
             g == w || self.restored.contains(&k.1) && {
                 let refs = |v: &[model::Held]| v.iter().map(|h| (h.at, h.bytes.clone())).collect::<Vec<_>>();
                 let (g, w) = (refs(g), refs(w));
-                g.iter().all(|v| w.contains(v)) && w.iter().all(|v| g.contains(v) || !knew(&k.1, &v.0))
+                // what stands where a later one was forgotten: the latest of
+                // those whose writers knew
+                let applied = |b: &&Batch| b.n < r.applied().get(&b.log).map_or(0, |h| h.count);
+                let known: Vec<Batch> = self.written.iter().chain(&self.lies).filter(applied).map(|b| {
+                    let at = OpRef { log: b.log, n: b.n, index: 0 };
+                    Batch { ops: b.ops.iter().map(|o| if o.record != k.1 || knew(&k.1, &at) { o.clone() } else { Op { record: [0; 16], ..o.clone() } }).collect(), ..b.clone() }
+                }).collect();
+                let known = model::all(known.iter(), r.access());
+                let stands = known.get(k).map_or_else(Vec::new, |v| refs(v));
+                g.iter().all(|v| w.contains(v) || stands.contains(v)) && w.iter().all(|v| g.contains(v) || !knew(&k.1, &v.0))
             }
         })
     }
@@ -341,6 +351,14 @@ impl World {
         if p.replica.disk.died() {
             return;
         }
+        // what it sent can never count: it joins again
+        let p = &self.people[i];
+        let own = p.replica.log;
+        if self.access.upto(&own) == u64::MAX && p.replica.shut_out(&own) && !p.failing {
+            let head = p.replica.applied().get(&own).copied().unwrap_or_default();
+            self.access.remove(own, head.count, head.last);
+            self.rejoin(i);
+        }
         self.send(i, at);
         if self.people[i].replica.disk.died() {
             return;
@@ -349,8 +367,10 @@ impl World {
         let b = &mut self.boxes[at];
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if let Some(manifest) = b.candidates.get(&key) {
-            if !p.replica.owes_ack() {
-                p.replica.verify_manifest(manifest);
+            if !p.replica.owes_ack() && !p.replica.verify_manifest(manifest) && p.replica.stands_before(manifest) {
+                if let Some(own) = p.replica.next_checkpoint() {
+                    b.candidates.insert(key, own.manifest());
+                }
             }
         }
         let owes = p.replica.owes_ack();
@@ -783,7 +803,7 @@ impl World {
             if let Some(first) = first.as_ref().filter(|f| **f != got) {
                 self.fail(format!("device {i} and another at the end: {}", differs(&got, first)));
             }
-            if !self.as_should(&got, &want) {
+            if !self.as_should(i, &got, &want) {
                 self.fail(format!("device {i} at the end: {}", differs(&got, &want)));
             }
         }

@@ -124,6 +124,34 @@ pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool {
 /// The most one writer's batch may add to the order
 pub const MOST_STEP: u64 = 1 << 20;
 
+/// What one open writer agreed to, of two checkpoints after the same one
+#[derive(Clone, Copy)]
+pub struct Vote {
+    /// to the one this writer agreed to
+    pub held: bool,
+    /// to the other
+    pub other: bool,
+}
+
+/// Whether a writer that agreed to one checkpoint may agree to another in its
+/// place: only to a lower one (`lower`, by their hashes), and only once an open
+/// writer has agreed to that one and never to the first. That writer never
+/// will, for it would have to go up: so the first can never be agreed by all,
+/// and two are never settled after the same one
+pub fn may_switch(lower: bool, votes: &[Vote]) -> bool {
+    if !lower {
+        return false;
+    }
+    let mut i = 0;
+    while i < votes.len() {
+        if votes[i].other && !votes[i].held {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// What a writer had seen, as far as it counts, added to `total`
 fn add_seen(total: u64, seen: &[Need]) -> u64 {
     let mut total = total;
