@@ -822,7 +822,7 @@ function file(p, host, root) {
       };
       // a file with a viewer of its own (app/web/shared/preview), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -900,7 +900,7 @@ function commit(p, host, root) {
           const plain = () => el("c-diff", { file: f }), at = (id, path, shapes) => () => host.data.bytes(p.repo, id, path, shapes);
           return (p.owner === host.me?.() ? host.changed : null)?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
             old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path),
-            shapes: { old: at(c.parents?.[0], f.oldPath ?? f.path, true), now: at(c.id, f.path, true) } }) ?? plain();
+            shapes: { old: at(c.parents?.[0], f.oldPath ?? f.path, true), now: at(c.id, f.path, true) }, beside: (path, side) => at(side === "old" ? c.parents[0] : c.id, path)() }) ?? plain();
         }),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
