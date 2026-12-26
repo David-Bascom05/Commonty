@@ -16,6 +16,7 @@ crate: pub mod handoff
 crate: pub mod margin
 crate: pub mod memory
 crate: pub mod memory_pass
+crate: pub mod named
 crate: pub mod org
 crate: pub mod persist
 crate: pub mod persona
@@ -397,6 +398,7 @@ crate::memory_pass: impl MemberMessages
 crate::memory_pass: impl MemberMessages :: pub fn new(messages: impl IntoIterator<Item = String>) -> MemberMessages
 crate::memory_pass: pub fn run(backend: &dyn Generate, memory: &mut Memory, messages: &MemberMessages, chat: &str, now: u64) -> usize
 crate::memory_pass: pub struct MemberMessages(Vec<String>)
+crate::named: pub fn named(reg: &Registry, message: &str) -> Option<Decision>
 crate::org: #[derive(Clone, Debug, Default)] pub struct OrgPolicy
 crate::org: #[derive(Clone, Debug, Default)] pub struct OrgPolicy :: pub monty_off: bool
 crate::org: #[derive(Clone, Debug, Default)] pub struct OrgPolicy :: pub navigation_only: bool
@@ -654,6 +656,7 @@ crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Param :: pub name: String
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Param :: pub ty: ParamType
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place
+crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub aliases: Vec<String>
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub description: String
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub id: String
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub title: String

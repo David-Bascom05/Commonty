@@ -6,8 +6,13 @@
 // monty.md). Text from Monty is drawn with textContent only.
 
 import { el, icon } from "../kit/dom.js";
-import { empty, member, applyAll, chip } from "./model.js";
+import { empty, member, guided, applyAll, chip } from "./model.js";
 import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
+import { helps } from "./help.js";
+import { runnable, stops, label, here, offered, ring } from "./tours.js";
+import { findControl } from "../kit/monty.js";
+import { guides } from "../screens/docs/stub.js";
+import { unpack } from "../screens/docs/guide.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 const touch = () => window.matchMedia?.("(pointer: coarse)").matches === true;
@@ -15,6 +20,8 @@ const touch = () => window.matchMedia?.("(pointer: coarse)").matches === true;
 // Tucked away or not: this device's, kept over a restart in the window's own
 // storage (webdata.rs), and for this run where that is refused
 const KEY = "monty-tucked";
+// from this width on the panel leaves the page beside it to be seen
+const WIDE = 900;
 let tuckedNow = false;
 const kept = {
   get() { try { return localStorage.getItem(KEY) === "1"; } catch { return tuckedNow; } },
@@ -31,11 +38,13 @@ const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 const CONTROL = ".ph-time, button, a[href], input, select, textarea, summary, label, [role=button], [role=menuitem], [role=slider], [role=tab]";
 const scrolls = (e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => []) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
   let tucked = false;
+  // the message the page is on: what a guide search finds for an earlier one is nobody's
+  let turn = 0;
   const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => pressed() },
     part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-hat"), part("m-z", "z"));
   const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: (e) => tuck(!tucked, e.detail === 0) }, part("m-arrow-i"));
@@ -62,7 +71,19 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         el("button", { className: "m-opt", type: "button", text: "Do it", onclick: () => answer(a.id, "approve") }),
         el("button", { className: "m-opt", type: "button", text: "Cancel", onclick: () => answer(a.id, "cancel") })));
     }
-    if (st.noModel) log.append(el("p", { className: "m-line m-step", text: "No model is available here right now. You can still use Search and the Settings pages." }));
+    for (const g of st.guides) log.append(el("c-button", { label: `Guide: ${g.title}`, variant: "secondary", size: "small", onclick: () => {
+      // in a narrow window the panel would lie over the guide
+      if (innerWidth < WIDE) toggle(false);
+      document.dispatchEvent(new CustomEvent("monty-guide", { detail: g.id }));
+    } }));
+    // a tour shows the page, which the panel hides in a narrow window
+    if (innerWidth >= WIDE) for (const t of st.tours) log.append(el("c-button", { label: label(t), variant: "secondary", size: "small", onclick: () => play(t) }));
+    if (st.tour) {
+      log.append(el("div", { className: "m-card m-tour" }, el("p", { text: st.tour.text }),
+        el("c-button", { label: st.tour.last ? "Done" : "Next", size: "small", onclick: () => stopAt(st.tour?.at + 1) }),
+        st.tour.last ? null : el("c-button", { label: "Stop tour", variant: "quiet", size: "small", onclick: endTour })));
+    }
+    if (st.noModel && !st.guides.length && !st.tours.length) log.append(el("p", { className: "m-line m-step", text: "I can't answer that yet. Name a page and I open it, ask how something is done, or say \u201cshow me around\u201d." }));
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);
     log.scrollTop = log.scrollHeight;
@@ -81,19 +102,82 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   function send(text) {
     const t = text.trim();
     if (!t) return;
+    endTour();
     st = member(st, t);
     draw();
-    call({ do: "send", text: t, state: where(), off: off() });
+    call({ do: "send", text: t, state: where(), off: off(), can: can() });
+    const mine = ++turn;
+    const shows = offered(tours, t, where().app);
+    if (shows.length) { st = guided(st, [], shows); draw(); }
+    guides().then(([, bundle]) => {
+      const found = helps(unpack(bundle), t);
+      if (mine !== turn || !found.length) return;
+      st = guided(st, found, shows);
+      draw();
+    }).catch(() => { /* the guides did not open: Docs says so where they are read */ });
   }
   function press(id) { st = { ...st, buttons: [] }; call({ do: "press", id }); }
   function answer(id, choice) { st = { ...st, ask: null }; call({ do: "answer", ask_id: id, choice }); }
 
+  // The tour being shown: one stop at a time, ended by its buttons, a
+  // message, the panel's close or a lock
+  let playing = null;
+  let unring = () => {};
+  function endTour() {
+    unring();
+    playing = null;
+    if (!st.tour) return;
+    st = { ...st, tour: null };
+    draw();
+  }
+  function play(t) {
+    playing = stops(t);
+    turn++;
+    st = { ...st, working: false, noModel: false, tours: [], guides: [] };
+    stopAt(0);
+  }
+  async function stopAt(n) {
+    const mine = playing;
+    unring();
+    const s = mine?.[n];
+    if (!s) { endTour(); return; }
+    if (s.place) document.dispatchEvent(new CustomEvent("monty-go", { detail: { place: s.place, item: null } }));
+    if (s.control) {
+      // the page may still be coming; one that has no such control now is passed over
+      let at = null;
+      for (let i = 0; i < 40 && !at && playing === mine; i++) {
+        at = findControl(document, s.control);
+        if (!at?.getClientRects().length) { at = null; await new Promise((go) => setTimeout(go, 100)); }
+      }
+      if (playing !== mine) return;
+      if (!at) { stopAt(n + 1); return; }
+      const off = ring(root, at);
+      const pressed = (e) => { if (s.press && at.contains(e.target)) stopAt(n + 1); };
+      document.addEventListener("click", pressed, true);
+      unring = () => { unring = () => {}; off(); document.removeEventListener("click", pressed, true); };
+    }
+    st = { ...st, tour: { at: n, text: s.text, last: n === mine.length - 1 } };
+    draw();
+  }
+
   function toggle(want = !open) {
     open = want;
     panel.hidden = !open;
-    if (open) { still(); input.focus(); draw(); } else { btn.focus(); call({ do: "close" }); }
+    if (open) { still(); input.focus(); draw(); ready(); } else { btn.focus(); endTour(); call({ do: "close" }); }
   }
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) toggle(false); });
+
+  let tours = [];
+  // this page's own tour, offered in an empty panel
+  async function ready() {
+    try {
+      const r = await invoke("monty", { action: { do: "open", off: off() } });
+      tours = runnable(r?.tours ?? [], can());
+    } catch { return; /* the first message says it */ }
+    if (!open || st.lines.length) return;
+    st = guided(st, [], here(tours, where().app));
+    draw();
+  }
 
   // Tucked he is off the window; the strip at the edge, where he was, is the
   // way back. Neither it nor a press on him as he peeks opens the panel
@@ -243,5 +327,5 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   place();
   const timer = setInterval(tickFace, 60000);
   tickFace();
-  return { unmount() { clearInterval(timer); for (const t of [settle, changed, fresh, looking]) clearTimeout(t); changes.disconnect(); gone.abort(); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); for (const t of [settle, changed, fresh, looking]) clearTimeout(t); changes.disconnect(); playing = null; unring(); gone.abort(); root.remove(); }, toggle, tuck };
 }

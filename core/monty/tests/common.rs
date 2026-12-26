@@ -2,7 +2,7 @@
 use commonty_monty::types::*;
 
 pub fn place(id: &str, title: &str, d: &str) -> Place {
-    Place { id: id.into(), title: title.into(), description: d.into() }
+    Place { id: id.into(), title: title.into(), description: d.into(), aliases: vec![] }
 }
 
 /// A frozen stand-in for W2's `files+git+settings` fixture.

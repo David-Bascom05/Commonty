@@ -117,6 +117,9 @@ class Web(unittest.TestCase):
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")
 
+    def test_monty_offers_the_guide_a_question_asks_for(self):
+        self.run_node("tests/web/monty_help.test.mjs")
+
     def test_projects_descriptions_and_comments(self):
         self.run_node("tests/web/projects_written.test.mjs")
 

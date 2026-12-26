@@ -12,6 +12,9 @@ pub struct Place {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// other words people use for it (named.rs)
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

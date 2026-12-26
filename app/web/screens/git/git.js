@@ -287,7 +287,7 @@ function home(p, host, root) {
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
       host.web ? null : bell(host),
-      host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
+      host.web || host.readOnly ? null : link(to.newRepo(), { className: "gbtn primary", dataset: { monty: "git.new-repo-button" } }, icon("plus", 16), el("span", { text: "New" }))),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
   const redraw = () => {

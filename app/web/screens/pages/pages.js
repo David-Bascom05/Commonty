@@ -506,7 +506,7 @@ function sidebar(page, spaces) {
             key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd", ariaLabel: `New database in ${title}`, title: "New database",
                 onclick: () => newPage(null, section, "database") }, icon("all", 14)),
-              el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
+              el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page", dataset: section === PRIVATE_SECTION ? { monty: "pages.new-page" } : {},
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" }),
           deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));

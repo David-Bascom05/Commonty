@@ -498,6 +498,11 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
+        // the app's own command, its kept files in memory
+        "monty" => {
+            static MONTY: std::sync::LazyLock<(crate::monty::Monty, commonty_monty::persist::MemStore)> = std::sync::LazyLock::new(Default::default);
+            crate::monty::command(&MONTY.0, &MONTY.1, &args["action"])
+        }
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
@@ -2550,6 +2555,23 @@ fn desktop() -> Vec<Step> {
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over .link')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        // Monty's panel (monty.md): no model answers here, and what needs none works. An empty
+        // panel offers the page's own tour
+        s("MontyOpen", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => document.querySelector('#monty .m-btn').click(), 1200)", "=!document.querySelector('#monty .m-panel').hidden && document.querySelector('#monty .m-log c-button button')?.textContent.trim() === 'Tour of Files'"),
+        // a page's name alone opens it
+        s("MontyNamed", "window.__ask = (t) => { document.querySelector('#monty .m-in').value = t; document.querySelector('#monty form').requestSubmit(); }; __ask('take me to my pages')", "=Boolean(document.querySelector('.pages-screen'))"),
+        s("MontyNone", "__ask('hi')", "=[...document.querySelectorAll('#monty .m-step')].at(-1)?.textContent.startsWith(\"I can't answer that yet\")"),
+        // the guide for a question; pressed, it opens in Docs
+        s("MontyGuide", "__ask('how do I share an album?')", "=[...document.querySelectorAll('#monty .m-log c-button button')].some((b) => b.textContent.trim() === 'Guide: Share an album')"),
+        s("MontyGuideOpen", "[...document.querySelectorAll('#monty .m-log c-button button')].find((b) => b.textContent.trim() === 'Guide: Share an album').click()", "=document.querySelector('.doc-page h1')?.textContent === 'Share an album'"),
+        // a tour of a page: a line, then the control it is about in a frame, to its end
+        s("MontyTours", "__ask('show me around')", "=[...document.querySelectorAll('#monty .m-log c-button button')].filter((b) => b.textContent.trim().startsWith('Tour of ')).length >= 4"),
+        s("MontyTour", "[...document.querySelectorAll('#monty .m-log c-button button')].find((b) => b.textContent.trim() === 'Tour of Files').click()", "=document.querySelector('#monty .m-tour p')?.textContent.startsWith('These are your files') && document.querySelector('.fs-list, .fs-grid, .fs-none') && !document.querySelector('#monty .m-ring')"),
+        s("MontyTourShows", "document.querySelector('#monty .m-tour c-button button').click()", "=(() => { const r = document.querySelector('#monty .m-ring')?.getBoundingClientRect(), c = document.querySelector('[data-monty=\"files.search\"]')?.getBoundingClientRect(); return r && c && r.left <= c.left && r.right >= c.right && r.top <= c.top && r.bottom >= c.bottom; })()"),
+        s("MontyTourEnd", "document.querySelector('#monty .m-tour c-button button').click(); setTimeout(() => document.querySelector('#monty .m-tour c-button button').click(), 700)", "=!document.querySelector('#monty .m-tour') && !document.querySelector('#monty .m-ring')"),
+        // each control every tour offered here is about is on the page its script opened
+        s("MontyToursAll", "window.__stops = null; (async () => { const at = (f) => import(new URL(f, location.href).href); const [t, p, k] = [await at('./monty/tours.js'), await at('./monty/places.js'), await at('./kit/monty.js')]; const { tours } = await window.__TAURI__.core.invoke('monty', { action: { do: 'open' } }); const all = t.runnable(tours, p.can(() => true)), missing = []; for (const tour of all) for (const s of t.stops(tour)) { if (s.place) { document.dispatchEvent(new CustomEvent('monty-go', { detail: { place: s.place, item: null } })); await new Promise((r) => setTimeout(r, 300)); } let c = null; for (let i = 0; s.control && !c && i < 40; i++) { c = k.findControl(document, s.control); if (!c?.getClientRects().length) { c = null; await new Promise((r) => setTimeout(r, 100)); } } if (s.control && !c) missing.push(tour.id + ' ' + s.control); } window.__stops = all.map((x) => x.id).join() + ' | ' + missing.join(); console.log(window.__stops); window.__TAURI__.core.invoke('set_setting', { name: 'walk-note', value: 'tours ' + window.__stops }); })()", "=window.__stops?.endsWith('| ') && window.__stops.split(',').length === 17"),
+        s("MontyClosed", "document.querySelector('#monty .m-head button[aria-label=Close]').click()", "=document.querySelector('#monty .m-panel').hidden"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -2682,7 +2704,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "monty", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -2701,6 +2723,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Computers", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
+    ("MontyOpen", "monty"),
     ("Locked", "shell"),
 ];
 

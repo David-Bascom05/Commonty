@@ -153,7 +153,7 @@ fn field(name: &str, origin: Origin, share: Share) -> FieldSpec {
 }
 
 /// Bump with any change to the manifest; a test pins its hash.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub const STATUSES: &[&str] = &[
     "triage",
@@ -349,7 +349,7 @@ pub fn manifest() -> Manifest {
             ),
         ],
         controls: vec![
-            control("projects.new-issue", "projects.issues", "New issue"),
+            control("projects.new-issue", "projects.my-issues", "New issue"),
             control("projects.assign", "projects.issue", "Assignee"),
             control("projects.status", "projects.issue", "Status"),
             control("projects.priority", "projects.issue", "Priority"),
@@ -477,7 +477,7 @@ pub fn manifest() -> Manifest {
                 "Make an issue",
                 "Show how to make a new issue",
                 vec![
-                    go("projects.issues"),
+                    go("projects.my-issues"),
                     point("projects.new-issue", "Start here, or press C."),
                     wait_click("projects.new-issue"),
                     say("Give it a title, then set its status and who it is for."),

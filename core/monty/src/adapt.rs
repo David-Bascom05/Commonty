@@ -49,7 +49,7 @@ fn effect(e: api::Effect) -> t::Effect {
 /// The places, routines and actions on offer in one space.
 pub fn registry(a: &api::Available) -> t::Registry {
     t::Registry {
-        places: a.places.iter().map(|(_, p)| t::Place { id: p.id.clone(), title: p.title.clone(), description: p.description.clone() }).collect(),
+        places: a.places.iter().map(|(_, p)| t::Place { id: p.id.clone(), title: p.title.clone(), description: p.description.clone(), aliases: p.say.clone() }).collect(),
         routines: a
             .routines
             .iter()

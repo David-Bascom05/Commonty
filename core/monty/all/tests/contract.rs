@@ -31,8 +31,8 @@ fn apps_that_are_not_there_yet_stay_quiet() {
     }
     // while the full registry, with them, is valid and larger
     let full = registry().unwrap();
-    let with = full.available(&SpaceView::new(&["music", "files"]));
-    assert!(with.places.iter().any(|(m, _)| m.app == "music"), "the manifest works once its app is on");
+    let with = full.available(&SpaceView::new(&["dictation", "files"]));
+    assert!(with.places.iter().any(|(m, _)| m.app == "dictation"), "the manifest works once its app is on");
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn the_present_apps_offer_places_and_tours() {
     let a = r.available(&space());
     assert!(a.places.len() >= 20, "{} places", a.places.len());
     assert!(a.routines.len() >= 5, "{} routines", a.routines.len());
-    for app in ["files", "mail", "git", "settings"] {
+    for app in ["files", "mail", "git", "settings", "music", "pages", "projects"] {
         assert!(a.places.iter().any(|(m, _)| m.app == app), "{app} offers no place");
     }
 }

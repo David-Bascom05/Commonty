@@ -1,8 +1,8 @@
 //! The `monty` window command (docs/design/monty.md, Typed requests). The
 //! window sends words and button ids; the logic is `commonty-monty`'s
 //! `Session`. No model runtime is wired into the app yet, so a message answers
-//! "no model" and the panel offers the lists that need none; the runtime's
-//! job replaces `NoRuntime` when it lands.
+//! "no model"; a page's name opens it, and the panel offers guides and tours,
+//! which need none. The runtime's job replaces `NoRuntime` when it lands.
 
 use commonty_monty::actions::Choice;
 use commonty_monty::decide::Settings;
@@ -19,12 +19,31 @@ use std::sync::{Mutex, OnceLock};
 /// own manifest (`commonty-monty-all`), minus the apps the member (or the
 /// organisation, in its space) has switched off. The manifests are checked
 /// once; a registry that does not validate shows nothing rather than half.
-fn live_registry(off: &[String]) -> Registry {
+fn live() -> Option<&'static commonty_monty_all::api::Registry> {
     static LIVE: OnceLock<Option<commonty_monty_all::api::Registry>> = OnceLock::new();
-    match LIVE.get_or_init(|| commonty_monty_all::live().ok()) {
+    LIVE.get_or_init(|| commonty_monty_all::live().ok()).as_ref()
+}
+
+fn live_registry(off: &[String]) -> Registry {
+    match live() {
         Some(r) => commonty_monty::adapt::registry(&r.available(&commonty_monty_all::space_without(off))),
         None => Registry::default(),
     }
+}
+
+/// The apps' tours, each with its steps; the window plays those it can
+/// (monty/tours.js)
+fn tours(off: &[String]) -> Vec<serde_json::Value> {
+    let Some(r) = live() else { return vec![] };
+    let on = r.available(&commonty_monty_all::space_without(off));
+    let said = |(_, t): &(_, &commonty_monty_all::api::manifest::Routine)| serde_json::json!({ "id": t.id, "title": t.title, "description": t.description, "steps": t.steps });
+    on.routines.iter().filter(|(_, t)| t.params.is_empty()).map(said).collect()
+}
+
+/// Only the places the window can open
+fn openable(mut r: Registry, can: &[String]) -> Registry {
+    r.places.retain(|p| can.contains(&p.id));
+    r
 }
 
 pub struct Inner {
@@ -65,7 +84,10 @@ struct FaceReq {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
-    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String> },
+    /// `can`: the places the window can open
+    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    /// the panel was opened: the tours of the apps that are on
+    Open { #[serde(default)] off: Vec<String> },
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
     Close,
@@ -132,12 +154,15 @@ fn env<'a>(settings: &'a Settings, registry: &'a Registry, state: &'a AppState, 
 
 pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String> {
     let req: Req = serde_json::from_value(action.clone()).map_err(|e| format!("not a monty request: {e}"))?;
+    if let Req::Open { off } = &req {
+        return Ok(serde_json::json!({ "tours": tours(off) }));
+    }
     let mut guard = m.0.lock().map_err(|_| "monty is busy".to_string())?;
     let inner = &mut *guard;
     let t = now();
     let settings = Settings::default();
     let registry = match &req {
-        Req::Send { off, .. } => live_registry(off),
+        Req::Send { off, can, .. } => openable(live_registry(off), can),
         _ => live_registry(&[]),
     };
     if let Req::Face(f) = &req {
@@ -305,6 +330,54 @@ mod t {
         // chatting still works, and saves nothing over it
         super::command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
         assert_eq!(st.get(MEMORY_FILE).unwrap().unwrap(), b"{damaged");
+    }
+
+    #[test]
+    fn the_windows_places_are_the_registrys() {
+        let web = |f: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web").join(f)).unwrap();
+        let mut table: Vec<String> = [web("monty/places.js"), web("screens/monty-w9.js")]
+            .iter()
+            .flat_map(|js| js.lines().filter_map(|l| Some(l.strip_prefix("  \"")?.split_once("\": [\"")?.0.to_string())).collect::<Vec<_>>())
+            .collect();
+        table.sort();
+        let live = commonty_monty_all::live().unwrap();
+        let mut places: Vec<String> = live.available(&commonty_monty_all::space()).places.iter().filter(|(_, p)| p.params.is_empty()).map(|(_, p)| p.id.clone()).collect();
+        // published, but no page of their own to open
+        let none = ["passwords.trash", "passwords.generator", "music.library", "music.artists", "music.songs", "music.genres", "music.playlists", "music.podcasts", "music.radio", "music.discover", "music.import",
+            "music.now-playing", "pages.search", "pages.trash", "pages.published", "pages.import", "pages.export", "projects.shared-with-me", "projects.import", "projects.integrations"];
+        for n in none {
+            assert!(places.iter().any(|p| p == n), "{n} is not published");
+        }
+        places.retain(|p| !none.contains(&p.as_str()));
+        places.sort();
+        assert_eq!(table, places);
+        assert_eq!(super::openable(super::live_registry(&["mail".into()]), &table).places.iter().filter(|p| p.id.starts_with("mail.")).count(), 0);
+        assert!(super::openable(super::live_registry(&[]), &["mail.sent".into()]).places.len() == 1);
+    }
+
+    #[test]
+    fn the_window_gets_the_tours_of_the_apps_that_are_on() {
+        let ids = |off: &[&str]| -> Vec<String> { super::tours(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|t| t["id"].as_str().unwrap().to_string()).collect() };
+        for id in ["files.tour", "photos.tour", "movies.tour", "settings.connect-box", "settings.add-device"] {
+            assert!(ids(&[]).iter().any(|i| i == id), "{id}");
+        }
+        assert!(!ids(&["movies"]).iter().any(|i| i.starts_with("movies.")));
+        // as monty/tours.js reads them
+        let all = super::tours(&[]);
+        let steps = &all.iter().find(|t| t["id"] == "photos.where-import").unwrap()["steps"];
+        assert_eq!((&steps[0]["step"], &steps[0]["place"]), (&json!("go"), &json!("photos.timeline")));
+        assert_eq!((&steps[2]["event"]["on"], &steps[2]["event"]["control"]), (&json!("clicked"), &json!("photos.import-tab")));
+    }
+
+    #[test]
+    fn a_pages_name_opens_it_and_only_one_the_window_has() {
+        let (m, st) = (super::Monty::default(), MemStore::default());
+        let r = super::command(&m, &st, &json!({"do":"send","text":"take me to my notes","can":["pages.home"]})).unwrap();
+        assert_eq!((&r["events"][1]["t"], &r["events"][1]["place"]), (&json!("go"), &json!("pages.home")));
+        for off in [json!({"do":"send","text":"my notes"}), json!({"do":"send","text":"my notes","can":["pages.home"],"off":["pages"]})] {
+            assert_eq!(super::command(&m, &st, &off).unwrap()["events"][1]["t"], "no-model");
+        }
+        assert!(!super::command(&m, &st, &json!({"do":"open"})).unwrap()["tours"].as_array().unwrap().is_empty());
     }
 
     #[test]

@@ -11,7 +11,7 @@ import { monty } from "../kit/monty.js";
 export const PLACES = {
   "settings.account": ["settings", "account"],
   "settings.apps": ["settings", "apps"],
-  "settings.movies": ["settings", "movies"],
+  "settings.movies": ["moviesSettings", null],
   "settings.admin": ["settings", "admin"],
   "settings.storage": ["settings", "storage"],
   "settings.hardware": ["settings", "hardware"],

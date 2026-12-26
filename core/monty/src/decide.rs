@@ -90,6 +90,9 @@ pub fn decide(
     if let Some(a) = extras.fixed_answer(i.message) {
         return Outcome::Decided { decision: Decision::Say { text: a.into() }, tainted: false };
     }
+    if let Some(decision) = crate::named::named(i.registry, i.message) {
+        return Outcome::Decided { decision, tainted: false };
+    }
     if extras.is_topic(i.message) {
         let task = extras.topic_task(i.message, reference);
         return Outcome::Decided {

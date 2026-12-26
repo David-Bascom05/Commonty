@@ -232,9 +232,9 @@ fn version_pinned_to_the_manifest() {
     }
     assert_eq!(
         (VERSION, h),
-        (1, PINNED),
+        (2, PINNED),
         "bump VERSION when the manifest changes"
     );
 }
 
-const PINNED: u64 = 11077028237503673241;
+const PINNED: u64 = 17197698892101738152;

@@ -494,7 +494,7 @@ function libraryPanel() {
     el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
       round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
     el("div", { className: "mu-chips" }, ...chips), items,
-    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
+    el("button", { type: "button", className: "mu-add", dataset: { monty: "music.import-button" }, onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
     el("button", { type: "button", className: "mu-add mu-trash", onclick: () => show({ kind: "trash" }) }, icon("trash"), "Trash")); // a line of the sidebar, as the one above it
   let shown = null;
   box.__again = (l) => {
@@ -1413,7 +1413,7 @@ function drawBar() {
       el("div", { className: "mu-right" },
         sym("Lyrics", "lyrics", "mu-tab", !cur?.lyrics, () => togglePanel("lyrics"), panel === "lyrics"),
         sym("Queue", "queue", "mu-tab", !on || !s?.queue?.length, () => togglePanel("queue"), panel === "queue"),
-        sym(castTo ? `Plays on ${castTo}` : "Where it plays", "speaker", "mu-out", false, (e) => speakerMenu(e.currentTarget), castTo ? true : null),
+        el("span", { className: "mu-where", dataset: { monty: "music.outputs-button" } }, sym(castTo ? `Plays on ${castTo}` : "Where it plays", "speaker", "mu-out", false, (e) => speakerMenu(e.currentTarget), castTo ? true : null)),
         castTo ? el("span", { className: "mu-castto", text: castTo }) : loud(),
         sym(full ? "Leave full screen" : "Full screen", "full", "mu-full", !on, fullScreen, full)),
       ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));

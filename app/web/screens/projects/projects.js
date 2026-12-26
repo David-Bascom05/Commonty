@@ -266,7 +266,7 @@ function drawNav() {
     return nav;
   }
   nav.append(
-    el("c-button", { className: "pj-new", label: "New issue", icon: "plus", variant: "secondary", size: "tiny", full: true, title: "New issue (C)", onclick: () => createIssue() }),
+    el("c-button", { className: "pj-new", dataset: { monty: "projects.new-issue" }, label: "New issue", icon: "plus", variant: "secondary", size: "tiny", full: true, title: "New issue (C)", onclick: () => createIssue() }),
     navItem("Inbox", { kind: "inbox" }, { ic: "inbox", count: home?.unread }),
     navItem("My issues", { kind: "mine" }, { ic: "person", count: home?.mine }),
     navItem("Roadmap", { kind: "roadmap" }, { ic: "clock" }),
