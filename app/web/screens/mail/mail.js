@@ -516,10 +516,12 @@ function askOpen(index, m = screen.message) {
 
 // a link clicked in the frame: the app's one script there says which by its
 // place in the message's links. Only from the frame, only a place in range;
-// the address opened is the app's own parse of the message, never sent here
+// the address opened is the app's own parse of the message, never sent here.
+// After a click in the frame the keys go there: it passes them on
 window.addEventListener("message", (e) => {
   if (!e.source || e.source !== frame.contentWindow) return;
   const m = screen?.message;
+  if (typeof e.data?.key === "string") { onKey({ key: e.data.key, target: frame, preventDefault() {} }); return; }
   const n = e.data?.link;
   if (!m || m.html === null || !Number.isInteger(n) || n < 0 || n >= m.links.length) return;
   askOpen(n);
@@ -791,7 +793,8 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(list.some((e) => e.spam) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes())),
-    screen.labelMany = withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
+    // the same one however often the bar is drawn: its menu may be open
+    screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
     act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
 }
 // the labels there are, ticked where all the selected have them, and a new one

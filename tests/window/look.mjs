@@ -40,13 +40,14 @@ const WRONG = `(() => {
 
 // `app`: the page's made-up app, which answers as window.__mode says; `views`:
 // [name, screen, its params, what is pressed there, what must be read there by
-// mode]; `also`: more to look at in each window
-export async function look({ app, views, also = null }) {
+// mode]; `also`: more to look at in each window; `script`: the hash of an
+// inline script the app's own policy allows
+export async function look({ app, views, also = null, script = "" }) {
   const [web, chromium, pictures] = process.argv.slice(2);
   if (pictures) await mkdir(pictures, { recursive: true });
   const failed = [];
   let looked = 0;
-  const site = await serve(web), b = await browser(chromium);
+  const site = await serve(web, script), b = await browser(chromium);
   for (const [width, height] of SIZES) {
     for (const mode of ["full", "empty", "refused", "waiting"]) {
       const p = await page(b, { width, height, script: `window.__mode = "${mode}"; ${app}` });

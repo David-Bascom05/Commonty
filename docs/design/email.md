@@ -96,7 +96,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - HTML mail is cleaned in the app (no scripts, styles, forms or frames) and
   shown in a sandboxed frame. The email's own scripts are never run: the
   frame runs only the app's fixed click script, allowed by its hash, which
-  tells the app which link was clicked and nothing else. Nothing remote is
+  tells the app which link was clicked and which key was pressed (Mail's keys
+  work on after a click into the message), and nothing else. Nothing remote is
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.

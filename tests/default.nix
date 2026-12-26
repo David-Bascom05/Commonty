@@ -1117,6 +1117,8 @@ in
         # with no system font at all Chromium loads no font a style names, and
         # what is in the app's monospaced one (an address) is not drawn
         FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # the script in a message's frame, for Mail's states
+        MESSAGE_RS = ../app/core/src/message.rs;
       }
       ''
         for app in ${./window}/states/*.mjs; do

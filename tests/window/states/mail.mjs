@@ -1,7 +1,12 @@
 // Mail in a real window (tests/window/look.mjs): the list, a message, writing
 // and the addresses.
 //   node states/mail.mjs <app/web> <chromium> [folder for pictures]
+import { readFileSync } from "node:fs";
 import { look } from "../look.mjs";
+
+// the one script of a message's frame, as the app has it
+const RUST = readFileSync(process.env.MESSAGE_RS ?? new URL("../../../app/core/src/message.rs", import.meta.url), "utf8");
+const FRAME_SCRIPT = /pub const FRAME_SCRIPT: &str = r#"(.*?)"#;/.exec(RUST)[1], FRAME_SCRIPT_HASH = /pub const FRAME_SCRIPT_HASH: &str = "(.*?)";/.exec(RUST)[1];
 
 const APP = `(() => {
   const now = Math.floor(Date.now() / 1000), full = () => window.__mode === "full", some = (l) => (full() ? l : []);
@@ -20,7 +25,7 @@ const APP = `(() => {
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
   // what is written to is remembered: the labels, and what was asked for
@@ -55,6 +60,7 @@ await look({
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
+  script: FRAME_SCRIPT_HASH,
   also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
@@ -174,7 +180,12 @@ await look({
       if (await p.run(`Boolean(document.querySelector('.msg[data-id="3"] .pick'))`)) found.push("a sent message can be picked");
       if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
       // labelled at once, by a label there is and by a new one
-      const pickMenu = async (l) => { await act("Label"); await see(`document.querySelector(".c-menu")`, "no labels to pick from"); await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}").click()`); };
+      const pickMenu = async (l) => {
+        const item = `[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}")`;
+        await act("Label");
+        await see(`Boolean(${item})`, `${l} is not among the labels to pick from`);
+        await p.run(`${item}?.click()`);
+      };
       await pickMenu("New label");
       await p.run(`(() => { const f = document.querySelector(".new-label c-field"); f.value = "winter"; f.closest("form").requestSubmit(); })()`);
       await see(`!document.querySelector(".new-label") && window.__mail.some((a) => a.do === "label" && a.on && a.label === "winter" && a.ids.join() === "41,40,1,2")`, "several are not labelled as one");
@@ -190,6 +201,19 @@ await look({
       // by the keyboard: along the list, archived and back, a reply, and no key
       // of a reply's own text taken for one
       if (width >= 720) {
+        // clicked into an HTML message, its frame has the keyboard: a real
+        // press there still moves along the list
+        await p.run(`window.__html = ${JSON.stringify(`<!DOCTYPE html><html><head><script>${FRAME_SCRIPT}</script></head><body><p style="height:80px">Words</p></body></html>`)}`);
+        await mail();
+        await p.run(`document.getElementById("mail-html").addEventListener("load", (e) => { if (e.target.srcdoc) window.__there = true; })`);
+        await row("30");
+        await see("window.__there", "an HTML message does not load");
+        await see(`document.getElementById("mail-html").checkVisibility()`, "no HTML message");
+        const [x, y] = await p.run(`(() => { const r = document.getElementById("mail-html").getBoundingClientRect(); return [r.x + 40, r.y + 40]; })()`);
+        await p.click(x, y);
+        await see(`document.activeElement?.id === "mail-html"`, "the click did not go into the message");
+        await p.key("k", 75, "k");
+        await see(`document.querySelector(".reader h2")?.textContent === "What Ann wrote"`, "after a click into an HTML message the keys do nothing");
         const key = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
         await mail();
         await see(there("1"), "the first message is not listed");
